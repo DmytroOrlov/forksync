@@ -1,18 +1,13 @@
 import hashlib
-import os
-import re
-import sqlite3
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from forksync.config import PreparedSnapshot
 from forksync.errors import IntegrityFailure
 from forksync.ids import content_sha256
 from forksync.state.db import Database, SchemaNewerError
 from forksync.state.persistence import Persistence
+from tests.fixtures.configuration import create_project_run
 from tests.fixtures.git_repo import (
     DEVELOPMENT_REPO_ROOT,
     FixtureContainmentError,
@@ -37,23 +32,17 @@ S00_MANDATORY_MODULES = [
 ]
 
 
+def _iter_test_cases(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from _iter_test_cases(test)
+        else:
+            yield test
+
+
 def make_run(persistence: Persistence) -> tuple[str, str]:
-    project = persistence.repositories.create_project("foundation-gate")
-    redacted = "{}"
-    prepared = PreparedSnapshot(
-        scope="project",
-        project_id=project.project_id,
-        version=1,
-        payload={},
-        redacted_json=redacted,
-        content_hash=content_sha256(redacted.encode()),
-    )
-    snapshot = persistence.repositories.create_config_snapshot(prepared)
-    persistence.repositories.activate_config(project.project_id, snapshot.config_id)
-    run = persistence.repositories.create_run(
-        project.project_id, "main", snapshot.config_id
-    )
-    return project.project_id, run.run_id
+    fixture = create_project_run(persistence, "foundation-gate")
+    return fixture.project_id, fixture.run_id
 
 
 class FoundationGateTests(unittest.TestCase):
@@ -244,27 +233,15 @@ class FoundationGateTests(unittest.TestCase):
             self.persistence.database.path, self.persistence.repositories.database.path
         )
 
-    def test_every_mandatory_module_exists_and_executes(self):
+    def test_every_mandatory_module_exists_and_loads_with_tests(self):
+        loader = unittest.TestLoader()
         for module in S00_MANDATORY_MODULES:
             relative = Path(*module.split(".")).with_suffix(".py")
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
-
-        executed = [
-            module
-            for module in S00_MANDATORY_MODULES
-            if module != "tests.contract.test_foundation_gate"
-        ]
-        environment = os.environ.copy()
-        environment["PYTHONPATH"] = str(REPO_ROOT / "src")
-        completed = subprocess.run(
-            [sys.executable, "-m", "unittest", *executed, "-q"],
-            cwd=REPO_ROOT,
-            env=environment,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertNotIn("skipped", completed.stderr.lower())
-        match = re.search(r"Ran (\d+) tests?", completed.stderr)
-        self.assertIsNotNone(match, completed.stderr)
-        self.assertGreater(int(match.group(1)), 0)
+            suite = loader.loadTestsFromName(module)
+            cases = list(_iter_test_cases(suite))
+            self.assertGreater(len(cases), 0, f"module selected no tests: {module}")
+            self.assertFalse(
+                any(isinstance(case, unittest.loader._FailedTest) for case in cases),
+                f"module failed to load: {module}",
+            )

@@ -4,30 +4,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from forksync.config import PreparedSnapshot
 from forksync.errors import InvalidInputError
-from forksync.ids import content_sha256, new_id
+from forksync.ids import new_id
 from forksync.state.journal import OperationJournal
 from forksync.state.persistence import Persistence
+from tests.fixtures.configuration import create_project_run
 
 
 def make_run(persistence: Persistence) -> tuple[str, str]:
-    project = persistence.repositories.create_project("journal-project")
-    redacted = "{}"
-    prepared = PreparedSnapshot(
-        scope="project",
-        project_id=project.project_id,
-        version=1,
-        payload={},
-        redacted_json=redacted,
-        content_hash=content_sha256(redacted.encode()),
-    )
-    snapshot = persistence.repositories.create_config_snapshot(prepared)
-    persistence.repositories.activate_config(project.project_id, snapshot.config_id)
-    run = persistence.repositories.create_run(
-        project.project_id, "main", snapshot.config_id
-    )
-    return project.project_id, run.run_id
+    fixture = create_project_run(persistence, "journal-project")
+    return fixture.project_id, fixture.run_id
 
 
 class OperationJournalTests(unittest.TestCase):
@@ -93,6 +79,126 @@ class OperationJournalTests(unittest.TestCase):
         recovered = reopened.journal.get(operation.operation_id)
         self.assertEqual(recovered.state, "started")
         self.assertIsNone(recovered.result_json)
+
+    def test_ambiguous_operation_completes_with_attributable_evidence(self):
+        operation = self._intend()
+        self.journal.start(operation.operation_id)
+        self.journal.mark_ambiguous(
+            operation.operation_id, observed={"session_id": "session-1"}
+        )
+        reopened = Persistence(self.state_path)
+        completed = reopened.journal.complete(
+            operation.operation_id,
+            observed={"session_id": "session-1"},
+            result={"session_id": "session-1", "status": "created"},
+        )
+        self.assertEqual(completed.operation_id, operation.operation_id)
+        self.assertEqual(completed.state, "completed")
+        self.assertEqual(
+            json.loads(completed.result_json),
+            {"session_id": "session-1", "status": "created"},
+        )
+
+    def test_ambiguous_completion_requires_result_evidence(self):
+        operation = self._intend()
+        self.journal.start(operation.operation_id)
+        self.journal.mark_ambiguous(operation.operation_id, observed={"unknown": True})
+        with self.assertRaises(InvalidInputError) as raised:
+            self.journal.complete(
+                operation.operation_id, observed={"session_id": "session-1"}
+            )
+        self.assertEqual(
+            raised.exception.code, "OPERATION_RECOVERY_EVIDENCE_REQUIRED"
+        )
+        self.assertEqual(self.journal.get(operation.operation_id).state, "ambiguous")
+
+    def test_ambiguous_failure_requires_definitive_evidence(self):
+        operation = self._intend()
+        self.journal.start(operation.operation_id)
+        self.journal.mark_ambiguous(operation.operation_id, observed={"unknown": True})
+        with self.assertRaises(InvalidInputError) as raised:
+            self.journal.fail(operation.operation_id)
+        self.assertEqual(raised.exception.code, "OPERATION_AMBIGUITY_UNRESOLVED")
+        with self.assertRaises(InvalidInputError):
+            self.journal.fail(
+                operation.operation_id,
+                observed={"error": "transport"},
+                result={"status": "unknown"},
+            )
+        for result in (
+            {"error": "timeout"},
+            {"status": "failed"},
+            {"status": "failed", "definitive": False},
+            {"status": "failed", "definitive": 1},
+            {"status": "failed", "outcome": "unknown", "definitive": True},
+        ):
+            with self.assertRaises(InvalidInputError) as raised:
+                self.journal.fail(
+                    operation.operation_id,
+                    observed={"timeout": True},
+                    result=result,
+                )
+            self.assertEqual(
+                raised.exception.code,
+                "OPERATION_AMBIGUITY_UNRESOLVED",
+            )
+            self.assertEqual(
+                self.journal.get(operation.operation_id).state,
+                "ambiguous",
+            )
+        failed = self.journal.fail(
+            operation.operation_id,
+            observed={"error": "definitive"},
+            result={"status": "failed", "definitive": True},
+        )
+        self.assertEqual(failed.state, "failed")
+        self.assertEqual(self.journal.get(operation.operation_id).state, "failed")
+
+    def test_ambiguous_session_create_completion_requires_created_identity(self):
+        operation = self._intend()
+        self.journal.start(operation.operation_id)
+        self.journal.mark_ambiguous(
+            operation.operation_id, observed={"timeout": True}
+        )
+        cases = [
+            (
+                {"timeout": True},
+                {"session_id": "session-1", "status": "created"},
+            ),
+            (
+                {"session_id": "session-1"},
+                {"session_id": "different", "status": "created"},
+            ),
+            (
+                {"session_id": "session-1"},
+                {"session_id": "session-1", "status": "pending"},
+            ),
+            (
+                {"session_id": "session-1"},
+                {"status": "created"},
+            ),
+        ]
+        for observed, result in cases:
+            with self.assertRaises(InvalidInputError) as raised:
+                self.journal.complete(
+                    operation.operation_id,
+                    observed=observed,
+                    result=result,
+                )
+            self.assertEqual(
+                raised.exception.code,
+                "OPERATION_RECOVERY_EVIDENCE_REQUIRED",
+            )
+            self.assertEqual(
+                self.journal.get(operation.operation_id).state,
+                "ambiguous",
+            )
+        completed = self.journal.complete(
+            operation.operation_id,
+            observed={"session_id": "session-1"},
+            result={"session_id": "session-1", "status": "created"},
+        )
+        self.assertEqual(completed.state, "completed")
 
     def test_invalid_transitions_are_rejected(self):
         operation = self._intend()

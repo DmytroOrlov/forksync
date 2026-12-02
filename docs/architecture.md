@@ -91,12 +91,20 @@ dispatch attribution does not require disabling foreign keys.
   backup API.
 - A failing migration is rolled back and reports its failing version. The prior
   schema and data remain intact.
-- A newer schema is refused before modification. Older controllers do not
-  silently migrate or rewrite a newer database.
+- Before `COMMIT`, the migration verifies the target authority, mandatory physical
+  tables, foreign-key parent closure, SQLite integrity, and foreign-key validity.
+  A reference to an absent parent is rejected even when no child rows exist.
+- A post-`COMMIT` synchronization failure is reported as a distinct durable-state
+  uncertainty with the committed version; it is never described as a rollback.
+- A newer schema is refused before modification. `Database.transaction()` is the
+  sole ordinary write boundary; it performs a read-only compatibility preflight,
+  opens the internal connection, enters `BEGIN IMMEDIATE`, and rechecks the version
+  inside the transaction. Public `connect()` exposes read-only access only;
+  explicit public writable requests fail with a typed diagnostic.
 - An unknown schema (tables without `schema_meta`, or an empty/invalid authority)
   is a fatal state failure.
-- Post-migration verification checks SQLite integrity, foreign-key violations,
-  and WAL mode.
+- Initialization verification checks required tables, foreign-key parent closure,
+  SQLite integrity, foreign-key violations, and WAL mode.
 
 ### Deferred fields and future owners
 
@@ -131,14 +139,19 @@ Publication order is:
 6. insert the metadata row through the single SQLite owner.
 
 A failure before metadata insertion may leave an orphan content object; it must
-never leave metadata referencing missing content. Identical content is
-deduplicated only when its media-type metadata agrees. Reads verify both exact
-size and SHA-256. Missing, corrupt, or path-escaping content is an explicit
-integrity or security failure.
+never leave metadata referencing missing content. Registration revalidates the
+pending SHA-256, size, media type, canonical content-derived path, and the actual
+published bytes before creating any metadata row. Identical content is
+deduplicated only when its media-type metadata agrees, including repeated
+registration inside one transaction. Reads verify both exact size and SHA-256.
+Missing, corrupt, noncanonical, or path-escaping content is an explicit integrity
+or security failure.
 
-Orphan pruning requires a complete applicable reference scan. With future
-domain-reference owners absent, retention is safer than deletion; S00 refuses
-pruning unless the caller supplies a complete scan.
+S00 retains orphan content and refuses destructive pruning. `find_orphans()`
+remains diagnostic. A missing or incomplete reference scan is rejected, and a
+caller-supplied "complete" scan cannot authorize deletion before the full
+reference model and a crash-safe cross-store deletion protocol exist. A no-op is
+returned only when no deletion would be needed.
 
 ## External-operation ordering
 
@@ -149,15 +162,27 @@ operations.
    expected old/new state before an external boundary.
 2. `started` is recorded when the boundary is entered.
 3. `completed`, `failed`, or `ambiguous` records the observed result.
-4. Operation identity fields are immutable by trigger. Invalid transitions are
-   rejected.
+4. An ambiguous operation may later become completed with attributable observed
+   and result evidence, or definitively failed only when the persisted result
+   explicitly declares `definitive: true` with `status: failed` (and no
+   contradictory outcome). Timeout, pending, missing, false, or integer marker
+   values do not resolve ambiguity. For ambiguous session creation, completion
+   additionally requires a nonempty observed `session_id`, the same result
+   `session_id`, and `status: created`. Recovery resolves the original operation ID.
+5. Operation identity fields are immutable by trigger. Invalid transitions are
+   rejected, and ordinary observation cannot overwrite terminal facts.
 
 ### Session creation and dispatch are distinct
 
 Session creation has its own durable `operation` with
 `subject_type='session_create'`. The actual session identity must be reconciled
-and recorded before a prompt/command attempt can be prepared. Ambiguous session
-creation blocks dispatch preparation and dispatch eligibility.
+and recorded before a prompt/command attempt can be prepared. Correlation uses
+the specific top-level `observed.session_id` and `result.session_id` values; a
+requested subject ID, a nested occurrence, or an arbitrary matching identity is
+insufficient. Contradictory observed/result identities and unresolved
+session-creation operations fail closed. Ambiguous session creation blocks
+dispatch preparation and dispatch eligibility until the original operation is
+recovered.
 
 A `dispatch_attempt` lifecycle is:
 
@@ -172,28 +197,65 @@ prepared
 `phase` is controller lifecycle; `execution_outcome` is the external result
 (`not_sent`, `admitted`, `completed`, `failed`, `unknown`). `potentially_sent` is
 committed before the external request boundary and is never treated as definitely
-not sent. An external failure is an outcome, not a transition from reconciled to
-failed. A prepared attempt has a stable request hash, requested/admission
-identity, and prior-session state. Stale prior-turn evidence is rejected.
-Reconciled attempts are immutable by trigger.
+not sent. Dispatch role/kind must match the actual session role. Planning,
+review, and implementation attempts use their own role sessions;
+`validation_feedback` uses the implementation session.
 
-S00 proves durable storage and transition enforcement only. It does not prove
-OpenCode admission, terminal attribution, or runtime reconciliation.
+`potentially_sent` rechecks session readiness, same-session unresolved attempts,
+and the prior-session baseline inside the same write transaction that commits the
+transition. A read-only eligibility check is diagnostic, not the authority.
+Another send in the same session is blocked while a prior attempt is
+`potentially_sent`, `ambiguous`, or `terminal_observed` but unreconciled.
+
+Admission (`admitted`) is not terminal completion. Only a successful 2xx HTTP
+response may be recorded through the admission API; error, redirect, and
+informational responses are rejected and leave the attempt possibly-sent with an
+unknown outcome. If admission is established without a stored HTTP response,
+explicit current-attempt observation evidence is required. HTTP 204 records
+admission only and leaves the attempt nonterminal. A known admitted fact is
+preserved when the attempt later becomes ambiguous.
+
+Terminal observation requires `completed` or definitively `failed`, plus
+non-empty evidence correlated to the current attempt ID, request hash, session
+ID, a new terminal observation identity, outcome, the applicable prior baseline,
+and the stored admission identity whenever that identity is nonempty. Missing or
+mismatched admission identity is rejected. Already-used terminal identities are
+rejected. Reconciliation supplements rather than replaces the accepted terminal
+evidence.
+
+S00 proves durable storage, correlation shape, and transition enforcement only.
+It does not prove OpenCode event authenticity, transport-specific correlation,
+admission, terminal attribution, or runtime reconciliation.
 
 ## Lease reconciliation
 
-- One active lease per canonical resource key. The key is a normalized real path
-  under the `repo:` namespace, so symlink aliases resolve together at the
-  foundation boundary.
+- One active lease per canonical resource key. Existing resources are identified
+  by filesystem device/inode identity; pre-prefixed keys are rejected, dot
+  components and symlink aliases resolve to the same identity, and unrelated or
+  case-distinct directories are not conflated.
 - A lease records the project/run, owner PID and process-start identity, child
-  observations, acquisition/expiry/reconciliation times, and status.
-- Expiry alone does not authorize acquisition.
-- A dead owner PID alone does not authorize acquisition.
-- Surviving children, PID reuse (different process-start identity), or unknown
-  observations remain blocking.
-- Only an explicit `LeaseObservation` with a matching owner identity, inactive
-  owner and children, and resolved external operations may release the lease and
-  permit a later acquisition.
+  observations, acquisition/expiry/reconciliation times, and status. The run must
+  belong to the same project.
+- Expiry alone does not authorize acquisition. A dead owner PID alone does not
+  authorize acquisition.
+- All previously recorded child identities must be explicitly resolved. An omitted
+  child is unknown, not inactive. PID reuse, conflicting process-start identities,
+  unknown activity, surviving children, and unresolved external operations remain
+  blocking. New observations supplement, but cannot erase, retained facts.
+- Child observations are normalized by exact PID/process-start identity.
+  Identical duplicates are deduplicated; contradictory activity observations for
+  one identity become blocking unknown, independent of input ordering. An unknown
+  process-start identity cannot positively resolve a previously active child.
+- Before release or takeover, the same write transaction consults durable operation
+  records and dispatch attempts for the lease run (or conservatively for the lease
+  project when no run is recorded). Intended, started, ambiguous operations and
+  potentially-sent, ambiguous, or terminal-observed-but-unreconciled attempts block.
+  A caller's resolved boolean cannot override contradictory durable state.
+- Normal owner release and recovery takeover share the same reconciliation checks
+  and require an explicit `LeaseObservation`; there is no no-observation release.
+  Normal release may occur while the legitimate owner is alive; recovery takeover
+  additionally requires the prior owner to be safely inactive or reconciled.
+  Legitimate reconciliation of the durable records permits later release or takeover.
 - Wrong owners cannot release or reconcile.
 - This is not full Git repository/common-directory identity resolution; that
   belongs to S04/S05.
@@ -206,6 +268,18 @@ Controller-owned project configuration is selected by `project.active_config_id`
 run inputs are immutable snapshots. Lower authorities may tighten security and
 limits, but cannot expand trust, acceptance authority, limits, or calibration
 transfer. See `docs/configuration.md`.
+
+Configuration persistence revalidates canonical content at the repository
+boundary; a matching hash alone is not authorization. Global snapshots are
+validated directly. Project snapshots bind and validate their exact global parent.
+Run snapshots bind exact global and project parent identities, validate against
+the effective project policy, and freeze the effective run settings. Parent
+references are stored in the canonical snapshot document, not reconstructed from
+whichever configuration is current later. Parent artifact verification reads
+through the caller's active transaction connection, so a parent created earlier in
+the same transaction is visible. Mutable derived configuration views are not
+authority: authorization is reconstructed from the fixed canonical bytes and
+verified hash.
 
 ## S00 test gate and evidence contract
 
@@ -227,9 +301,11 @@ PYTHONPATH=src python -m unittest \
   tests.integration.test_foundation_restart -v
 ```
 
-All twelve modules must execute. No mandatory skip, missing module, zero-selected
-test, unknown outcome, or masked nonzero exit is acceptable. The final evidence
-must retain:
+All twelve modules must execute exactly once in the actual gate. No mandatory
+skip, missing module, zero-selected test, unknown outcome, or masked nonzero exit
+is acceptable. The contract module inspects loader discovery for every required
+module, while actual execution evidence comes from the outer gate runner. The
+final evidence must retain:
 
 - repository root and actual source identity;
 - Python executable/version and SQLite version;

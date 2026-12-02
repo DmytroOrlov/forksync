@@ -14,9 +14,10 @@ import math
 import os
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from types import MappingProxyType
+from typing import Any, Final, Mapping
 
 from .errors import BlockedError, InvalidInputError, RecoverableError
 from .ids import validate_opaque_identity, validate_sha256
@@ -114,7 +115,7 @@ class RuntimeProfile:
     agent: str
     focus: str
     config_dir: str
-    role_agents: dict[str, str]
+    role_agents: Mapping[str, str]
     command_allowlist: tuple[str, ...]
 
 
@@ -130,12 +131,34 @@ class CalibrationDefaults:
 class GlobalConfig:
     security: SecurityPolicy
     limits: Limits
-    profiles: dict[str, RuntimeProfile]
+    profiles: Mapping[str, RuntimeProfile]
     calibration: CalibrationDefaults
     payload: dict[str, Any]
     canonical_json: str
     content_hash: str
     source_path: Path | None = None
+
+    def authoritative_payload(self) -> dict[str, Any]:
+        """Reconstruct authority from the fixed canonical bytes, never the view."""
+
+        try:
+            payload = json.loads(self.canonical_json)
+        except json.JSONDecodeError as exc:
+            raise ConfigError(
+                "canonical configuration is not valid JSON",
+                code="CONFIG_CANONICAL_INVALID",
+            ) from exc
+        if not isinstance(payload, dict):
+            raise ConfigError(
+                "canonical configuration is not an object",
+                code="CONFIG_CANONICAL_INVALID",
+            )
+        if content_hash(payload) != self.content_hash:
+            raise ConfigError(
+                "canonical configuration hash does not match its identity",
+                code="CONFIG_CANONICAL_HASH",
+            )
+        return copy.deepcopy(payload)
 
 
 @dataclass(frozen=True)
@@ -146,6 +169,7 @@ class PreparedSnapshot:
     payload: dict[str, Any]
     redacted_json: str
     content_hash: str
+    parents: dict[str, str] = field(default_factory=dict)
 
 
 def canonical_json(payload: dict[str, Any]) -> str:
@@ -515,7 +539,7 @@ def parse_global_config(
             max_retries=limits["max_retries"],
             max_cost_usd=limits["max_cost_usd"],
         ),
-        profiles={
+        profiles=MappingProxyType({
             name: RuntimeProfile(
                 name=name,
                 executable=profile["executable"],
@@ -526,11 +550,11 @@ def parse_global_config(
                 agent=profile["agent"],
                 focus=profile["focus"],
                 config_dir=profile["config_dir"],
-                role_agents=dict(profile["role_agents"]),
+                role_agents=MappingProxyType(dict(profile["role_agents"])),
                 command_allowlist=tuple(profile["command_allowlist"]),
             )
             for name, profile in profiles.items()
-        },
+        }),
         calibration=CalibrationDefaults(
             strategy=calibration["strategy"],
             min_samples=calibration["min_samples"],
@@ -679,20 +703,14 @@ def _validate_calibration_override(
     return {key: parsed[key] for key in override}
 
 
-def validate_lower_config(
-    payload: dict[str, Any],
+def _validate_lower_payload(
+    table: dict[str, Any],
     *,
     global_config: GlobalConfig,
-    parent_overrides: dict[str, Any] | None = None,
-    path: str = "configuration",
+    parent_overrides: dict[str, Any] | None,
+    path: str,
 ) -> dict[str, Any]:
-    """Validate project/run overrides against the effective parent authority."""
-
-    table = _require_table(payload, path)
-    _reject_unknown(table, LOWER_SECTIONS, path)
-    _reject_secrets(table)
-
-    global_payload = global_config.payload
+    global_payload = global_config.authoritative_payload()
     parent_security = _effective_section(
         global_payload, "security", (parent_overrides or {}).get("security")
     )
@@ -733,6 +751,73 @@ def validate_lower_config(
     return validated
 
 
+def validate_lower_config(
+    payload: dict[str, Any],
+    *,
+    global_config: GlobalConfig,
+    parent_overrides: dict[str, Any] | None = None,
+    path: str = "configuration",
+) -> dict[str, Any]:
+    """Validate overrides, including any supplied parent, against fixed authority."""
+
+    table = _require_table(payload, path)
+    _reject_unknown(table, LOWER_SECTIONS, path)
+    _reject_secrets(table)
+
+    validated_parent: dict[str, Any] | None = None
+    if parent_overrides is not None:
+        parent_table = _require_table(parent_overrides, "parent configuration")
+        _reject_unknown(
+            parent_table, LOWER_SECTIONS, "parent configuration"
+        )
+        _reject_secrets(parent_table)
+        validated_parent = _validate_lower_payload(
+            parent_table,
+            global_config=global_config,
+            parent_overrides=None,
+            path="parent configuration",
+        )
+    return _validate_lower_payload(
+        table,
+        global_config=global_config,
+        parent_overrides=validated_parent,
+        path=path,
+    )
+
+
+def effective_run_settings(
+    global_config: GlobalConfig,
+    *,
+    project_payload: dict[str, Any] | None = None,
+    run_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Freeze the effective validated run settings against parent authority."""
+
+    project = (
+        validate_lower_config(
+            project_payload,
+            global_config=global_config,
+            path="project configuration",
+        )
+        if project_payload
+        else {}
+    )
+    run = validate_lower_config(
+        run_payload or {},
+        global_config=global_config,
+        parent_overrides=project or None,
+        path="run configuration",
+    )
+    effective = global_config.authoritative_payload()
+    for section in ("security", "limits", "calibration"):
+        effective[section].update(project.get(section, {}))
+        effective[section].update(run.get(section, {}))
+    profile = run.get("profile", project.get("profile"))
+    if profile is not None:
+        effective["profile"] = profile
+    return effective
+
+
 def prepare_global_snapshot(
     payload: dict[str, Any],
     *,
@@ -755,6 +840,7 @@ def prepare_project_snapshot(
     project_id: str,
     version: int,
     global_config: GlobalConfig,
+    parents: dict[str, str] | None = None,
 ) -> PreparedSnapshot:
     validate_opaque_identity(project_id, label="project identity")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
@@ -771,6 +857,7 @@ def prepare_project_snapshot(
         payload=redacted,
         redacted_json=canonical,
         content_hash=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        parents=dict(parents or {}),
     )
 
 
@@ -781,6 +868,7 @@ def prepare_run_snapshot(
     version: int,
     global_config: GlobalConfig,
     project_payload: dict[str, Any] | None = None,
+    parents: dict[str, str] | None = None,
 ) -> PreparedSnapshot:
     validate_opaque_identity(project_id, label="project identity")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
@@ -800,4 +888,5 @@ def prepare_run_snapshot(
         payload=redacted,
         redacted_json=canonical,
         content_hash=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        parents=dict(parents or {}),
     )

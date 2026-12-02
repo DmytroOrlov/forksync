@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from forksync.config import PreparedSnapshot
 from forksync.ids import content_sha256
 from forksync.state.persistence import Persistence
+from tests.fixtures.configuration import create_project_run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,21 +24,9 @@ class FoundationRestartTests(unittest.TestCase):
 
     def test_new_process_recovers_durable_state_and_extends_it(self):
         persistence = Persistence(self.state_path).initialize()
-        project = persistence.repositories.create_project("restart-project")
-        redacted = "{}"
-        prepared = PreparedSnapshot(
-            scope="project",
-            project_id=project.project_id,
-            version=1,
-            payload={},
-            redacted_json=redacted,
-            content_hash=content_sha256(redacted.encode()),
-        )
-        snapshot = persistence.repositories.create_config_snapshot(prepared)
-        persistence.repositories.activate_config(project.project_id, snapshot.config_id)
-        run = persistence.repositories.create_run(
-            project.project_id, "main", snapshot.config_id
-        )
+        fixture = create_project_run(persistence, "restart-project")
+        project = fixture.project
+        run = fixture.run
         runtime = persistence.repositories.create_runtime_installation(
             installation_path="/runtime",
             realpath="/runtime",

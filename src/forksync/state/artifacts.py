@@ -15,7 +15,7 @@ from ..errors import (
     InvalidInputError,
     SecurityFailure,
 )
-from ..ids import content_sha256, new_id
+from ..ids import content_sha256, new_id, validate_sha256
 from .db import Database, now_ms
 
 
@@ -248,6 +248,22 @@ class ArtifactStore:
             with self.database.transaction() as transaction:
                 return self.register(pending, connection=transaction)
 
+        validate_sha256(pending.sha256)
+        self._validate_media_type(pending.media_type)
+        if type(pending.size) is not int or pending.size < 0:
+            raise InvalidInputError(
+                "artifact size must be a non-negative integer",
+                code="ARTIFACT_SIZE_INVALID", stage="artifact",
+            )
+        if pending.relative_path != self.relative_path_for(pending.sha256):
+            raise SecurityFailure(
+                "artifact path does not match its content identity",
+                code="ARTIFACT_PATH_ESCAPE", stage="artifact",
+            )
+        self._verify_file(
+            self._destination(pending.sha256), pending.sha256, pending.size
+        )
+
         row = connection.execute(
             "SELECT * FROM artifact WHERE sha256 = ? AND size = ?",
             (pending.sha256, pending.size),
@@ -260,7 +276,9 @@ class ArtifactStore:
                     code="ARTIFACT_METADATA_CONFLICT",
                     stage="artifact",
                 )
-            self.get(record.artifact_id)
+            self._verify_file(
+                self._row_path(record), record.sha256, record.size
+            )
             return record
 
         artifact_id = new_id("art")
@@ -310,6 +328,12 @@ class ArtifactStore:
         return self.register(pending, connection=connection)
 
     def _row_path(self, record: ArtifactRecord) -> Path:
+        if record.relative_path != self.relative_path_for(record.sha256):
+            raise SecurityFailure(
+                "artifact metadata path is not the canonical content path",
+                code="ARTIFACT_PATH_ESCAPE",
+                stage="artifact",
+            )
         relative = Path(record.relative_path)
         if relative.is_absolute() or ".." in relative.parts:
             raise SecurityFailure(
@@ -322,11 +346,18 @@ class ArtifactStore:
         self._check_containment(candidate, root)
         return candidate
 
-    def get(self, artifact_id: str) -> bytes:
-        with self.database.read_connection() as connection:
-            row = connection.execute(
-                "SELECT * FROM artifact WHERE artifact_id = ?", (artifact_id,)
-            ).fetchone()
+    def get(
+        self,
+        artifact_id: str,
+        *,
+        connection: sqlite3.Connection | None = None,
+    ) -> bytes:
+        if connection is None:
+            with self.database.read_connection() as read_connection:
+                return self.get(artifact_id, connection=read_connection)
+        row = connection.execute(
+            "SELECT * FROM artifact WHERE artifact_id = ?", (artifact_id,)
+        ).fetchone()
         if row is None:
             raise IntegrityFailure(
                 f"artifact metadata is missing: {artifact_id}",
@@ -387,7 +418,7 @@ class ArtifactStore:
         *,
         reference_scan: Callable[[], ReferenceScanResult] | None = None,
     ) -> list[Path]:
-        """Delete orphans only after a caller supplies a complete reference scan."""
+        """Retain content unless no deletion is needed; S00 cannot prune safely."""
 
         if reference_scan is None:
             raise BlockedError(
@@ -397,6 +428,12 @@ class ArtifactStore:
                 next_action="provide a complete reference scan before deleting content",
             )
         scan = reference_scan()
+        if not isinstance(scan, ReferenceScanResult):
+            raise InvalidInputError(
+                "artifact reference scan returned an unsupported result",
+                code="ARTIFACT_PRUNE_SCAN_INVALID",
+                stage="artifact",
+            )
         if not scan.complete:
             raise BlockedError(
                 "artifact reference scan is incomplete",
@@ -404,25 +441,28 @@ class ArtifactStore:
                 stage="artifact",
             )
 
-        removed: list[Path] = []
-        with self.database.transaction() as connection:
+        with self.database.read_connection() as connection:
             rows = connection.execute(
-                "SELECT artifact_id, relative_path FROM artifact"
+                "SELECT artifact_id FROM artifact"
             ).fetchall()
-            for row in rows:
-                artifact_id = str(row["artifact_id"])
-                if artifact_id in scan.referenced_artifact_ids:
-                    continue
-                relative_path = str(row["relative_path"])
-                connection.execute(
-                    "DELETE FROM artifact WHERE artifact_id = ?", (artifact_id,)
-                )
-                path = self._root() / relative_path
-                if path.exists() and path.is_file() and not path.is_symlink():
-                    self._check_containment(path, self._root())
-                    path.unlink()
-                    removed.append(path)
-        return removed
+        unreferenced_rows = [
+            str(row["artifact_id"])
+            for row in rows
+            if str(row["artifact_id"]) not in scan.referenced_artifact_ids
+        ]
+        orphans = self.find_orphans()
+        if not unreferenced_rows and not orphans:
+            return []
+
+        raise BlockedError(
+            "destructive artifact pruning is not supported in S00",
+            code="ARTIFACT_PRUNE_NOT_SUPPORTED",
+            stage="artifact",
+            next_action=(
+                "retain artifacts until the complete reference model and a "
+                "crash-safe deletion protocol exist"
+            ),
+        )
 
 
 def reference_scan_result(

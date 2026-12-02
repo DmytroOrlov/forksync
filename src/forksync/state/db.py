@@ -10,7 +10,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
-from ..errors import BlockedError, FatalStateError, IntegrityFailure, RecoverableError
+from ..errors import (
+    BlockedError,
+    FatalStateError,
+    IntegrityFailure,
+    InvalidInputError,
+    RecoverableError,
+)
 
 SCHEMA_VERSION: Final[int] = 1
 BUSY_TIMEOUT_MS: Final[int] = 5000
@@ -270,6 +276,21 @@ _S00_SCHEMA: Final[tuple[str, ...]] = (
 )
 
 MIGRATIONS: dict[int, tuple[str, ...]] = {1: _S00_SCHEMA}
+REQUIRED_TABLES: Final[frozenset[str]] = frozenset(
+    {
+        "schema_meta",
+        "artifact",
+        "project",
+        "config_snapshot",
+        "run",
+        "operation",
+        "dispatch_attempt",
+        "lock_lease",
+        "runtime_installation",
+        "execution_profile",
+        "agent_session",
+    }
+)
 
 
 class Database:
@@ -320,14 +341,67 @@ class Database:
                 )
         return connection
 
-    def connect(self, *, read_only: bool = False) -> sqlite3.Connection:
-        return self._connect(read_only=read_only)
+    def connect(self, *, read_only: bool = True) -> sqlite3.Connection:
+        if read_only:
+            return self._connect(read_only=True)
+        self._require_current_write_schema()
+        raise InvalidInputError(
+            "public writable connections are not exposed",
+            code="STATE_WRITABLE_CONNECTION_UNSUPPORTED",
+            stage="state",
+            next_action="use Database.transaction() for ordinary writes",
+        )
+
+    def _require_current_write_schema(self) -> None:
+        if self.is_memory:
+            raise FatalStateError(
+                "in-memory databases are not supported as durable state",
+                code="STATE_NOT_INITIALIZED",
+                stage="state",
+            )
+        if not self.path.exists():
+            raise FatalStateError(
+                f"state database is not initialized: {self.path}",
+                code="STATE_NOT_INITIALIZED",
+                stage="state",
+            )
+        probe = self._connect(read_only=True)
+        try:
+            version = self._read_version(probe)
+        finally:
+            probe.close()
+        self._require_supported_write_version(version)
+
+    def _require_current_write_schema_on(
+        self, connection: sqlite3.Connection
+    ) -> int:
+        version = self._read_version(connection)
+        self._require_supported_write_version(version)
+        return version
+
+    @staticmethod
+    def _require_supported_write_version(version: int) -> None:
+        if version > SCHEMA_VERSION:
+            raise SchemaNewerError(
+                f"state schema version {version} is newer than controller "
+                f"version {SCHEMA_VERSION}",
+                code="SCHEMA_NEWER_THAN_CONTROLLER",
+            )
+        if version < SCHEMA_VERSION:
+            raise FatalStateError(
+                f"state schema version {version} is not the supported version "
+                f"{SCHEMA_VERSION}",
+                code="STATE_NOT_INITIALIZED" if version == 0 else "STATE_SCHEMA_INCOMPLETE",
+                stage="state",
+            )
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
+        self._require_current_write_schema()
         connection = self._connect(read_only=False)
         try:
             connection.execute("BEGIN IMMEDIATE")
+            self._require_current_write_schema_on(connection)
             yield connection
             connection.execute("COMMIT")
         except BaseException:
@@ -423,13 +497,13 @@ class Database:
             raise MigrationError(target, "forward-only migrations cannot downgrade")
 
         connection: sqlite3.Connection | None = None
-        backup_path: Path | None = None
+        committed = False
+        failing_version = current + 1
         try:
             connection = self._connect(read_only=False)
             if current > 0:
-                backup_path = self._backup(connection, current)
+                self._backup(connection, current)
             connection.execute("BEGIN IMMEDIATE")
-            failing_version = current + 1
             for version in range(current + 1, target + 1):
                 failing_version = version
                 statements = MIGRATIONS.get(version)
@@ -443,13 +517,9 @@ class Database:
                     "INSERT INTO schema_meta(version, applied_at) VALUES (?, ?)",
                     (version, now_ms()),
                 )
+                self._verify_migration_target(connection, version)
             connection.execute("COMMIT")
-            if not self.is_memory:
-                descriptor = os.open(self.path, os.O_RDWR)
-                try:
-                    os.fsync(descriptor)
-                finally:
-                    os.close(descriptor)
+            committed = True
         except MigrationError:
             if connection is not None and connection.in_transaction:
                 connection.execute("ROLLBACK")
@@ -459,13 +529,90 @@ class Database:
                 connection.execute("ROLLBACK")
             raise
         except BaseException as exc:
-            failing_version = locals().get("failing_version", current + 1)
             if connection is not None and connection.in_transaction:
                 connection.execute("ROLLBACK")
+            if committed:
+                raise IntegrityFailure(
+                    f"schema migration to version {target} committed but "
+                    f"post-commit verification failed: {exc}",
+                    code="STATE_POST_COMMIT_UNCERTAIN",
+                    stage="state",
+                    next_action="inspect the durable state before retrying",
+                ) from exc
             raise MigrationError(failing_version, str(exc)) from exc
         finally:
             if connection is not None:
                 connection.close()
+
+        if committed and not self.is_memory:
+            try:
+                descriptor = os.open(self.path, os.O_RDWR)
+                try:
+                    os.fsync(descriptor)
+                finally:
+                    os.close(descriptor)
+            except OSError as exc:
+                raise IntegrityFailure(
+                    f"schema migration committed at version {target} but durable "
+                    f"synchronization failed: {exc}",
+                    code="STATE_POST_COMMIT_UNCERTAIN",
+                    stage="state",
+                    next_action="verify the committed state before relying on it",
+                ) from exc
+
+    def _verify_migration_target(
+        self, connection: sqlite3.Connection, target: int
+    ) -> None:
+        version = self._read_version(connection)
+        if version != target:
+            raise IntegrityFailure(
+                f"migration target {target} does not match schema authority {version}",
+                code="STATE_SCHEMA_INCOMPLETE",
+                stage="state",
+            )
+        tables = self._table_names(connection)
+        missing_tables = sorted(REQUIRED_TABLES - tables)
+        if missing_tables:
+            raise IntegrityFailure(
+                "migration is missing required tables: "
+                + ", ".join(missing_tables),
+                code="STATE_SCHEMA_INCOMPLETE",
+                stage="state",
+            )
+        missing_parents = sorted(
+            {
+                (child, column, parent)
+                for child, column, parent in self.schema_foreign_key_parents(
+                    connection
+                )
+                if parent not in tables
+            }
+        )
+        if missing_parents:
+            raise IntegrityFailure(
+                "migration contains foreign keys to absent parent tables: "
+                + ", ".join(
+                    f"{child}.{column}->{parent}"
+                    for child, column, parent in missing_parents
+                ),
+                code="STATE_FOREIGN_KEY_PARENT_MISSING",
+                stage="state",
+            )
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+        if str(integrity).lower() != "ok":
+            raise IntegrityFailure(
+                f"SQLite integrity check failed before commit: {integrity}",
+                code="STATE_INTEGRITY_FAILED",
+                stage="state",
+            )
+        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise IntegrityFailure(
+                f"SQLite foreign-key check found {len(violations)} violation(s) "
+                "before commit",
+                code="STATE_FOREIGN_KEY_VIOLATION",
+                stage="state",
+            )
 
     def _backup(self, connection: sqlite3.Connection, current: int) -> Path:
         backup_path = self.path.with_name(
@@ -501,6 +648,34 @@ class Database:
                     f"state schema version {version} is newer than controller "
                     f"version {SCHEMA_VERSION}",
                     code="SCHEMA_NEWER_THAN_CONTROLLER",
+                )
+            tables = self._table_names(connection)
+            missing_tables = sorted(REQUIRED_TABLES - tables)
+            if missing_tables:
+                raise IntegrityFailure(
+                    "state schema is missing required tables: "
+                    + ", ".join(missing_tables),
+                    code="STATE_SCHEMA_INCOMPLETE",
+                    stage="state",
+                )
+            missing_parents = sorted(
+                {
+                    (child, column, parent)
+                    for child, column, parent in self.schema_foreign_key_parents(
+                        connection
+                    )
+                    if parent not in tables
+                }
+            )
+            if missing_parents:
+                raise IntegrityFailure(
+                    "state schema contains foreign keys to absent parent tables: "
+                    + ", ".join(
+                        f"{child}.{column}->{parent}"
+                        for child, column, parent in missing_parents
+                    ),
+                    code="STATE_FOREIGN_KEY_PARENT_MISSING",
+                    stage="state",
                 )
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             if str(integrity).lower() != "ok":

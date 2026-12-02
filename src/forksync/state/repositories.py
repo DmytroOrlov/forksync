@@ -5,10 +5,20 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
-from ..config import PreparedSnapshot
-from ..errors import BlockedError, InvalidInputError, SecurityFailure
+from ..config import (
+    PreparedSnapshot,
+    effective_run_settings,
+    parse_global_config,
+    validate_lower_config,
+)
+from ..errors import (
+    BlockedError,
+    IntegrityFailure,
+    InvalidInputError,
+    SecurityFailure,
+)
 from ..ids import (
     content_sha256,
     new_id,
@@ -39,6 +49,23 @@ DISPATCH_KINDS = frozenset(
 )
 ROLES = frozenset({"planning", "implementation", "review"})
 UNRESOLVED_SESSION_STATES = frozenset({"intended", "started", "ambiguous"})
+KIND_SESSION_ROLE = {
+    "planning": "planning",
+    "implementation": "implementation",
+    "review": "review",
+    "validation_feedback": "implementation",
+}
+TERMINAL_OUTCOMES = frozenset({"completed", "failed"})
+TERMINAL_EVIDENCE_KEYS = (
+    "attempt_id",
+    "request_hash",
+    "session_id",
+    "terminal_observation_id",
+    "outcome",
+)
+SNAPSHOT_SCHEMA = "1.0"
+RUN_PARENT_KEYS = frozenset({"global_config_id", "project_config_id"})
+PROJECT_PARENT_KEYS = frozenset({"global_config_id"})
 
 
 @dataclass(frozen=True)
@@ -296,16 +323,103 @@ def _attempt(row: sqlite3.Row) -> DispatchAttemptRecord:
     )
 
 
-def _contains_identity(payload: Any, identity: str) -> bool:
+def _json_object(raw: str | None, label: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw or "{}")
+    except json.JSONDecodeError as exc:
+        raise InvalidInputError(
+            f"{label} is not valid JSON",
+            code="DISPATCH_IDENTITY",
+            stage="dispatch",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise InvalidInputError(
+            f"{label} must be an object",
+            code="DISPATCH_IDENTITY",
+            stage="dispatch",
+        )
+    return payload
+
+
+def _validate_role_kind(role: str, kind: str) -> None:
+    expected = KIND_SESSION_ROLE.get(kind)
+    if expected is not None and role != expected:
+        raise InvalidInputError(
+            f"dispatch kind {kind} requires role {expected}, not {role}",
+            code="DISPATCH_ROLE_KIND",
+            stage="dispatch",
+        )
+
+
+def _operation_session_identity(
+    row: sqlite3.Row, column: str
+) -> str | None:
+    raw = row[column]
+    if raw is None:
+        return None
+    try:
+        payload = json.loads(str(raw))
+    except json.JSONDecodeError as exc:
+        raise InvalidInputError(
+            f"session creation {column} is not valid JSON",
+            code="OPERATION_EVIDENCE",
+            stage="dispatch",
+        ) from exc
+    if not isinstance(payload, dict):
+        return None
+    value = payload.get("session_id")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise InvalidInputError(
+            f"session creation {column}.session_id is invalid",
+            code="OPERATION_EVIDENCE",
+            stage="dispatch",
+        )
+    return value
+
+
+def _payload_has_terminal_identity(payload: Any, identity: str) -> bool:
     if isinstance(payload, dict):
         for key, value in payload.items():
-            if key in {"session_id", "actual_session_id"} and value == identity:
+            if key in {"terminal_observation_id", "terminal_id"} and value == identity:
                 return True
-            if _contains_identity(value, identity):
+            if _payload_has_terminal_identity(value, identity):
                 return True
     elif isinstance(payload, list):
-        return any(_contains_identity(value, identity) for value in payload)
+        return any(
+            _payload_has_terminal_identity(value, identity) for value in payload
+        )
     return False
+
+
+def _validate_requested_identity(
+    requested: dict[str, Any],
+    *,
+    session: AgentSessionRecord,
+    profile: ExecutionProfileRecord,
+    run_id: str,
+) -> None:
+    expected = {
+        "session_id": session.session_id,
+        "run_id": run_id,
+        "execution_profile_id": profile.execution_profile_id,
+        "runtime_id": session.runtime_id,
+        "role": session.role,
+        "provider": session.requested_provider or profile.provider,
+        "model": session.requested_model or profile.model,
+        "variant": session.requested_variant or profile.variant,
+        "agent": session.requested_agent or profile.agent,
+    }
+    for key, actual in expected.items():
+        if key not in requested or requested[key] is None:
+            continue
+        if requested[key] != actual:
+            raise InvalidInputError(
+                f"requested identity {key} is inconsistent with the session/profile",
+                code="DISPATCH_IDENTITY_MISMATCH",
+                stage="dispatch",
+            )
 
 
 class Repositories:
@@ -377,13 +491,30 @@ class Repositories:
             )
         return _project(row)
 
-    def create_config_snapshot(
-        self,
-        prepared: PreparedSnapshot,
+    @staticmethod
+    def _snapshot_document(
         *,
-        media_type: str = "application/json",
-        connection: sqlite3.Connection | None = None,
-    ) -> ConfigSnapshotRecord:
+        scope: str,
+        project_id: str | None,
+        version: int,
+        parents: dict[str, str],
+        settings: dict[str, Any],
+        overrides: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        document: dict[str, Any] = {
+            "snapshot_schema": SNAPSHOT_SCHEMA,
+            "scope": scope,
+            "project_id": project_id,
+            "version": version,
+            "parents": dict(parents),
+            "settings": settings,
+        }
+        if overrides is not None:
+            document["overrides"] = overrides
+        return document
+
+    @staticmethod
+    def _prepared_settings(prepared: PreparedSnapshot) -> dict[str, Any]:
         encoded = prepared.redacted_json.encode("utf-8")
         if content_sha256(encoded) != prepared.content_hash:
             raise InvalidInputError(
@@ -391,6 +522,272 @@ class Repositories:
                 code="CONFIG_HASH_MISMATCH",
                 stage="repository",
             )
+        try:
+            settings = json.loads(prepared.redacted_json)
+        except json.JSONDecodeError as exc:
+            raise InvalidInputError(
+                "configuration snapshot JSON is invalid",
+                code="CONFIG_JSON_INVALID",
+                stage="repository",
+            ) from exc
+        if not isinstance(settings, dict):
+            raise InvalidInputError(
+                "configuration snapshot settings must be an object",
+                code="CONFIG_JSON_INVALID",
+                stage="repository",
+            )
+        if canonical_json(settings) != prepared.redacted_json:
+            raise InvalidInputError(
+                "configuration snapshot JSON is not canonical",
+                code="CONFIG_NONCANONICAL",
+                stage="repository",
+            )
+        if prepared.payload != settings:
+            raise InvalidInputError(
+                "configuration snapshot payload disagrees with canonical settings",
+                code="CONFIG_PAYLOAD_MISMATCH",
+                stage="repository",
+            )
+        if not isinstance(prepared.parents, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) and value
+            for key, value in prepared.parents.items()
+        ):
+            raise InvalidInputError(
+                "configuration snapshot parents are invalid",
+                code="CONFIG_PARENT_INVALID",
+                stage="repository",
+            )
+        return settings
+
+    def _load_snapshot_document(
+        self,
+        connection: sqlite3.Connection,
+        config_id: str,
+        *,
+        expected_scope: str | None = None,
+        expected_project: str | None = None,
+    ) -> tuple[ConfigSnapshotRecord, dict[str, Any]]:
+        validate_opaque_identity(config_id, label="config identity")
+        row = connection.execute(
+            "SELECT * FROM config_snapshot WHERE config_id = ?", (config_id,)
+        ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"configuration snapshot does not exist: {config_id}",
+                code="CONFIG_UNKNOWN",
+                stage="repository",
+            )
+        record = _snapshot(row)
+        if expected_scope is not None and record.scope != expected_scope:
+            raise InvalidInputError(
+                f"configuration snapshot scope {record.scope} is not {expected_scope}",
+                code="CONFIG_SCOPE",
+                stage="repository",
+            )
+        if expected_project is not None and record.project_id != expected_project:
+            raise SecurityFailure(
+                "configuration snapshot belongs to a different project",
+                code="CONFIG_CROSS_PROJECT_ACTIVATION",
+                stage="repository",
+            )
+        try:
+            document = json.loads(record.redacted_json)
+        except json.JSONDecodeError as exc:
+            raise IntegrityFailure(
+                "stored configuration snapshot JSON is invalid",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            ) from exc
+        if not isinstance(document, dict):
+            raise IntegrityFailure(
+                "stored configuration snapshot is not an object",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        if canonical_json(document) != record.redacted_json:
+            raise IntegrityFailure(
+                "stored configuration snapshot is not canonical",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        if record.content_hash != content_sha256(record.redacted_json.encode("utf-8")):
+            raise IntegrityFailure(
+                "stored configuration snapshot hash is inconsistent",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        if document.get("snapshot_schema") != SNAPSHOT_SCHEMA:
+            raise InvalidInputError(
+                "configuration snapshot schema is unsupported or unproven",
+                code="CONFIG_SNAPSHOT_SCHEMA",
+                stage="repository",
+            )
+        if document.get("scope") != record.scope:
+            raise IntegrityFailure(
+                "configuration snapshot scope identity is inconsistent",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        if document.get("project_id") != record.project_id:
+            raise IntegrityFailure(
+                "configuration snapshot project identity is inconsistent",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        if document.get("version") != record.version:
+            raise IntegrityFailure(
+                "configuration snapshot version identity is inconsistent",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        parents = document.get("parents")
+        settings = document.get("settings")
+        if not isinstance(parents, dict) or not isinstance(settings, dict):
+            raise IntegrityFailure(
+                "configuration snapshot parents or settings are invalid",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        artifact_bytes = self.artifacts.get(
+            record.artifact_id, connection=connection
+        )
+        if artifact_bytes != record.redacted_json.encode("utf-8"):
+            raise IntegrityFailure(
+                "configuration snapshot artifact does not match redacted JSON",
+                code="CONFIG_SNAPSHOT_INTEGRITY",
+                stage="repository",
+            )
+        return record, document
+
+    def _load_global_parent(
+        self,
+        connection: sqlite3.Connection,
+        config_id: str,
+    ):
+        record, document = self._load_snapshot_document(
+            connection, config_id, expected_scope="global"
+        )
+        if document["parents"]:
+            raise InvalidInputError(
+                "global configuration snapshot must not have parents",
+                code="CONFIG_PARENT_INVALID",
+                stage="repository",
+            )
+        settings = document["settings"]
+        parsed = parse_global_config(settings)
+        if canonical_json(parsed.payload) != canonical_json(settings):
+            raise InvalidInputError(
+                "global configuration snapshot was not persisted from validated settings",
+                code="CONFIG_SETTINGS_NOT_VALIDATED",
+                stage="repository",
+            )
+        return record, parsed
+
+    def _load_project_parent(
+        self,
+        connection: sqlite3.Connection,
+        project_id: str,
+        config_id: str,
+        global_config_id: str,
+    ):
+        record, document = self._load_snapshot_document(
+            connection,
+            config_id,
+            expected_scope="project",
+            expected_project=project_id,
+        )
+        if set(document["parents"]) != PROJECT_PARENT_KEYS:
+            raise InvalidInputError(
+                "project configuration snapshot parent set is invalid",
+                code="CONFIG_PARENT_INVALID",
+                stage="repository",
+            )
+        if document["parents"]["global_config_id"] != global_config_id:
+            raise InvalidInputError(
+                "project configuration snapshot global parent is incorrect",
+                code="CONFIG_PARENT_INVALID",
+                stage="repository",
+            )
+        _, global_config = self._load_global_parent(
+            connection, global_config_id
+        )
+        settings = document["settings"]
+        validated = validate_lower_config(
+            settings,
+            global_config=global_config,
+            path="project configuration",
+        )
+        if canonical_json(validated) != canonical_json(settings):
+            raise InvalidInputError(
+                "project configuration snapshot was not persisted from validated settings",
+                code="CONFIG_SETTINGS_NOT_VALIDATED",
+                stage="repository",
+            )
+        return record, settings, global_config
+
+    def _load_run_parent(
+        self,
+        connection: sqlite3.Connection,
+        project_id: str,
+        config_id: str,
+    ):
+        record, document = self._load_snapshot_document(
+            connection,
+            config_id,
+            expected_scope="run",
+            expected_project=project_id,
+        )
+        if set(document["parents"]) != RUN_PARENT_KEYS:
+            raise InvalidInputError(
+                "run configuration snapshot parent set is invalid",
+                code="CONFIG_PARENT_INVALID",
+                stage="repository",
+            )
+        global_config_id = document["parents"]["global_config_id"]
+        project_config_id = document["parents"]["project_config_id"]
+        _, project_settings, global_config = self._load_project_parent(
+            connection, project_id, project_config_id, global_config_id
+        )
+        overrides = document.get("overrides")
+        if not isinstance(overrides, dict):
+            raise InvalidInputError(
+                "run configuration snapshot lacks validated overrides",
+                code="CONFIG_SETTINGS_NOT_VALIDATED",
+                stage="repository",
+            )
+        validated = validate_lower_config(
+            overrides,
+            global_config=global_config,
+            parent_overrides=project_settings,
+            path="run configuration",
+        )
+        if canonical_json(validated) != canonical_json(overrides):
+            raise InvalidInputError(
+                "run configuration snapshot overrides are not validated",
+                code="CONFIG_SETTINGS_NOT_VALIDATED",
+                stage="repository",
+            )
+        effective = effective_run_settings(
+            global_config,
+            project_payload=project_settings,
+            run_payload=overrides,
+        )
+        if canonical_json(effective) != canonical_json(document["settings"]):
+            raise InvalidInputError(
+                "run configuration snapshot effective settings are inconsistent",
+                code="CONFIG_SETTINGS_NOT_VALIDATED",
+                stage="repository",
+            )
+        return record, document, effective
+
+    def create_config_snapshot(
+        self,
+        prepared: PreparedSnapshot,
+        *,
+        media_type: str = "application/json",
+        connection: sqlite3.Connection | None = None,
+    ) -> ConfigSnapshotRecord:
+        settings = self._prepared_settings(prepared)
         if prepared.scope not in {"global", "project", "run"}:
             raise InvalidInputError(
                 f"unsupported configuration scope: {prepared.scope}",
@@ -411,6 +808,99 @@ class Repositories:
             )
 
         def execute(connection_: sqlite3.Connection) -> ConfigSnapshotRecord:
+            parents = dict(prepared.parents)
+            overrides: dict[str, Any] | None = None
+            if prepared.scope != "global":
+                project_row = connection_.execute(
+                    "SELECT project_id FROM project WHERE project_id = ?",
+                    (prepared.project_id,),
+                ).fetchone()
+                if project_row is None:
+                    raise InvalidInputError(
+                        f"project does not exist: {prepared.project_id}",
+                        code="PROJECT_UNKNOWN",
+                        stage="repository",
+                    )
+            if prepared.scope == "global":
+                if parents:
+                    raise InvalidInputError(
+                        "global configuration snapshot must not have parents",
+                        code="CONFIG_PARENT_INVALID",
+                        stage="repository",
+                    )
+                parsed = parse_global_config(settings)
+                if canonical_json(parsed.payload) != canonical_json(settings):
+                    raise InvalidInputError(
+                        "global configuration snapshot was not validated",
+                        code="CONFIG_SETTINGS_NOT_VALIDATED",
+                        stage="repository",
+                    )
+                document_settings = parsed.payload
+            elif prepared.scope == "project":
+                if set(parents) != PROJECT_PARENT_KEYS:
+                    raise InvalidInputError(
+                        "project configuration snapshot requires exactly one global parent",
+                        code="CONFIG_PARENT_INVALID",
+                        stage="repository",
+                    )
+                _, global_config = self._load_global_parent(
+                    connection_, parents["global_config_id"]
+                )
+                validated = validate_lower_config(
+                    settings,
+                    global_config=global_config,
+                    path="project configuration",
+                )
+                if canonical_json(validated) != canonical_json(settings):
+                    raise InvalidInputError(
+                        "project configuration snapshot was not validated",
+                        code="CONFIG_SETTINGS_NOT_VALIDATED",
+                        stage="repository",
+                    )
+                document_settings = validated
+            else:
+                if set(parents) != RUN_PARENT_KEYS:
+                    raise InvalidInputError(
+                        "run configuration snapshot requires global and project parents",
+                        code="CONFIG_PARENT_INVALID",
+                        stage="repository",
+                    )
+                _, project_settings, global_config = self._load_project_parent(
+                    connection_,
+                    prepared.project_id,
+                    parents["project_config_id"],
+                    parents["global_config_id"],
+                )
+                validated = validate_lower_config(
+                    settings,
+                    global_config=global_config,
+                    parent_overrides=project_settings,
+                    path="run configuration",
+                )
+                if canonical_json(validated) != canonical_json(settings):
+                    raise InvalidInputError(
+                        "run configuration overrides were not validated",
+                        code="CONFIG_SETTINGS_NOT_VALIDATED",
+                        stage="repository",
+                    )
+                overrides = validated
+                document_settings = effective_run_settings(
+                    global_config,
+                    project_payload=project_settings,
+                    run_payload=validated,
+                )
+
+            document = self._snapshot_document(
+                scope=prepared.scope,
+                project_id=prepared.project_id,
+                version=prepared.version,
+                parents=parents,
+                settings=document_settings,
+                overrides=overrides,
+            )
+            canonical = canonical_json(document)
+            encoded = canonical.encode("utf-8")
+            snapshot_hash = content_sha256(encoded)
             artifact = self.artifacts.put_bytes(
                 encoded, media_type, connection=connection_
             )
@@ -426,9 +916,9 @@ class Repositories:
                         prepared.scope,
                         prepared.project_id,
                         prepared.version,
-                        prepared.content_hash,
+                        snapshot_hash,
                         artifact.artifact_id,
-                        prepared.redacted_json,
+                        canonical,
                         timestamp,
                     ),
                 )
@@ -447,6 +937,33 @@ class Repositories:
             with self.database.transaction() as transaction:
                 return execute(transaction)
         return execute(connection)
+
+    def get_snapshot_document(self, config_id: str) -> dict[str, Any]:
+        with self.database.read_connection() as connection:
+            record, _ = self._load_snapshot_document(connection, config_id)
+            if record.scope == "global":
+                self._load_global_parent(connection, config_id)
+            elif record.scope == "project":
+                _, document = self._load_snapshot_document(connection, config_id)
+                parents = document["parents"]
+                if set(parents) != PROJECT_PARENT_KEYS:
+                    raise InvalidInputError(
+                        "project configuration snapshot parent set is invalid",
+                        code="CONFIG_PARENT_INVALID",
+                        stage="repository",
+                    )
+                self._load_project_parent(
+                    connection,
+                    str(record.project_id),
+                    config_id,
+                    parents["global_config_id"],
+                )
+            else:
+                self._load_run_parent(
+                    connection, str(record.project_id), config_id
+                )
+            _, document = self._load_snapshot_document(connection, config_id)
+            return document
 
     def get_config_snapshot(self, config_id: str) -> ConfigSnapshotRecord:
         validate_opaque_identity(config_id, label="config identity")
@@ -497,6 +1014,20 @@ class Repositories:
                     code="CONFIG_CROSS_PROJECT_ACTIVATION",
                     stage="repository",
                 )
+            _, document = self._load_snapshot_document(connection, config_id)
+            parents = document["parents"]
+            if set(parents) != PROJECT_PARENT_KEYS:
+                raise InvalidInputError(
+                    "project configuration snapshot parent set is invalid",
+                    code="CONFIG_PARENT_INVALID",
+                    stage="repository",
+                )
+            self._load_project_parent(
+                connection,
+                project_id,
+                config_id,
+                parents["global_config_id"],
+            )
             connection.execute(
                 "UPDATE project SET active_config_id = ?, updated_at = ? "
                 "WHERE project_id = ?",
@@ -551,12 +1082,13 @@ class Repositories:
                     stage="repository",
                 )
             snapshot = _snapshot(config_row)
-            if snapshot.scope not in {"project", "run"} or snapshot.project_id != project_id:
+            if snapshot.scope != "run" or snapshot.project_id != project_id:
                 raise InvalidInputError(
                     "run configuration does not belong to the project",
                     code="RUN_CONFIG_SCOPE",
                     stage="repository",
                 )
+            self._load_run_parent(connection_, project_id, config_id)
             timestamp = now_ms()
             try:
                 connection_.execute(
@@ -937,8 +1469,12 @@ class Repositories:
         run_id: str,
         execution_profile_id: str,
         session_id: str,
+        role: str,
+        kind: str,
+        requested_identity: dict[str, Any],
         session_creation_operation_id: str | None = None,
     ) -> str:
+        _validate_role_kind(role, kind)
         session_row = connection.execute(
             "SELECT * FROM agent_session WHERE session_id = ?", (session_id,)
         ).fetchone()
@@ -961,6 +1497,53 @@ class Repositories:
                 code="SESSION_PROFILE_MISMATCH",
                 stage="dispatch",
             )
+        profile_row = connection.execute(
+            "SELECT * FROM execution_profile WHERE execution_profile_id = ?",
+            (execution_profile_id,),
+        ).fetchone()
+        if profile_row is None:
+            raise InvalidInputError(
+                f"execution profile does not exist: {execution_profile_id}",
+                code="PROFILE_UNKNOWN",
+                stage="dispatch",
+            )
+        profile = _profile(profile_row)
+        if profile.runtime_id != session.runtime_id:
+            raise InvalidInputError(
+                "session runtime does not match its execution profile",
+                code="SESSION_RUNTIME_MISMATCH",
+                stage="dispatch",
+            )
+        runtime_row = connection.execute(
+            "SELECT runtime_id FROM runtime_installation WHERE runtime_id = ?",
+            (session.runtime_id,),
+        ).fetchone()
+        if runtime_row is None:
+            raise InvalidInputError(
+                "session runtime installation does not exist",
+                code="SESSION_RUNTIME_UNKNOWN",
+                stage="dispatch",
+            )
+        if session.role != role:
+            raise InvalidInputError(
+                f"session role {session.role} does not match dispatch role {role}",
+                code="DISPATCH_SESSION_ROLE_MISMATCH",
+                stage="dispatch",
+            )
+        expected_session_role = KIND_SESSION_ROLE.get(kind, role)
+        if session.role != expected_session_role:
+            raise InvalidInputError(
+                f"dispatch kind {kind} requires session role "
+                f"{expected_session_role}, not {session.role}",
+                code="DISPATCH_SESSION_ROLE_MISMATCH",
+                stage="dispatch",
+            )
+        _validate_requested_identity(
+            requested_identity,
+            session=session,
+            profile=profile,
+            run_id=run_id,
+        )
         if session.status != "active":
             raise BlockedError(
                 f"session {session_id} is not active (status={session.status})",
@@ -974,37 +1557,29 @@ class Repositories:
             (run_id,),
         ).fetchall()
 
-        def matches(row: sqlite3.Row) -> bool:
-            if str(row["subject_id"]) == session_id:
-                return True
-            for column in ("observed_json", "result_json"):
-                raw = row[column]
-                if raw is None:
-                    continue
-                try:
-                    payload = json.loads(str(raw))
-                except json.JSONDecodeError:
-                    continue
-                if _contains_identity(payload, session_id):
-                    return True
-            return False
-
-        if session_creation_operation_id is not None:
-            subject_operations = [
-                row for row in operations if str(row["subject_id"]) == session_id
-            ]
-            unresolved = [
-                row
-                for row in subject_operations
-                if str(row["state"]) in UNRESOLVED_SESSION_STATES
-            ]
-            if unresolved:
+        for row in operations:
+            if str(row["state"]) in UNRESOLVED_SESSION_STATES:
                 raise BlockedError(
-                    "session creation is ambiguous or incomplete",
+                    "session creation is ambiguous or incomplete for this run",
                     code="HOLD_SESSION_CREATION_UNRESOLVED",
                     stage="dispatch",
                     next_action="reconcile the session creation operation",
                 )
+            observed_identity = _operation_session_identity(row, "observed_json")
+            result_identity = _operation_session_identity(row, "result_json")
+            if (
+                observed_identity is not None
+                and result_identity is not None
+                and observed_identity != result_identity
+            ):
+                raise BlockedError(
+                    "session creation observation and result identities disagree",
+                    code="HOLD_SESSION_CREATION_CONTRADICTORY",
+                    stage="dispatch",
+                    next_action="reconcile the session creation operation",
+                )
+
+        if session_creation_operation_id is not None:
             validate_id(session_creation_operation_id, "op")
             selected = next(
                 (
@@ -1020,64 +1595,53 @@ class Repositories:
                     code="SESSION_CREATION_OPERATION_UNKNOWN",
                     stage="dispatch",
                 )
-            if not matches(selected):
-                raise InvalidInputError(
-                    "session creation operation does not identify this session",
-                    code="SESSION_CREATION_OPERATION_MISMATCH",
-                    stage="dispatch",
-                )
             state = str(selected["state"])
-            if state in UNRESOLVED_SESSION_STATES:
-                raise BlockedError(
-                    "session creation is ambiguous or incomplete",
-                    code="HOLD_SESSION_CREATION_UNRESOLVED",
-                    stage="dispatch",
-                    next_action="reconcile the session creation operation",
-                )
             if state != "completed":
                 raise BlockedError(
                     f"session creation operation is not complete (state={state})",
                     code="HOLD_SESSION_CREATION_FAILED",
                     stage="dispatch",
                 )
+            observed_identity = _operation_session_identity(
+                selected, "observed_json"
+            )
+            result_identity = _operation_session_identity(selected, "result_json")
+            if observed_identity is None or result_identity is None:
+                raise BlockedError(
+                    "session creation operation lacks actual session evidence",
+                    code="HOLD_SESSION_CREATION_NOT_RECONCILED",
+                    stage="dispatch",
+                )
+            if observed_identity != session_id or result_identity != session_id:
+                raise BlockedError(
+                    "session creation operation does not identify this session",
+                    code="HOLD_SESSION_CREATION_MISMATCH",
+                    stage="dispatch",
+                )
             return str(selected["operation_id"])
 
-        subject_operations = [row for row in operations if str(row["subject_id"]) == session_id]
-        unresolved = [
-            row
-            for row in subject_operations
-            if str(row["state"]) in UNRESOLVED_SESSION_STATES
-        ]
-        if unresolved:
-            raise BlockedError(
-                "session creation is ambiguous or incomplete",
-                code="HOLD_SESSION_CREATION_UNRESOLVED",
-                stage="dispatch",
-                next_action="reconcile the session creation operation",
-            )
         completed = [
             row
             for row in operations
-            if str(row["state"]) == "completed" and matches(row)
+            if str(row["state"]) == "completed"
+            and _operation_session_identity(row, "observed_json") == session_id
+            and _operation_session_identity(row, "result_json") == session_id
         ]
-        if not completed:
-            failed = [
-                row for row in subject_operations if str(row["state"]) == "failed"
-            ]
-            if failed:
-                raise BlockedError(
-                    "session creation failed and no actual session identity was reconciled",
-                    code="HOLD_SESSION_CREATION_FAILED",
-                    stage="dispatch",
-                )
+        if completed:
+            return str(completed[-1]["operation_id"])
+        if any(str(row["state"]) == "failed" for row in operations):
             raise BlockedError(
-                "actual session identity has not been reconciled through a "
-                "completed session-creation operation",
-                code="HOLD_SESSION_CREATION_NOT_RECONCILED",
+                "session creation failed and no actual session identity was reconciled",
+                code="HOLD_SESSION_CREATION_FAILED",
                 stage="dispatch",
-                next_action="record and complete the session creation operation",
             )
-        return str(completed[-1]["operation_id"])
+        raise BlockedError(
+            "actual session identity has not been reconciled through a "
+            "completed session-creation operation",
+            code="HOLD_SESSION_CREATION_NOT_RECONCILED",
+            stage="dispatch",
+            next_action="record and complete the session creation operation",
+        )
 
     def prepare_dispatch(
         self,
@@ -1113,6 +1677,7 @@ class Repositories:
                 code="DISPATCH_KIND",
                 stage="dispatch",
             )
+        _validate_role_kind(role, kind)
         if (assignment_id is None) != (assignment_version is None):
             raise InvalidInputError(
                 "assignment identity and version must be supplied together",
@@ -1172,6 +1737,9 @@ class Repositories:
                 run_id=run_id,
                 execution_profile_id=execution_profile_id,
                 session_id=session_id,
+                role=role,
+                kind=kind,
+                requested_identity=requested_identity,
                 session_creation_operation_id=session_creation_operation_id,
             )
             prepared_at = now_ms()
@@ -1247,6 +1815,109 @@ class Repositories:
             ).fetchall()
         return [_attempt(row) for row in rows]
 
+    @staticmethod
+    def _require_no_unresolved_same_session_attempt(
+        connection: sqlite3.Connection,
+        record: DispatchAttemptRecord,
+    ) -> None:
+        rows = connection.execute(
+            "SELECT attempt_id, phase FROM dispatch_attempt "
+            "WHERE run_id = ? AND session_id = ? AND attempt_id <> ? "
+            "AND phase IN ('potentially_sent','ambiguous','terminal_observed')",
+            (record.run_id, record.session_id, record.attempt_id),
+        ).fetchall()
+        if rows:
+            raise BlockedError(
+                "another attempt in this session remains unresolved",
+                code="HOLD_SESSION_ATTEMPT_UNRESOLVED",
+                stage="dispatch",
+                next_action="reconcile the unresolved attempt before dispatching",
+            )
+
+    @staticmethod
+    def _require_prior_baseline_current(
+        connection: sqlite3.Connection,
+        record: DispatchAttemptRecord,
+    ) -> None:
+        prior = _json_object(record.prior_session_state_json, "prior session state")
+        declared = prior.get("last_turn_attempt_id")
+        if declared is not None and not isinstance(declared, str):
+            raise InvalidInputError(
+                "prior session baseline identity must be a string",
+                code="DISPATCH_PRIOR_STATE",
+                stage="dispatch",
+            )
+        rows = connection.execute(
+            "SELECT * FROM dispatch_attempt "
+            "WHERE run_id = ? AND session_id = ? AND attempt_id <> ? "
+            "ORDER BY prepared_at, rowid",
+            (record.run_id, record.session_id, record.attempt_id),
+        ).fetchall()
+        reconciled = [_attempt(row) for row in rows if str(row["phase"]) == "reconciled"]
+        latest = reconciled[-1] if reconciled else None
+        if latest is None:
+            if declared is not None:
+                raise BlockedError(
+                    "prior-session baseline refers to an unreconciled or unknown turn",
+                    code="DISPATCH_STALE_PRIOR_SESSION",
+                    stage="dispatch",
+                )
+        else:
+            if declared != latest.attempt_id:
+                raise BlockedError(
+                    "prior-session baseline is stale",
+                    code="DISPATCH_STALE_PRIOR_SESSION",
+                    stage="dispatch",
+                )
+            if (
+                "last_request_hash" in prior
+                and prior["last_request_hash"] != latest.request_hash
+            ):
+                raise BlockedError(
+                    "prior-session baseline request hash is stale",
+                    code="DISPATCH_STALE_PRIOR_SESSION",
+                    stage="dispatch",
+                )
+        if "last_request_hash" in prior and declared is None:
+            raise BlockedError(
+                "prior-session baseline hash lacks turn identity",
+                code="DISPATCH_STALE_PRIOR_SESSION",
+                stage="dispatch",
+            )
+
+    def _require_send_preconditions(
+        self,
+        connection: sqlite3.Connection,
+        record: DispatchAttemptRecord,
+    ) -> str:
+        if not (
+            record.phase == "prepared"
+            and record.execution_outcome == "not_sent"
+            and record.boundary_crossed_at is None
+        ):
+            raise BlockedError(
+                "dispatch attempt is not replay-safe",
+                code="HOLD_ATTEMPT_NOT_REPLAY_SAFE",
+                stage="dispatch",
+                next_action="reconcile the attempt through attributable evidence",
+            )
+        requested_identity = _json_object(
+            record.requested_identity_json, "requested identity"
+        )
+        operation_id = self._require_session_ready(
+            connection,
+            run_id=record.run_id,
+            execution_profile_id=record.execution_profile_id,
+            session_id=record.session_id,
+            role=record.role,
+            kind=record.kind,
+            requested_identity=requested_identity,
+            session_creation_operation_id=record.session_creation_operation_id,
+        )
+        self._require_no_unresolved_same_session_attempt(connection, record)
+        self._require_prior_baseline_current(connection, record)
+        return operation_id
+
     def _transition_attempt(
         self,
         attempt_id: str,
@@ -1258,6 +1929,10 @@ class Repositories:
         observed: bool = False,
         http_status: int | None = None,
         result: Any = None,
+        precondition: (
+            Callable[[sqlite3.Connection, DispatchAttemptRecord], None] | None
+        ) = None,
+        preserve_admitted: bool = False,
     ) -> DispatchAttemptRecord:
         validate_id(attempt_id, "dsp")
         if new_phase not in DISPATCH_PHASES:
@@ -1297,6 +1972,10 @@ class Repositories:
                     code="DISPATCH_INVALID_TRANSITION",
                     stage="dispatch",
                 )
+            if precondition is not None:
+                precondition(connection, current)
+            if preserve_admitted and current.execution_outcome == "admitted":
+                execution_outcome = "admitted"
             updated = connection.execute(
                 "UPDATE dispatch_attempt SET phase = ?, "
                 "execution_outcome = COALESCE(?, execution_outcome), "
@@ -1334,6 +2013,7 @@ class Repositories:
             new_phase="potentially_sent",
             execution_outcome="unknown",
             boundary_crossed=True,
+            precondition=self._require_send_preconditions,
         )
 
     def fail_before_boundary(
@@ -1364,53 +2044,226 @@ class Repositories:
             execution_outcome="unknown",
             observed=True,
             result=result,
+            preserve_admitted=True,
         )
 
-    @staticmethod
     def _validate_terminal_evidence(
+        self,
+        connection: sqlite3.Connection,
         record: DispatchAttemptRecord,
         evidence: dict[str, Any] | None,
+        execution_outcome: str,
     ) -> None:
-        if evidence is None:
-            return
-        if not isinstance(evidence, dict):
+        if not isinstance(evidence, dict) or not evidence:
             raise InvalidInputError(
-                "terminal evidence must be an object",
-                code="DISPATCH_EVIDENCE",
+                "terminal observation requires non-empty attributable evidence",
+                code="DISPATCH_TERMINAL_EVIDENCE_REQUIRED",
                 stage="dispatch",
             )
-        if "attempt_id" in evidence and evidence["attempt_id"] != record.attempt_id:
+        missing = [key for key in TERMINAL_EVIDENCE_KEYS if key not in evidence]
+        if missing:
+            raise InvalidInputError(
+                f"terminal evidence is missing: {', '.join(missing)}",
+                code="DISPATCH_TERMINAL_EVIDENCE_REQUIRED",
+                stage="dispatch",
+            )
+        for key in TERMINAL_EVIDENCE_KEYS:
+            value = evidence[key]
+            if not isinstance(value, str) or not value:
+                raise InvalidInputError(
+                    f"terminal evidence {key} must be a non-empty string",
+                    code="DISPATCH_TERMINAL_EVIDENCE_REQUIRED",
+                    stage="dispatch",
+                )
+        if evidence["attempt_id"] != record.attempt_id:
             raise InvalidInputError(
                 "terminal evidence belongs to a different dispatch attempt",
                 code="DISPATCH_STALE_EVIDENCE",
                 stage="dispatch",
             )
-        if "request_hash" in evidence and evidence["request_hash"] != record.request_hash:
+        if evidence["request_hash"] != record.request_hash:
             raise InvalidInputError(
                 "terminal evidence belongs to a different request",
                 code="DISPATCH_STALE_EVIDENCE",
                 stage="dispatch",
             )
-        if "prior_attempt_id" in evidence:
-            try:
-                prior = json.loads(record.prior_session_state_json)
-            except json.JSONDecodeError as exc:
-                raise InvalidInputError(
-                    "prior session state is not valid JSON",
-                    code="DISPATCH_PRIOR_STATE",
-                    stage="dispatch",
-                ) from exc
-            expected_prior = (
-                prior.get("last_turn_attempt_id")
-                if isinstance(prior, dict)
-                else None
+        if evidence["session_id"] != record.session_id:
+            raise InvalidInputError(
+                "terminal evidence belongs to a different session",
+                code="DISPATCH_STALE_EVIDENCE",
+                stage="dispatch",
             )
-            if expected_prior is None or evidence["prior_attempt_id"] != expected_prior:
+        if evidence["outcome"] != execution_outcome:
+            raise InvalidInputError(
+                "terminal evidence outcome does not match the observed outcome",
+                code="DISPATCH_TERMINAL_OUTCOME_MISMATCH",
+                stage="dispatch",
+            )
+        if execution_outcome not in TERMINAL_OUTCOMES:
+            raise InvalidInputError(
+                "terminal observation requires completed or failed outcome",
+                code="DISPATCH_TERMINAL_OUTCOME",
+                stage="dispatch",
+            )
+        prior = _json_object(record.prior_session_state_json, "prior session state")
+        expected_prior = prior.get("last_turn_attempt_id")
+        evidence_prior = evidence.get("prior_attempt_id")
+        if expected_prior is None:
+            if evidence_prior is not None:
                 raise InvalidInputError(
                     "terminal evidence refers to an unexpected prior turn",
                     code="DISPATCH_STALE_EVIDENCE",
                     stage="dispatch",
                 )
+        elif evidence_prior != expected_prior:
+            raise InvalidInputError(
+                "terminal evidence does not match the stored prior-session baseline",
+                code="DISPATCH_STALE_EVIDENCE",
+                stage="dispatch",
+            )
+        stored_admission = _json_object(
+            record.admission_identity_json, "admission identity"
+        )
+        if stored_admission:
+            if (
+                "admission_identity" not in evidence
+                or evidence["admission_identity"] != stored_admission
+            ):
+                raise InvalidInputError(
+                    "terminal evidence must carry the stored admission identity",
+                    code="DISPATCH_STALE_EVIDENCE",
+                    stage="dispatch",
+                )
+        elif (
+            "admission_identity" in evidence
+            and evidence["admission_identity"] != stored_admission
+        ):
+            raise InvalidInputError(
+                "terminal evidence admission identity does not match",
+                code="DISPATCH_STALE_EVIDENCE",
+                stage="dispatch",
+            )
+        terminal_identity = evidence["terminal_observation_id"]
+        rows = connection.execute(
+            "SELECT attempt_id, result_json FROM dispatch_attempt "
+            "WHERE attempt_id <> ?",
+            (record.attempt_id,),
+        ).fetchall()
+        for row in rows:
+            raw = row["result_json"]
+            if raw is None:
+                continue
+            try:
+                payload = json.loads(str(raw))
+            except json.JSONDecodeError:
+                continue
+            if _payload_has_terminal_identity(payload, terminal_identity):
+                raise InvalidInputError(
+                    "terminal observation identity was already recorded",
+                    code="DISPATCH_STALE_EVIDENCE",
+                    stage="dispatch",
+                )
+
+    def observe_admission(
+        self,
+        attempt_id: str,
+        *,
+        http_status: int | None = None,
+        result: Any = None,
+        evidence: dict[str, Any] | None = None,
+    ) -> DispatchAttemptRecord:
+        validate_id(attempt_id, "dsp")
+        if http_status is not None and not (100 <= http_status <= 599):
+            raise InvalidInputError(
+                "HTTP status must be between 100 and 599",
+                code="DISPATCH_HTTP_STATUS",
+                stage="dispatch",
+            )
+        if http_status is not None and not (200 <= http_status <= 299):
+            raise InvalidInputError(
+                "only a successful HTTP response can establish admission",
+                code="DISPATCH_ADMISSION_HTTP",
+                stage="dispatch",
+            )
+        record = self.get_dispatch_attempt(attempt_id)
+        if evidence is not None:
+            if not isinstance(evidence, dict):
+                raise InvalidInputError(
+                    "admission evidence must be an object",
+                    code="DISPATCH_EVIDENCE",
+                    stage="dispatch",
+                )
+            missing = [
+                key
+                for key in ("attempt_id", "request_hash", "session_id")
+                if key not in evidence
+            ]
+            if missing:
+                raise InvalidInputError(
+                    "admission evidence is missing current-attempt correlation",
+                    code="DISPATCH_ADMISSION_EVIDENCE_REQUIRED",
+                    stage="dispatch",
+                )
+            for key in ("attempt_id", "request_hash", "session_id"):
+                if evidence[key] != getattr(record, key):
+                    raise InvalidInputError(
+                        "admission evidence does not identify this attempt",
+                        code="DISPATCH_STALE_EVIDENCE",
+                        stage="dispatch",
+                    )
+        elif http_status is None:
+            raise InvalidInputError(
+                "admission without a stored HTTP response requires "
+                "explicit current-attempt evidence",
+                code="DISPATCH_ADMISSION_EVIDENCE_REQUIRED",
+                stage="dispatch",
+            )
+        payload: dict[str, Any] | None = None
+        if result is not None or evidence is not None:
+            payload = {}
+            if result is not None:
+                payload["result"] = result
+            if evidence is not None:
+                payload["evidence"] = evidence
+        with self.database.transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM dispatch_attempt WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            if row is None:
+                raise InvalidInputError(
+                    f"dispatch attempt does not exist: {attempt_id}",
+                    code="DISPATCH_UNKNOWN",
+                    stage="dispatch",
+                )
+            current = _attempt(row)
+            if current.phase != "potentially_sent":
+                raise InvalidInputError(
+                    f"admission cannot be recorded from phase {current.phase}",
+                    code="DISPATCH_INVALID_TRANSITION",
+                    stage="dispatch",
+                )
+            updated = connection.execute(
+                "UPDATE dispatch_attempt SET execution_outcome = 'admitted', "
+                "observed_at = ?, http_status = COALESCE(?, http_status), "
+                "result_json = COALESCE(?, result_json) "
+                "WHERE attempt_id = ? AND phase = 'potentially_sent'",
+                (
+                    now_ms(),
+                    http_status,
+                    _json(payload) if payload is not None else None,
+                    attempt_id,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise InvalidInputError(
+                    f"dispatch attempt {attempt_id} changed concurrently",
+                    code="DISPATCH_INVALID_TRANSITION",
+                    stage="dispatch",
+                )
+            refreshed = connection.execute(
+                "SELECT * FROM dispatch_attempt WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            return _attempt(refreshed)
 
     def observe_terminal(
         self,
@@ -1421,21 +2274,22 @@ class Repositories:
         result: Any = None,
         evidence: dict[str, Any] | None = None,
     ) -> DispatchAttemptRecord:
-        if execution_outcome not in {"admitted", "completed", "failed"}:
+        if execution_outcome not in TERMINAL_OUTCOMES:
             raise InvalidInputError(
-                "terminal observation requires admitted, completed, or failed outcome",
-                code="DISPATCH_OUTCOME",
+                "terminal observation requires completed or failed outcome",
+                code="DISPATCH_TERMINAL_OUTCOME",
                 stage="dispatch",
             )
         record = self.get_dispatch_attempt(attempt_id)
-        self._validate_terminal_evidence(record, evidence)
-        payload: dict[str, Any] | None = None
-        if result is not None or evidence is not None:
-            payload = {}
-            if result is not None:
-                payload["result"] = result
-            if evidence is not None:
-                payload["evidence"] = evidence
+        payload: dict[str, Any] = {}
+        if record.result_json is not None:
+            try:
+                payload["prior_result"] = json.loads(record.result_json)
+            except json.JSONDecodeError:
+                payload["prior_result"] = record.result_json
+        if result is not None:
+            payload["result"] = result
+        payload["evidence"] = evidence
         return self._transition_attempt(
             attempt_id,
             allowed_from=frozenset({"potentially_sent", "ambiguous"}),
@@ -1444,6 +2298,9 @@ class Repositories:
             observed=True,
             http_status=http_status,
             result=payload,
+            precondition=lambda connection, current: self._validate_terminal_evidence(
+                connection, current, evidence, execution_outcome
+            ),
         )
 
     def reconcile(
@@ -1511,18 +2368,5 @@ class Repositories:
 
     def require_dispatch_eligible(self, attempt_id: str) -> str:
         record = self.get_dispatch_attempt(attempt_id)
-        if not self.is_replay_safe(attempt_id):
-            raise BlockedError(
-                "dispatch attempt is not replay-safe",
-                code="HOLD_ATTEMPT_NOT_REPLAY_SAFE",
-                stage="dispatch",
-                next_action="reconcile the attempt through attributable evidence",
-            )
         with self.database.read_connection() as connection:
-            return self._require_session_ready(
-                connection,
-                run_id=record.run_id,
-                execution_profile_id=record.execution_profile_id,
-                session_id=record.session_id,
-                session_creation_operation_id=record.session_creation_operation_id,
-            )
+            return self._require_send_preconditions(connection, record)

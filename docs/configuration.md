@@ -111,24 +111,54 @@ They may not:
 - add unknown sections such as acceptance rules.
 
 Run overrides are checked against the effective project authority, not only the
-global authority, so a run cannot raise a project-tightened limit.
+global authority, so a run cannot raise a project-tightened limit. A supplied
+project-parent payload is itself validated against global authority before use;
+moving a weakening into the parent argument is rejected. Authorization is
+reconstructed from the fixed canonical global bytes, so mutating an exposed
+derived payload or profile view cannot change a later authorization result.
 
 ## Snapshots
 
-Configuration snapshots are stored as canonical redacted JSON:
+Configuration snapshots are stored as canonical redacted JSON documents:
 
-- keys are sorted;
-- separators are compact;
-- UTF-8 encoding is used;
-- content hash = SHA-256 of the exact canonical bytes;
+```json
+{
+  "snapshot_schema": "1.0",
+  "scope": "global|project|run",
+  "project_id": null,
+  "version": 1,
+  "parents": {"global_config_id": "...", "project_config_id": "..."},
+  "settings": {},
+  "overrides": {}
+}
+```
+
+- keys are sorted; separators are compact; UTF-8 encoding is used;
+- content hash = SHA-256 of the exact canonical document bytes;
 - the same bytes are published through the artifact store and referenced by
   `config_snapshot.artifact_id`;
 - `config_snapshot.redacted_json` contains the same canonical JSON;
-- `content_hash`, scope, project identity, and version are persisted.
+- `content_hash`, scope, project identity, and version are persisted;
+- project documents bind exactly one global parent;
+- run documents bind exact global and project parents, store validated run
+  overrides, and freeze the effective run settings;
+- persistence revalidates canonical content, payload/JSON agreement, scope,
+  project, parent references, secrets, and parent authority before publishing any
+  artifact or metadata. A matching hash alone is not proof of authorization;
+- parent snapshot artifact bytes and metadata are verified through the caller's
+  active transaction connection. A global, project, and run chain created in one
+  outer transaction is visible without a second metadata connection; ordinary
+  committed reads still use a short-lived read-only connection;
+- records without the versioned snapshot document are not promoted to trusted
+  authority.
 
 Project activation is atomic: only a project-scoped snapshot belonging to the
 same project can become `project.active_config_id`. Cross-project and wrong-scope
-activation is rejected. Snapshot rows are never mutated in place.
+activation is rejected. Snapshot rows are never mutated in place. Run creation
+requires a validated run snapshot; existing run snapshots continue to bind their
+recorded parent identities even after a project activates a newer version. A
+run's configuration identity is fixed at creation; the persistence API exposes no
+authority-changing update.
 
 ## State paths
 

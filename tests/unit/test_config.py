@@ -9,58 +9,17 @@ from forksync.config import (
     CONFIG_ENV_VAR,
     ConfigError,
     canonical_json,
+    effective_run_settings,
     load_global_config,
     parse_global_config,
     prepare_global_snapshot,
     prepare_project_snapshot,
     prepare_run_snapshot,
     redact,
+    validate_lower_config,
 )
 from forksync.errors import BlockedError
-
-
-def valid_payload() -> dict:
-    return {
-        "security": {
-            "require_bundled_ca": True,
-            "allow_system_config_hashes": [],
-            "require_read_only_review": True,
-            "require_controller_git": True,
-            "runtime_home": "state/runtime/home",
-        },
-        "limits": {
-            "max_wall_seconds": 86400,
-            "max_model_calls": 1000,
-            "max_retries": 3,
-            "max_cost_usd": 50,
-        },
-        "runtime": {
-            "profiles": {
-                "terra-low": {
-                    "executable": "/independent/path/opencode",
-                    "expected_version": "0.0.0-dev-202612021305",
-                    "expected_sha256": "d" * 64,
-                    "dependency_closure": "state/runtime/terra-low/closure.json",
-                    "model": "provider/model#variant",
-                    "agent": "implement",
-                    "focus": "enabled",
-                    "config_dir": "state/runtime/terra-low/config",
-                    "role_agents": {
-                        "planning": "plan",
-                        "implementation": "implement",
-                        "review": "review",
-                    },
-                    "command_allowlist": ["speckit.plan", "speckit.tasks"],
-                }
-            }
-        },
-        "calibration": {
-            "strategy": "bounded-hold-grow-reduce",
-            "min_samples": 3,
-            "allow_transfer": True,
-            "transfer_requires_compatible_profile": True,
-        },
-    }
+from tests.fixtures.configuration import valid_payload
 
 
 VALID_TOML = """
@@ -317,3 +276,79 @@ class LowerAuthorityTests(unittest.TestCase):
             snapshot.payload["runtime"]["profiles"]["terra-low"]["model"],
             "provider/model#variant",
         )
+
+    def test_parent_overrides_are_validated_before_use(self):
+        with self.assertRaises(ConfigError) as raised:
+            validate_lower_config(
+                {"limits": {"max_model_calls": 5}},
+                global_config=self.global_config,
+                parent_overrides={"security": {"require_bundled_ca": False}},
+            )
+        self.assertEqual(raised.exception.code, "CONFIG_TRUST_WEAKENING")
+        with self.assertRaises(ConfigError) as raised:
+            validate_lower_config(
+                {"limits": {"max_model_calls": 5}},
+                global_config=self.global_config,
+                parent_overrides={"unexpected": {"value": 1}},
+            )
+        self.assertEqual(raised.exception.code, "CONFIG_UNKNOWN_KEY")
+        with self.assertRaises(ConfigError) as raised:
+            validate_lower_config(
+                {"limits": {"max_model_calls": 5}},
+                global_config=self.global_config,
+                parent_overrides={"security": {"api_key": "synthetic-secret"}},
+            )
+        self.assertIn(
+            raised.exception.code,
+            {"CONFIG_SECRET_FIELD", "CONFIG_UNKNOWN_KEY"},
+        )
+
+    def test_mutated_global_payload_does_not_change_authority(self):
+        self.global_config.payload["security"]["require_bundled_ca"] = False
+        with self.assertRaises(ConfigError) as raised:
+            prepare_project_snapshot(
+                {"security": {"require_bundled_ca": False}},
+                project_id="project-1",
+                version=1,
+                global_config=self.global_config,
+            )
+        self.assertEqual(raised.exception.code, "CONFIG_TRUST_WEAKENING")
+        self.assertEqual(
+            self.global_config.authoritative_payload()["security"][
+                "require_bundled_ca"
+            ],
+            True,
+        )
+
+    def test_profile_views_are_immutable(self):
+        with self.assertRaises(TypeError):
+            self.global_config.profiles["new-profile"] = object()
+        profile = self.global_config.profiles["terra-low"]
+        with self.assertRaises(TypeError):
+            profile.role_agents["planning"] = "tampered"
+        self.assertEqual(profile.role_agents["planning"], "plan")
+
+    def test_tampered_canonical_authority_is_rejected(self):
+        object.__setattr__(
+            self.global_config,
+            "canonical_json",
+            canonical_json({"security": {"require_bundled_ca": False}}),
+        )
+        with self.assertRaises(ConfigError) as raised:
+            self.global_config.authoritative_payload()
+        self.assertEqual(raised.exception.code, "CONFIG_CANONICAL_HASH")
+
+    def test_effective_run_settings_freeze_parent_policy(self):
+        effective = effective_run_settings(
+            self.global_config,
+            project_payload={"limits": {"max_model_calls": 10}},
+            run_payload={"limits": {"max_model_calls": 5}},
+        )
+        self.assertEqual(effective["limits"]["max_model_calls"], 5)
+        self.assertTrue(effective["security"]["require_bundled_ca"])
+        with self.assertRaises(ConfigError):
+            effective_run_settings(
+                self.global_config,
+                project_payload={"limits": {"max_model_calls": 10}},
+                run_payload={"limits": {"max_model_calls": 20}},
+            )

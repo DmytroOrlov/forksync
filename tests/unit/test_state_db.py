@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from forksync.errors import FatalStateError, IntegrityFailure, InvalidInputError
 from forksync.ids import new_id, new_opaque_id
 from forksync.state import db
 from forksync.state.db import (
@@ -325,6 +326,230 @@ class StateDatabaseTests(unittest.TestCase):
             )
         backups = list(self.path.parent.glob("state.db.backup-v1-*"))
         self.assertEqual(len(backups), 1)
+        backup = sqlite3.connect(backups[0])
+        try:
+            self.assertEqual(
+                backup.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                backup.execute("SELECT human_id FROM project").fetchone()[0],
+                "preserved",
+            )
+        finally:
+            backup.close()
+
+    def test_migration_with_absent_fk_parent_is_rejected_before_commit(self):
+        database = self._initialize()
+        with database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO project VALUES (?,?,?,?,?,?)",
+                (new_id("prj"), "preserved-fk", None, "active", now_ms(), now_ms()),
+            )
+        invalid_migrations = dict(db.MIGRATIONS)
+        invalid_migrations[2] = (
+            "CREATE TABLE bad_ref ("
+            "id INTEGER PRIMARY KEY, "
+            "parent_id INTEGER REFERENCES absent_parent(id))",
+        )
+        with mock.patch.object(db, "SCHEMA_VERSION", 2), mock.patch.object(
+            db, "MIGRATIONS", invalid_migrations
+        ):
+            with self.assertRaises(MigrationError) as raised:
+                Database(self.path).initialize()
+        self.assertEqual(raised.exception.failing_version, 2)
+        with database.read_connection() as connection:
+            self.assertEqual(
+                connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
+                1,
+            )
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT name FROM sqlite_master WHERE name = 'bad_ref'"
+                ).fetchone()
+            )
+            self.assertEqual(
+                connection.execute("SELECT human_id FROM project").fetchone()[0],
+                "preserved-fk",
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA foreign_key_check").fetchall(), []
+            )
+
+    def test_valid_synthetic_migration_commits(self):
+        database = self._initialize()
+        valid_migrations = dict(db.MIGRATIONS)
+        valid_migrations[2] = (
+            "CREATE TABLE migration_probe (id INTEGER PRIMARY KEY)",
+        )
+        with mock.patch.object(db, "SCHEMA_VERSION", 2), mock.patch.object(
+            db, "MIGRATIONS", valid_migrations
+        ):
+            self.assertEqual(Database(self.path).initialize(), 2)
+        with database.read_connection() as connection:
+            self.assertEqual(
+                connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
+                2,
+            )
+            self.assertIsNotNone(
+                connection.execute(
+                    "SELECT name FROM sqlite_master WHERE name = 'migration_probe'"
+                ).fetchone()
+            )
+
+    def test_claimed_supported_version_with_missing_table_is_rejected(self):
+        self._initialize()
+        connection = sqlite3.connect(self.path)
+        try:
+            connection.execute("DROP TABLE lock_lease")
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaises(IntegrityFailure) as raised:
+            Database(self.path).initialize()
+        self.assertEqual(raised.exception.code, "STATE_SCHEMA_INCOMPLETE")
+
+    def test_newer_database_ordinary_transaction_and_connect_rejected(self):
+        database = self._initialize()
+        with database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO project VALUES (?,?,?,?,?,?)",
+                (new_id("prj"), "protected-row", None, "active", now_ms(), now_ms()),
+            )
+        with database.transaction() as connection:
+            connection.execute("UPDATE schema_meta SET version = 2")
+        with self.assertRaises(SchemaNewerError):
+            with Database(self.path).transaction() as connection:
+                connection.execute(
+                    "DELETE FROM project WHERE human_id = 'protected-row'"
+                )
+        with self.assertRaises(SchemaNewerError):
+            Database(self.path).connect(read_only=False)
+        with database.read_connection() as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM project WHERE human_id = 'protected-row'"
+                ).fetchone()[0],
+                1,
+            )
+
+    def test_public_writable_connection_is_not_exposed(self):
+        database = self._initialize()
+        connection = database.connect()
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                connection.execute(
+                    "INSERT INTO project VALUES (?,?,?,?,?,?)",
+                    (
+                        new_id("prj"),
+                        "read-only-write",
+                        None,
+                        "active",
+                        now_ms(),
+                        now_ms(),
+                    ),
+                )
+        finally:
+            connection.close()
+        with self.assertRaises(InvalidInputError) as raised:
+            database.connect(read_only=False)
+        self.assertEqual(
+            raised.exception.code,
+            "STATE_WRITABLE_CONNECTION_UNSUPPORTED",
+        )
+        with database.read_connection() as check:
+            self.assertIsNone(
+                check.execute(
+                    "SELECT project_id FROM project WHERE human_id = 'read-only-write'"
+                ).fetchone()
+            )
+
+    def test_read_only_connection_cannot_escape_after_schema_advance(self):
+        database = self._initialize()
+        stale = database.connect()
+        newer = sqlite3.connect(self.path)
+        try:
+            newer.execute("UPDATE schema_meta SET version = 2")
+            newer.commit()
+        finally:
+            newer.close()
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                stale.execute(
+                    "INSERT INTO project VALUES (?,?,?,?,?,?)",
+                    (
+                        new_id("prj"),
+                        "stale-escape",
+                        None,
+                        "active",
+                        now_ms(),
+                        now_ms(),
+                    ),
+                )
+        finally:
+            stale.close()
+        check = sqlite3.connect(self.path)
+        try:
+            self.assertIsNone(
+                check.execute(
+                    "SELECT project_id FROM project WHERE human_id = 'stale-escape'"
+                ).fetchone()
+            )
+        finally:
+            check.close()
+
+    def test_stale_database_instance_cannot_write_after_schema_advance(self):
+        stale = Database(self.path)
+        stale.initialize()
+        advancing = Database(self.path)
+        with advancing.transaction() as connection:
+            connection.execute("UPDATE schema_meta SET version = 2")
+        with self.assertRaises(SchemaNewerError):
+            with stale.transaction() as connection:
+                connection.execute(
+                    "INSERT INTO project VALUES (?,?,?,?,?,?)",
+                    (new_id("prj"), "stale-write", None, "active", now_ms(), now_ms()),
+                )
+        with advancing.read_connection() as connection:
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT project_id FROM project WHERE human_id = 'stale-write'"
+                ).fetchone()
+            )
+
+    def test_uninitialized_database_ordinary_transaction_rejected(self):
+        missing = Database(self.path.parent / "missing.db")
+        with self.assertRaises(FatalStateError) as raised:
+            with missing.transaction() as connection:
+                connection.execute("SELECT 1")
+        self.assertEqual(raised.exception.code, "STATE_NOT_INITIALIZED")
+        self.assertFalse(missing.path.exists())
+
+    def test_post_commit_fsync_failure_reports_uncertainty_not_rollback(self):
+        with mock.patch(
+            "forksync.state.db.os.fsync",
+            side_effect=OSError("synthetic post-commit fsync failure"),
+        ):
+            with self.assertRaises(IntegrityFailure) as raised:
+                Database(self.path).initialize()
+        self.assertEqual(raised.exception.code, "STATE_POST_COMMIT_UNCERTAIN")
+        self.assertNotIsInstance(raised.exception, MigrationError)
+        connection = sqlite3.connect(self.path)
+        try:
+            self.assertEqual(
+                connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
+                1,
+            )
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+                if not row[0].startswith("sqlite_")
+            }
+            self.assertIn("project", tables)
+        finally:
+            connection.close()
 
     def test_newer_schema_is_refused_without_modification(self):
         database = self._initialize()

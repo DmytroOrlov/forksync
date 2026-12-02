@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from ..errors import InvalidInputError
 from ..ids import new_id, validate_id
@@ -199,6 +199,7 @@ class OperationJournal:
         observed: Any = None,
         result: Any = None,
         require_observation: bool = False,
+        guard: Callable[[OperationRecord], None] | None = None,
     ) -> OperationRecord:
         validate_id(operation_id, "op")
         if new_state not in OPERATION_STATES:
@@ -231,6 +232,8 @@ class OperationJournal:
                     code="OPERATION_INVALID_TRANSITION",
                     stage="journal",
                 )
+            if guard is not None:
+                guard(current)
             updated = connection.execute(
                 "UPDATE operation SET state = ?, observed_json = COALESCE(?, "
                 "observed_json), result_json = COALESCE(?, result_json), "
@@ -267,13 +270,40 @@ class OperationJournal:
         observed: Any = None,
         result: Any = None,
     ) -> OperationRecord:
+        def guard(current: OperationRecord) -> None:
+            if current.state != "ambiguous":
+                return
+            if not isinstance(observed, dict) or not observed or not isinstance(
+                result, dict
+            ) or not result:
+                raise InvalidInputError(
+                    "ambiguous operation completion requires attributable result evidence",
+                    code="OPERATION_RECOVERY_EVIDENCE_REQUIRED",
+                    stage="journal",
+                )
+            if current.subject_type == "session_create":
+                session_id = observed.get("session_id")
+                if (
+                    not isinstance(session_id, str)
+                    or not session_id
+                    or result.get("session_id") != session_id
+                    or result.get("status") != "created"
+                ):
+                    raise InvalidInputError(
+                        "ambiguous session creation requires matching actual "
+                        "observed/result session identity and created status",
+                        code="OPERATION_RECOVERY_EVIDENCE_REQUIRED",
+                        stage="journal",
+                    )
+
         return self._transition(
             operation_id,
-            allowed_from=frozenset({"started"}),
+            allowed_from=frozenset({"started", "ambiguous"}),
             new_state="completed",
             observed=observed,
             result=result,
             require_observation=True,
+            guard=guard,
         )
 
     def fail(
@@ -283,12 +313,29 @@ class OperationJournal:
         observed: Any = None,
         result: Any = None,
     ) -> OperationRecord:
+        def guard(current: OperationRecord) -> None:
+            if current.state != "ambiguous":
+                return
+            if (
+                not isinstance(observed, dict) or not observed
+                or not isinstance(result, dict)
+                or result.get("definitive") is not True
+                or result.get("status", result.get("outcome")) != "failed"
+                or ("outcome" in result and result["outcome"] != "failed")
+            ):
+                raise InvalidInputError(
+                    "ambiguous operation failure requires definitive attributable evidence",
+                    code="OPERATION_AMBIGUITY_UNRESOLVED",
+                    stage="journal",
+                )
+
         return self._transition(
             operation_id,
-            allowed_from=frozenset({"intended", "started"}),
+            allowed_from=frozenset({"intended", "started", "ambiguous"}),
             new_state="failed",
             observed=observed,
             result=result,
+            guard=guard,
         )
 
     def mark_ambiguous(
