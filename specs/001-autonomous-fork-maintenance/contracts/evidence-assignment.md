@@ -2,7 +2,7 @@
 
 **Status**: Design only.  
 **Owner**: `forksync/evidence/*`, `forksync/assignment/*`  
-**Covers**: FR-039–FR-078; SC-011, SC-013, SC-015; CL06; P03, P04, P06, P08.
+**Covers**: FR-039–FR-078; SC-011, SC-013, SC-015; CL06; R01; P03, P04, P06, P08.
 
 ## 1. Evidence identity
 
@@ -57,6 +57,7 @@ The controller collects without model authority:
 - changed paths/symbols, callers, architecture owners;
 - contract/keeper IDs and validation definitions;
 - prior findings, HOLD records, failed attempts;
+- for target-aware selection, cheap deterministic evidence about pinned ancestry, meaningful reachable endpoints, changed paths, surviving/replaced owners, APIs/callers, dependencies, and net architecture-boundary changes;
 - exact file/range excerpts from pinned Git objects;
 - for an unresolved rebase: current HEAD, branch, rebase state, conflict paths, available index-stage blob identities, and exact worktree snapshot hashes.
 
@@ -136,6 +137,18 @@ Two distinct checks:
 
 Controller rejection reasons include stale source, out-of-scope path, unknown evidence/keeper, invalid first edit, unsupported action, or unresolved material contradiction.
 
+### Sufficient preparation and conditional planning/checking
+
+Preparation amount is proportionate to the actual task, available evidence, demonstrated model capability, and engineering risk. The mandatory guarantees are unchanged; only the cognitive assistance varies.
+
+Path A — **minimal sufficient preparation**. For an established low-risk change with adequate evidence, assemble a concise self-contained assignment deterministically. Do not launch additional semantic planning or checking sessions without a concrete reason. This path still requires verified evidence, authorized scope, concrete edit locations, required invariants, decisive assertions, validation criteria, and a directly executable first substantive edit where technically justified.
+
+Path B — **expanded preparation**. For an architecture-affecting change with missing material evidence, perform targeted acquisition and bounded semantic planning/checking until sufficient technical preparation exists. Do not bypass preparation because an earlier endpoint looked simple or because a model is assumed capable.
+
+The same applicable product guarantees and independent acceptance apply in both paths. A separate model call is not required solely to assemble a prompt from already established information. A separate model planning session is not required where an adequate technical decision is already established. Repeated independent semantic checks are not required when existing applicable evidence is sufficient. Trivial mechanical work may use the deterministic path without model-based preparation. Complex work with missing material evidence may not skip preparation merely to reduce call count.
+
+Failed preparation is distinguished from implementation overload. A concise prompt that omits a necessary invariant or negative assertion is rejected; an elaborate workflow does not receive a better capability outcome merely because it contains more checks or stages.
+
 ## 5. Assignment versions, turns, and delivery
 
 A logical assignment has one or more immutable versions:
@@ -180,11 +193,13 @@ Rules:
 - All versions are retained. `assignment.active_version` / `slice.active_assignment_id` selects the current version. A new version supersedes; it never mutates an old version.
 - A logical assignment may span multiple attributable `assignment_turn` rows: initial, validation feedback, local investigation, repair.
 - The first substantive action after prerequisite checks is the prepared edit. A whitespace/comment-only or unrelated first edit is rejected.
-- Only the first edit is ready-to-apply where technically justified; subsequent edits have the full edit map, decisions, invariants, tests, and validation criteria but are not preimplemented.
+- Only the first edit is ready-to-apply where technically justified; subsequent edits have sufficient verified evidence, exact locations, decisions, invariants, tests, and validation criteria but are not preimplemented.
+- Prepared assignments remain mandatory in both implementation-focus modes, with proportionate preparation as defined above.
 - The delivered prompt is **self-contained with necessary source excerpts inlined**. Attachments may supplement but must not replace material inline evidence or require renewed discovery.
-- The prompt includes exact edit locations, first edit, remaining edit map, positive/negative assertions, validation criteria, and permitted investigation.
+- The prompt includes exact edit locations, first edit, remaining edit map, positive/negative assertions, validation criteria, and permitted investigation. A simple assignment may use a concise deterministically assembled prompt; a complex assignment may require substantially more technical evidence and bounded planning.
 - A changed premise creates a new version or targeted evidence update. An authorized edit changes the draft, not the logical assignment.
 - The implementation agent must complete the entire authorized slice.
+- A justified local blocker does not automatically require a new slice, independent review, or coordinator session. If concrete evidence invalidates the established architectural decision, scope, or invariant, return to bounded planning; do not require the agent to apply a patch after its premises are proven false.
 
 ### Delivery policy
 
@@ -230,11 +245,12 @@ Where supported, record execution diagnostics for the assignment/version/turn: t
 
 ## 8. Deterministic vs model work
 
-- Deterministic: file/range extraction, content hashes, path containment, diff/conflict inventory, index/draft snapshot hashes, test selector discovery, mechanical patches, validation execution, evidence applicability checks.
+- Deterministic: file/range extraction, content hashes, path containment, diff/conflict inventory, index/draft snapshot hashes, test selector discovery, mechanical patches, prompt assembly from established information, validation execution, evidence applicability checks.
 - Model: impact interpretation, architecture decisions, edit design, non-mechanical code/patch authoring, review findings.
 - The controller extracts and inlines source excerpts; the planner does not manually reproduce large source fragments.
 - The controller must not require the planning model to preimplement the entire slice.
 - Material feasibility checking is separate from mechanical applicability; trivial mechanical changes do not require a second model pass.
+- A separate model session is not required for deterministic mechanical changes or to assemble a prompt from already established information.
 
 ## 9. Positive and negative controls
 
@@ -243,7 +259,10 @@ Positive:
 - deterministic mechanical change uses a patch without a model call;
 - controller runs a real validation, returns a failed test, agent corrects, subsequent edit succeeds, slice accepted without shell/human intervention;
 - a conflict-repair assignment binds to a draft and reaches final committed acceptance;
-- inline evidence is sufficient for a fresh session.
+- inline evidence is sufficient for a fresh session;
+- adequate existing evidence produces a concise deterministic assignment without an unnecessary model planning/checking call;
+- insufficient material evidence triggers targeted acquisition until a justified edit map exists;
+- a concrete local blocker is investigated in scope, recorded, corrected, and the logical assignment completes; architectural invalidation returns to bounded planning.
 
 Negative:
 - stale line range/source hash => rejected;
@@ -255,4 +274,8 @@ Negative:
 - evidence reused with changed premises => invalidated;
 - unexpected draft change => affected evidence invalidated/HOLD;
 - registered command with unsafe template/token-only assignment => rejected or plain-prompt fallback;
-- attachment-only evidence requiring renewed discovery => rejected.
+- attachment-only evidence requiring renewed discovery => rejected;
+- short prompt omits a necessary invariant or negative assertion => rejected;
+- elaborate workflow with more checks/stages treated as better capability without evidence => rejected;
+- irrelevant material included or necessary source evidence altered => rejected;
+- redundant discovery launched despite already sufficient applicable evidence => rejected.

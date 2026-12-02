@@ -70,6 +70,10 @@ The loopback transport is HTTP with Basic auth (`opencode`). `/api/info` `tlsCaM
 
 Missing/unstable stages fail closed with the concrete stage.
 
+**S01 non-inference compatibility.** S01 establishes installation/closure identity, controlled private loopback startup, authenticated process ownership and bundled-CA attestation, bounded plugin/model/command discovery, non-inference API compatibility, and concrete remaining blockers. Discovery may execute runtime/plugin code, so it uses controlled isolated startup and trusted source projection; it must not load arbitrary candidate-controlled executable extensions merely to enumerate commands. S01 does not dispatch prompts or commands and does not claim protected inference.
+
+**S02 first authorized inference.** The first actual protected inference occurs in S02 only after the applicable preconditions have been established and exercised: trusted configuration and executable-extension isolation, independent runtime identity, authenticated bundled-CA attestation, authorized provider/model/variant/agent, effective pre-dispatch authorization, safe command argument transport where applicable, effective session permissions, durable session creation and dispatch ordering, and applicable pre-dispatch negative controls. Pre-dispatch authorization tests are separate from post-execution observations; the first inference must not depend on an acceptance test that itself requires successful inference. S03 completes focus, registered-command expansion, provider-route acceptance controls, continuation, and the complete FS1 gate. A security condition necessary before a real protected request is established before that request even when its complete acceptance suite belongs to S03.
+
 ## 4. Effective configuration source inventory
 
 Inventory and resolve every source that can affect the authorized profile:
@@ -114,7 +118,7 @@ Pre-dispatch authorization requires:
 3. registration source and callback identity match the trusted manifest;
 4. no unexpected plugin/dynamic registration replaced the callback;
 5. requested role/profile/agent/model/variant authorized;
-6. template is shell-free or the command is an operator-authorized deterministic command with no untrusted arguments;
+6. the authorized template is shell-free and the complete permitted argument transport cannot introduce shell interpolation;
 7. argument transport matches the policy.
 
 Unexpected commands, registry changes, plugin-contributed replacements, delegated/subagent behavior, or unknown callbacks => fail closed. A matching name and template hash alone is insufficient when another registration mechanism can replace the callback.
@@ -133,17 +137,18 @@ Inspected source (`packages/core/src/config/plugin/command.ts`):
 Contract:
 
 1. **Registered-command mode** uses shell-free authorized templates only.
-2. **Argument transport:** either an inline controller-prepared prompt or, for commands that genuinely require it, a safe opaque token whose semantics are implemented by the authorized template. A token alone does not convey a self-contained assignment; do not claim the command can resolve it unless the trusted template actually supports that.
-3. **Plain prompt mode** is preferred for arbitrary evidence-bearing assignments. It is self-contained and never passes through command-template shell interpolation.
-4. **No approximate interpreter:** do not reimplement expansion to “check” it.
-5. **Incompatible mode:** if a required registered command has no safe delivery mechanism, HOLD.
-6. **Evidence integrity:** do not silently strip backticks/shell-like text from source evidence.
+2. **Argument transport:** arbitrary inline evidence is safe through the ordinary prompt endpoint, not automatically through registered-command arguments. For commands that genuinely require it, use a safe opaque token whose semantics are implemented by the authorized template. A token alone does not convey a self-contained assignment; do not claim the command can resolve it unless the trusted template actually supports that.
+3. **Initial registered-command argument policy:** use a conservative explicit character allowlist. Backticks and any characters or substitution behavior that could introduce executable shell interpolation are excluded. Require an approved shell-free template whose placeholders cannot create an unsafe boundary. Do not strip or corrupt evidence to fit this transport; use a self-contained plain prompt when the workflow permits it.
+4. **Plain prompt mode** is preferred for arbitrary evidence-bearing assignments. It is self-contained and never passes through command-template shell interpolation.
+5. **No approximate interpreter:** do not reimplement expansion to “check” it.
+6. **Incompatible mode:** if actual registered-command execution is mandatory and no verified safe transport is available, report incompatibility/HOLD.
+7. **Evidence integrity:** do not silently strip backticks/shell-like text from source evidence.
 
 Negative control: an inert sentinel command with `$ARGUMENTS` and an inert argument-originated shell expression that would create a sentinel file. The sentinel must remain absent. Positive control: an authorized shell-free command still expands arguments and executes as a registered command.
 
 ## 7. Session roles, permissions, and validation feedback
 
-Session creation uses a controller-generated ID and:
+Session creation uses a controller-generated caller-supplied ID as a correlation mechanism and:
 
 ```json
 {
@@ -158,6 +163,8 @@ Session creation uses a controller-generated ID and:
   ]
 }
 ```
+
+A caller-supplied session ID is source-confirmed by `POST /api/session`; idempotent repeated creation is not established. Session creation is therefore a distinct durable external operation: record the authorized role, configuration, permissions, requested identity, and recoverable controller operation identity before crossing the creation boundary; create/reconcile; persist the actual session identity and pre-dispatch session observation; and block prompt/command dispatch while the creation outcome is ambiguous. Use the optional ID for reconciliation only where actual runtime behavior supports it; never infer idempotency.
 
 Exact action/resource names are runtime facts. Intent:
 
@@ -188,9 +195,9 @@ A logical assignment may span multiple attributable turns and feedback continuat
 
 For each dispatch attempt:
 
-1. Persist `dispatch_attempt` in `prepared` with run, role, session ID (if known), assignment/version (nullable for planning/review), requested identity, request hash, and command manifest.
-2. Persist `potentially_sent` and commit **before** crossing the external request boundary.
-3. Create a fresh session if needed (`POST /api/session`) with the controller ID and role permissions. A repeated create with the same ID is expected to be idempotent; verify before relying on it.
+1. If a fresh session is required, durably record a distinct session-creation operation with its authorized role, configuration, permissions, requested identity, and recoverable controller operation identity before crossing the session-creation request boundary.
+2. Create and reconcile the session. Persist the actual OpenCode session identity and applicable pre-dispatch session observation. An ambiguous session-creation outcome blocks prompt or command dispatch until reconciled. Never blindly repeat a potentially executed creation request.
+3. Persist the prompt/command `dispatch_attempt` in `prepared`, including the reconciled session ID, role, assignment/version where applicable, requested identity, request hash, command manifest, admission identity, and prior session state. Recheck applicable authorization and preconditions, then durably commit `potentially_sent` before crossing the actual prompt/command request boundary.
 4. Dispatch one of:
    - `POST /api/session/:id/prompt` with text and optional client message ID; response `data: SessionInbox.User`;
    - `POST /api/session/:id/command` with `name` and safe arguments; response HTTP 204.
@@ -208,17 +215,42 @@ The command endpoint has no caller-supplied message ID. Do not promise exactly-o
 
 ## 9. Ambiguous dispatch and restart recovery
 
-| Observation | Classification | Action |
-| --- | --- | --- |
-| `prepared`, boundary definitely not crossed | `prepared` | Recheck preconditions; dispatch once |
-| `potentially_sent`, no terminal evidence | `ambiguous` | Observe; never resend |
-| Request sent, terminal evidence present | `terminal_observed` | Reconcile and proceed |
-| Connection lost before/after response | `ambiguous` | Observe; if unknown, HOLD |
-| Session has assistant/tool output | likely executed | Reconcile; never infer non-execution from new PID |
-| Controller restarted | unknown until observed | Reverify runtime/process; observe durable session |
-| Session missing but attempt may have been sent | `ambiguous` | HOLD; do not invent a new session |
+The controller records the dispatch lifecycle separately from the external execution outcome. `dispatch_attempt.phase` tracks the controller transaction; `dispatch_attempt.execution_outcome` records what the external execution actually did. They are not a single linear progression:
 
-An attempt in `potentially_sent` is never assumed not sent. Unknown execution blocks checkpoint promotion.
+```text
+prepared --pre-dispatch authorization/precondition failure before boundary--> failed
+    (execution_outcome = not_sent)
+
+prepared --preconditions rechecked; potentially_sent committed--> potentially_sent
+
+potentially_sent --terminal evidence: completed or failed--> terminal_observed
+
+potentially_sent --no terminal evidence or unknown boundary--> ambiguous
+
+terminal_observed --attribution, identity, and session reconciliation--> reconciled
+
+ambiguous --later observation resolves--> terminal_observed --> reconciled
+
+ambiguous --unresolved--> ambiguous (HOLD; remains recoverable)
+```
+
+- `failed` as a phase is reserved for a definite controller-side dispatch failure before the external boundary; an observed external failure is `execution_outcome=failed` under `phase=terminal_observed` or `reconciled`.
+- A reconciled attempt does not normally transition into `failed`. Reconciliation establishes attribution and records the external outcome; it is not a failure phase.
+- An ambiguous attempt remains recoverable through later observation. It does not become `failed` merely because terminal evidence has not yet appeared.
+- A `prepared` attempt whose boundary definitely was not crossed may be dispatched after preconditions are rechecked. A `potentially_sent` attempt is never blindly replayed.
+
+| Observation | Phase | Execution outcome | Action |
+| --- | --- | --- | --- |
+| `prepared`, boundary definitely not crossed | `prepared` | `not_sent` | Recheck preconditions; dispatch once |
+| `prepared`, authorization/precondition failure before boundary | `failed` | `not_sent` | Record failure; correct the condition; prepare a new attempt |
+| `potentially_sent`, no terminal evidence | `ambiguous` | `unknown` | Observe; never resend |
+| Request sent, terminal evidence present | `terminal_observed` | `completed` or `failed` | Reconcile attribution and proceed or repair |
+| Connection lost before/after response | `ambiguous` | `unknown` | Observe; if unknown, HOLD |
+| Session has assistant/tool output | `terminal_observed` or `ambiguous` | likely executed | Reconcile; never infer non-execution from new PID |
+| Controller restarted | unknown until observed | `unknown` | Reverify runtime/process; observe durable session |
+| Session missing but attempt may have been sent | `ambiguous` | `unknown` | HOLD; do not invent a new session |
+
+An attempt in `potentially_sent` is never assumed not sent. Unknown execution blocks checkpoint promotion. Each validation-feedback continuation has its own attempt identity, admission identity, and prior-session state; an earlier assistant turn in the same session cannot satisfy a later attempt's terminal attribution.
 
 ## 10. Implementation-focus profiles
 
@@ -248,7 +280,7 @@ A server answering on the expected port is not readiness or trust. A requested m
 
 ## 12. Execution diagnostics
 
-Where supported, record time and token observations before the first substantive edit, repeated reads/planning, planned-action completion, unresolved planned work, corrective rounds, and accepted-slice cost. Record unavailable telemetry explicitly. Diagnostics classify:
+Where supported, record time and token observations before the first substantive edit, repeated reads/planning, planned-action completion, unresolved planned work, corrective rounds, accepted-slice cost, and coordination cost separately for deterministic evidence acquisition, model planning, additional feasibility checking, prompt preparation, implementation, independent review, validation, repair/repeated preparation, and total cost per accepted scope. Record unavailable telemetry explicitly; never invent token or monetary measurements. Diagnostics classify:
 
 - planning/preparation failure;
 - implementation defect;
@@ -262,8 +294,17 @@ A hard cost limit that cannot be measured or conservatively enforced must not be
 
 ## 13. Required executable controls
 
+S01 non-inference compatibility:
+
 - approved independent installation/copy, never candidate-build path;
 - executable/closure replacement, unchanged-installation restart, unauthorized replacement;
+- controlled private loopback startup, fresh password, isolated home/config, trusted source projection;
+- authenticated `/api/info`, process ownership, loopback bind, bundled-CA attestation;
+- bounded plugin/model/command discovery without loading candidate-controlled executable extensions;
+- non-inference API compatibility and concrete remaining blockers.
+
+S02 first authorized inference and pre-dispatch controls:
+
 - missing/invalid/non-bundled attestation;
 - process ownership mismatch;
 - global `.agents`/`.claude`, project/ancestor, plugin, dynamic command, instruction, skill, MCP, and env sentinels;
@@ -272,12 +313,24 @@ A hard cost limit that cannot be measured or conservatively enforced must not be
 - unauthorized command/callback/template/agent/model/variant/override;
 - shell expression in argument => no side effect;
 - review edit/bash/git => denied or fail closed;
-- focus enabled/disabled/planning/review => isolation;
+- effective session permissions and durable session-creation/dispatch ordering;
+- pre-dispatch denial controls for unauthorized profile, command, template, agent, model, variant, and permission;
 - actual Terra Low inference => identity verified;
 - command HTTP 204 without terminal evidence => ambiguous;
 - restart => reconcile, no blind replay;
-- controller-mediated validation feedback: first edit, real validation, failure feedback, correction, subsequent edit, slice acceptance;
+- controller-mediated validation feedback at adapter level: first edit, real controller-run validation, failure feedback, correction, subsequent edit, and terminal attribution; complete slice acceptance belongs to FS3.
+
+S03 completion:
+
+- focus enabled/disabled/planning/review => isolation;
+- registered-command expansion positive/negative controls;
+- provider-route positive and negative controls, including rejection of ambient system-added CA trust;
+- complete adapter-level continuation and the complete FS1 gate;
 - process-local CA attestation => not route proof;
+- public HTTPS connectivity, mocked attestation, or `tlsCaMode=bundled` alone => not route proof;
+- protected execution is not accepted before all applicable FR-118/FR-119/FR-126 controls pass;
+- no test CA installed into the operator's ordinary trust environment and no real credential interception;
+- if runtime isolation, authorization, or trust cannot be established, fail closed;
 - unmeasurable hard limit => explicit blocked/unsupported behavior.
 
 ## 14. Compatibility failures
@@ -285,6 +338,8 @@ A hard cost limit that cannot be measured or conservatively enforced must not be
 Explicit HOLD/fail-closed conditions:
 
 - runtime cannot be installed/verified outside the maintained repository;
+- S01 non-inference compatibility cannot be established; S01 must not be promoted to an inference claim;
+- trusted configuration/executable-extension isolation, authorization, session permission, or session-creation/dispatch ordering is not established before the first actual inference;
 - dependency closure cannot be verified;
 - controlled home still loads global `.agents`/`.claude` or unauthorized sources;
 - system/MDM config cannot be inventoried/authorized;

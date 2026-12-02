@@ -2,7 +2,7 @@
 
 **Status**: Design only. No Git mutation is authorized by this contract.  
 **Owner**: `forksync/state/*`, `forksync/gitops/*`, `forksync/workflow/*`  
-**Covers**: FR-001–FR-018, FR-146–FR-174; SC-004–SC-006; CL03; P04, P05, P08.
+**Covers**: FR-001–FR-018, FR-146–FR-174, FR-225–FR-232; SC-004–SC-006, SC-019; CL03; P04, P05, P08.
 
 ## 1. State authority
 
@@ -45,10 +45,20 @@ A logical `assignment` may have multiple immutable `assignment_version` rows and
 ### Dispatch attempt
 
 ```text
-prepared -> potentially_sent -> terminal_observed -> reconciled | failed
+prepared --pre-dispatch failure before boundary--> failed (execution_outcome=not_sent)
+
+prepared --preconditions rechecked; potentially_sent committed--> potentially_sent
+    --terminal evidence: completed or failed--> terminal_observed
+        --attribution/identity/session reconciliation--> reconciled
+
+potentially_sent --no terminal evidence or unknown boundary--> ambiguous
+    --later observation resolves--> terminal_observed --> reconciled
+    --unresolved--> ambiguous (HOLD; recoverable)
 ```
 
-Persist `potentially_sent` before crossing the external request boundary. After a crash, `prepared` is not proof that no request was sent if the boundary may have been crossed.
+The controller lifecycle (`phase`) and the external execution result (`execution_outcome`) are separate. A reconciled attempt does not normally transition into `failed`; a `failed` phase is a definite pre-boundary dispatch failure, while an observed external failure is `execution_outcome=failed`. An ambiguous attempt remains recoverable through later observation.
+
+Session creation is a distinct external operation with its own recoverable identity; record it before crossing the creation boundary, reconcile it, persist the actual session identity, and only then prepare the prompt/command attempt. A caller-supplied session ID is a correlation mechanism; idempotent repeated creation is not assumed. Each validation-feedback continuation has its own dispatch-attempt identity and admission identity and must not be satisfied by an earlier assistant turn or idle record. After a crash, `prepared` is not proof that no request was sent if the boundary may have been crossed. A `prepared` attempt whose external boundary definitely was not crossed is safe to dispatch after preconditions are rechecked; a `potentially_sent` attempt is never blindly replayed; an attempt whose boundary cannot be established is ambiguous.
 
 ### Checkpoint promotion
 
@@ -68,7 +78,8 @@ Every external operation has a durable entry with intent, preconditions, expecte
 - rebase continuation/abort;
 - checkpoint-ref creation;
 - rollback;
-- dispatch.
+- session creation;
+- prompt/command dispatch.
 
 Correct ordering for an ordinary rebase:
 
@@ -123,6 +134,8 @@ Controlled Git execution:
 
 Unsupported topology enters HOLD: merge commits that cannot be rebased coherently, upstream rewrites, non-ancestor targets, missing objects, dirty/unknown tree, ambiguous identity, or an unauthorized checkout.
 
+Production initial-checkpoint onboarding uses the same identity/ancestry/checkout/lease checks without requiring a previously accepted F0 checkpoint: it verifies the declared exact U0/F0 pair and committed tree, then creates the initial checkpoint through the normal promotion mechanism. Synthetic S04 tests may use explicitly scoped fixture F0 records; that does not make them accepted production checkpoints.
+
 ## 6. Rebase and conflict protocol
 
 Illustrative operation:
@@ -164,6 +177,7 @@ Intermediate draft validation is feedback. Final acceptance requires a committed
 Eligibility is true only when:
 
 - exact committed candidate/tree is current;
+- `acceptance_kind` is valid: `initial` has no base/parent and no fabricated parent; `migration` has an accepted base checkpoint;
 - contract is approved;
 - all applicable keepers and negative controls pass;
 - independent review has no open critical finding;
@@ -173,6 +187,23 @@ Eligibility is true only when:
 - validation/review/evidence identities are current.
 
 Eligibility does **not** require the checkpoint row that promotion will create.
+
+### Initial-checkpoint onboarding (S07)
+
+Production initial acceptance belongs to S07 and uses the existing contract, evidence, validation, review, eligibility, and promotion owners. S04 owns repository registration/identity/target resolution and controlled Git core; its synthetic tests may construct explicitly scoped fixture F0 records. S05 owns generic promotion/recovery with a narrow eligibility interface; a fixture eligibility record is sufficient only for isolated promotion tests. S06 owns contract/keeper import and evidence/assignment preparation. S07 integrates initial acceptance into the authorized run/onboarding flow before ordinary rebase.
+
+Production onboarding:
+
+1. verifies authorized repository identity, exact U0/F0 ancestry, committed tree, authorized checkout/branch, and lease;
+2. activates the approved contract and complete applicable keeper definitions;
+3. captures the exact existing fork commit/tree as the initial acceptance subject;
+4. imports prior evidence only when applicability and provenance are established;
+5. performs targeted missing validation and independent review when existing evidence is insufficient;
+6. evaluates ordinary semantic eligibility;
+7. creates the initial checkpoint through the existing durable promotion/ref/DB mechanism;
+8. permits ordinary migration only after initial acceptance.
+
+A candidate with `acceptance_kind=initial` has no accepted base checkpoint and no fabricated parent; its upstream/fork pair, approved contract, evidence, applicable runtime identity, and promotion identity remain mandatory. A candidate with `acceptance_kind=migration` requires an accepted base checkpoint. The initial checkpoint has no parent. `init` remains registration only; the first operational rebase occurs only after initial acceptance.
 
 ### Promotion sequence
 
@@ -184,7 +215,7 @@ Eligibility does **not** require the checkpoint row that promotion will create.
 6. In one SQLite transaction, insert the checkpoint/run records and mark `committed`.
 7. Mark `accepted` only after the DB commit and ref observation agree.
 
-There is no shared atomic transaction between Git and SQLite. An existing ref alone does not establish acceptance. A checkpoint row without a ref is incomplete. Reconcile ref/DB with exact expected old/new identities.
+There is no shared atomic transaction between Git and SQLite. An existing ref alone does not establish acceptance. A checkpoint row without a ref is incomplete. Reconcile ref/DB with exact expected old/new identities. Initial acceptance follows the same sequence with `acceptance_kind=initial`, no parent checkpoint, and no base checkpoint; ordinary migration requires an accepted parent.
 
 ## 9. Recovery matrix
 
@@ -198,8 +229,11 @@ There is no shared atomic transaction between Git and SQLite. An existing ref al
 | Rebase completed, DB not updated | New HEAD/tree; operation started | Reconcile; record candidate; proceed |
 | Abort interrupted | Rebase state partial; HEAD maybe restored | Verify against backup; HOLD if unknown |
 | Promotion intent, no ref | No ref; intent exists | Safe to retry ref only after rechecking eligibility/lease |
+| Initial promotion intent, no ref | No ref; intent exists; no parent expected | Recheck initial eligibility/lease; retry ref only; never fabricate a parent |
 | Ref created, DB missing | Ref exists; no checkpoint row | Reconcile exact commit/tree; insert only with valid eligibility; otherwise HOLD |
 | DB checkpoint, ref missing | Row exists; ref missing | Promotion incomplete; repair or HOLD |
+| Session-creation operation ambiguous | Creation operation durable; actual session unknown | Reconcile before any prompt/command; never blindly repeat; ambiguous => HOLD |
+| Ordinary candidate without accepted base | `acceptance_kind=migration`; no accepted base | Reject; complete initial acceptance or supply a valid accepted base |
 | Old child still running | Lease expired/dead owner; child alive | Do not acquire; terminate/reconcile child first |
 | Candidate tree changed | Tree mismatch | Invalidate validation/review; re-run affected gates |
 | Draft changed unexpectedly | Unauthorized path/content change | Invalidate assignment evidence; HOLD/security review |
@@ -223,7 +257,17 @@ There is no shared atomic transaction between Git and SQLite. An existing ref al
 - Deterministic test code may perform explicitly authorized local Git mutations inside disposable synthetic fixtures. This does not authorize coding agents or independent reviewers to invoke Git.
 - Push and force-push are disabled by default. Publication requires explicit human authorization. A local accepted checkpoint is not published.
 
-## 13. Crash tests
+## 13. Historical replay checkout
+
+Read-only historical discovery and controller-owned historical replay mutation are separate:
+
+- Discovery may read the operator's development checkout, but that checkout is never used as a destructive replay fixture.
+- The operator supplies an explicitly authorized dedicated historical migration checkout. ForkSync verifies its repository identity, exact U0/F0 ancestry, clean state, authorized branch, target pin, and lease before any mutation.
+- ForkSync does not automatically create worktrees. Read-only discovery does not authorize mutation.
+- Only controller-owned, recorded replay operations may mutate the authorized historical checkout. Push/force-push remain disabled.
+- If the authorized checkout, exact reachable interval, accepted starting pair, contract/keepers, or revision-appropriate validation are unavailable, historical execution remains HOLD.
+
+## 14. Crash tests
 
 Required:
 
@@ -232,19 +276,22 @@ Required:
 - backup ref created before/after intent;
 - rebase started/conflict/continued/aborted at each boundary;
 - staging/commit interrupted;
-- promotion intent/ref/DB boundaries;
+- promotion intent/ref/DB boundaries, including initial acceptance without a parent;
 - draft changed expectedly vs unexpectedly;
 - candidate tree changed after validation;
 - unrelated branch/ref mutation attempt.
 
-## 14. Requirement mapping
+## 15. Requirement mapping
 
 - FR-001–018: run/batch/checkpoint loop, decomposition, non-monotonic difficulty.
-- FR-146–155: durable dispatch attempts, ambiguity, recovery.
-- FR-156–174: Git ownership, rebase, refs, checkpoints, recovery, aliases.
+- FR-146–155: durable dispatch attempts, session-creation reconciliation, ambiguity, recovery.
+- FR-156–174: Git ownership, rebase, refs, checkpoints, recovery, aliases, historical replay checkout.
+- FR-225–232: historical acceptance checkout and replay.
 - SC-004: exact checkpoint identity.
 - SC-005: no blind redispatch.
 - SC-006: interrupted Git recovery, no unrelated branch mutation.
+- SC-019: authorized historical checkout and independently accepted advancement.
 - P04: draft vs candidate identity.
 - P05: eligibility/intent/ref/DB/promotion ordering.
 - P08: persistence interface and dispatch-attempt lifecycle.
+- Initial acceptance: S07 onboarding with no fabricated base/parent; ordinary migration still requires accepted base.

@@ -9,7 +9,7 @@
 | Command | Purpose | Mutates repository? | Mutates controller state? |
 | --- | --- | --- | --- |
 | `forksync doctor [--project ID] [--runtime PROFILE]` | Read-only preflight: config, runtime installation/process, readiness, target, contracts, schema, lease | No | No |
-| `forksync init PATH --id ID [--config FILE]` | Register a project and repository identity | No | Yes |
+| `forksync init PATH --id ID [--config FILE]` | Register a project and repository identity only; no checkpoint is fabricated and no operational rebase occurs | No | Yes |
 | `forksync runtime register PATH --profile ID [--copy] [--version V] [--sha256 H]` | Register an independent approved runtime or controller-managed pinned copy outside maintained repositories | No | Yes |
 | `forksync runtime verify --profile ID` | Reverify installation/closure/process/config source identity | No | No |
 | `forksync plan ID --target REF [--run-input FILE] [--runtime PROFILE]` | Create an immutable migration-run plan and target pin | No | Yes |
@@ -23,6 +23,8 @@
 `runtime register` accepts an already independent installation or installs a controller-managed pinned copy under ForkSync state. It must verify the executable and necessary dependency closure. It never registers a mutable candidate-build path as the ordinary runtime.
 
 `plan` resolves the target to an immutable pin. `run` never silently follows a moving target. `recover` requires a recorded operation and a permitted action; permitted actions include `reobserve`, `reconcile`, `recollect-evidence`, `resume-validation`, `targeted-close-hold`, and `rollback` where policy allows. It does not accept arbitrary Git commands.
+
+`init` is registration only. The authorized `run`/onboarding flow performs production initial-checkpoint acceptance before any ordinary rebase: verify repository identity, exact U0/F0 ancestry, committed tree, authorized checkout/branch, and lease; activate the approved contract/keepers; capture the existing fork commit/tree as the initial acceptance subject; import prior evidence only with established applicability/provenance; perform targeted missing validation and independent review; evaluate eligibility; promote the initial checkpoint; then permit ordinary migration. The initial checkpoint has no parent and no fabricated base. An ordinary candidate requires an accepted base checkpoint.
 
 ## 2. Exit codes
 
@@ -145,8 +147,13 @@ repository_fingerprint = "repo_..."
 contract = "state/projects/prj_.../contract.md"
 keepers = "state/projects/prj_.../keepers.json"
 runtime_profile = "terra-low"
+workflow_profile = "standard-maintenance"
+validation_commands = ["state/projects/prj_.../validation.toml"]
 role_settings = { planning = "plan", implementation = "implement", review = "review" }
+role_models = { planning = "provider/model#variant", implementation = "provider/model#variant", review = "provider/model#variant" }
 ```
+
+Project-specific contract locations, validation command sets, workflow profiles, runtime selection, and role model/agent settings are explicit configuration. Two projects may use different approved settings without cross-project leakage or silent substitution. These settings remain subject to trusted configuration and approval rules; project configuration cannot silently change trust policy, keeper semantics, or acceptance rules.
 
 Numeric limits are safety controls, not capability measurements. A hard limit that cannot be measured or conservatively enforced is reported as unsupported/blocked; it is not advertised as effective.
 
@@ -167,7 +174,7 @@ A move verifies the fingerprint, updates `project_path`, and preserves history. 
 
 ## 8. Status and recovery reporting
 
-`status` returns project/path verification; active run/target/phase/checkpoint; current batch/slice/assignment/version/turn; draft or candidate identity; exact blocking stage; unresolved obligations/HOLD/findings; next permitted action; dispatch/operation phase; runtime installation/process and config source status; lease/child-process status; unproven claims.
+`status` returns project/path verification; active run/target/phase/checkpoint; initial-acceptance state before ordinary migration; current batch/slice/assignment/version/turn; draft or candidate identity; exact blocking stage; unresolved obligations/HOLD/findings; next permitted action; dispatch/operation phase; session-creation/dispatch reconciliation state; runtime installation/process and config source status; lease/child-process status; unproven claims.
 
 It does not require database inspection and does not expose secrets/private prompts.
 
@@ -186,5 +193,8 @@ Routine planning/evidence/implementation/review/repair/checkpoint does not requi
 - Candidate config is not trusted configuration.
 - Unauthorized global `.agents`/`.claude`, system/MDM, instruction, plugin, or host env override is rejected/fail closed.
 - Unmeasurable hard limit reported unsupported.
+- `init` does not fabricate a checkpoint or perform an operational rebase.
+- An initial acceptance candidate without a base/parent is accepted only through the authorized onboarding flow; an ordinary candidate without an accepted base is rejected.
+- A dedicated historical checkout is verified before replay mutation; the active development checkout is not used destructively and worktrees are not created automatically.
 - Machine output contains no secrets.
 - Human-readable success cannot contradict JSON/exit code.
