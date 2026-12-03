@@ -2103,6 +2103,86 @@ class Repositories:
             )
         return _session(row)
 
+    def record_agent_session_identity(
+        self,
+        session_id: str,
+        *,
+        actual_provider: str,
+        actual_model: str,
+        actual_variant: str | None,
+        actual_agent: str,
+        status: str | None = None,
+    ) -> AgentSessionRecord:
+        """Persist post-execution identity after verifying the current turn."""
+
+        validate_opaque_identity(session_id, label="session identity")
+        for value, label in (
+            (actual_provider, "actual provider"),
+            (actual_model, "actual model"),
+            (actual_agent, "actual agent"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="SESSION_IDENTITY",
+                    stage="repository",
+                )
+        if actual_variant is not None and (
+            not isinstance(actual_variant, str) or not actual_variant.strip()
+        ):
+            raise InvalidInputError(
+                "actual variant must be non-empty when supplied",
+                code="SESSION_IDENTITY",
+                stage="repository",
+            )
+        with self.database.transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM agent_session WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            if row is None:
+                raise InvalidInputError(
+                    f"agent session does not exist: {session_id}",
+                    code="SESSION_UNKNOWN",
+                    stage="repository",
+                )
+            current = _session(row)
+            existing = (
+                current.actual_provider,
+                current.actual_model,
+                current.actual_variant,
+                current.actual_agent,
+            )
+            observed = (actual_provider, actual_model, actual_variant, actual_agent)
+            if any(value is not None for value in existing) and existing != observed:
+                raise SecurityFailure(
+                    "agent session actual identity was already recorded differently",
+                    code="SESSION_IDENTITY_CONFLICT",
+                    stage="repository",
+                )
+            updated = connection.execute(
+                "UPDATE agent_session SET actual_provider = ?, actual_model = ?, "
+                "actual_variant = ?, actual_agent = ?, status = COALESCE(?, status) "
+                "WHERE session_id = ?",
+                (
+                    actual_provider,
+                    actual_model,
+                    actual_variant,
+                    actual_agent,
+                    status,
+                    session_id,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise InvalidInputError(
+                    f"agent session changed concurrently: {session_id}",
+                    code="SESSION_IDENTITY",
+                    stage="repository",
+                )
+            refreshed = connection.execute(
+                "SELECT * FROM agent_session WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            return _session(refreshed)
+
     # Dispatch attempts ----------------------------------------------------
 
     def _require_session_ready(

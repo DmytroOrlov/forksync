@@ -16,6 +16,8 @@ from forksync.config import (
     prepare_project_snapshot,
     prepare_run_snapshot,
     redact,
+    require_local_provider_route,
+    split_model_ref,
     validate_lower_config,
 )
 from forksync.errors import BlockedError
@@ -352,3 +354,105 @@ class LowerAuthorityTests(unittest.TestCase):
                 project_payload={"limits": {"max_model_calls": 10}},
                 run_payload={"limits": {"max_model_calls": 20}},
             )
+
+
+class V02ExecutionProfileTests(unittest.TestCase):
+    def _payload(self, **overrides):
+        payload = valid_payload()
+        profile = payload["runtime"]["profiles"]["terra-low"]
+        profile.update(
+            {
+                "model": "splashNext/qwen38-next-256k#xhigh",
+                "agent": "forksync-implement",
+                "focus": "disabled",
+                "role_agents": {
+                    "planning": "forksync-plan",
+                    "implementation": "forksync-implement",
+                    "review": "forksync-review",
+                },
+                "command_allowlist": [],
+                "provider": "splashNext",
+                "variant": "xhigh",
+                "provider_package": "aisdk:@ai-sdk/openai-compatible",
+                "base_url": "http://127.0.0.1:8002/v1",
+                "provider_model_id": (
+                    "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF:IQ1_M"
+                ),
+                "context_limit": 262144,
+                "output_limit": 32768,
+                "tools": True,
+                "reasoning": True,
+                "reasoning_effort": "xhigh",
+                "provider_auth_env": "FORKSYNC_V02_PROVIDER_API_KEY",
+                "model_body": {"return_progress": True},
+            }
+        )
+        profile.update(overrides)
+        return payload
+
+    def test_complete_v02_profile_records_distinct_model_identities(self):
+        config = parse_global_config(self._payload())
+        profile = config.profiles["terra-low"]
+        self.assertTrue(profile.is_v02)
+        self.assertEqual(profile.provider_id, "splashNext")
+        self.assertEqual(profile.registration_model_id, "qwen38-next-256k")
+        self.assertEqual(profile.provider_model_id, "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF:IQ1_M")
+        self.assertEqual(profile.selected_variant, "xhigh")
+        self.assertEqual(profile.reasoning_effort, "xhigh")
+        self.assertEqual(profile.model_body, {"return_progress": True})
+        self.assertEqual(
+            split_model_ref(profile.model),
+            ("splashNext", "qwen38-next-256k", "xhigh"),
+        )
+
+    def test_cost_limit_is_optional(self):
+        payload = self._payload()
+        del payload["limits"]["max_cost_usd"]
+        self.assertIsNone(parse_global_config(payload).limits.max_cost_usd)
+        self.assertEqual(
+            parse_global_config(self._payload()).limits.max_cost_usd, 50
+        )
+
+    def test_incomplete_or_mismatched_v02_profile_is_rejected(self):
+        for overrides, code in (
+            ({"provider_package": None}, "CONFIG_PROFILE_INCOMPLETE"),
+            ({"provider": "other"}, "CONFIG_PROFILE_MISMATCH"),
+            ({"variant": "high"}, "CONFIG_PROFILE_MISMATCH"),
+            ({"output_limit": 300000}, "CONFIG_BOUND"),
+            ({"reasoning": False}, "CONFIG_CONTRADICTION"),
+        ):
+            payload = self._payload(**overrides)
+            if overrides.get("provider_package", "present") is None:
+                del payload["runtime"]["profiles"]["terra-low"]["provider_package"]
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(ConfigError) as raised:
+                    parse_global_config(payload)
+                self.assertEqual(raised.exception.code, code)
+
+    def test_remote_or_ambiguous_provider_routes_are_rejected(self):
+        for route in (
+            "https://provider.example/v1",
+            "http://localhost:8002/v1",
+            "http://127.0.0.1:8002/v2",
+            "http://user:pass@127.0.0.1:8002/v1",
+        ):
+            with self.subTest(route=route):
+                with self.assertRaises(ConfigError) as raised:
+                    require_local_provider_route(route)
+                self.assertEqual(raised.exception.code, "CONFIG_ROUTE_UNSUPPORTED")
+        self.assertEqual(
+            require_local_provider_route("http://127.0.0.1:8002/v1"),
+            "http://127.0.0.1:8002/v1",
+        )
+
+    def test_protected_profile_is_global_only_and_not_lower_authority(self):
+        payload = self._payload()
+        payload["security"]["protected_profile"] = "terra-low"
+        config = parse_global_config(payload)
+        self.assertEqual(config.security.protected_profile, "terra-low")
+        with self.assertRaises(ConfigError) as raised:
+            validate_lower_config(
+                {"security": {"protected_profile": "other"}},
+                global_config=config,
+            )
+        self.assertEqual(raised.exception.code, "CONFIG_TRUST_WEAKENING")

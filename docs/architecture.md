@@ -1,4 +1,4 @@
-# ForkSync Architecture — S00 Foundation and S01 Runtime Compatibility
+# ForkSync Architecture — S00 Foundation, S01 Runtime Compatibility, and V02 Protected Prompts
 
 Status: S00 (T001–T013) is independently accepted. S01 (T046–T050) implements
 independent runtime registration, bounded dependency closure, controlled private
@@ -7,9 +7,16 @@ command discovery, and the non-inference compatibility gate. S01 is not
 self-accepted, and the actual pinned-runtime lane remains HOLD when the authorized
 executable identity is unavailable.
 
-This document does not claim protected inference, provider-route trust, session
-permissions, registered-command execution, autonomous maintenance, operational Git
-integration, or historical acceptance.
+V02 adds the protected ordinary-prompt path: explicit execution-profile selection,
+trusted configuration-source isolation, pre-dispatch authorization, durable session
+creation and dispatch attempts, current-turn attribution, post-execution identity
+verification, ambiguity recovery, and the structured V02 gate. V02 is not
+self-accepted. The actual protected-inference lane remains HOLD while the authorized
+local provider endpoint is unavailable.
+
+This document does not claim remote provider-route trust, registered-command
+execution, autonomous maintenance, operational Git integration, or historical
+acceptance.
 
 ## Scope
 
@@ -42,11 +49,23 @@ S01 additionally provides:
 - trusted inert JSON and Markdown command probes and discovery evidence in the
   single persistence owner.
 
-S01 deliberately does not implement protected inference, provider authentication,
-arbitrary plugin loading, project/global configuration isolation as a complete S02
-inventory, dynamic callback authorization, session permissions, registered-command
-execution, Git rebase/promotion, evidence review, calibration, historical replay,
-or autonomous maintenance.
+V02 additionally provides:
+
+- strict V0 execution-profile fields for provider, registration model, provider
+  modelID, reasoning variant, route, context/output bounds, tools, and role agents;
+- controller-owned trusted projection of providers and role agents, plus an
+  inventory of system/MDM, home, project, instruction, agent, skill, command,
+  plugin, MCP, environment, and endpoint sources;
+- pre-dispatch rejection of unauthorized profiles, roles, agents, models, variants,
+  routes, permissions, candidate overrides, and unsupported mechanisms;
+- durable `session_create` operations, `prepared`/`potentially_sent` dispatch
+  ordering, current-turn terminal evidence, actual assistant identity verification,
+  private prompt/terminal artifacts, and restart reconciliation without blind replay.
+
+V02 deliberately does not implement registered-command execution, command argument
+expansion, callbacks, plugin execution, focus hooks, remote provider routes, Git
+rebase/promotion, evidence review, calibration, historical replay, or autonomous
+maintenance.
 
 ## Module map
 
@@ -65,8 +84,11 @@ or autonomous maintenance.
 | `src/forksync/runtime/identity.py` | Executable path, hash, owner, size, and alias/containment identity checks. |
 | `src/forksync/runtime/registration.py` | Approved installation registration, controller copies, closure manifests, replacement classification. |
 | `src/forksync/runtime/launch.py` | Startup-source preflight, explicit environment, loopback launch, process custody, macOS observations. |
-| `src/forksync/runtime/http.py` | Authenticated fixed-loopback read-only HTTP client and response validation. |
+| `src/forksync/runtime/http.py` | Authenticated fixed-loopback HTTP client, response validation, and ordinary session/prompt operations. |
 | `src/forksync/runtime/readiness.py` | Distinct bounded readiness stages, trusted command projection, discovery evidence. |
+| `src/forksync/runtime/config_isolation.py` | Controller-owned provider/agent projection and configuration-source inventory. |
+| `src/forksync/runtime/authorization.py` | Pre-dispatch role/profile/model/variant/route/permission authorization. |
+| `src/forksync/runtime/sessions.py` | Protected session creation, dispatch attempts, current-turn attribution, and recovery. |
 
 `Persistence` is the only production composition root. Runtime, Git, evidence,
 and workflow slices must consume it rather than opening a second state owner.

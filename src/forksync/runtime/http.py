@@ -193,6 +193,9 @@ class RuntimeHTTPClient:
         *,
         authorization: str | None = None,
         password_override: str | None = None,
+        body: bytes | None = None,
+        content_type: str | None = None,
+        deadline_seconds: float | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         if not path.startswith("/api/") or "://" in path:
             raise SecurityFailure(
@@ -200,7 +203,9 @@ class RuntimeHTTPClient:
                 code="RUNTIME_ENDPOINT_UNTRUSTED",
                 stage="runtime",
             )
-        remaining = float(self.deadline_seconds)
+        remaining = float(
+            self.deadline_seconds if deadline_seconds is None else deadline_seconds
+        )
         if remaining <= 0:
             raise RuntimeHTTPError(
                 "runtime request has no remaining deadline",
@@ -216,6 +221,9 @@ class RuntimeHTTPClient:
                 else (authorization or self._authorization)
             ),
         }
+        if body is not None:
+            headers["Content-Type"] = content_type or "application/json"
+            headers["Content-Length"] = str(len(body))
         connection = http.client.HTTPConnection(
             self.host,
             self.port,
@@ -250,7 +258,7 @@ class RuntimeHTTPClient:
             timer = threading.Timer(budget, interrupt)
             timer.daemon = True
             timer.start()
-            connection.request(method, path, headers=headers)
+            connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             status = response.status
             header_map = {key.lower(): value for key, value in response.getheaders()}
@@ -308,17 +316,13 @@ class RuntimeHTTPClient:
                 response.close()
             connection.close()
 
-    def _get_json(
+    def _check_status(
         self,
-        path: str,
+        status: int,
         *,
-        password_override: str | None = None,
-    ) -> tuple[int, Any]:
-        status, headers, body = self._request(
-            "GET",
-            path,
-            password_override=password_override,
-        )
+        path: str,
+        allowed: tuple[int, ...] = (200,),
+    ) -> None:
         if status in (301, 302, 303, 307, 308):
             raise RuntimeProtocolError(
                 "runtime returned an unexpected redirect",
@@ -343,12 +347,23 @@ class RuntimeHTTPClient:
                 code="RUNTIME_SERVICE_UNAVAILABLE",
                 stage="runtime",
             )
-        if status != 200:
+        if status not in allowed:
             raise RuntimeHTTPError(
-                f"runtime returned unexpected status {status}",
+                f"runtime returned unexpected status {status} for {path}",
                 code="RUNTIME_HTTP_STATUS",
                 stage="runtime",
             )
+
+    def _decode_body(
+        self,
+        status: int,
+        headers: dict[str, str],
+        body: bytes,
+        *,
+        path: str,
+    ) -> Any:
+        if status == 204 or not body:
+            return None
         content_type = headers.get("content-type", "")
         if content_type and "json" not in content_type.lower():
             raise RuntimeProtocolError(
@@ -356,7 +371,84 @@ class RuntimeHTTPClient:
                 code="RUNTIME_RESPONSE_MALFORMED",
                 stage="runtime",
             )
-        return status, _decode_json(body)
+        return _decode_json(body)
+
+    def _get_json(
+        self,
+        path: str,
+        *,
+        password_override: str | None = None,
+        allowed: tuple[int, ...] = (200,),
+        deadline_seconds: float | None = None,
+    ) -> tuple[int, Any]:
+        status, headers, body = self._request(
+            "GET",
+            path,
+            password_override=password_override,
+            deadline_seconds=deadline_seconds,
+        )
+        self._check_status(status, path=path, allowed=allowed)
+        return status, self._decode_body(status, headers, body, path=path)
+
+    def _post_json(
+        self,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        allowed: tuple[int, ...] = (200,),
+        deadline_seconds: float | None = None,
+    ) -> tuple[int, Any]:
+        body = None
+        if payload is not None:
+            try:
+                body = json.dumps(
+                    payload,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode("utf-8")
+            except (TypeError, ValueError) as exc:
+                raise InvalidInputError(
+                    "runtime request payload is not valid JSON",
+                    code="RUNTIME_REQUEST_MALFORMED",
+                    stage="runtime",
+                ) from exc
+        status, headers, response_body = self._request(
+            "POST",
+            path,
+            body=body,
+            content_type="application/json" if body is not None else None,
+            deadline_seconds=deadline_seconds,
+        )
+        self._check_status(status, path=path, allowed=allowed)
+        return status, self._decode_body(
+            status, headers, response_body, path=path
+        )
+
+    @staticmethod
+    def _data_object(payload: Any, *, endpoint: str) -> dict[str, Any]:
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("data"), dict
+        ):
+            raise RuntimeProtocolError(
+                f"runtime {endpoint} response has no data object",
+                code="RUNTIME_RESPONSE_MALFORMED",
+                stage="runtime",
+            )
+        return payload["data"]
+
+    @staticmethod
+    def _data_list(payload: Any, *, endpoint: str) -> list[Any]:
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("data"), list
+        ):
+            raise RuntimeProtocolError(
+                f"runtime {endpoint} response has no data list",
+                code="RUNTIME_RESPONSE_MALFORMED",
+                stage="runtime",
+            )
+        return payload["data"]
 
     def info(self) -> InfoResponse:
         _, payload = self._get_json("/api/info")
@@ -613,6 +705,163 @@ class RuntimeHTTPClient:
                 CommandInfo(name=name, description=description, payload=item)
             )
         return envelope, tuple(commands)
+
+    @staticmethod
+    def _session_path(session_id: str, suffix: str = "") -> str:
+        if not isinstance(session_id, str) or not session_id:
+            raise InvalidInputError(
+                "runtime session identity is required",
+                code="RUNTIME_SESSION_ID",
+                stage="runtime",
+            )
+        encoded = quote(session_id, safe="")
+        return f"/api/session/{encoded}{suffix}"
+
+    def create_session(
+        self,
+        *,
+        session_id: str,
+        agent: str,
+        model: dict[str, Any],
+        location: Path | str,
+        permissions: tuple[dict[str, str], ...] | list[dict[str, str]],
+        deadline_seconds: float | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        resolved = str(Path(location).expanduser().resolve(strict=False))
+        status, payload = self._post_json(
+            "/api/session",
+            {
+                "id": session_id,
+                "agent": agent,
+                "model": model,
+                "location": {"directory": resolved},
+                "permissions": list(permissions),
+            },
+            deadline_seconds=deadline_seconds,
+        )
+        return status, self._data_object(payload, endpoint="/api/session")
+
+    def get_session(
+        self,
+        session_id: str,
+        *,
+        deadline_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        _, payload = self._get_json(
+            self._session_path(session_id),
+            deadline_seconds=deadline_seconds,
+        )
+        return self._data_object(payload, endpoint="session.get")
+
+    def prompt(
+        self,
+        session_id: str,
+        *,
+        text: str,
+        message_id: str,
+        metadata: dict[str, Any] | None = None,
+        delivery: str = "steer",
+        resume: bool = True,
+        deadline_seconds: float | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        status, payload = self._post_json(
+            self._session_path(session_id, "/prompt"),
+            {
+                "id": message_id,
+                "text": text,
+                "metadata": metadata or {},
+                "delivery": delivery,
+                "resume": resume,
+            },
+            deadline_seconds=deadline_seconds,
+        )
+        return status, self._data_object(payload, endpoint="session.prompt")
+
+    def wait(
+        self,
+        session_id: str,
+        *,
+        deadline_seconds: float | None = None,
+    ) -> int:
+        status, _ = self._post_json(
+            f"/api/experimental/session/{quote(session_id, safe='')}/wait",
+            allowed=(200, 204),
+            deadline_seconds=deadline_seconds,
+        )
+        return status
+
+    def messages(
+        self,
+        session_id: str,
+        *,
+        deadline_seconds: float | None = None,
+    ) -> list[dict[str, Any]]:
+        _, payload = self._get_json(
+            self._session_path(session_id, "/message"),
+            deadline_seconds=deadline_seconds,
+        )
+        data = self._data_list(payload, endpoint="session.message")
+        if not all(isinstance(item, dict) for item in data):
+            raise RuntimeProtocolError(
+                "runtime session message entry is not an object",
+                code="RUNTIME_RESPONSE_MALFORMED",
+                stage="runtime",
+            )
+        return list(data)
+
+    def inbox(
+        self,
+        session_id: str,
+        *,
+        deadline_seconds: float | None = None,
+    ) -> list[dict[str, Any]]:
+        _, payload = self._get_json(
+            self._session_path(session_id, "/inbox"),
+            deadline_seconds=deadline_seconds,
+        )
+        data = self._data_list(payload, endpoint="session.inbox")
+        if not all(isinstance(item, dict) for item in data):
+            raise RuntimeProtocolError(
+                "runtime session inbox entry is not an object",
+                code="RUNTIME_RESPONSE_MALFORMED",
+                stage="runtime",
+            )
+        return list(data)
+
+    def export_session(
+        self,
+        session_id: str,
+        *,
+        deadline_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        _, payload = self._get_json(
+            f"/api/experimental/session/{quote(session_id, safe='')}/export",
+            deadline_seconds=deadline_seconds,
+        )
+        return self._data_object(payload, endpoint="session.export")
+
+    def interrupt(
+        self,
+        session_id: str,
+        *,
+        resume: bool = False,
+        deadline_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        query = urlencode({"resume": "true" if resume else "false"})
+        _, payload = self._post_json(
+            self._session_path(session_id, "/interrupt") + "?" + query,
+            {},
+            deadline_seconds=deadline_seconds,
+        )
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("interrupted"), bool
+        ):
+            raise RuntimeProtocolError(
+                "runtime interrupt response is malformed",
+                code="RUNTIME_RESPONSE_MALFORMED",
+                stage="runtime",
+            )
+        return payload
 
     def auth_rejection_status(self) -> int:
         """Probe the protected endpoint with a wrong password and return 401/403."""

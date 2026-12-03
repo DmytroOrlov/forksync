@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Mapping
+from urllib.parse import urlsplit
 
 from .errors import BlockedError, InvalidInputError, RecoverableError
 from .ids import validate_opaque_identity, validate_sha256
@@ -52,15 +53,18 @@ SECURITY_KEYS: Final[frozenset[str]] = frozenset(
         "require_read_only_review",
         "require_controller_git",
         "runtime_home",
+        "protected_profile",
     }
 )
+SECURITY_REQUIRED_KEYS: Final[frozenset[str]] = SECURITY_KEYS - {"protected_profile"}
 LIMIT_KEYS: Final[frozenset[str]] = frozenset(
     {"max_wall_seconds", "max_model_calls", "max_retries", "max_cost_usd"}
 )
+LIMIT_REQUIRED_KEYS: Final[frozenset[str]] = LIMIT_KEYS - {"max_cost_usd"}
 CALIBRATION_KEYS: Final[frozenset[str]] = frozenset(
     {"strategy", "min_samples", "allow_transfer", "transfer_requires_compatible_profile"}
 )
-PROFILE_KEYS: Final[frozenset[str]] = frozenset(
+PROFILE_REQUIRED_KEYS: Final[frozenset[str]] = frozenset(
     {
         "executable",
         "expected_version",
@@ -74,10 +78,29 @@ PROFILE_KEYS: Final[frozenset[str]] = frozenset(
         "command_allowlist",
     }
 )
+PROFILE_V02_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "provider",
+        "variant",
+        "provider_package",
+        "base_url",
+        "provider_model_id",
+        "context_limit",
+        "output_limit",
+        "tools",
+        "reasoning",
+        "reasoning_effort",
+        "provider_auth_env",
+        "model_body",
+    }
+)
+PROFILE_KEYS: Final[frozenset[str]] = PROFILE_REQUIRED_KEYS | PROFILE_V02_KEYS
 ROLE_KEYS: Final[frozenset[str]] = frozenset(
     {"planning", "implementation", "review"}
 )
 FOCUS_VALUES: Final[frozenset[str]] = frozenset({"enabled", "disabled"})
+ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+PROVIDER_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
 
 
 class ConfigError(InvalidInputError):
@@ -92,7 +115,7 @@ class Limits:
     max_wall_seconds: int
     max_model_calls: int
     max_retries: int
-    max_cost_usd: float
+    max_cost_usd: float | None
 
 
 @dataclass(frozen=True)
@@ -102,6 +125,7 @@ class SecurityPolicy:
     require_read_only_review: bool
     require_controller_git: bool
     runtime_home: str
+    protected_profile: str | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +141,53 @@ class RuntimeProfile:
     config_dir: str
     role_agents: Mapping[str, str]
     command_allowlist: tuple[str, ...]
+    provider: str | None = None
+    variant: str | None = None
+    provider_package: str | None = None
+    base_url: str | None = None
+    provider_model_id: str | None = None
+    context_limit: int | None = None
+    output_limit: int | None = None
+    tools: bool | None = None
+    reasoning: bool | None = None
+    reasoning_effort: str | None = None
+    provider_auth_env: str | None = None
+    model_body: Mapping[str, Any] | None = None
+
+    @property
+    def provider_id(self) -> str:
+        return self.provider or self.model.split("/", 1)[0]
+
+    @property
+    def registration_model_id(self) -> str:
+        remainder = self.model.split("/", 1)[1]
+        return remainder.split("#", 1)[0]
+
+    @property
+    def model_variant(self) -> str | None:
+        remainder = self.model.split("/", 1)[1]
+        return remainder.split("#", 1)[1] if "#" in remainder else None
+
+    @property
+    def selected_variant(self) -> str | None:
+        return self.variant or self.model_variant
+
+    @property
+    def is_v02(self) -> bool:
+        return all(
+            value is not None
+            for value in (
+                self.provider,
+                self.variant,
+                self.provider_package,
+                self.base_url,
+                self.provider_model_id,
+                self.context_limit,
+                self.output_limit,
+                self.tools,
+                self.reasoning,
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -304,6 +375,42 @@ def _require_hex_digest(value: Any, path: str) -> str:
         raise ConfigError(f"{path} must be a lowercase SHA-256 digest", code="CONFIG_HASH") from exc
 
 
+def split_model_ref(model: str) -> tuple[str, str, str | None]:
+    """Split a strict provider/model#variant selection into its parts."""
+
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+        raise ConfigError("model reference has an invalid form", code="CONFIG_MODEL")
+    provider, remainder = model.split("/", 1)
+    if "#" in remainder:
+        model_id, variant = remainder.split("#", 1)
+        return provider, model_id, variant
+    return provider, remainder, None
+
+
+def require_local_provider_route(base_url: str, path: str = "base_url") -> str:
+    """Accept only an explicit HTTP loopback provider route."""
+
+    try:
+        parsed = urlsplit(base_url)
+    except ValueError as exc:
+        raise ConfigError(f"{path} is not a valid URL", code="CONFIG_ROUTE") from exc
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname != "127.0.0.1"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port is None
+        or parsed.path not in ("/v1", "/v1/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ConfigError(
+            f"{path} must be an explicit http://127.0.0.1:<port>/v1 loopback route",
+            code="CONFIG_ROUTE_UNSUPPORTED",
+        )
+    return base_url
+
+
 def _require_string_list(
     value: Any,
     path: str,
@@ -326,7 +433,7 @@ def _require_string_list(
 
 def _parse_security(payload: dict[str, Any], path: str = "security") -> dict[str, Any]:
     _reject_unknown(payload, SECURITY_KEYS, path)
-    missing = sorted(SECURITY_KEYS - set(payload))
+    missing = sorted(SECURITY_REQUIRED_KEYS - set(payload))
     if missing:
         raise ConfigError(
             f"missing required keys in {path}: {', '.join(missing)}",
@@ -343,6 +450,16 @@ def _parse_security(payload: dict[str, Any], path: str = "security") -> dict[str
                 f"{path}.allow_system_config_hashes[{index}] must be a SHA-256 digest",
                 code="CONFIG_HASH",
             ) from exc
+    protected_profile = payload.get("protected_profile")
+    if protected_profile is not None:
+        protected_profile = _require_str(
+            protected_profile, f"{path}.protected_profile"
+        )
+        if not PROFILE_NAME_RE.fullmatch(protected_profile):
+            raise ConfigError(
+                f"{path}.protected_profile has an invalid form",
+                code="CONFIG_VALUE",
+            )
     return {
         "require_bundled_ca": _require_bool(
             payload["require_bundled_ca"], f"{path}.require_bundled_ca"
@@ -357,12 +474,13 @@ def _parse_security(payload: dict[str, Any], path: str = "security") -> dict[str
         "runtime_home": _require_state_relative_path(
             payload["runtime_home"], f"{path}.runtime_home"
         ),
+        "protected_profile": protected_profile,
     }
 
 
 def _parse_limits(payload: dict[str, Any], path: str = "limits") -> dict[str, Any]:
     _reject_unknown(payload, LIMIT_KEYS, path)
-    missing = sorted(LIMIT_KEYS - set(payload))
+    missing = sorted(LIMIT_REQUIRED_KEYS - set(payload))
     if missing:
         raise ConfigError(
             f"missing required keys in {path}: {', '.join(missing)}",
@@ -378,8 +496,12 @@ def _parse_limits(payload: dict[str, Any], path: str = "limits") -> dict[str, An
         "max_retries": _require_int(
             payload["max_retries"], f"{path}.max_retries", minimum=0
         ),
-        "max_cost_usd": _require_number(
-            payload["max_cost_usd"], f"{path}.max_cost_usd", minimum=0.0
+        "max_cost_usd": (
+            None
+            if payload.get("max_cost_usd") is None
+            else _require_number(
+                payload["max_cost_usd"], f"{path}.max_cost_usd", minimum=0.0
+            )
         ),
     }
 
@@ -424,7 +546,7 @@ def _parse_profile(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not PROFILE_NAME_RE.fullmatch(name):
         raise ConfigError(f"invalid runtime profile name: {name!r}", code="CONFIG_PROFILE")
     _reject_unknown(payload, PROFILE_KEYS, path)
-    missing = sorted(PROFILE_KEYS - set(payload))
+    missing = sorted(PROFILE_REQUIRED_KEYS - set(payload))
     if missing:
         raise ConfigError(
             f"missing required keys in {path}: {', '.join(missing)}",
@@ -433,6 +555,7 @@ def _parse_profile(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     model = _require_str(payload["model"], f"{path}.model")
     if not MODEL_RE.fullmatch(model):
         raise ConfigError(f"{path}.model has an invalid form", code="CONFIG_MODEL")
+    model_provider, model_id, model_variant = split_model_ref(model)
     focus = _require_str(payload["focus"], f"{path}.focus")
     if focus not in FOCUS_VALUES:
         raise ConfigError(f"{path}.focus is unsupported", code="CONFIG_VALUE")
@@ -455,6 +578,109 @@ def _parse_profile(name: str, payload: dict[str, Any]) -> dict[str, Any]:
                 code="CONFIG_VALUE",
             )
         role_agents[role] = agent
+
+    selected = set(payload) & PROFILE_V02_KEYS
+    provider: str | None = None
+    variant: str | None = None
+    provider_package: str | None = None
+    base_url: str | None = None
+    provider_model_id: str | None = None
+    context_limit: int | None = None
+    output_limit: int | None = None
+    tools: bool | None = None
+    reasoning: bool | None = None
+    reasoning_effort: str | None = None
+    provider_auth_env: str | None = None
+    model_body: dict[str, Any] | None = None
+    if selected:
+        required = PROFILE_V02_KEYS - {
+            "reasoning_effort",
+            "provider_auth_env",
+            "model_body",
+        }
+        missing_v02 = sorted(required - set(payload))
+        if missing_v02:
+            raise ConfigError(
+                f"incomplete V0 execution profile in {path}; missing: "
+                f"{', '.join(missing_v02)}",
+                code="CONFIG_PROFILE_INCOMPLETE",
+            )
+        provider = _require_str(payload["provider"], f"{path}.provider")
+        if provider != model_provider:
+            raise ConfigError(
+                f"{path}.provider must match the provider in {path}.model",
+                code="CONFIG_PROFILE_MISMATCH",
+            )
+        variant = _require_str(payload["variant"], f"{path}.variant")
+        if model_variant is None or variant != model_variant:
+            raise ConfigError(
+                f"{path}.variant must match the variant in {path}.model",
+                code="CONFIG_PROFILE_MISMATCH",
+            )
+        provider_package = _require_str(
+            payload["provider_package"], f"{path}.provider_package"
+        )
+        base_url = require_local_provider_route(
+            _require_str(payload["base_url"], f"{path}.base_url"),
+            f"{path}.base_url",
+        )
+        provider_model_id = _require_str(
+            payload["provider_model_id"], f"{path}.provider_model_id"
+        )
+        if not PROVIDER_MODEL_RE.fullmatch(provider_model_id):
+            raise ConfigError(
+                f"{path}.provider_model_id has an invalid form",
+                code="CONFIG_VALUE",
+            )
+        context_limit = _require_int(
+            payload["context_limit"], f"{path}.context_limit", minimum=1
+        )
+        output_limit = _require_int(
+            payload["output_limit"], f"{path}.output_limit", minimum=1
+        )
+        if output_limit > context_limit:
+            raise ConfigError(
+                f"{path}.output_limit cannot exceed context_limit",
+                code="CONFIG_BOUND",
+            )
+        tools = _require_bool(payload["tools"], f"{path}.tools")
+        reasoning = _require_bool(payload["reasoning"], f"{path}.reasoning")
+        if "reasoning_effort" in payload:
+            reasoning_effort = _require_str(
+                payload["reasoning_effort"], f"{path}.reasoning_effort"
+            )
+            if not SAFE_STRING_RE.fullmatch(reasoning_effort):
+                raise ConfigError(
+                    f"{path}.reasoning_effort has an invalid form",
+                    code="CONFIG_VALUE",
+                )
+        if reasoning and reasoning_effort is None:
+            reasoning_effort = variant
+        if not reasoning and reasoning_effort is not None:
+            raise ConfigError(
+                f"{path}.reasoning_effort is not applicable when reasoning is false",
+                code="CONFIG_CONTRADICTION",
+            )
+        if "provider_auth_env" in payload:
+            provider_auth_env = _require_str(
+                payload["provider_auth_env"], f"{path}.provider_auth_env"
+            )
+            if not ENV_NAME_RE.fullmatch(provider_auth_env):
+                raise ConfigError(
+                    f"{path}.provider_auth_env has an invalid environment name",
+                    code="CONFIG_VALUE",
+                )
+        if "model_body" in payload:
+            body = _require_table(payload["model_body"], f"{path}.model_body")
+            _reject_secrets(body, f"{path}.model_body")
+            try:
+                canonical_json(body)
+            except (TypeError, ValueError) as exc:
+                raise ConfigError(
+                    f"{path}.model_body must contain finite JSON values",
+                    code="CONFIG_TYPE",
+                ) from exc
+            model_body = copy.deepcopy(body)
     return {
         "executable": _require_absolute_path(
             payload["executable"], f"{path}.executable"
@@ -482,6 +708,18 @@ def _parse_profile(name: str, payload: dict[str, Any]) -> dict[str, Any]:
                 pattern=COMMAND_RE,
             )
         ),
+        "provider": provider,
+        "variant": variant,
+        "provider_package": provider_package,
+        "base_url": base_url,
+        "provider_model_id": provider_model_id,
+        "context_limit": context_limit,
+        "output_limit": output_limit,
+        "tools": tools,
+        "reasoning": reasoning,
+        "reasoning_effort": reasoning_effort,
+        "provider_auth_env": provider_auth_env,
+        "model_body": model_body,
     }
 
 
@@ -520,6 +758,14 @@ def parse_global_config(
         name: _parse_profile(name, _require_table(profile, f"runtime.profiles.{name}"))
         for name, profile in sorted(profiles_payload.items())
     }
+    if (
+        security["protected_profile"] is not None
+        and security["protected_profile"] not in profiles
+    ):
+        raise ConfigError(
+            "security.protected_profile references an unknown runtime profile",
+            code="CONFIG_PROFILE_REFERENCE",
+        )
 
     redacted = redact(table)
     canonical = canonical_json(redacted)
@@ -532,6 +778,7 @@ def parse_global_config(
             require_read_only_review=security["require_read_only_review"],
             require_controller_git=security["require_controller_git"],
             runtime_home=security["runtime_home"],
+            protected_profile=security["protected_profile"],
         ),
         limits=Limits(
             max_wall_seconds=limits["max_wall_seconds"],
@@ -552,6 +799,22 @@ def parse_global_config(
                 config_dir=profile["config_dir"],
                 role_agents=MappingProxyType(dict(profile["role_agents"])),
                 command_allowlist=tuple(profile["command_allowlist"]),
+                provider=profile["provider"],
+                variant=profile["variant"],
+                provider_package=profile["provider_package"],
+                base_url=profile["base_url"],
+                provider_model_id=profile["provider_model_id"],
+                context_limit=profile["context_limit"],
+                output_limit=profile["output_limit"],
+                tools=profile["tools"],
+                reasoning=profile["reasoning"],
+                reasoning_effort=profile["reasoning_effort"],
+                provider_auth_env=profile["provider_auth_env"],
+                model_body=(
+                    None
+                    if profile["model_body"] is None
+                    else MappingProxyType(dict(profile["model_body"]))
+                ),
             )
             for name, profile in profiles.items()
         }),
@@ -649,6 +912,13 @@ def _validate_security_override(
             f"{path}.allow_system_config_hashes cannot add trusted hashes",
             code="CONFIG_TRUST_WEAKENING",
         )
+    if "protected_profile" in override and parsed["protected_profile"] != parent.get(
+        "protected_profile"
+    ):
+        raise ConfigError(
+            f"{path}.protected_profile cannot be changed by a lower authority",
+            code="CONFIG_TRUST_WEAKENING",
+        )
     return {
         key: parsed[key]
         for key in override
@@ -663,7 +933,16 @@ def _validate_limits_override(
     _reject_unknown(override, LIMIT_KEYS, path)
     parsed = _parse_limits({**parent, **override}, path)
     for key in LIMIT_KEYS:
-        if parsed[key] > parent[key]:
+        child = parsed[key]
+        parent_value = parent.get(key)
+        if child is None:
+            if parent_value is not None:
+                raise ConfigError(
+                    f"{path}.{key} cannot remove the parent hard limit",
+                    code="CONFIG_TRUST_WEAKENING",
+                )
+            continue
+        if parent_value is not None and child > parent_value:
             raise ConfigError(
                 f"{path}.{key} cannot exceed the parent limit",
                 code="CONFIG_TRUST_WEAKENING",

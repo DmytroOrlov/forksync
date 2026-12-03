@@ -139,7 +139,7 @@ and acceptance obligations.`
 observed, identity-verified, interrupted, and recovered without blind redispatch. This is the
 earliest executable product milestone, not yet fork maintenance.
 
-- [ ] V001 [US3] Implement the selected execution-profile configuration and trusted
+- [x] V001 [US3] Implement the selected execution-profile configuration and trusted
   configuration-source isolation for the ordinary prompt path in `src/forksync/config.py` and
   `src/forksync/runtime/config_isolation.py`; require an explicitly selected provider, model,
   variant, agent, and runtime profile; record the actual selected values; do not hardcode a
@@ -148,14 +148,14 @@ earliest executable product milestone, not yet fork maintenance.
   must not affect the protected profile. Extend `tests/unit/test_config.py` and
   `tests/runtime/test_v02_protected_path.py`. FR-V0-020–FR-V0-022, FR-V0-026–FR-V0-027;
   data-model.md `execution_profile`, `config_snapshot`, `trust_observation`; depends S01.
-- [ ] V002 [US3] Implement pre-dispatch authorization and unsupported-mechanism denial in
+- [x] V002 [US3] Implement pre-dispatch authorization and unsupported-mechanism denial in
   `src/forksync/runtime/authorization.py`; authorize the ordinary prompt role, selected profile,
   agent/model/variant, scope, and permissions; reject candidate-controlled trust, profile,
   permission, or acceptance overrides; explicitly deny registered-command execution, command
   argument expansion, argument/agent/model overrides, callbacks, plugin-provided execution, and
   implementation-focus hooks; a slash-prefixed string remains an ordinary prompt. Extend
   `tests/runtime/test_v02_protected_path.py`. FR-V0-022, FR-V0-027–FR-V0-028; depends V001.
-- [ ] V003 [US3] Implement session creation, durable dispatch attempts, current-turn terminal
+- [x] V003 [US3] Implement session creation, durable dispatch attempts, current-turn terminal
   attribution, and post-execution identity verification in `src/forksync/runtime/sessions.py`;
   record `session_create` as a distinct operation before its boundary; persist the actual session
   identity; persist `prepared` and `potentially_sent` before the prompt boundary; observe the
@@ -164,7 +164,7 @@ earliest executable product milestone, not yet fork maintenance.
   `tests/runtime/test_v02_protected_path.py` plus focused unit tests using the existing S00
   repositories. FR-V0-022–FR-V0-024, FR-V0-026; data-model.md `agent_session`,
   `dispatch_attempt`, `operation`; depends V002.
-- [ ] V004 [US3] Implement dispatch ambiguity, restart recovery, and credential exclusion in
+- [x] V004 [US3] Implement dispatch ambiguity, restart recovery, and credential exclusion in
   `src/forksync/runtime/sessions.py` and the existing state owners; reconcile a
   `potentially_sent` attempt and an interrupted session creation; never blindly redispatch;
   block checkpoint advance on an unknown outcome; ensure credentials, server passwords, and
@@ -180,7 +180,7 @@ earliest executable product milestone, not yet fork maintenance.
   `tests/runtime/test_v02_protected_path.py`. FR-V0-020–FR-V0-026; SC-V0-010 partial; depends
   V001–V004. Before the first real request, establish all applicable pre-dispatch controls,
   including effective role permissions, exact local route, and enforceable resource limits.
-- [ ] V006 [US3] Implement the small structured V0 gate runner in `tests/support/v0_gate.py`
+- [x] V006 [US3] Implement the small structured V0 gate runner in `tests/support/v0_gate.py`
   using `unittest.TestLoader`/`TestResult`; record the selected module and test identifiers,
   result, source identity, and required real integration observations without parsing text
   output. Run the V02 gate: configuration isolation, pre-dispatch denial, ordinary prompt

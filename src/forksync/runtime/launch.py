@@ -71,9 +71,21 @@ class IsolatedEnvironment:
             "root": self.root,
             "directories": dict(self.directories),
             "values": {
-                key: value
+                key: (
+                    "[REDACTED]"
+                    if any(
+                        marker in key.upper()
+                        for marker in (
+                            "PASSWORD",
+                            "SECRET",
+                            "TOKEN",
+                            "API_KEY",
+                            "CREDENTIAL",
+                        )
+                    )
+                    else value
+                )
                 for key, value in self.values.items()
-                if key != "OPENCODE_SERVER_PASSWORD"
             },
         }
 
@@ -421,10 +433,13 @@ def create_isolated_environment(
     *,
     password: str | None = None,
     path: str = MINIMAL_PATH,
+    extra_values: Mapping[str, str] | None = None,
 ) -> IsolatedEnvironment:
     """Create one fresh controller-owned startup environment.
 
-    Existing directories are never adopted, chmodded, or reused.
+    Existing directories are never adopted, chmodded, or reused. ``extra_values``
+    is the explicit controller-owned allowlist for provider authentication or
+    locale inputs; arbitrary process environment is never inherited.
     """
 
     root_path = Path(root).expanduser()
@@ -473,6 +488,34 @@ def create_isolated_environment(
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE": "1",
         }
+        if extra_values:
+            for key, value in extra_values.items():
+                if (
+                    not isinstance(key, str)
+                    or not key
+                    or key != key.strip()
+                    or "\x00" in key
+                    or "\n" in key
+                    or "\r" in key
+                ):
+                    raise InvalidInputError(
+                        "extra environment key is invalid",
+                        code="RUNTIME_ENVIRONMENT_KEY",
+                        stage="runtime",
+                    )
+                if not isinstance(value, str) or "\x00" in value:
+                    raise InvalidInputError(
+                        f"extra environment value is invalid for {key}",
+                        code="RUNTIME_ENVIRONMENT_VALUE",
+                        stage="runtime",
+                    )
+                if key in values or key == "OPENCODE_SERVER_PASSWORD":
+                    raise SecurityFailure(
+                        f"extra environment cannot replace protected setting: {key}",
+                        code="RUNTIME_ENVIRONMENT_OVERRIDE",
+                        stage="runtime",
+                    )
+                values[key] = value
     except BaseException:
         shutil.rmtree(root_path, ignore_errors=True)
         raise
@@ -541,6 +584,7 @@ def verify_isolated_environment(
     *,
     trusted_sources: tuple[tuple[Path | str, str], ...] | list[tuple[Path | str, str]],
     allow_work_entries: bool = True,
+    allow_home_entries: bool = False,
 ) -> None:
     root = _verified_directory(Path(environment.root), owner_uid=os.getuid())
     directories = {
@@ -548,7 +592,7 @@ def verify_isolated_environment(
         for name, path in environment.directories.items()
     }
     home_entries = list(directories["home"].iterdir())
-    if home_entries:
+    if home_entries and not allow_home_entries:
         stray = home_entries[0]
         raise SecurityFailure(
             f"isolated HOME contains unapproved material: {stray}",

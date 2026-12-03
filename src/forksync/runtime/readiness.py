@@ -171,21 +171,30 @@ def _write_private(path: Path, content: bytes, mode: int = 0o600) -> str:
 
 def build_trusted_command_projection(
     config_dir: Path | str,
+    *,
+    extra_document: dict[str, Any] | None = None,
 ) -> tuple[TrustedCommand, ...]:
-    """Project exactly two inert probes through trusted JSON and Markdown sources."""
+    """Project inert command probes plus any controller-owned trusted settings."""
 
     root = Path(config_dir).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     json_template = "ForkSync S01 inert JSON probe. No action is authorized."
     markdown_template = "ForkSync S01 inert Markdown probe. No action is authorized."
-    document = {
-        "commands": {
-            JSON_PROBE_NAME: {
-                "template": json_template,
-                "description": "ForkSync S01 inert JSON registration probe",
-            }
-        }
+    document: dict[str, Any] = {}
+    if extra_document:
+        if not isinstance(extra_document, dict):
+            raise InvalidInputError(
+                "trusted projection document must be an object",
+                code="RUNTIME_PROJECTION_DOCUMENT",
+                stage="runtime",
+            )
+        document.update(extra_document)
+    commands = dict(document.get("commands") or {})
+    commands[JSON_PROBE_NAME] = {
+        "template": json_template,
+        "description": "ForkSync S01 inert JSON registration probe",
     }
+    document["commands"] = commands
     config_path = root / "opencode.json"
     config_hash = _write_private(
         config_path,
