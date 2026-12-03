@@ -12,6 +12,54 @@ from ..ids import new_opaque_id
 from ..projects import verify_repository
 
 
+def _require_executed_replacement_controls(
+    persistence, connection, previous, evidence
+):
+    """Require each named control artifact to be raw output of a passing run.
+
+    The current durable model records executed assertions as validation runs.
+    A replacement therefore has to cite stdout from a passing run of the
+    superseded definition, not an unrelated nonempty artifact.
+    """
+    previous_id = previous["validation_definition_id"]
+    for key in ("positive_evidence", "negative_evidence"):
+        artifact_id = evidence[key]
+        stdout = persistence.artifacts.get(artifact_id, connection=connection)
+        runs = connection.execute(
+            "SELECT d.*, v.policy_artifact_id AS run_policy_artifact_id "
+            "FROM validation_run v JOIN validation_definition d "
+            "ON d.validation_definition_id = v.validation_definition_id "
+            "WHERE v.stdout_artifact_id = ? AND v.validation_definition_id = ? "
+            "AND v.result = 'pass' AND v.exit_code = d.expected_exit "
+            "ORDER BY v.ended_at DESC",
+            (artifact_id, previous_id),
+        ).fetchall()
+        for run in runs:
+            definition = {
+                name: run[name]
+                for name in run.keys()
+                if name != "run_policy_artifact_id"
+            }
+            policy = json.loads(
+                persistence.artifacts.get(
+                    run["run_policy_artifact_id"], connection=connection
+                )
+            )
+            if (
+                definition == policy
+                and definition["assertion_selector"].encode("utf-8")
+                in stdout.splitlines()
+            ):
+                break
+        else:
+            raise InvalidInputError(
+                "replacement evidence must be executed output from a passing "
+                "control run of the superseded definition",
+                code="VALIDATION_REPLACEMENT_EVIDENCE",
+                stage="validation",
+            )
+
+
 def approve_validation(
     persistence, contract_id, *, repository, upstream_sha, argv,
     assertion_selector, keeper_ids, timeout_seconds, expected_exit=0,
@@ -77,16 +125,6 @@ def approve_validation(
                 code="VALIDATION_REPLACEMENT_APPROVAL_REQUIRED",
                 stage="validation",
             )
-        for key in ("positive_evidence", "negative_evidence"):
-            if not persistence.artifacts.get(independent_verification[key]):
-                raise InvalidInputError(
-                    "replacement evidence must include both executed behavioral controls",
-                    code="VALIDATION_REPLACEMENT_EVIDENCE",
-                    stage="validation",
-                )
-        approval = persistence.artifacts.put_bytes(
-            json.dumps(independent_verification, sort_keys=True).encode(), "application/json"
-        ).artifact_id
 
     identifier = new_opaque_id()
     with persistence.transaction() as connection:
@@ -119,6 +157,45 @@ def approve_validation(
                     code="VALIDATION_REPLACEMENT_KEEPERS",
                     stage="validation",
                 )
+            if (previous["project_id"], previous["upstream_sha"], previous["cwd"]) != (
+                contract.project_id, upstream_sha, str(cwd),
+            ):
+                raise InvalidInputError(
+                    "replacement is not revision-specific to the approved checkout",
+                    code="VALIDATION_REPLACEMENT_SCOPE",
+                    stage="validation",
+                )
+            _require_executed_replacement_controls(
+                persistence, connection, previous, independent_verification
+            )
+            # The durable model has no executed record for a new command and no
+            # command-to-keeper-path mapping. A changed command or relocated
+            # keeper therefore has no supported equivalence proof.
+            if relocations:
+                raise InvalidInputError(
+                    "keeper relocation cannot be tied to the executed control "
+                    "command by the current validation records",
+                    code="VALIDATION_REPLACEMENT_UNSUPPORTED",
+                    stage="validation",
+                )
+            if (
+                previous["argv_json"] != json.dumps(argv)
+                or previous["assertion_selector"] != assertion_selector
+                or previous["expected_exit"] != expected_exit
+                or previous["inputs_json"]
+                != json.dumps(input_hashes, sort_keys=True)
+            ):
+                raise InvalidInputError(
+                    "validation replacement changes the executed assertion command "
+                    "without supported new-control evidence",
+                    code="VALIDATION_REPLACEMENT_UNSUPPORTED",
+                    stage="validation",
+                )
+            approval = persistence.artifacts.put_bytes(
+                json.dumps(independent_verification, sort_keys=True).encode(),
+                "application/json",
+                connection=connection,
+            ).artifact_id
         else:
             for keeper in expected:
                 existing = connection.execute(

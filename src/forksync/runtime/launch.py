@@ -6,6 +6,7 @@ import ctypes
 import hashlib
 import os
 import pwd
+import select
 import shutil
 import stat
 import secrets
@@ -249,22 +250,33 @@ def probe_interpreter_executable(interpreter: Path | str) -> str:
             stage="runtime",
         )
     process = subprocess.Popen(
-        [str(resolved), "-c", "import time; time.sleep(1.0)"],
+        [
+            str(resolved),
+            "-c",
+            (
+                "import time\n"
+                "print('fixture-interpreter-ready', flush=True)\n"
+                "time.sleep(1.0)\n"
+            ),
+        ],
         shell=False,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
     try:
-        time.sleep(0.2)
-        deadline = time.monotonic() + 5.0
-        observed = None
-        while time.monotonic() < deadline:
-            observed = _pid_path(process.pid)
-            if observed is not None:
-                break
-            time.sleep(0.02)
+        # /usr/bin/python3 is a launcher that execs the framework binary. The
+        # acknowledgement is emitted by the final interpreter, so the identity
+        # observed afterwards cannot be the pre-exec launcher.
+        ready, _, _ = select.select([process.stdout], [], [], 5.0)
+        if not ready or process.stdout.readline() != b"fixture-interpreter-ready\n":
+            raise SecurityFailure(
+                "test interpreter did not acknowledge startup",
+                code="RUNTIME_PROCESS_OBSERVATION_UNAVAILABLE",
+                stage="runtime",
+            )
+        observed = _pid_path(process.pid)
         if observed is None:
             raise SecurityFailure(
                 "test interpreter identity could not be observed",
@@ -273,6 +285,7 @@ def probe_interpreter_executable(interpreter: Path | str) -> str:
             )
         return observed
     finally:
+        process.stdout.close()
         try:
             process.wait(timeout=3)
         except subprocess.TimeoutExpired:

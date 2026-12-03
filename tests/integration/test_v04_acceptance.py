@@ -384,6 +384,37 @@ class V04AcceptanceTests(unittest.TestCase):
                 **command_policy,
             )
         self.assertEqual(unverified.exception.code, "VALIDATION_REPLACEMENT_APPROVAL_REQUIRED")
+        with persistence.read_connection() as connection:
+            definitions_before = connection.execute(
+                "SELECT COUNT(*) FROM validation_definition"
+            ).fetchone()[0]
+        unrelated_positive = persistence.artifacts.put_bytes(
+            b"unrelated positive evidence", "text/plain"
+        )
+        unrelated_negative = persistence.artifacts.put_bytes(
+            b"unrelated negative evidence", "text/plain"
+        )
+        with self.assertRaises(InvalidInputError) as unrelated_evidence:
+            approve_validation(
+                persistence, contract.contract_id, supersedes=definition,
+                argv=[sys.executable, "-IB", "-c", "print('keeper executed')"],
+                independent_verification={
+                    "reviewer": "independent-fixture",
+                    "assertion_mapping": "process(0) still returns 100",
+                    "positive_evidence": unrelated_positive.artifact_id,
+                    "negative_evidence": unrelated_negative.artifact_id,
+                },
+                keeper_relocations={keepers[0]: "src/relocated_engine.py"},
+                **command_policy,
+            )
+        self.assertEqual(
+            unrelated_evidence.exception.code, "VALIDATION_REPLACEMENT_EVIDENCE"
+        )
+        with persistence.read_connection() as connection:
+            definitions_after = connection.execute(
+                "SELECT COUNT(*) FROM validation_definition"
+            ).fetchone()[0]
+        self.assertEqual(definitions_after, definitions_before)
         candidate = create_initial_candidate(
             persistence, run_id=run_id, repository=repository, branch=branch,
             upstream_sha=self.history.u0, fork_sha=self.history.f0,

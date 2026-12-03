@@ -912,6 +912,63 @@ class V02ProtectedPathTests(unittest.TestCase):
             ambiguous_session.session_id
         )
         self.assertEqual(session.actual_model, FIXTURE_MODEL)
+        with ambiguous_runtime.persistence.transaction() as connection:
+            connection.execute(
+                "UPDATE agent_session SET actual_provider = NULL, actual_model = NULL, "
+                "actual_variant = NULL, actual_agent = NULL WHERE session_id = ?",
+                (ambiguous_session.session_id,),
+            )
+        incomplete_runtime = ambiguous_runtime.reopen()
+        incomplete_recovery = incomplete_runtime.recover_run()
+        self.assertEqual(
+            [
+                item
+                for item in incomplete_recovery
+                if item.get("attempt_id") == attempts[0].attempt_id
+            ],
+            [
+                {
+                    "attempt_id": attempts[0].attempt_id,
+                    "kind": "dispatch",
+                    "status": "hold",
+                    "reason": "AUTH_EXECUTION_IDENTITY_MISSING",
+                }
+            ],
+        )
+        with self.assertRaises(BlockedError) as incomplete_send:
+            incomplete_runtime.dispatch(
+                session_id=ambiguous_session.session_id,
+                role="implementation",
+                prompt="Incomplete completed-dispatch evidence must block a new send.",
+            )
+        self.assertEqual(
+            incomplete_send.exception.code, "HOLD_DISPATCH_IDENTITY_INCOMPLETE"
+        )
+        with ambiguous_runtime.persistence.transaction() as connection:
+            connection.execute(
+                "UPDATE agent_session SET actual_provider = 'contradictory-provider', "
+                "actual_model = 'contradictory-model', actual_variant = 'contradictory', "
+                "actual_agent = 'contradictory-agent' WHERE session_id = ?",
+                (ambiguous_session.session_id,),
+            )
+        contradictory_recovery = incomplete_runtime.recover_run()
+        self.assertTrue(
+            any(
+                item.get("attempt_id") == attempts[0].attempt_id
+                and item.get("status") == "hold"
+                and item.get("reason") == "AUTH_SESSION_IDENTITY_MISMATCH"
+                for item in contradictory_recovery
+            )
+        )
+        with self.assertRaises(BlockedError) as contradictory_send:
+            incomplete_runtime.dispatch(
+                session_id=ambiguous_session.session_id,
+                role="implementation",
+                prompt="Contradictory completed-dispatch evidence must block a new send.",
+            )
+        self.assertEqual(
+            contradictory_send.exception.code, "HOLD_DISPATCH_IDENTITY_INCOMPLETE"
+        )
         ambiguous_requests = read_requests(
             ambiguous_runtime.environment.directories["work"]
         )

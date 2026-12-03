@@ -17,6 +17,7 @@ from typing import Any, Final, Mapping
 from ..config import GlobalConfig, RuntimeProfile, canonical_json, effective_run_settings
 from ..errors import (
     BlockedError,
+    IntegrityFailure,
     InvalidInputError,
     RecoverableError,
     SecurityFailure,
@@ -1036,6 +1037,17 @@ class ProtectedPromptExecutor:
                 stage="dispatch",
                 next_action="reconcile the unresolved run attempt before another dispatch",
             )
+        if any(
+            attempt.phase == "reconciled"
+            and self._completed_attempt_identity_blocker(attempt)
+            for attempt in attempts
+        ):
+            raise BlockedError(
+                "an earlier completed protected dispatch lacks complete identity evidence",
+                code="HOLD_DISPATCH_IDENTITY_INCOMPLETE",
+                stage="dispatch",
+                next_action="reconcile the completed attempt's durable session and terminal evidence",
+            )
         if len(attempts) >= self.limits.max_model_calls:
             raise BlockedError(
                 "protected run reached its bounded controller prompt-dispatch limit",
@@ -1540,6 +1552,89 @@ class ProtectedPromptExecutor:
             "session_id": actual_id,
         }
 
+    def _completed_attempt_identity_blocker(
+        self, attempt: DispatchAttemptRecord
+    ) -> str | None:
+        """Return a HOLD reason when completed inference lacks identity evidence."""
+        if attempt.execution_outcome != "completed":
+            return None
+        try:
+            session = self.repositories.get_agent_session(attempt.session_id)
+            requested = json.loads(attempt.requested_identity_json)
+            payload = json.loads(attempt.result_json or "null")
+        except (InvalidInputError, json.JSONDecodeError):
+            return "AUTH_EXECUTION_IDENTITY_MISSING"
+        result = payload.get("result") if isinstance(payload, dict) else None
+        actual = result.get("actual_identity") if isinstance(result, dict) else None
+        if not isinstance(actual, dict):
+            return "AUTH_EXECUTION_IDENTITY_MISSING"
+        observed = tuple(
+            actual.get(key) for key in ("provider", "model", "variant", "agent")
+        )
+        durable = (
+            session.actual_provider,
+            session.actual_model,
+            session.actual_variant,
+            session.actual_agent,
+        )
+        requested_session = (
+            session.requested_provider,
+            session.requested_model,
+            session.requested_variant,
+            session.requested_agent,
+        )
+        requested_attempt = (
+            tuple(
+                requested.get(key)
+                for key in ("provider", "model", "variant", "agent")
+            )
+            if isinstance(requested, dict)
+            else ()
+        )
+        if (
+            not all(isinstance(value, str) and value for value in observed[:2])
+            or not isinstance(observed[2], str)
+            or not isinstance(observed[3], str)
+            or not observed[3]
+        ):
+            return "AUTH_EXECUTION_IDENTITY_MISSING"
+        if any(value is None or value == "" for value in durable):
+            return "AUTH_EXECUTION_IDENTITY_MISSING"
+        if (
+            observed != durable
+            or observed != requested_session
+            or observed != requested_attempt
+        ):
+            return "AUTH_SESSION_IDENTITY_MISMATCH"
+        terminal_id = result.get("terminal_artifact_id")
+        assistant_ids = result.get("assistant_message_ids")
+        if (
+            not isinstance(terminal_id, str)
+            or not terminal_id
+            or not isinstance(assistant_ids, list)
+        ):
+            return "AUTH_TERMINAL_EVIDENCE_CHANGED"
+        try:
+            terminal = json.loads(self.repositories.artifacts.get(terminal_id))
+        except (
+            IntegrityFailure,
+            InvalidInputError,
+            SecurityFailure,
+            json.JSONDecodeError,
+        ):
+            return "AUTH_TERMINAL_EVIDENCE_CHANGED"
+        if (
+            not isinstance(terminal, dict)
+            or terminal.get("attempt_id") != attempt.attempt_id
+            or terminal.get("request_hash") != attempt.request_hash
+            or terminal.get("session_id") != attempt.session_id
+            or terminal.get("outcome") != attempt.execution_outcome
+            or terminal.get("actual_identity") != dict(actual)
+            or terminal.get("assistant_message_ids") != assistant_ids
+        ):
+            return "AUTH_TERMINAL_EVIDENCE_CHANGED"
+        return None
+
     def _recover_attempt(
         self, attempt: DispatchAttemptRecord
     ) -> dict[str, Any]:
@@ -1550,6 +1645,14 @@ class ProtectedPromptExecutor:
                 "status": "replay_safe_not_sent",
             }
         if attempt.phase == "reconciled":
+            blocker = self._completed_attempt_identity_blocker(attempt)
+            if blocker is not None:
+                return {
+                    "attempt_id": attempt.attempt_id,
+                    "kind": "dispatch",
+                    "status": "hold",
+                    "reason": blocker,
+                }
             return {
                 "attempt_id": attempt.attempt_id,
                 "kind": "dispatch",
