@@ -35,6 +35,8 @@ MODEL_DELAY = float(CONFIG.get("model_delay", 0.0))
 MODEL_503_SECONDS = float(CONFIG.get("model_503_seconds", 0.0))
 MODEL_EMPTY = bool(CONFIG.get("model_empty", False))
 INFO_PID_OFFSET = int(CONFIG.get("info_pid_offset", 0))
+MESSAGE_DEFAULT_LIMIT = 50
+MESSAGE_MAX_LIMIT = 200
 REQUIRE_AUTH = bool(CONFIG.get("require_auth", True))
 PASSWORD = os.environ.get("OPENCODE_SERVER_PASSWORD", "")
 REQUEST_LOG = os.path.join(os.getcwd(), "requests.jsonl")
@@ -171,6 +173,61 @@ def idle_message(session):
     }
 
 
+def message_cursor(message, order, direction):
+    return base64.urlsafe_b64encode(
+        json.dumps(
+            {"id": message["id"], "order": order, "direction": direction}
+        ).encode("utf-8")
+    ).decode("ascii")
+
+
+def decode_message_cursor(value):
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        payload = json.loads(
+            base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        )
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if not isinstance(payload.get("id"), str):
+        return None
+    if payload.get("order") not in ("asc", "desc"):
+        return None
+    if payload.get("direction") not in ("previous", "next"):
+        return None
+    return payload
+
+
+def message_page(messages, *, order, limit, anchor=None, direction="next"):
+    if anchor is None:
+        if order == "asc":
+            return messages[:limit]
+        return list(reversed(messages[-limit:]))
+    anchor_index = next(
+        (
+            index
+            for index, message in enumerate(messages)
+            if message.get("id") == anchor
+        ),
+        None,
+    )
+    if anchor_index is None:
+        return []
+    if direction == "next":
+        if order == "asc":
+            return messages[anchor_index + 1 : anchor_index + 1 + limit]
+        return list(
+            reversed(messages[max(0, anchor_index - limit) : anchor_index])
+        )
+    if order == "asc":
+        return messages[max(0, anchor_index - limit) : anchor_index]
+    return list(
+        reversed(messages[anchor_index + 1 : anchor_index + 1 + limit])
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -288,9 +345,63 @@ class Handler(BaseHTTPRequestHandler):
             if session is None:
                 self._send(404, {"error": "session not found"})
                 return
+            query = parse_qs(parsed.query)
+            cursor_token = query.get("cursor", [None])[0]
+            if cursor_token is not None and "order" in query:
+                self._send(
+                    400, {"error": "cursor cannot be combined with order"}
+                )
+                return
+            order = query.get("order", ["desc"])[0]
+            if order not in ("asc", "desc"):
+                self._send(400, {"error": "invalid message order"})
+                return
+            try:
+                limit = int(
+                    query.get("limit", [str(MESSAGE_DEFAULT_LIMIT)])[0]
+                )
+            except (TypeError, ValueError):
+                self._send(400, {"error": "invalid message limit"})
+                return
+            if not 1 <= limit <= MESSAGE_MAX_LIMIT:
+                self._send(400, {"error": "invalid message limit"})
+                return
+            direction = "next"
+            anchor = None
+            if cursor_token is not None:
+                decoded = decode_message_cursor(cursor_token)
+                if decoded is None:
+                    self._send(400, {"error": "invalid cursor"})
+                    return
+                order = decoded["order"]
+                direction = decoded["direction"]
+                anchor = decoded["id"]
             with LOCK:
-                data = list(session["messages"])
-            self._send(200, {"data": data, "cursor": {"previous": None, "next": None}})
+                data = message_page(
+                    list(session["messages"]),
+                    order=order,
+                    limit=limit,
+                    anchor=anchor,
+                    direction=direction,
+                )
+            first = data[0] if data else None
+            last = data[-1] if data else None
+            self._send(
+                200,
+                {
+                    "data": data,
+                    "cursor": {
+                        "previous": (
+                            message_cursor(first, order, "previous")
+                            if first
+                            else None
+                        ),
+                        "next": (
+                            message_cursor(last, order, "next") if last else None
+                        ),
+                    },
+                },
+            )
             return
         match = re.fullmatch(r"/api/session/([^/]+)/inbox", path)
         if match:

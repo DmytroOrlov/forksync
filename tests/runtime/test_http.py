@@ -57,10 +57,110 @@ class HTTPFixture:
         self.location_override = None
         self.slow_stream = False
         self.slow_chunk_extension = False
+        self.messages = []
+        self.repeat_message_cursor = False
         self.requests = []
         self.server = None
         self.thread = None
         self.port = None
+
+    @staticmethod
+    def _message_cursor(message, order, direction):
+        return base64.urlsafe_b64encode(
+            json.dumps(
+                {"id": message["id"], "order": order, "direction": direction}
+            ).encode()
+        ).decode()
+
+    def message_page(self, parsed):
+        query = parse_qs(parsed.query)
+        cursor_token = query.get("cursor", [None])[0]
+        if cursor_token is not None and "order" in query:
+            return 400, {"error": "cursor cannot be combined with order"}
+        order = query.get("order", ["desc"])[0]
+        if order not in ("asc", "desc"):
+            return 400, {"error": "invalid order"}
+        try:
+            limit = int(query.get("limit", ["50"])[0])
+        except ValueError:
+            return 400, {"error": "invalid limit"}
+        if not 1 <= limit <= 200:
+            return 400, {"error": "invalid limit"}
+        direction = "next"
+        anchor = None
+        if cursor_token is not None:
+            try:
+                padded = cursor_token + "=" * (-len(cursor_token) % 4)
+                decoded = json.loads(
+                    base64.urlsafe_b64decode(padded.encode()).decode()
+                )
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                return 400, {"error": "invalid cursor"}
+            if (
+                not isinstance(decoded, dict)
+                or not isinstance(decoded.get("id"), str)
+                or decoded.get("order") not in ("asc", "desc")
+                or decoded.get("direction") not in ("previous", "next")
+            ):
+                return 400, {"error": "invalid cursor"}
+            order = decoded["order"]
+            direction = decoded["direction"]
+            anchor = decoded["id"]
+        messages = list(self.messages)
+        if anchor is None:
+            page = (
+                messages[:limit]
+                if order == "asc"
+                else list(reversed(messages[-limit:]))
+            )
+        else:
+            indexes = [
+                index
+                for index, message in enumerate(messages)
+                if message.get("id") == anchor
+            ]
+            if not indexes:
+                page = []
+            else:
+                index = indexes[0]
+                if direction == "next":
+                    page = (
+                        messages[index + 1 : index + 1 + limit]
+                        if order == "asc"
+                        else list(
+                            reversed(
+                                messages[max(0, index - limit) : index]
+                            )
+                        )
+                    )
+                else:
+                    page = (
+                        messages[max(0, index - limit) : index]
+                        if order == "asc"
+                        else list(
+                            reversed(
+                                messages[index + 1 : index + 1 + limit]
+                            )
+                        )
+                    )
+        first = page[0] if page else None
+        last = page[-1] if page else None
+        next_cursor = (
+            self._message_cursor(last, order, "next") if last else None
+        )
+        if self.repeat_message_cursor and next_cursor is not None:
+            next_cursor = cursor_token or next_cursor
+        return 200, {
+            "data": page,
+            "cursor": {
+                "previous": (
+                    self._message_cursor(first, order, "previous")
+                    if first
+                    else None
+                ),
+                "next": next_cursor,
+            },
+        }
 
     def start(self):
         fixture = self
@@ -168,6 +268,12 @@ class HTTPFixture:
                             "data": fixture.commands,
                         },
                     )
+                elif (
+                    parsed.path.startswith("/api/session/")
+                    and parsed.path.endswith("/message")
+                ):
+                    status, payload = fixture.message_page(parsed)
+                    self._send(status, payload)
                 else:
                     self._send(404, {"error": "not found"})
 
@@ -225,6 +331,53 @@ class HTTPClientTests(unittest.TestCase):
         for request in self.fixture.requests:
             self.assertNotIn(self.fixture.password, request["path"])
             self.assertNotIn(PASSWORD, json.dumps(request))
+
+    def test_messages_follow_descending_pages_into_chronological_order(self):
+        self.fixture.messages = [
+            {"id": "msg_z_user", "type": "user", "time": {"created": 3}},
+            {"id": "msg_a_assistant", "type": "assistant", "time": {"created": 2}},
+            {"id": "msg_m_idle", "type": "idle", "time": {"created": 1}},
+        ]
+        with mock.patch("forksync.runtime.http.MESSAGE_PAGE_SIZE", 2):
+            messages = self.fixture.client().messages("ses_fixture")
+        self.assertEqual(
+            [message["id"] for message in messages],
+            ["msg_z_user", "msg_a_assistant", "msg_m_idle"],
+        )
+        paths = [
+            request["path"]
+            for request in self.fixture.requests
+            if "/message" in request["path"]
+        ]
+        # Follow cursor.next through the last non-empty page; the terminal
+        # empty page is what proves the timeline is complete.
+        self.assertEqual(len(paths), 3)
+        first_query = parse_qs(urlparse(paths[0]).query)
+        self.assertEqual(first_query["order"], ["desc"])
+        self.assertEqual(first_query["limit"], ["2"])
+        for later in paths[1:]:
+            later_query = parse_qs(urlparse(later).query)
+            self.assertNotIn("order", later_query)
+            self.assertIn("cursor", later_query)
+            self.assertEqual(later_query["limit"], ["2"])
+
+    def test_messages_reject_a_repeated_cursor(self):
+        self.fixture.messages = [
+            {"id": "msg_first", "type": "user"},
+            {"id": "msg_second", "type": "assistant"},
+            {"id": "msg_third", "type": "idle"},
+        ]
+        self.fixture.repeat_message_cursor = True
+        with mock.patch("forksync.runtime.http.MESSAGE_PAGE_SIZE", 2):
+            with self.assertRaises(RuntimeProtocolError) as raised:
+                self.fixture.client().messages("ses_fixture")
+        self.assertEqual(raised.exception.code, "RUNTIME_RESPONSE_MALFORMED")
+
+    def test_messages_reject_a_malformed_cursor_response(self):
+        self.fixture.raw_body = b'{"data":[],"cursor":[]}'
+        with self.assertRaises(RuntimeProtocolError) as raised:
+            self.fixture.client().messages("ses_fixture")
+        self.assertEqual(raised.exception.code, "RUNTIME_RESPONSE_MALFORMED")
 
     def test_wrong_password_is_rejected(self):
         client = RuntimeHTTPClient(password="wrong-password", port=self.fixture.port)

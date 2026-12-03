@@ -112,7 +112,15 @@ def _canonical_scope(scope: str) -> str:
 def permissions_for_role(
     role: str, *, scope: str, edit_paths: tuple[str, ...] | None = None
 ) -> tuple[dict[str, str], ...]:
-    """Return the controller-generated ruleset for one protected role."""
+    """Return the controller-generated ruleset for one protected role.
+
+    OpenCode names files inside a session location with site-relative,
+    slash-normalized resources such as ``src/engine.py``. It names absolute
+    out-of-location files with their absolute path and asks for
+    ``external_directory`` before reading or editing them. Wildcards also cross
+    ``/``, so the explicit external-directory deny below, not the read pattern,
+    is the boundary that keeps out-of-checkout paths closed.
+    """
 
     if role not in ROLES:
         raise SecurityFailure(
@@ -120,24 +128,31 @@ def permissions_for_role(
             code="AUTH_ROLE_UNAUTHORIZED",
             stage="authorization",
         )
-    location = _canonical_scope(scope)
+    _canonical_scope(scope)
     rules: list[dict[str, str]] = [
         {"action": "*", "resource": "*", "effect": "deny"},
-        {
-            "action": "read",
-            "resource": "*" if edit_paths is None else location + "/**",
-            "effect": "allow",
-        },
+        {"action": "read", "resource": "**", "effect": "allow"},
     ]
+    # Parent-relative resources can name a project worktree outside the
+    # authorized location, so they stay denied even though internal reads and
+    # the ordinary isolated edit scope are broad.
+    rules.extend(
+        {"action": "read", "resource": resource, "effect": "deny"}
+        for resource in ("..", "../**")
+    )
     if role == "implementation":
-        resources = (location + "/**",) if edit_paths is None else tuple(
-            str(Path(location) / path) for path in edit_paths
-        )
+        resources = ("**",) if edit_paths is None else tuple(edit_paths)
         rules.extend(
             {"action": "edit", "resource": resource, "effect": "allow"}
             for resource in resources
         )
-    for action in sorted(EXECUTION_ACTIONS | NETWORK_ACTIONS):
+        rules.extend(
+            {"action": "edit", "resource": resource, "effect": "deny"}
+            for resource in ("..", "../**")
+        )
+    for action in sorted(
+        EXECUTION_ACTIONS | NETWORK_ACTIONS | {"external_directory"}
+    ):
         if action == "edit" and role == "implementation":
             continue
         rules.append({"action": action, "resource": "*", "effect": "deny"})

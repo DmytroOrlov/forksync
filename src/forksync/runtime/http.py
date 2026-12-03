@@ -24,6 +24,12 @@ from ..errors import (
 LOOPBACK_HOST: Final[str] = "127.0.0.1"
 MAX_RESPONSE_BYTES: Final[int] = 2 * 1024 * 1024
 DEFAULT_REQUEST_SECONDS: Final[float] = 10.0
+# OpenCode returns session messages newest first by default and allows at most
+# 200 entries per request. A finite page/message bound keeps cursor-following
+# from turning one observation into unbounded work.
+MESSAGE_PAGE_SIZE: Final[int] = 200
+MAX_MESSAGE_PAGES: Final[int] = 50
+MAX_MESSAGE_ENTRIES: Final[int] = 10_000
 
 
 class RuntimeHTTPError(RecoverableError):
@@ -796,18 +802,95 @@ class RuntimeHTTPClient:
         *,
         deadline_seconds: float | None = None,
     ) -> list[dict[str, Any]]:
-        _, payload = self._get_json(
-            self._session_path(session_id, "/message"),
-            deadline_seconds=deadline_seconds,
+        """Return the session timeline in chronological order.
+
+        The runtime's message endpoint defaults to descending order, so each
+        explicit descending page is collected in traversal order and the whole
+        sequence is reversed once. The supplied deadline is the total budget
+        for every page, not a fresh budget per request.
+        """
+
+        started = time.monotonic()
+        total_deadline = float(
+            self.deadline_seconds
+            if deadline_seconds is None
+            else deadline_seconds
         )
-        data = self._data_list(payload, endpoint="session.message")
-        if not all(isinstance(item, dict) for item in data):
+        endpoint = self._session_path(session_id, "/message")
+        pages: list[list[dict[str, Any]]] = []
+        seen_cursors: set[str] = set()
+        cursor: str | None = None
+        entry_count = 0
+        for _ in range(MAX_MESSAGE_PAGES):
+            remaining = total_deadline - (time.monotonic() - started)
+            if remaining <= 0:
+                raise RuntimeHTTPError(
+                    "runtime session message pagination exceeded its deadline",
+                    code="RUNTIME_HTTP_DEADLINE",
+                    stage="runtime",
+                )
+            query = (
+                {"order": "desc", "limit": MESSAGE_PAGE_SIZE}
+                if cursor is None
+                else {"cursor": cursor, "limit": MESSAGE_PAGE_SIZE}
+            )
+            _, payload = self._get_json(
+                endpoint + "?" + urlencode(query),
+                deadline_seconds=remaining,
+            )
+            data = self._data_list(payload, endpoint="session.message")
+            if not all(isinstance(item, dict) for item in data):
+                raise RuntimeProtocolError(
+                    "runtime session message entry is not an object",
+                    code="RUNTIME_RESPONSE_MALFORMED",
+                    stage="runtime",
+                )
+            cursor_payload = payload.get("cursor")
+            if not isinstance(cursor_payload, dict):
+                raise RuntimeProtocolError(
+                    "runtime session.message response has no cursor object",
+                    code="RUNTIME_RESPONSE_MALFORMED",
+                    stage="runtime",
+                )
+            next_cursor = cursor_payload.get("next")
+            if next_cursor is not None and (
+                not isinstance(next_cursor, str) or not next_cursor
+            ):
+                raise RuntimeProtocolError(
+                    "runtime session.message cursor.next is malformed",
+                    code="RUNTIME_RESPONSE_MALFORMED",
+                    stage="runtime",
+                )
+            if data:
+                entry_count += len(data)
+                if entry_count > MAX_MESSAGE_ENTRIES:
+                    raise RuntimeProtocolError(
+                        "runtime session message history exceeded the bounded "
+                        "aggregate size",
+                        code="RUNTIME_RESPONSE_TOO_LARGE",
+                        stage="runtime",
+                    )
+                pages.append(data)
+            if next_cursor is None:
+                break
+            if next_cursor in seen_cursors:
+                raise RuntimeProtocolError(
+                    "runtime session.message pagination repeated a cursor",
+                    code="RUNTIME_RESPONSE_MALFORMED",
+                    stage="runtime",
+                )
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        else:
             raise RuntimeProtocolError(
-                "runtime session message entry is not an object",
-                code="RUNTIME_RESPONSE_MALFORMED",
+                "runtime session message pagination exceeded the bounded page "
+                "count",
+                code="RUNTIME_RESPONSE_TOO_LARGE",
                 stage="runtime",
             )
-        return list(data)
+        chronological = [item for page in pages for item in page]
+        chronological.reverse()
+        return chronological
 
     def inbox(
         self,

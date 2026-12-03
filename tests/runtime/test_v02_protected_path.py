@@ -408,6 +408,71 @@ class V02ProtectedPathTests(unittest.TestCase):
         arguments.update(overrides)
         return authorize_ordinary_prompt(**arguments)
 
+    def test_checkout_permissions_use_location_relative_resources(self):
+        checkout = self.root / "checkout"
+        (checkout / "src").mkdir(parents=True)
+        (checkout / "src" / "engine.py").write_text("pass\n", encoding="utf-8")
+        rules = permissions_for_role(
+            "implementation",
+            scope=str(checkout),
+            edit_paths=("src/engine.py",),
+        )
+        allowed_edits = {
+            rule["resource"]
+            for rule in rules
+            if rule["action"] == "edit" and rule["effect"] == "allow"
+        }
+        self.assertEqual(allowed_edits, {"src/engine.py"})
+        self.assertNotIn(str(checkout / "src" / "engine.py"), allowed_edits)
+        self.assertNotIn("src/other.py", allowed_edits)
+        self.assertIn({"action": "*", "resource": "*", "effect": "deny"}, rules)
+        self.assertIn({"action": "read", "resource": "**", "effect": "allow"}, rules)
+        self.assertIn(
+            {"action": "read", "resource": "../**", "effect": "deny"}, rules
+        )
+        self.assertIn(
+            {"action": "edit", "resource": "../**", "effect": "deny"}, rules
+        )
+        self.assertIn(
+            {"action": "external_directory", "resource": "*", "effect": "deny"},
+            rules,
+        )
+        review_rules = permissions_for_role(
+            "review", scope=str(checkout), edit_paths=()
+        )
+        self.assertFalse(
+            any(
+                rule["action"] == "edit" and rule["effect"] == "allow"
+                for rule in review_rules
+            )
+        )
+
+    def test_evidenced_edit_denials_uses_the_actual_tool_name(self):
+        def tool(name, error):
+            return {
+                "type": "tool",
+                "name": name,
+                "state": {
+                    "status": "error",
+                    "error": {"type": "fixture_error", "message": error},
+                },
+            }
+
+        document = {
+            "assistant_messages": [
+                {
+                    "content": [
+                        tool("edit", "Permission denied: edit"),
+                        tool("edit", "File not found: src/engine.py"),
+                        tool("read", "Permission denied: read"),
+                    ]
+                }
+            ]
+        }
+        denials = evidenced_edit_denials(document)
+        self.assertEqual(len(denials), 1)
+        self.assertEqual(denials[0]["name"], "edit")
+
     def test_trusted_projection_and_pre_dispatch_denial(self):
         candidate = self.root / "candidate"
         candidate.mkdir()
@@ -625,11 +690,12 @@ class V02ProtectedPathTests(unittest.TestCase):
         implementation = runtime.executor.create_session(
             "implementation", location=runtime.environment.directories["work"]
         )
-        outcome = runtime.executor.dispatch(
-            session_id=implementation.session_id,
-            role="implementation",
-            prompt="Reply with exactly OK.",
-        )
+        with mock.patch("forksync.runtime.http.MESSAGE_PAGE_SIZE", 2):
+            outcome = runtime.executor.dispatch(
+                session_id=implementation.session_id,
+                role="implementation",
+                prompt="Reply with exactly OK.",
+            )
         self.assertEqual(outcome.execution_outcome, "completed")
         self.assertEqual(outcome.actual_provider, FIXTURE_PROVIDER)
         self.assertEqual(outcome.actual_model, FIXTURE_MODEL)
@@ -671,9 +737,25 @@ class V02ProtectedPathTests(unittest.TestCase):
         implementation_permissions = implementation_create[-1]["body"]["permissions"]
         self.assertIn(
             {
-                "action": "edit",
-                "resource": runtime.executor.scope + "/**",
+                "action": "read",
+                "resource": "**",
                 "effect": "allow",
+            },
+            implementation_permissions,
+        )
+        self.assertIn(
+            {
+                "action": "edit",
+                "resource": "**",
+                "effect": "allow",
+            },
+            implementation_permissions,
+        )
+        self.assertIn(
+            {
+                "action": "external_directory",
+                "resource": "*",
+                "effect": "deny",
             },
             implementation_permissions,
         )
@@ -758,12 +840,13 @@ class V02ProtectedPathTests(unittest.TestCase):
             "implementation",
             location=stale_runtime.environment.directories["work"],
         )
-        with self.assertRaises(BlockedError) as raised:
-            stale_runtime.executor.dispatch(
-                session_id=stale_session.session_id,
-                role="implementation",
-                prompt="A current turn is required.",
-            )
+        with mock.patch("forksync.runtime.http.MESSAGE_PAGE_SIZE", 2):
+            with self.assertRaises(BlockedError) as raised:
+                stale_runtime.executor.dispatch(
+                    session_id=stale_session.session_id,
+                    role="implementation",
+                    prompt="A current turn is required.",
+                )
         self.assertEqual(raised.exception.code, "AUTH_CURRENT_TURN_MISSING")
         attempts = stale_runtime.persistence.repositories.list_dispatch_attempts(
             stale_runtime.run_fixture["run"].run_id
@@ -812,12 +895,13 @@ class V02ProtectedPathTests(unittest.TestCase):
             "implementation",
             location=cross_runtime.environment.directories["work"],
         )
-        with self.assertRaises(BlockedError) as raised:
-            cross_runtime.executor.dispatch(
-                session_id=cross_session.session_id,
-                role="implementation",
-                prompt="A later user boundary must not satisfy this turn.",
-            )
+        with mock.patch("forksync.runtime.http.MESSAGE_PAGE_SIZE", 2):
+            with self.assertRaises(BlockedError) as raised:
+                cross_runtime.executor.dispatch(
+                    session_id=cross_session.session_id,
+                    role="implementation",
+                    prompt="A later user boundary must not satisfy this turn.",
+                )
         self.assertEqual(raised.exception.code, "AUTH_CURRENT_TURN_MISSING")
         cross_attempt = cross_runtime.persistence.repositories.list_dispatch_attempts(
             cross_runtime.run_fixture["run"].run_id
@@ -1144,16 +1228,22 @@ def _endpoint_available() -> bool:
 
 def evidenced_edit_denials(terminal_document):
     """Report observable permission failures for a tool the reviewer attempted."""
-    return [
-        part for message in terminal_document["assistant_messages"]
-        for part in (message["content"] or [])
-        if isinstance(part, dict) and part.get("type") == "tool"
-        and part.get("tool") in {"edit", "write", "patch"}
-        and isinstance(part.get("state"), dict)
-        and part["state"].get("status") == "error"
-        and "permission" in str(part["state"].get("error", "")).lower()
-        and "denied" in str(part["state"].get("error", "")).lower()
-    ]
+    denials = []
+    for message in terminal_document["assistant_messages"]:
+        for part in message["content"] or []:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            if part.get("name") not in {"edit", "write", "patch"}:
+                continue
+            state = part.get("state")
+            if not isinstance(state, dict) or state.get("status") != "error":
+                continue
+            error = state.get("error")
+            detail = error.get("message", "") if isinstance(error, dict) else error
+            text = str(detail).lower()
+            if "permission" in text and "denied" in text:
+                denials.append(part)
+    return denials
 
 
 @contextmanager
