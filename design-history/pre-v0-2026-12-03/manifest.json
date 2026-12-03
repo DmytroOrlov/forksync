@@ -1,0 +1,113 @@
+{
+  "historical_document_count": 14,
+  "files": [
+    {
+      "path": "repository/.specify/memory/constitution.md",
+      "size": 28348,
+      "sha256": "fd1bbb41628e304359661102e4b041708480ece5341941ef4fa8a19591777028",
+      "git_blob_sha1": "3121afda22776a11eca286ebd3fd4e1bc73244f2",
+      "diff_old_blob_prefix": "3121afd"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/checklists/requirements.md",
+      "size": 2997,
+      "sha256": "6c04efde5686284582d156b98e66810fcac39ab57b5b6bf19c9a2b85d5356318",
+      "git_blob_sha1": "c39c30aee19896894122ede42ad6a2d38f08db08",
+      "diff_old_blob_prefix": "c39c30a"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/contracts/calibration.md",
+      "size": 19650,
+      "sha256": "1dffd763927609d814904ed36af97a94d5b03e79117413a637d5c497c183f664",
+      "git_blob_sha1": "dfe175f99edfeef428230d64d71f0efc17b9f308",
+      "diff_old_blob_prefix": "dfe175f"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/contracts/evidence-assignment.md",
+      "size": 17006,
+      "sha256": "db109377a7c28df80fc9cbf830cf49f6531a6fada3716daf9e87060a0766dc96",
+      "git_blob_sha1": "8a9abda5137406a46ab596a6bf77dae6b30904af",
+      "diff_old_blob_prefix": "8a9abda"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/contracts/operator-interface.md",
+      "size": 12321,
+      "sha256": "eb8e080df4eeaab0c858e349e8f8dbea08bce3a94b2fe5014db6b3f58f888574",
+      "git_blob_sha1": "f57c211a58d1a692a28af7eeb2336551a65af52d",
+      "diff_old_blob_prefix": "f57c211"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/contracts/runtime-adapter.md",
+      "size": 25904,
+      "sha256": "1d9075af9640bcf039b3833cf35e3f6c05f68f0f3a2d85182f94536de5ea2de6",
+      "git_blob_sha1": "eab692a4deba5db3aa3ba8a5acce1fddaaef9d90",
+      "diff_old_blob_prefix": "eab692a"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/contracts/state-git-checkpoint.md",
+      "size": 18192,
+      "sha256": "bdccda38c4874c88138efea48dd7a783f2fda8812e3d08bcd4a2901c33bd6553",
+      "git_blob_sha1": "0fee5e29b25ba6f549c87863961ee09def6ebc16",
+      "diff_old_blob_prefix": "0fee5e2"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/contracts/validation-acceptance.md",
+      "size": 11405,
+      "sha256": "973dfbe0ebadcbfba4c5912f06f2aaa74fb3e55c56d28d78712877bea5f84bca",
+      "git_blob_sha1": "4c90484303dade2b24da49f8279dbad34a6f4b14",
+      "diff_old_blob_prefix": "4c90484"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/data-model.md",
+      "size": 36560,
+      "sha256": "65c2c6155938a073332624af3fe11eaf783c195d48a117ed02c23413fbb796f0",
+      "git_blob_sha1": "c8fae0643a656eeffe5cb60529ec076a7c802f32",
+      "diff_old_blob_prefix": "c8fae06"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/plan.md",
+      "size": 83207,
+      "sha256": "536c40d488228eb765940a3387bd9ecb2cf4e781ac3c58f68e6cfd1ffac0f020",
+      "git_blob_sha1": "3c63465c7a9f8230834d129f3143ee90c50a8553",
+      "diff_old_blob_prefix": "3c63465"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/quickstart.md",
+      "size": 29912,
+      "sha256": "b30e72891e0e77986e2d741e6a1285146422478ff82d6041626a4658301ddb0a",
+      "git_blob_sha1": "b44d0815266d6c1c7d816bd652dc2fa848446a57",
+      "diff_old_blob_prefix": "b44d081"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/research.md",
+      "size": 45957,
+      "sha256": "e89c13a94f0002bc115ce7b8812d358857e69aa90c9f250eb03796173a99c823",
+      "git_blob_sha1": "b561fd3b737465743c85d75c8689c6c33e90602d",
+      "diff_old_blob_prefix": "b561fd3"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/spec.md",
+      "size": 88829,
+      "sha256": "0c9dbd8ec3f9ade7b2179c86a8718da4abaa2cea088fba4f85d9afeec33912c1",
+      "git_blob_sha1": "d23f898ae0919a54913ed1b72db688b26a4d622d",
+      "diff_old_blob_prefix": "d23f898"
+    },
+    {
+      "path": "repository/specs/001-autonomous-fork-maintenance/tasks.md",
+      "size": 191531,
+      "sha256": "9e7fadc553b06384fa9f985c5f4ce3db6d53859a99f98d4c1503b5f21a2ef998",
+      "git_blob_sha1": "ccd6074b2a2c5d5d48896fdba148ecdb1c81a273",
+      "diff_old_blob_prefix": "ccd6074"
+    },
+    {
+      "path": "v0-scope-revision.md",
+      "size": 14312,
+      "sha256": "67657788904b70a88045e3302261911f3b61de23b5adb0eceb2431f63c8d0a22"
+    },
+    {
+      "path": "README.md",
+      "size": 3225,
+      "sha256": "fa552794d24f9b79bded653b5c5406cb17e7e7fecd18f10da638684c12b5c2e0"
+    }
+  ]
+}

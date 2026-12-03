@@ -2,31 +2,41 @@
 
 <!--
 Sync Impact Report
-Version change: none -> 1.0.0
-Modified principles: N/A (initial adoption)
-Added principles:
-  I. Product Contract Sovereignty
+Version change: 1.0.0 -> 2.0.0 (MAJOR)
+Modified principles:
   II. Evidence Before Implementation
   III. Capability-Proportionate Engineering
-  IV. Deterministic Authority and Bounded Autonomy
-  V. Fail-Closed Security and Explicit Trust Boundaries
-  VI. Transactional Integrity and Recoverability
-  VII. Independent, Assertion-Preserving Acceptance
-  VIII. Simplicity, Separation of Concerns, and Portability
-  IX. Honest Measurement and Reproducibility
-  X. Specification-Driven Governance
-Added sections:
-  Definitions and Interpretation
-  Development Workflow and Quality Gates
-  Governance
-Removed sections: none
-Correction pass: C01-C07 applied to the initial adoption draft before operator acceptance.
-Version 1.0.0 and the ratification date are unchanged.
-Template synchronization: no template edits were required. The plan, spec, tasks,
-checklist, and command layers resolve the constitution at runtime and contain no hardcoded
-principle names or conflicting governance references. The plan template retains its generic
-Constitution Check gate.
-Follow-up TODOs: none
+Modified sections:
+  Development Workflow and Quality Gates (Implement step; Maintenance workflow)
+  Definitions and Interpretation (Implementation agent)
+Added principles/sections: none
+Removed principles/sections: none
+Reason: Operator-authorized V0 product-contract and governance revision. The prior text made
+separate planning, exact edit maps, preimplemented first edits, and a strong counterfactual
+preparation chain unconditional. That is backward-incompatible with the authorized simpler
+default workflow, so the major version applies under the existing policy.
+What changed: Principle II now requires evidence-grounded assignments with sufficient scope,
+access, invariants, validations, and acceptance criteria, and permits the implementation agent
+to investigate source and select the engineering solution in the same session. Additional
+planning, independent feasibility reasoning, exact source inlining, complete edit maps, and
+prepared first edits are risk-based options, not mandatory stages or separate model calls.
+Principle III makes the simple sufficient workflow the default and requires a concrete reason
+for additional cognitive scaffolding. The Terra Low reference model is removed as a workflow
+requirement and retained only as a historical calibration reference.
+What did not change: human product authority; deterministic Git and acceptance authority;
+fail-closed security; transactional integrity and recovery; independent assertion-preserving
+acceptance; bounded autonomy; honest evidence; simplicity; the same-configured-model objective;
+and the prohibition on requiring a stronger coordinator.
+Historical acceptance: S00 (T001-T013) and S01 (T046-T050) were accepted under Constitution
+1.0.0. Their acceptance records, task markers, and evidence retain that provenance and are not
+retroactively reinterpreted under 2.0.0.
+Artifact impact: the active feature specification, plan, tasks, data model, research,
+quickstart, requirement checklist, and applicable contracts are revised coherently for V0.
+Template synchronization: no template edits were required. The governance templates resolve
+the constitution at runtime and contain no hardcoded principle names or conflicting version
+references.
+Follow-up TODOs: none. No Spec Kit command, reviewer, or implementation session is launched by
+this amendment.
 -->
 
 ## Core Principles
@@ -69,40 +79,44 @@ change history showing human authorization for contract changes.
 
 ### II. Evidence Before Implementation
 
-Technical decisions MUST be based on actual source code, verified APIs, relevant runtime
+Technical decisions MUST be grounded in actual source code, verified APIs, relevant runtime
 behavior, or other reproducible evidence. A hypothesis MUST NOT be presented as established
 evidence.
 
 **Compliance criteria**:
-- Material architectural uncertainty MUST be resolved before implementation starts.
-- Initial discovery and solution selection MUST NOT be delegated to the implementation
-  agent.
-- Every implementation assignment MUST be a self-contained prompt containing verified
-  evidence and its provenance; exact edit locations and necessary code excerpts;
-  implementation decisions and invariants; required fixtures; positive and negative
-  assertions; and acceptance criteria with validation commands.
-- Mechanical changes SHOULD use deterministic scripts or patches when those are
-  reproducible and auditable, because they reduce transcription error and review cost.
-- After mandatory prerequisite checks, implementation MUST begin with the prepared
-  substantive edit. The implementation agent MUST NOT repeat broad discovery.
-- Targeted investigation is permitted when a concrete contradiction, failed edit,
-  compilation error, failed test, or missing API invalidates an established assumption or
-  blocks the prepared edit. The implementation agent MAY resolve a concrete local
-  contradiction, failed edit, compilation error, failed test, or missing API within its
-  authorized scope, record the new evidence, and continue without another coordinator
-  session or a rewritten prompt. If the new evidence invalidates an established architectural
-  decision, changes scope, or threatens a product invariant, the work MUST return to bounded
-  technical planning and an updated assignment. Broad speculative discovery is prohibited.
-- Evidence records MUST identify the command or source, working directory, relevant
-  runtime and dependency versions, source revision, observed output, and date.
+- The controller MUST establish the authorized repository, target, scope, product invariants,
+  execution authority, relevant available evidence, and acceptance criteria before
+  implementation.
+- An implementation assignment MUST contain enough information and access to perform its
+  authorized work without relying on hidden conversations or assumptions.
+- A capable implementation agent MAY investigate relevant source code, select an engineering
+  solution, and implement it within that established scope in the same session.
+- Separate planning, independent feasibility reasoning, exact source inlining, complete edit
+  maps, and prepared first edits MAY be used when material uncertainty, complexity, risk, or
+  observed model limitations justify them. They MUST NOT be unconditional stages or mandatory
+  separate model calls.
+- Known sufficient evidence MUST be reused. Mechanical changes SHOULD use direct deterministic
+  operations where appropriate.
+- A concrete contradiction, failed edit, compilation error, failed test, or missing API MAY be
+  investigated and resolved within the authorized scope, with the new evidence and decision
+  recorded, without another coordinator session or a rewritten assignment.
+- If new evidence invalidates an established architectural decision, changes the authorized
+  scope, threatens a product invariant, or changes acceptance criteria, the work MUST return to
+  bounded replanning and an updated assignment.
+- Unresolved product decisions, unauthorized scope expansion, material security uncertainty,
+  and changes to mandatory product invariants MUST remain blocking.
+- Evidence records MUST identify the command or source, working directory, relevant runtime and
+  dependency versions, source revision, observed output, and date.
 
-**Rationale**: Implementation agents cannot reliably compensate for missing architectural
-evidence. Preparing verified, bounded assignments is the primary mechanism for predictable
-autonomous execution.
+**Rationale**: Evidence-grounded decisions remain necessary because autonomous changes are
+unsafe when justified by assumption. The amount of advance preparation is a risk-based choice,
+not a mandatory pipeline. A sufficient assignment plus permitted same-session investigation
+lets a capable agent act without hidden context, while unresolved product, security, and scope
+questions still stop the work.
 
-**Evidence**: Research and discovery artifacts; cited source and API evidence;
-implementation prompts containing every required field; reproducible command logs; records
-of assumption-invalidating investigations.
+**Evidence**: Research and discovery artifacts; cited source and API evidence; assignments
+showing authorized scope, access, invariants, validation, and acceptance criteria; reproducible
+command logs; records of assumption-invalidating investigations and any revised assignment.
 
 ### III. Capability-Proportionate Engineering
 
@@ -110,19 +124,28 @@ Planning, evidence acquisition, implementation, and review MUST be scaled to the
 and risk of the work.
 
 **Compliance criteria**:
-- Work SHOULD be organized as the largest coherent implementation slice the configured
-  coding model can complete reliably, because smaller slices multiply review overhead
-  without necessarily reducing risk.
+- The default workflow MUST be the simplest sufficient workflow: an evidence-grounded
+  assignment, implementation, validation, and independent review.
+- Additional planning, decomposition, independent feasibility checking, prepared edits, extra
+  model sessions, or other cognitive scaffolding MUST have a concrete justification such as
+  material uncertainty, complexity, risk, a security boundary, or an observed model limitation.
+  More stages, model calls, prompt length, or checks are not evidence of better capability.
+- Work SHOULD be organized as the largest coherent implementation slice the configured model
+  can complete reliably, because smaller slices multiply review overhead without necessarily
+  reducing risk.
 - Oversized assignments and excessive fragmentation into microsteps with redundant reviews
   MUST both be avoided.
-- The initial reference execution model is equivalent to GPT-6.1 Terra Low (Artificial
-  Analysis Intelligence Index approximately 29). It is a development and calibration
-  reference, not a permanently mandated model, required runtime identity, or numerical
-  intelligence threshold.
+- Execution profiles are operator-selected and configurable. A development fixture or
+  historical calibration reference is not a product default, required runtime identity, or
+  numerical intelligence threshold.
 - The complete workflow MUST be able to operate using the same configured model across all
   model-based roles without requiring a stronger coordinator.
+- Model, reasoning-variant, agent, or provider substitution MUST NOT occur silently. The
+  authorized execution profile MUST remain the executed profile.
+- Upstream batch and implementation-assignment workload scales MUST remain independent. A
+  reduction or failure in one MUST NOT automatically reduce the other.
 - Model capability MUST be established from measured engineering outcomes, not assumed from
-  public benchmark scores.
+  public benchmark scores or model names.
 - Engineering capability MUST be distinguished from execution inefficiency, procrastination,
   and infrastructure failure when diagnosing outcomes.
 - Workload adaptation MUST use measurable signals. Arbitrary execution-count or token
@@ -133,15 +156,17 @@ and risk of the work.
 - Runtime identities, specific algorithms, and benchmark scores used during development
   MUST NOT become immutable architectural requirements.
 - A stronger model MUST NOT be required to compensate for inadequate orchestration or
-  prompt preparation.
+  assignment information.
 
 **Rationale**: Capability assumptions drive slice size, review depth, and escalation policy.
-Treating benchmark scores or arbitrary limits as capability evidence produces either wasted
-review or unreliable execution.
+Treating benchmark scores, arbitrary limits, or elaborate preparation pipelines as capability
+evidence produces wasted review or unreliable execution. A simple sufficient workflow is the
+default; scaffolding is added when a concrete reason exists.
 
 **Evidence**: Slice-size decisions with rationale; measured outcome records; failure
-classifications; adaptation decisions tied to observed metrics; escalations showing
-orchestration defects were addressed before model substitution.
+classifications; justification for any additional planning or checking; adaptation decisions
+tied to observed metrics; escalations showing orchestration defects were addressed before model
+substitution.
 
 ### IV. Deterministic Authority and Bounded Autonomy
 
@@ -369,8 +394,8 @@ references in planning and acceptance artifacts.
 - **Evidence**: Reproducible observations such as command output, exit codes, source
   identities, runtime identities, logs, test results, and reviewed code state. Assertions,
   estimates, and model claims are not evidence unless independently verified.
-- **Implementation agent**: The model or agent that performs a prepared coding assignment
-  and does not hold acceptance authority.
+- **Implementation agent**: The model or agent that performs an authorized coding assignment
+  within established scope and does not hold acceptance authority.
 - **Independent review agent**: A review context that did not perform the implementation
   under review and does not invoke Git.
 - **Deterministic controller**: The non-model role that owns orchestration state,
@@ -406,8 +431,12 @@ artifact MUST be versioned and traceable to the candidate it describes.
 5. **Analyze**: Evaluate the specification, plan, and completed task inventory before
    implementation authorization. Check cross-artifact consistency. Constitution conflicts
    are critical.
-6. **Implement**: Use the prepared implementation prompt and the deterministic controller or
-   the development bootstrap role. Broad discovery is not repeated.
+6. **Implement**: Use a proportionate, self-contained assignment containing the authorized
+   scope, relevant evidence or source access, product invariants, execution authority,
+   validation commands, and acceptance criteria. The implementation agent MAY investigate
+   relevant source and choose the engineering solution within that scope. Additional planning,
+   independent feasibility reasoning, exact source inlining, edit maps, and prepared edits are
+   used only when justified. Broad discovery unrelated to the authorized work is not repeated.
 7. **Independent slice review**: Use a fresh review context and verify actual behavior,
    assertions, and candidate identity.
 8. **Targeted HOLD closure when required**: Review changed evidence and unresolved findings
@@ -442,8 +471,10 @@ exemption.
 ### Maintenance workflow
 
 - Ordinary maintenance that preserves the product contract MAY use a narrower workflow:
-  change request, impact classification, prepared edit, validation, independent review, and
-  acceptance.
+  change request, impact classification, proportionate self-contained assignment,
+  implementation, validation, independent review, and acceptance. A separate planning
+  session, exact edit map, or prepared first edit is not required unless a concrete reason
+  justifies it.
 - The narrower workflow MUST still enforce Principles II, IV, V, VI, VII, and IX.
 - If maintenance changes product behavior, security guarantees, or mandatory assertions, it
   MUST return to the full specification workflow.
@@ -502,4 +533,4 @@ contract or the constitution.
 - Compliance evidence MUST be retained with the acceptance record so that later reviews can
   determine whether evidence reuse remains valid.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-02 | **Last Amended**: 2026-12-02
+**Version**: 2.0.0 | **Ratified**: 2026-12-02 | **Last Amended**: 2026-12-03
