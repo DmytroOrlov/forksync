@@ -272,7 +272,7 @@ checkpoint. No prepared-first-edit or full planning framework is required.
   `evidence`; V016 owns `keeper_validation` after `validation_definition` exists. Extend `tests/integration/test_v04_acceptance.py`.
   FR-V0-050, FR-V0-057; data-model.md `contract_version`, `keeper`, `keeper_validation`,
   `evidence`; depends V008.
-- [ ] V014 [US2] Implement the deterministic simple assignment builder in
+- [X] V014 [US2] Implement the deterministic simple assignment builder in
   `src/forksync/assignment/builder.py`; include exact repository/target or candidate/draft
   identity, authorized scope, relevant changes/conflicts, approved behavior/keepers,
   restrictions, validation commands, and acceptance requirements; store the actual prompt as an
@@ -281,7 +281,7 @@ checkpoint. No prepared-first-edit or full planning framework is required.
   separated planning session, complete edit map, feasibility layer, or prepared first edit. Add
   the forward-only migration for `assignment` and `assignment_revision`. Extend
   `tests/integration/test_v04_acceptance.py`. FR-V0-050–FR-V0-053; depends V013.
-- [ ] V015 [US2] Implement implementation execution, complete-work accounting, and bounded
+- [X] V015 [US2] Implement implementation execution, complete-work accounting, and bounded
   repair in `src/forksync/maintenance.py` and `src/forksync/runtime/sessions.py`; use the
   supported ordinary prompt path; a completed assistant turn is not a completed scope; allow
   bounded local investigation and correction inside the authorized scope; if evidence
@@ -303,7 +303,7 @@ checkpoint. No prepared-first-edit or full planning framework is required.
   and keep unresolved findings open. Add the forward-only migration for `review`, `finding`, and
   `hold`. Extend `tests/integration/test_v04_acceptance.py`. FR-V0-054; SC-V0-002–SC-V0-003;
   depends V015, V016.
-- [ ] V018 [US2] Implement acceptance eligibility and real initial/ordinary checkpoint
+- [X] V018 [US2] Implement acceptance eligibility and real initial/ordinary checkpoint
   onboarding in `src/forksync/validation/acceptance.py` and
   `src/forksync/state/promotion.py`; bind eligibility to the committed candidate, approved
   contract, all keepers, review closure, execution profile, lease, and no blocking ambiguity;

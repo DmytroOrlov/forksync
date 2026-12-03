@@ -5,7 +5,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
@@ -38,6 +37,7 @@ from forksync.maintenance import (
     create_initial_candidate,
     select_target_first,
 )
+from forksync.runtime.launch import observe_process
 from forksync.projects import (
     acquire_repository_lease,
     pin_target,
@@ -252,7 +252,7 @@ def _state_scenario(
         fixture.run_id,
         repository,
         owner_pid=os.getpid(),
-        owner_start=f"v03-{uuid.uuid4().hex}",
+        owner_start=observe_process(os.getpid()).process_start,
     )
     require_owned_lease(
         persistence,
@@ -707,6 +707,7 @@ class V03GitIntegrationTests(unittest.TestCase):
         behavior = subprocess.run(
             [
                 sys.executable,
+                "-B",
                 "-c",
                 "import sys; sys.path.insert(0, 'src'); "
                 "import fork_feature, core; "
@@ -954,6 +955,7 @@ class V03GitIntegrationTests(unittest.TestCase):
         behavior = subprocess.run(
             [
                 sys.executable,
+                "-B",
                 "-c",
                 "import sys; sys.path.insert(0, 'src'); "
                 "import engine; print(engine.process(2))",
@@ -1193,7 +1195,7 @@ class V03GitIntegrationTests(unittest.TestCase):
             )
         self.assertEqual(production.exception.code, "PROMOTION_NOT_ELIGIBLE")
         self.assertIn(
-            "production_acceptance_requires_v04",
+            "candidate_validation_and_review_required",
             production.exception.diagnostic.message,
         )
         with production_scenario.persistence.read_connection() as connection:

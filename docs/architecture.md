@@ -1,4 +1,4 @@
-# ForkSync Architecture — S00/S01 Foundation, V02 Protected Prompts, and V03 Git Path
+# ForkSync architecture
 
 Status: S00 (T001–T013) is independently accepted. S01 (T046–T050) implements
 independent runtime registration, bounded dependency closure, controlled private
@@ -18,12 +18,17 @@ V03 adds the target-first controller-owned Git path: project/repository registra
 immutable target pinning, exclusive lease binding, topology preflight, genuine
 rebase with backup refs and intent-before-mutation journaling, conflict/draft capture,
 controller staging and continuation, committed candidate identity, fixture-scoped
-checkpoint promotion, rollback, and ref/DB reconciliation. Production initial or
-ordinary acceptance remains V04 scope; V03 fixture eligibility is restricted to
-disposable integration repositories beneath the system temporary root.
+checkpoint promotion, rollback, and ref/DB reconciliation. V03 fixture
+checkpoints remain in a separate ref namespace and cannot seed production runs.
 
-This document does not claim V04 behavioral acceptance, remote provider-route trust,
-registered-command execution, autonomous maintenance, or historical acceptance.
+V04 connects those owners in `maintenance.maintain_checkpoint`. The controller
+captures the initial pair or binds an accepted project checkpoint to a new run,
+selects the endpoint, rebases, and dispatches a scoped assignment when Git stops
+for conflict. It records an exact committed candidate, runs approved validation,
+and obtains fresh independent review before promotion. Local repairs create an
+immutable assignment revision and a new candidate with fresh evidence.
+The deterministic lane uses a synthetic model at the HTTP boundary. The actual
+Splash lane requires provider availability and observed reviewer tool enforcement.
 
 ## Scope
 
@@ -89,11 +94,11 @@ V03 additionally provides:
   conflicts, keepers, deleted paths, and coherent decomposition;
 - fixture-only checkpoint eligibility and staged promotion (`eligible -> intent ->
   ref_created -> committed -> accepted`), rollback to backup, and ref/DB
-  reconciliation. Non-fixture promotion is explicitly blocked until V04.
+  reconciliation.
 
-V03 deliberately does not implement semantic adaptation, controller validation,
-keeper acceptance, independent review, real initial/ordinary acceptance, the
-autonomous loop, publication, or automatic worktrees.
+V04 uses the same promotion ordering for initial acceptance and migration.
+Checkout and branch registration, the current controller lease, and exact
+candidate evidence are checked at the external effect boundaries.
 
 ## Module map
 
@@ -103,16 +108,18 @@ autonomous loop, publication, or automatic worktrees.
 | `src/forksync/ids.py` | Canonical entity prefixes and SHA-256 content identities. |
 | `src/forksync/errors.py` | Typed fail-closed errors and exit-code contract. |
 | `src/forksync/config.py` | Global/project/run configuration validation and snapshots. |
-| `src/forksync/state/db.py` | Single SQLite owner, schema v5, version-aware migrations, observations. |
+| `src/forksync/state/db.py` | Single SQLite owner, schema v6, version-aware migrations, observations. |
 | `src/forksync/state/repositories.py` | Project/run/config/runtime/session/dispatch and V03 Git/checkpoint records. |
 | `src/forksync/state/artifacts.py` | Content-addressed artifact publication and verified reads. |
 | `src/forksync/state/journal.py` | Durable external-operation intent and transitions. |
 | `src/forksync/state/locks.py` | Canonical resource keys and exclusive lease reconciliation. |
 | `src/forksync/state/persistence.py` | Shared owner exposing transactions, repositories, artifacts, journal, leases. |
-| `src/forksync/state/promotion.py` | Fixture-scoped eligibility, staged checkpoint promotion, ref/DB reconciliation. |
-| `src/forksync/projects.py` | Repository fingerprint registration, alias paths, target pin, lease binding. |
-| `src/forksync/maintenance.py` | Target-first endpoint selection and initial-candidate onboarding. |
-| `src/forksync/evidence/collector.py` | Deterministic net upstream change and semantic evidence assembly. |
+| `src/forksync/state/promotion.py` | Durable evidence eligibility, staged checkpoint promotion, ref/DB reconciliation. |
+| `src/forksync/projects.py` | Checkout and branch registration, target pin, lease custody, and accepted starting checkpoint. |
+| `src/forksync/maintenance.py` | Single-transition controller flow and target-first selection. |
+| `src/forksync/evidence/collector.py` | Net upstream changes, deletions, and relevant Git blobs. |
+| `src/forksync/assignment/builder.py` | Exact draft/candidate prompts and immutable revisions. |
+| `src/forksync/validation/` | Operator-owned keepers and argv, execution artifacts, read-only review, and acceptance evidence. |
 | `src/forksync/gitops/topology.py` | Isolated Git argv, repository observation, topology preflight, manifests. |
 | `src/forksync/gitops/transaction.py` | Backup ref, genuine rebase, draft continuation, candidate identity. |
 | `src/forksync/gitops/draft.py` | Immutable conflict/worktree draft capture and scope checks. |
@@ -210,8 +217,8 @@ remains deferred to its S02 owning migration.
 
 ### Migration policy
 
-- Supported schema version is `5`. Initialization migrates fresh files `0 -> 1 ->
-  2 -> 3 -> 4 -> 5` and existing files through the real forward migrations.
+- Supported schema version is `6`. Initialization migrates fresh files `0 -> 1 ->
+  2 -> 3 -> 4 -> 5 -> 6` and existing files through the real forward migrations.
 - Required physical schema verification is version-aware. Intermediate version
   checks only the tables owned through that version, so a fresh migration does not
   fail before later tables exist.
@@ -245,8 +252,6 @@ their owning slice through the same forward-only migration policy:
 | Deferred item | Future owner |
 | --- | --- |
 | `dispatch_attempt.command_manifest_id` and command-manifest authorization | Deferred; registered commands are unsupported in V0 |
-| `dispatch_attempt.assignment_id`/`assignment_version` foreign key and assignment tables | V04 |
-| Evidence, keeper, validation, review, finding, and HOLD tables | V04 |
 | `maintenance_outcome` | V05 |
 
 `config_snapshot.config_id` and `lock_lease.lease_id` use opaque controller UUIDs
@@ -606,3 +611,23 @@ The promotion seam requires `fixture_only=True`, the explicit
 A non-fixture request reports `production_acceptance_requires_v04` and creates no
 checkpoint ref or accepted checkpoint. V03 does not claim real initial acceptance,
 keeper validation, behavioral acceptance, or independent review.
+
+## V04 demonstration
+
+Run the deterministic transition from the repository root.
+
+```sh
+PYTHONPATH=src python3 -m unittest tests.integration.test_v04_acceptance.V04AcceptanceTests.test_synthetic_model_complete_transition
+```
+
+The structured gate also runs repair and rejection scenarios. The real-only
+option uses the retained approved OpenCode installation, a reachable Splash
+route at `127.0.0.1:8002`, and the explicitly supplied
+`FORKSYNC_V02_PROVIDER_API_KEY` environment variable.
+
+```sh
+PYTHONPATH=src python3 -m tests.support.v0_gate --milestone V04 --actual-only
+```
+
+The gate exits with code 3 when protected inference or actual reviewer tool
+enforcement remains on HOLD.

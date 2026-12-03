@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..errors import BlockedError, InvalidInputError, SecurityFailure
 from ..ids import new_opaque_id
-from ..projects import require_owned_lease, verify_repository
+from ..projects import require_accepted_base, require_checkout_authority
 from ..state.persistence import Persistence
 from ..state.repositories import (
     CandidateRecord,
@@ -66,6 +66,7 @@ def _require_mutation_authority(
     base_checkpoint_id: str,
     repository: Path | str,
     target_commit: str,
+    branch: str,
 ):
     """Bind durable project, run, batch, checkpoint, and lease authority."""
 
@@ -83,23 +84,10 @@ def _require_mutation_authority(
             code="HOLD_TARGET_PIN_REQUIRED",
             stage="git",
         )
-    registration = verify_repository(persistence, run.project_id, repository)
-    root = registration.observation.root
-    lease = persistence.leases.get_for_resource(root)
-    if lease is None:
-        raise BlockedError(
-            "repository has no durable lease",
-            code="HOLD_GIT_LEASE_REQUIRED",
-            stage="git",
-            next_action="acquire the exclusive repository lease for this run",
-        )
-    require_owned_lease(
-        persistence,
-        lease.lease_id,
-        project_id=run.project_id,
-        run_id=run_id,
-        path=root,
+    run, registration, lease = require_checkout_authority(
+        persistence, run_id, repository, branch
     )
+    root = registration.observation.root
     start = resolve_commit(root, batch.start_upstream)
     endpoint = resolve_commit(root, batch.end_upstream)
     pinned = resolve_commit(root, run.target_pin)
@@ -119,13 +107,7 @@ def _require_mutation_authority(
             stage="git",
             next_action="select an upstream endpoint between the accepted base and pinned target",
         )
-    base = persistence.repositories.get_checkpoint(base_checkpoint_id)
-    if base.run_id != run_id or base.project_id != run.project_id:
-        raise SecurityFailure(
-            "accepted base checkpoint belongs to a different project or run",
-            code="GIT_BASE_CHECKPOINT_MISMATCH",
-            stage="git",
-        )
+    base = require_accepted_base(persistence, run, base_checkpoint_id, root)
     if base.upstream_sha != batch.start_upstream:
         raise SecurityFailure(
             "batch upstream base differs from the accepted checkpoint",
@@ -299,6 +281,7 @@ def start_rebase(
         base_checkpoint_id=base_checkpoint.checkpoint_id,
         repository=repository,
         target_commit=target_commit,
+        branch=branch,
     )
     facts = preflight_rebase(
         registration.observation.root,
@@ -506,8 +489,9 @@ def continue_rebase(
         base_checkpoint_id=base_checkpoint.checkpoint_id,
         repository=repository,
         target_commit=target_commit,
+        branch=branch,
     )
-    _require_rebase_operation(
+    rebase_operation, _intent = _require_rebase_operation(
         persistence,
         operation_id=rebase_operation_id,
         run_id=run_id,
@@ -518,6 +502,16 @@ def continue_rebase(
         target_commit=batch.end_upstream,
         allowed_states=frozenset({"started", "ambiguous"}),
     )
+    recorded = _payload(rebase_operation.observed_json, "rebase observation")
+    if (
+        recorded.get("draft_id") != draft.draft_id
+        or persistence.repositories.get_draft_state(draft.draft_id) != draft
+    ):
+        raise SecurityFailure(
+            "draft does not match the recorded rebase observation",
+            code="DRAFT_AUTHORITY_MISMATCH",
+            stage="git",
+        )
     observation = observation_of(registration.observation.root)
     if (
         draft.run_id != run_id
@@ -546,12 +540,35 @@ def continue_rebase(
         persistence, draft, repository, authorized_paths
     )
     conflicts = conflicted_paths(repository)
-    if not conflicts:
+    if not conflicts or set(conflicts) - set(authorized_paths):
         raise BlockedError(
-            "no unresolved conflict paths remain to stage",
+            "every unresolved conflict path must be authorized before staging",
             code="HOLD_DRAFT_NOT_CONFLICTED",
             stage="git",
         )
+    if set(conflicts) - set(changed):
+        raise BlockedError(
+            "every conflict needs an observed resolution before staging",
+            code="HOLD_DRAFT_UNRESOLVED_PATH",
+            stage="git",
+        )
+    for path in conflicts:
+        file = Path(repository) / path
+        if file.is_symlink() or file.resolve() != file:
+            raise SecurityFailure(
+                "conflict resolution replaced an authorized file with a path alias",
+                code="DRAFT_UNAUTHORIZED_PATH_TYPE",
+                stage="git",
+            )
+        if file.is_file() and any(
+            line.startswith((b"<<<<<<< ", b">>>>>>> ", b"||||||| "))
+            for line in file.read_bytes().splitlines()
+        ):
+            raise BlockedError(
+                f"conflict markers remain in {path}",
+                code="HOLD_DRAFT_CONFLICT_MARKERS",
+                stage="git",
+            )
     stage_operation = persistence.journal.intend(
         run_id,
         "git",
@@ -563,7 +580,7 @@ def continue_rebase(
         expected_new={"conflict_paths": list(conflicts)},
     )
     persistence.journal.start(stage_operation.operation_id)
-    run_git(repository, ["add", "--", *conflicts])
+    run_git(repository, ["--literal-pathspecs", "add", "--", *conflicts])
     persistence.journal.complete(
         stage_operation.operation_id,
         observed={"paths": list(conflicts)},
@@ -603,6 +620,16 @@ def continue_rebase(
                 continue_operation.operation_id,
                 {
                     "head": after.head,
+                    "conflicts": list(remaining),
+                    "draft_id": next_draft.draft_id,
+                    "status": "conflict",
+                },
+            )
+            persistence.journal.observe(
+                rebase_operation_id,
+                {
+                    "head": after.head,
+                    "rebase_state": after.in_progress,
                     "conflicts": list(remaining),
                     "draft_id": next_draft.draft_id,
                     "status": "conflict",
@@ -707,6 +734,7 @@ def record_completed_rebase(
         base_checkpoint_id=base_checkpoint.checkpoint_id,
         repository=repository,
         target_commit=target_commit,
+        branch=branch,
     )
     observation = observation_of(registration.observation.root)
     matching = []
@@ -777,4 +805,71 @@ def record_completed_rebase(
         target_commit=batch.end_upstream,
         draft_id=draft_id,
         recorded=observed,
+    )
+
+
+def commit_candidate_repair(
+    persistence, candidate, repository, branch, *, baseline, authorized_paths,
+):
+    """Commit a scoped edit while preserving the previous committed candidate."""
+    from .draft import capture_edit_baseline, changed_worktree_paths
+
+    run, batch, base, registration, _lease = _require_mutation_authority(
+        persistence, run_id=candidate.run_id, batch_id=candidate.batch_id,
+        base_checkpoint_id=candidate.base_checkpoint_id, repository=repository,
+        target_commit=candidate.upstream_sha, branch=branch,
+    )
+    observation = registration.observation
+    root = observation.root
+    current = capture_edit_baseline(root)
+    changed = changed_worktree_paths(baseline, current)
+    if (
+        persistence.repositories.get_candidate(candidate.candidate_id) != candidate
+        or candidate.status != "committed"
+        or batch.candidate_id != candidate.candidate_id
+        or (observation.head, observation.tree, observation.branch)
+        != (candidate.head_sha, candidate.tree_sha, branch)
+        or observation.in_progress is not None
+        or current["index"] != baseline["index"]
+        or set(changed) - set(authorized_paths)
+    ):
+        raise SecurityFailure(
+            "repair changed the index, checkout identity, or files outside its scope",
+            code="CANDIDATE_REPAIR_SCOPE",
+            stage="git",
+        )
+    if not changed:
+        raise BlockedError(
+            "repair made no changes",
+            code="HOLD_REPAIR_NO_PROGRESS",
+            stage="git",
+        )
+    operation = persistence.journal.intend(
+        run.run_id, "git", candidate.candidate_id, "commit_candidate_repair",
+        intent={"paths": list(changed)},
+        preconditions={"candidate_id": candidate.candidate_id, "lease_id": _lease.lease_id},
+        expected_old={"head": candidate.head_sha, "tree": candidate.tree_sha, "branch": branch},
+    )
+    persistence.journal.start(operation.operation_id)
+    run_git(root, ["--literal-pathspecs", "add", "--", *changed])
+    run_git(root, ["commit", "--no-gpg-sign", "-m", "Repair fork maintenance candidate"])
+    observed = observation_of(root)
+    if (
+        not observed.clean or observed.branch != branch
+        or ref_value(root, "HEAD^") != candidate.head_sha
+        or observed.tree == candidate.tree_sha
+    ):
+        raise BlockedError(
+            "repair did not produce the expected clean descendant",
+            code="HOLD_REPAIR_COMMIT_UNATTRIBUTED",
+            stage="git",
+        )
+    facts = {
+        "head": observed.head, "tree": observed.tree, "branch": branch, "clean": True,
+    }
+    persistence.journal.complete(operation.operation_id, observed=facts, result=facts)
+    return _candidate_for_head(
+        persistence, run_id=run.run_id, batch_id=batch.batch_id, base_checkpoint=base,
+        repository=root, branch=branch, target_commit=batch.end_upstream,
+        draft_id=candidate.draft_id, recorded=facts,
     )

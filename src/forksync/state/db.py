@@ -18,7 +18,7 @@ from ..errors import (
     RecoverableError,
 )
 
-SCHEMA_VERSION: Final[int] = 5
+SCHEMA_VERSION: Final[int] = 6
 BUSY_TIMEOUT_MS: Final[int] = 5000
 
 
@@ -574,6 +574,199 @@ _V03_PROMOTION_SCHEMA: Final[tuple[str, ...]] = (
     """,
 )
 MIGRATIONS[5] = _V03_PROMOTION_SCHEMA
+def _dispatch_revision_foreign_keys() -> tuple[str, ...]:
+    # Preserve pre-V04 correlations as historical labels. New dispatches must
+    # reference an existing assignment and its exact immutable revision.
+    table, identity_trigger, reconciled_trigger = (
+        next(statement for statement in _S00_SCHEMA if marker in statement)
+        for marker in (
+            "CREATE TABLE dispatch_attempt (",
+            "CREATE TRIGGER dispatch_attempt_identity_immutable",
+            "CREATE TRIGGER dispatch_attempt_reconciled_immutable",
+        )
+    )
+    table = table.replace(
+        "result_json TEXT", """result_json TEXT,
+        legacy_assignment_id TEXT,
+        legacy_assignment_version INTEGER,
+        FOREIGN KEY (assignment_id) REFERENCES assignment(assignment_id),
+        FOREIGN KEY (assignment_id, assignment_version)
+            REFERENCES assignment_revision(assignment_id, revision)"""
+    )
+    return (
+        "ALTER TABLE dispatch_attempt RENAME TO legacy_dispatch_attempt",
+        "DROP TRIGGER dispatch_attempt_identity_immutable",
+        "DROP TRIGGER dispatch_attempt_reconciled_immutable",
+        table,
+        """
+        INSERT INTO dispatch_attempt
+        SELECT attempt_id, run_id, NULL, NULL, session_id,
+               session_creation_operation_id, role, execution_profile_id, kind,
+               request_hash, requested_identity_json, prior_session_state_json,
+               admission_identity_json, phase, execution_outcome, prepared_at,
+               boundary_crossed_at, observed_at, http_status, result_json,
+               assignment_id, assignment_version
+        FROM legacy_dispatch_attempt
+        """,
+        "DROP TABLE legacy_dispatch_attempt",
+        identity_trigger.replace(
+            "assignment_version,", "assignment_version, legacy_assignment_id, legacy_assignment_version,"
+        ),
+        reconciled_trigger,
+    )
+
+
+MIGRATIONS[6] = (
+    "ALTER TABLE project_path ADD COLUMN integration_branch TEXT",
+    "ALTER TABLE contract_version ADD COLUMN content_artifact_id TEXT REFERENCES artifact(artifact_id)",
+    """
+    CREATE TABLE keeper (
+        keeper_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES project(project_id),
+        contract_id TEXT NOT NULL REFERENCES contract_version(contract_id),
+        semantic_id TEXT NOT NULL,
+        polarity TEXT NOT NULL CHECK (polarity IN ('positive','negative')),
+        description TEXT NOT NULL,
+        path TEXT NOT NULL,
+        UNIQUE (contract_id, semantic_id)
+    )
+    """,
+    """
+    CREATE TABLE evidence (
+        evidence_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES project(project_id),
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        draft_state_id TEXT REFERENCES draft_state(draft_id),
+        kind TEXT NOT NULL,
+        artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+        created_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE assignment (
+        assignment_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        batch_id TEXT NOT NULL REFERENCES batch(batch_id),
+        kind TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE assignment_revision (
+        assignment_id TEXT NOT NULL REFERENCES assignment(assignment_id),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        draft_state_id TEXT REFERENCES draft_state(draft_id),
+        candidate_id TEXT REFERENCES candidate(candidate_id),
+        evidence_id TEXT NOT NULL REFERENCES evidence(evidence_id),
+        prompt_artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+        scope_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        CHECK ((draft_state_id IS NULL) != (candidate_id IS NULL)),
+        PRIMARY KEY (assignment_id, revision)
+    )
+    """,
+    """
+    CREATE TRIGGER assignment_revision_immutable
+    BEFORE UPDATE ON assignment_revision
+    BEGIN SELECT RAISE(ABORT, 'assignment revision is immutable'); END
+    """,
+    *_dispatch_revision_foreign_keys(),
+    """
+    CREATE TRIGGER dispatch_assignment_revision_insert
+    BEFORE INSERT ON dispatch_attempt
+    WHEN (NEW.assignment_id IS NOT NULL OR NEW.assignment_version IS NOT NULL)
+    AND NOT EXISTS (
+        SELECT 1 FROM assignment_revision r JOIN assignment a USING (assignment_id)
+        WHERE r.assignment_id = NEW.assignment_id
+          AND r.revision = NEW.assignment_version AND a.run_id = NEW.run_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'dispatch assignment revision is out of scope'); END
+    """,
+    """
+    CREATE TABLE validation_definition (
+        validation_definition_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES project(project_id),
+        contract_id TEXT NOT NULL REFERENCES contract_version(contract_id),
+        upstream_sha TEXT NOT NULL,
+        argv_json TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        timeout_seconds REAL NOT NULL CHECK (timeout_seconds > 0),
+        expected_exit INTEGER NOT NULL,
+        assertion_selector TEXT NOT NULL,
+        inputs_json TEXT NOT NULL,
+        keeper_paths_json TEXT NOT NULL,
+        supersedes_validation_definition_id TEXT REFERENCES validation_definition(
+            validation_definition_id
+        ),
+        approval_artifact_id TEXT REFERENCES artifact(artifact_id)
+    )
+    """,
+    """
+    CREATE TABLE keeper_validation (
+        keeper_id TEXT NOT NULL REFERENCES keeper(keeper_id),
+        validation_definition_id TEXT NOT NULL
+            REFERENCES validation_definition(validation_definition_id),
+        PRIMARY KEY (keeper_id, validation_definition_id)
+    )
+    """,
+    """
+    CREATE TABLE validation_run (
+        validation_id TEXT PRIMARY KEY,
+        validation_definition_id TEXT NOT NULL
+            REFERENCES validation_definition(validation_definition_id),
+        candidate_id TEXT NOT NULL REFERENCES candidate(candidate_id),
+        tree_sha TEXT NOT NULL,
+        stdout_artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+        stderr_artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+        exit_code INTEGER,
+        policy_artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+        env_fingerprint TEXT NOT NULL,
+        result TEXT NOT NULL CHECK (result IN ('pass','fail','hold')),
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE review (
+        review_id TEXT PRIMARY KEY,
+        candidate_id TEXT NOT NULL REFERENCES candidate(candidate_id),
+        validation_id TEXT NOT NULL REFERENCES validation_run(validation_id),
+        attempt_id TEXT NOT NULL UNIQUE REFERENCES dispatch_attempt(attempt_id),
+        review_session_id TEXT NOT NULL UNIQUE REFERENCES agent_session(session_id),
+        terminal_artifact_id TEXT NOT NULL REFERENCES artifact(artifact_id),
+        verdict TEXT NOT NULL CHECK (
+            verdict IN ('pass','findings','security_failure','inconclusive')
+        ),
+        tree_sha TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE finding (
+        finding_id TEXT PRIMARY KEY,
+        review_id TEXT NOT NULL REFERENCES review(review_id),
+        obligation TEXT NOT NULL,
+        location TEXT NOT NULL,
+        evidence_json TEXT NOT NULL,
+        impact TEXT NOT NULL,
+        closure_criterion TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        closure_review_id TEXT REFERENCES review(review_id)
+    )
+    """,
+    """
+    CREATE TABLE hold (
+        hold_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES project(project_id),
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        scope TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at INTEGER NOT NULL
+    )
+    """,
+)
 
 _S00_TABLES: Final[frozenset[str]] = frozenset(
     {
@@ -633,6 +826,11 @@ REQUIRED_TABLES_BY_VERSION: Final[dict[int, frozenset[str]]] = {
         "candidate",
         "checkpoint_promotion",
     },
+}
+REQUIRED_TABLES_BY_VERSION[6] = REQUIRED_TABLES_BY_VERSION[5] | {
+    "keeper", "evidence", "assignment", "assignment_revision",
+    "validation_definition", "keeper_validation", "validation_run",
+    "review", "finding", "hold",
 }
 REQUIRED_TABLES: Final[frozenset[str]] = REQUIRED_TABLES_BY_VERSION[SCHEMA_VERSION]
 

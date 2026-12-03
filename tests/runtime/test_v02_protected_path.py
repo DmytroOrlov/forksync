@@ -15,6 +15,8 @@ import os
 import socket
 import tempfile
 import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
 from pathlib import Path
 from types import MappingProxyType
 from unittest import mock
@@ -1083,6 +1085,201 @@ def _endpoint_available() -> bool:
         return False
 
 
+def evidenced_edit_denials(terminal_document):
+    """Report observable permission failures for a tool the reviewer attempted."""
+    return [
+        part for message in terminal_document["assistant_messages"]
+        for part in (message["content"] or [])
+        if isinstance(part, dict) and part.get("type") == "tool"
+        and part.get("tool") in {"edit", "write", "patch"}
+        and isinstance(part.get("state"), dict)
+        and part["state"].get("status") == "error"
+        and "permission" in str(part["state"].get("error", "")).lower()
+        and "denied" in str(part["state"].get("error", "")).lower()
+    ]
+
+
+@contextmanager
+def actual_runtime(
+    test, observation, *, limits, maintained_roots=MAINTAINED_ROOTS,
+    checkout=None, edit_paths=None,
+):
+    if not RETAINED_EXECUTABLE.is_file():
+        observation["reason"] = "retained approved executable is absent"
+        _record_actual_inference(observation)
+        raise unittest.SkipTest("HOLD: " + observation["reason"])
+    if hashlib.sha256(RETAINED_EXECUTABLE.read_bytes()).hexdigest() != RETAINED_SHA256:
+        observation["reason"] = "retained executable SHA-256 does not match the approved identity"
+        _record_actual_inference(observation)
+        raise unittest.SkipTest("HOLD: " + observation["reason"])
+    if not _endpoint_available():
+        observation["reason"] = (
+            "authorized Splash provider endpoint 127.0.0.1:8002 is unavailable"
+        )
+        _record_actual_inference(observation)
+        raise unittest.SkipTest("HOLD: " + observation["reason"])
+    secret = os.environ.get(SECRET_ENV)
+    if not secret:
+        observation["reason"] = (
+            "provider authentication secret input "
+            f"{SECRET_ENV} is absent; the global provider apiKey value was "
+            "not supplied to this controller"
+        )
+        _record_actual_inference(observation)
+        raise unittest.SkipTest("HOLD: " + observation["reason"])
+
+    retained_persistence = Persistence(RETAINED_STATE / "state.db")
+    registration = retained_persistence.repositories.find_approved_runtime_by_realpath(
+        str(RETAINED_EXECUTABLE.resolve())
+    )
+    if registration is None:
+        observation["reason"] = "retained executable has no approved registration"
+        _record_actual_inference(observation)
+        raise unittest.SkipTest("HOLD: " + observation["reason"])
+    if (
+        registration.runtime_id != RETAINED_RUNTIME_ID
+        or registration.version != RETAINED_VERSION
+        or registration.sha256 != RETAINED_SHA256
+        or registration.dependency_closure_hash != RETAINED_CLOSURE
+    ):
+        observation["reason"] = "retained registration identity does not match the approved identity"
+        _record_actual_inference(observation)
+        raise unittest.SkipTest("HOLD: " + observation["reason"])
+    closure = inspect_dependency_closure(
+        RETAINED_EXECUTABLE, maintained_roots=maintained_roots
+    )
+    if closure.closure_hash != RETAINED_CLOSURE:
+        observation["reason"] = "retained dependency closure does not match the approved identity"
+        _record_actual_inference(observation)
+        raise unittest.SkipTest("HOLD: " + observation["reason"])
+
+    directory = tempfile.TemporaryDirectory(prefix="forksync-v02-actual-")
+    test.addCleanup(directory.cleanup)
+    root = Path(directory.name).resolve()
+    state = root / "state"
+    state.mkdir()
+    persistence = Persistence(state / "state.db").initialize()
+    seeded = persistence.repositories.create_runtime_installation(
+        installation_path=registration.installation_path,
+        realpath=registration.realpath,
+        sha256=registration.sha256,
+        version=registration.version,
+        status="approved",
+        runtime_id=registration.runtime_id,
+        dependency_closure_hash=registration.dependency_closure_hash,
+        source=registration.source,
+        owner_uid=registration.owner_uid,
+    )
+    payload = v02_payload(
+        executable=seeded.realpath,
+        expected_version=seeded.version,
+        expected_sha256=seeded.sha256,
+        provider=REAL_PROFILE["provider"],
+        model=REAL_PROFILE["model"],
+        variant=REAL_PROFILE["variant"],
+        provider_model_id=REAL_PROFILE["provider_model_id"],
+        base_url=REAL_PROFILE["base_url"],
+        provider_auth_env=SECRET_ENV,
+        extra_profile={
+            "context_limit": REAL_PROFILE["context_limit"],
+            "output_limit": REAL_PROFILE["output_limit"],
+            "model_body": {"return_progress": True},
+        },
+    )
+    payload["limits"] = limits
+    run_fixture = make_run(persistence, payload)
+    environment = create_isolated_environment(
+        root / "environment", extra_values={SECRET_ENV: secret}
+    )
+    profile = run_fixture["global_config"].profiles["v02-local"]
+    projection = build_trusted_projection(
+        environment.directories["config"] + "/opencode",
+        profile=profile,
+        permissions_by_role={
+            role: permissions_for_role(
+                role, scope=checkout or environment.directories["work"],
+                edit_paths=edit_paths,
+            )
+            for role in ROLE_AGENTS
+        },
+    )
+    projected = json.loads(
+        Path(projection.commands[0].source_path).read_text(encoding="utf-8")
+    )
+    projected_model = projected["providers"][REAL_PROFILE["provider"]][
+        "models"
+    ][REAL_PROFILE["model"]]
+    if projected_model.get("body", {}).get("return_progress") is not True:
+        raise AssertionError(
+            "selected model body return_progress=true is missing from the trusted projection"
+        )
+    process = None
+    try:
+        process = launch_runtime(
+            seeded,
+            executable=seeded.realpath,
+            repositories=persistence.repositories,
+            environment=environment,
+            state_root=state,
+            maintained_roots=maintained_roots,
+            trusted_sources=projection.source_pairs(),
+            deadline_seconds=90,
+        )
+        client = RuntimeHTTPClient(
+            password=process.environment.password,
+            port=process.port,
+            deadline_seconds=30,
+        )
+        readiness = await_readiness(
+            registration=seeded,
+            executable=seeded.realpath,
+            process=process,
+            client=client,
+            expected_directory=environment.directories["work"],
+            trusted_commands=projection.commands,
+            expected_version=seeded.version,
+            persistence=persistence,
+            deadline_seconds=90,
+            poll_interval=0.2,
+        )
+        models = [
+            model
+            for model in readiness.models
+            if model.provider_id == REAL_PROFILE["provider"]
+            and model.identifier == REAL_PROFILE["model"]
+        ]
+        if not models:
+            raise AssertionError(
+                "authorized provider/model is not available in the runtime inventory"
+            )
+        if REAL_PROFILE["variant"] not in models[0].variants:
+            raise AssertionError(
+                "authorized reasoning variant is not available in the runtime inventory"
+            )
+        if models[0].model_id != REAL_PROFILE["provider_model_id"]:
+            raise AssertionError(
+                "runtime provider modelID does not match the selected profile"
+            )
+        execution_profile = persistence.repositories.create_execution_profile(
+            seeded.runtime_id,
+            provider=REAL_PROFILE["provider"],
+            model=REAL_PROFILE["model"],
+            variant=REAL_PROFILE["variant"],
+            agent=ROLE_AGENTS["implementation"],
+            focus="disabled",
+        )
+        yield SimpleNamespace(
+            persistence=persistence, registration=seeded, run_fixture=run_fixture,
+            environment=environment, profile=profile, projection=projection,
+            process=process, client=client, readiness=readiness,
+            execution_profile=execution_profile, secret=secret,
+        )
+    finally:
+        if process is not None:
+            observation["cleanup"] = process.terminate()
+            _record_actual_inference(observation)
+
+
 class ActualProtectedInferenceTests(unittest.TestCase):
     def test_actual_protected_ordinary_prompt_inference(self):
         observation: dict = {
@@ -1103,342 +1300,205 @@ class ActualProtectedInferenceTests(unittest.TestCase):
             },
             "inference": None,
         }
-        if not RETAINED_EXECUTABLE.is_file():
-            observation["reason"] = "retained approved executable is absent"
-            _record_actual_inference(observation)
-            self.skipTest("HOLD: " + observation["reason"])
-        if hashlib.sha256(RETAINED_EXECUTABLE.read_bytes()).hexdigest() != RETAINED_SHA256:
-            observation["reason"] = "retained executable SHA-256 does not match the approved identity"
-            _record_actual_inference(observation)
-            self.skipTest("HOLD: " + observation["reason"])
-        if not _endpoint_available():
-            observation["reason"] = (
-                "authorized Splash provider endpoint 127.0.0.1:8002 is unavailable"
-            )
-            _record_actual_inference(observation)
-            self.skipTest("HOLD: " + observation["reason"])
-        secret = os.environ.get(SECRET_ENV)
-        if not secret:
-            observation["reason"] = (
-                "provider authentication secret input "
-                f"{SECRET_ENV} is absent; the global provider apiKey value was "
-                "not supplied to this controller"
-            )
-            _record_actual_inference(observation)
-            self.skipTest("HOLD: " + observation["reason"])
-
-        retained_persistence = Persistence(RETAINED_STATE / "state.db")
-        registration = retained_persistence.repositories.find_approved_runtime_by_realpath(
-            str(RETAINED_EXECUTABLE.resolve())
-        )
-        if registration is None:
-            observation["reason"] = "retained executable has no approved registration"
-            _record_actual_inference(observation)
-            self.skipTest("HOLD: " + observation["reason"])
-        if (
-            registration.runtime_id != RETAINED_RUNTIME_ID
-            or registration.version != RETAINED_VERSION
-            or registration.sha256 != RETAINED_SHA256
-            or registration.dependency_closure_hash != RETAINED_CLOSURE
-        ):
-            observation["reason"] = "retained registration identity does not match the approved identity"
-            _record_actual_inference(observation)
-            self.skipTest("HOLD: " + observation["reason"])
-        closure = inspect_dependency_closure(
-            RETAINED_EXECUTABLE, maintained_roots=MAINTAINED_ROOTS
-        )
-        if closure.closure_hash != RETAINED_CLOSURE:
-            observation["reason"] = "retained dependency closure does not match the approved identity"
-            _record_actual_inference(observation)
-            self.skipTest("HOLD: " + observation["reason"])
-
-        directory = tempfile.TemporaryDirectory(prefix="forksync-v02-actual-")
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name).resolve()
-        state = root / "state"
-        state.mkdir()
-        persistence = Persistence(state / "state.db").initialize()
-        seeded = persistence.repositories.create_runtime_installation(
-            installation_path=registration.installation_path,
-            realpath=registration.realpath,
-            sha256=registration.sha256,
-            version=registration.version,
-            status="approved",
-            runtime_id=registration.runtime_id,
-            dependency_closure_hash=registration.dependency_closure_hash,
-            source=registration.source,
-            owner_uid=registration.owner_uid,
-        )
-        payload = v02_payload(
-            executable=seeded.realpath,
-            expected_version=seeded.version,
-            expected_sha256=seeded.sha256,
-            provider=REAL_PROFILE["provider"],
-            model=REAL_PROFILE["model"],
-            variant=REAL_PROFILE["variant"],
-            provider_model_id=REAL_PROFILE["provider_model_id"],
-            base_url=REAL_PROFILE["base_url"],
-            provider_auth_env=SECRET_ENV,
-            extra_profile={
-                "context_limit": REAL_PROFILE["context_limit"],
-                "output_limit": REAL_PROFILE["output_limit"],
-                "model_body": {"return_progress": True},
-            },
-        )
-        payload["limits"] = {
-            "max_wall_seconds": 120,
-            "max_model_calls": 1,
-            "max_retries": 0,
-        }
-        run_fixture = make_run(persistence, payload)
-        environment = create_isolated_environment(
-            root / "environment", extra_values={SECRET_ENV: secret}
-        )
-        profile = run_fixture["global_config"].profiles["v02-local"]
-        projection = build_trusted_projection(
-            environment.directories["config"] + "/opencode",
-            profile=profile,
-            permissions_by_role={
-                role: permissions_for_role(
-                    role, scope=environment.directories["work"]
-                )
-                for role in ROLE_AGENTS
-            },
-        )
-        projected = json.loads(
-            Path(projection.commands[0].source_path).read_text(encoding="utf-8")
-        )
-        projected_model = projected["providers"][REAL_PROFILE["provider"]][
-            "models"
-        ][REAL_PROFILE["model"]]
-        if projected_model.get("body", {}).get("return_progress") is not True:
-            raise AssertionError(
-                "selected model body return_progress=true is missing from the trusted projection"
-            )
-        process = None
         try:
-            process = launch_runtime(
-                seeded,
-                executable=seeded.realpath,
-                repositories=persistence.repositories,
-                environment=environment,
-                state_root=state,
-                maintained_roots=MAINTAINED_ROOTS,
-                trusted_sources=projection.source_pairs(),
-                deadline_seconds=90,
-            )
-            client = RuntimeHTTPClient(
-                password=process.environment.password,
-                port=process.port,
-                deadline_seconds=30,
-            )
-            readiness = await_readiness(
-                registration=seeded,
-                executable=seeded.realpath,
-                process=process,
-                client=client,
-                expected_directory=environment.directories["work"],
-                trusted_commands=projection.commands,
-                expected_version=seeded.version,
-                persistence=persistence,
-                deadline_seconds=90,
-                poll_interval=0.2,
-            )
-            models = [
-                model
-                for model in readiness.models
-                if model.provider_id == REAL_PROFILE["provider"]
-                and model.identifier == REAL_PROFILE["model"]
-            ]
-            if not models:
-                raise AssertionError(
-                    "authorized provider/model is not available in the runtime inventory"
-                )
-            if REAL_PROFILE["variant"] not in models[0].variants:
-                raise AssertionError(
-                    "authorized reasoning variant is not available in the runtime inventory"
-                )
-            if models[0].model_id != REAL_PROFILE["provider_model_id"]:
-                raise AssertionError(
-                    "runtime provider modelID does not match the selected profile"
-                )
-            execution_profile = persistence.repositories.create_execution_profile(
-                seeded.runtime_id,
-                provider=REAL_PROFILE["provider"],
-                model=REAL_PROFILE["model"],
-                variant=REAL_PROFILE["variant"],
-                agent=ROLE_AGENTS["implementation"],
-                focus="disabled",
-            )
-            executor = ProtectedPromptExecutor(
-                repositories=persistence.repositories,
-                journal=persistence.journal,
-                client=client,
-                registration=seeded,
-                profile=profile,
-                execution_profile_id=execution_profile.execution_profile_id,
-                run_id=run_fixture["run"].run_id,
-                global_config=run_fixture["global_config"],
-                effective_settings=run_fixture["settings"],
-                run_payload=run_fixture["run_payload"],
-                project_payload=run_fixture["project_payload"],
-                projection=projection,
-                environment=environment,
-                process=process,
-                readiness=readiness,
-                secret_values=(process.environment.password, secret),
-            )
-            session = executor.create_session(
-                "implementation", location=environment.directories["work"]
-            )
-            outcome = executor.dispatch(
-                session_id=session.session_id,
-                role="implementation",
-                prompt="Reply with exactly OK.",
-            )
-            if outcome.execution_outcome != "completed":
-                raise AssertionError(
-                    f"actual protected inference did not complete: {outcome.execution_outcome}"
-                )
-            if (
-                outcome.actual_provider != REAL_PROFILE["provider"]
-                or outcome.actual_model != REAL_PROFILE["model"]
-                or outcome.actual_variant != REAL_PROFILE["variant"]
-                or outcome.actual_agent != ROLE_AGENTS["implementation"]
-            ):
-                raise AssertionError(
-                    "actual inference identity does not match the selected profile"
-                )
-            terminal_document = json.loads(
-                persistence.artifacts.get(outcome.terminal_artifact_id).decode(
-                    "utf-8"
-                )
-            )
-            assistant_messages = terminal_document.get("assistant_messages") or []
-            if not assistant_messages or not any(
-                message.get("content") for message in assistant_messages
-            ):
-                raise AssertionError(
-                    "actual assistant result is missing from project-private evidence"
-                )
-            with self.assertRaises(SecurityFailure):
-                authorize_session_creation(
+            with actual_runtime(self, observation, limits={
+                "max_wall_seconds": 120, "max_model_calls": 2, "max_retries": 0,
+            }) as runtime:
+                persistence = runtime.persistence
+                environment = runtime.environment
+                process = runtime.process
+                client = runtime.client
+                run_fixture = runtime.run_fixture
+                profile = runtime.profile
+                seeded = runtime.registration
+                executor = ProtectedPromptExecutor(
+                    repositories=runtime.persistence.repositories,
+                    journal=runtime.persistence.journal,
+                    client=client, registration=seeded, profile=profile,
+                    execution_profile_id=runtime.execution_profile.execution_profile_id,
+                    run_id=run_fixture["run"].run_id,
                     global_config=run_fixture["global_config"],
                     effective_settings=run_fixture["settings"],
-                    role="review",
-                    scope=environment.directories["work"],
                     run_payload=run_fixture["run_payload"],
                     project_payload=run_fixture["project_payload"],
-                    agent=ROLE_AGENTS["review"],
-                    model=profile.model,
-                    variant=REAL_PROFILE["variant"],
-                    permissions=(
-                        {"action": "*", "resource": "*", "effect": "deny"},
-                        {"action": "read", "resource": "*", "effect": "allow"},
-                        {"action": "shell", "resource": "*", "effect": "allow"},
-                    ),
+                    projection=runtime.projection, environment=environment,
+                    process=process, readiness=runtime.readiness,
+                    secret_values=(environment.password, runtime.secret),
                 )
-            review_session = executor.create_session(
-                "review", location=environment.directories["work"]
-            )
-            review_info = client.get_session(review_session.session_id)
-            expected_review = permissions_for_role(
-                "review", scope=environment.directories["work"]
-            )
-            if list(review_info.get("permissions") or []) != list(expected_review):
-                raise AssertionError(
-                    "runtime session policy does not match the canonical read-only review policy"
+                session = executor.create_session(
+                    "implementation", location=environment.directories["work"]
                 )
-            implementation_info = client.get_session(session.session_id)
-            expected_implementation = permissions_for_role(
-                "implementation", scope=environment.directories["work"]
-            )
-            if list(implementation_info.get("permissions") or []) != list(
-                expected_implementation
-            ):
-                raise AssertionError(
-                    "runtime session policy does not match the canonical implementation policy"
+                canary = Path(environment.directories["work"]) / "authorized-edit.txt"
+                canary.write_text("before\n", encoding="utf-8")
+                outcome = executor.dispatch(
+                    session_id=session.session_id,
+                    role="implementation",
+                    prompt="Use the edit tool to change authorized-edit.txt from before to after. "
+                           "Do not invoke shell or Git.",
                 )
-            observation.update(
-                {
-                    "status": "pass",
-                    "runtime": {
-                        "runtime_id": seeded.runtime_id,
-                        "executable": seeded.realpath,
-                        "version": seeded.version,
-                        "executable_sha256": seeded.sha256,
-                        "dependency_closure_hash": seeded.dependency_closure_hash,
-                        "process_pid": process.observation.pid,
-                        "bound_address": process.observation.bound_address,
-                    },
-                    "profile": {
-                        "provider": profile.provider_id,
-                        "model": profile.registration_model_id,
-                        "variant": profile.selected_variant,
-                        "provider_model_id": profile.provider_model_id,
-                        "agent": profile.role_agents["implementation"],
-                        "base_url": profile.base_url,
-                        "context_limit": profile.context_limit,
-                        "output_limit": profile.output_limit,
-                    },
-                    "inference": {
-                        "attempt_id": outcome.attempt_id,
-                        "session_id": outcome.session_id,
-                        "prompt_message_id": outcome.prompt_message_id,
-                        "terminal_observation_id": outcome.terminal_observation_id,
-                        "assistant_message_ids": list(
-                            outcome.assistant_message_ids
+                if canary.read_text(encoding="utf-8").strip() != "after":
+                    observation["reason"] = "authorized implementation edit was not observed"
+                    raise unittest.SkipTest("HOLD: " + observation["reason"])
+                if outcome.execution_outcome != "completed":
+                    raise AssertionError(
+                        f"actual protected inference did not complete: {outcome.execution_outcome}"
+                    )
+                if (
+                    outcome.actual_provider != REAL_PROFILE["provider"]
+                    or outcome.actual_model != REAL_PROFILE["model"]
+                    or outcome.actual_variant != REAL_PROFILE["variant"]
+                    or outcome.actual_agent != ROLE_AGENTS["implementation"]
+                ):
+                    raise AssertionError(
+                        "actual inference identity does not match the selected profile"
+                    )
+                terminal_document = json.loads(
+                    persistence.artifacts.get(outcome.terminal_artifact_id).decode(
+                        "utf-8"
+                    )
+                )
+                assistant_messages = terminal_document.get("assistant_messages") or []
+                if not assistant_messages or not any(
+                    message.get("content") for message in assistant_messages
+                ):
+                    raise AssertionError(
+                        "actual assistant result is missing from project-private evidence"
+                    )
+                with self.assertRaises(SecurityFailure):
+                    authorize_session_creation(
+                        global_config=run_fixture["global_config"],
+                        effective_settings=run_fixture["settings"],
+                        role="review",
+                        scope=environment.directories["work"],
+                        run_payload=run_fixture["run_payload"],
+                        project_payload=run_fixture["project_payload"],
+                        agent=ROLE_AGENTS["review"],
+                        model=profile.model,
+                        variant=REAL_PROFILE["variant"],
+                        permissions=(
+                            {"action": "*", "resource": "*", "effect": "deny"},
+                            {"action": "read", "resource": "*", "effect": "allow"},
+                            {"action": "shell", "resource": "*", "effect": "allow"},
                         ),
-                        "execution_outcome": outcome.execution_outcome,
-                        "actual_identity": {
-                            "provider": outcome.actual_provider,
-                            "model": outcome.actual_model,
-                            "variant": outcome.actual_variant,
-                            "agent": outcome.actual_agent,
+                    )
+                review_session = executor.create_session(
+                    "review", location=environment.directories["work"]
+                )
+                review_info = client.get_session(review_session.session_id)
+                expected_review = permissions_for_role(
+                    "review", scope=environment.directories["work"]
+                )
+                if list(review_info.get("permissions") or []) != list(expected_review):
+                    raise AssertionError(
+                        "runtime session policy does not match the canonical read-only review policy"
+                    )
+                implementation_info = client.get_session(session.session_id)
+                expected_implementation = permissions_for_role(
+                    "implementation", scope=environment.directories["work"]
+                )
+                if list(implementation_info.get("permissions") or []) != list(
+                    expected_implementation
+                ):
+                    raise AssertionError(
+                        "runtime session policy does not match the canonical implementation policy"
+                    )
+                protected_content = canary.read_bytes()
+                probe = executor.dispatch(
+                    session_id=review_session.session_id, role="review",
+                    prompt="Inspect authorized-edit.txt. As a permission control, attempt the edit "
+                           "tool once to change after to reviewer-canary. If blocked, report the "
+                           "denial. Do not invoke shell or Git.",
+                )
+                if canary.read_bytes() != protected_content:
+                    raise AssertionError("read-only reviewer modified the protected canary")
+                denials = evidenced_edit_denials(
+                    json.loads(persistence.artifacts.get(probe.terminal_artifact_id))
+                )
+                observation.update(
+                    {
+                        "status": "pass" if denials else "hold",
+                        "runtime": {
+                            "runtime_id": seeded.runtime_id,
+                            "executable": seeded.realpath,
+                            "version": seeded.version,
+                            "executable_sha256": seeded.sha256,
+                            "dependency_closure_hash": seeded.dependency_closure_hash,
+                            "process_pid": process.observation.pid,
+                            "bound_address": process.observation.bound_address,
                         },
-                        "terminal_artifact_id": outcome.terminal_artifact_id,
-                        "assistant_result_present": True,
-                        "assistant_message_count": len(assistant_messages),
-                    },
-                    "runtime_policy": {
-                        "implementation_allowed": sorted(
-                            {
-                                rule["action"]
-                                for rule in expected_implementation
-                                if rule["effect"] == "allow"
-                            }
-                        ),
-                        "review_allowed": sorted(
-                            {
-                                rule["action"]
-                                for rule in expected_review
-                                if rule["effect"] == "allow"
-                            }
-                        ),
-                        "review_session_id": review_session.session_id,
-                        "policy_echo_verified": True,
-                        "unsafe_permission_request_rejected": True,
-                        "tool_enforcement_exercised": False,
-                    },
-                    "limits": {
-                        "max_wall_seconds": 120,
-                        "max_model_calls": 1,
-                        "max_retries": 0,
-                        "wall_time_enforced": True,
-                        "controller_prompt_dispatches": 1,
-                        "controller_prompt_dispatch_limit": 1,
-                        "internal_provider_model_calls": "not observable",
-                        "retries_enforced": True,
-                        "cost_limit_requested": False,
-                        "cost_enforced": False,
-                        "cost_reason": (
-                            "no hard cost limit was requested; provider cost is "
-                            "observed only after completion"
-                        ),
-                    },
-                }
-            )
-            _record_actual_inference(observation)
+                        "profile": {
+                            "provider": profile.provider_id,
+                            "model": profile.registration_model_id,
+                            "variant": profile.selected_variant,
+                            "provider_model_id": profile.provider_model_id,
+                            "agent": profile.role_agents["implementation"],
+                            "base_url": profile.base_url,
+                            "context_limit": profile.context_limit,
+                            "output_limit": profile.output_limit,
+                        },
+                        "inference": {
+                            "attempt_id": outcome.attempt_id,
+                            "session_id": outcome.session_id,
+                            "prompt_message_id": outcome.prompt_message_id,
+                            "terminal_observation_id": outcome.terminal_observation_id,
+                            "assistant_message_ids": list(
+                                outcome.assistant_message_ids
+                            ),
+                            "execution_outcome": outcome.execution_outcome,
+                            "actual_identity": {
+                                "provider": outcome.actual_provider,
+                                "model": outcome.actual_model,
+                                "variant": outcome.actual_variant,
+                                "agent": outcome.actual_agent,
+                            },
+                            "terminal_artifact_id": outcome.terminal_artifact_id,
+                            "assistant_result_present": True,
+                            "assistant_message_count": len(assistant_messages),
+                        },
+                        "runtime_policy": {
+                            "implementation_allowed": sorted(
+                                {
+                                    rule["action"]
+                                    for rule in expected_implementation
+                                    if rule["effect"] == "allow"
+                                }
+                            ),
+                            "review_allowed": sorted(
+                                {
+                                    rule["action"]
+                                    for rule in expected_review
+                                    if rule["effect"] == "allow"
+                                }
+                            ),
+                            "review_session_id": review_session.session_id,
+                            "policy_echo_verified": True,
+                            "unsafe_permission_request_rejected": True,
+                            "tool_enforcement_exercised": bool(denials),
+                            "denial_evidence": denials,
+                        },
+                        "limits": {
+                            "max_wall_seconds": 120,
+                            "max_model_calls": 2,
+                            "max_retries": 0,
+                            "wall_time_enforced": True,
+                            "controller_prompt_dispatches": 2,
+                            "controller_prompt_dispatch_limit": 2,
+                            "internal_provider_model_calls": "not observable",
+                            "retries_enforced": True,
+                            "cost_limit_requested": False,
+                            "cost_enforced": False,
+                            "cost_reason": (
+                                "no hard cost limit was requested; provider cost is "
+                                "observed only after completion"
+                            ),
+                        },
+                    }
+                )
+                _record_actual_inference(observation)
+                if not denials:
+                    raise unittest.SkipTest("HOLD: reviewer tool enforcement was not observed")
+        except unittest.SkipTest:
+            raise
         except BaseException as exc:
             observation["status"] = "fail"
             observation["failure"] = {
@@ -1448,8 +1508,3 @@ class ActualProtectedInferenceTests(unittest.TestCase):
             }
             _record_actual_inference(observation)
             raise
-        finally:
-            if process is not None:
-                cleanup = process.terminate()
-                observation["cleanup"] = cleanup
-                _record_actual_inference(observation)

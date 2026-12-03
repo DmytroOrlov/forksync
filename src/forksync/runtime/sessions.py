@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Mapping
 
-from ..config import GlobalConfig, RuntimeProfile, canonical_json
+from ..config import GlobalConfig, RuntimeProfile, canonical_json, effective_run_settings
 from ..errors import (
     BlockedError,
     InvalidInputError,
@@ -23,6 +23,8 @@ from ..errors import (
 )
 from ..ids import content_sha256, new_id, validate_opaque_identity
 from ..state.db import now_ms
+from ..state.persistence import Persistence
+from ..projects import require_checkout_authority
 from ..state.journal import OperationJournal, OperationRecord
 from ..state.repositories import (
     AgentSessionRecord,
@@ -34,7 +36,6 @@ from .authorization import (
     AuthorizedPrompt,
     authorize_ordinary_prompt,
     authorize_session_creation,
-    permissions_for_role,
 )
 from .config_isolation import (
     TrustedProjection,
@@ -42,7 +43,7 @@ from .config_isolation import (
     verify_projection_unchanged,
 )
 from .http import RuntimeHTTPClient, RuntimeHTTPError, RuntimeProtocolError
-from .launch import IsolatedEnvironment, RuntimeProcess
+from .launch import IsolatedEnvironment, RuntimeProcess, observe_process
 from .readiness import ReadinessResult
 
 MESSAGE_PREFIX: Final[str] = "msg_"
@@ -143,6 +144,8 @@ class ProtectedPromptExecutor:
         process: RuntimeProcess,
         readiness: ReadinessResult,
         scope: str | None = None,
+        persistence: Persistence | None = None,
+        branch: str | None = None,
         expected_process_executable: str | None = None,
         secret_values: tuple[str, ...] = (),
     ) -> None:
@@ -168,13 +171,21 @@ class ProtectedPromptExecutor:
                 code="AUTH_RUNTIME_AUTHORITY",
                 stage="authorization",
             )
-        actual_scope = str(Path(environment.directories["work"]).resolve())
-        if scope is not None and str(Path(scope).expanduser().resolve()) != actual_scope:
+        startup = Path(environment.directories["work"]).resolve()
+        location = Path(scope).expanduser().resolve() if scope is not None else startup
+        self.checkout = location != startup
+        self.persistence = persistence
+        self.branch = branch
+        if self.checkout and (
+            persistence is None or persistence.repositories is not repositories
+            or persistence.journal is not journal or not branch
+        ):
             raise SecurityFailure(
-                "authorized scope is not the actual execution location",
+                "checkout sessions require durable project and branch authority",
                 code="AUTH_SCOPE_UNTRUSTED",
                 stage="authorization",
             )
+        self.config_roots = (location, *location.parents) if self.checkout else (location,)
         self.repositories = repositories
         self.journal = journal
         self.client = client
@@ -186,7 +197,7 @@ class ProtectedPromptExecutor:
         self.effective_settings = dict(effective_settings)
         self.run_payload = dict(run_payload)
         self.project_payload = dict(project_payload)
-        self.scope = actual_scope
+        self.scope = str(location)
         self.projection = projection
         self.environment = environment
         self.process = process
@@ -204,7 +215,7 @@ class ProtectedPromptExecutor:
         self.inventory = inventory_config_sources(
             environment,
             projection=projection,
-            candidate_roots=(self.scope,),
+            candidate_roots=self.config_roots,
         )
         verify_projection_unchanged(environment, projection=projection)
         self._verify_execution_authority()
@@ -238,6 +249,27 @@ class ProtectedPromptExecutor:
         document = self.repositories.get_snapshot_document(run.config_id)
         settings = document.get("settings") or {}
         overrides = document.get("overrides") or {}
+        if self.checkout:
+            parents = document["parents"]
+            global_settings = self.repositories.get_snapshot_document(
+                parents["global_config_id"]
+            )["settings"]
+            project_settings = self.repositories.get_snapshot_document(
+                parents["project_config_id"]
+            )["settings"]
+            durable_settings = effective_run_settings(
+                self.global_config, project_payload=project_settings, run_payload=overrides,
+            )
+            if (
+                global_settings != self.global_config.authoritative_payload()
+                or project_settings != self.project_payload or overrides != self.run_payload
+                or durable_settings != self.effective_settings
+            ):
+                raise SecurityFailure(
+                    "checkout execution settings differ from immutable run authority",
+                    code="AUTH_RUN_SETTINGS_MISMATCH",
+                    stage="authorization",
+                )
         selected = settings.get("profile") or self.global_config.security.protected_profile
         if selected != self.profile.name:
             raise SecurityFailure(
@@ -301,9 +333,100 @@ class ProtectedPromptExecutor:
                 stage="authorization",
             )
 
+    def _verify_live_boundary(self) -> None:
+        self._verify_execution_authority()
+        current = observe_process(self.process.pid, port=self.process.port)
+        if not self.process.alive() or current != self.process.observation:
+            raise SecurityFailure(
+                "live runtime no longer matches the controller-owned process",
+                code="AUTH_RUNTIME_CUSTODY",
+                stage="authorization",
+            )
+        inventory = inventory_config_sources(
+            self.environment,
+            projection=self.projection,
+            candidate_roots=self.config_roots,
+        )
+        if self.checkout and any(
+            source.state != "absent" for source in inventory.candidate_sources
+        ):
+            raise BlockedError(
+                "checkout or ancestor contains configuration sources that require verified isolation",
+                code="HOLD_CHECKOUT_CONFIG_ISOLATION",
+                stage="authorization",
+            )
+        verify_projection_unchanged(self.environment, projection=self.projection)
+
+    def _checkout_target(self, role, target_id, assignment_id=None, assignment_version=None):
+        if not self.checkout:
+            return None
+        run, registration, _lease = require_checkout_authority(
+            self.persistence, self.run_id, self.scope, self.branch
+        )
+        observation = registration.observation
+        if role == "review" and target_id:
+            candidate = self.repositories.get_candidate(target_id)
+            if (
+                candidate.run_id == run.run_id and candidate.status == "committed"
+                and candidate.branch == observation.branch == self.branch
+                and (candidate.head_sha, candidate.tree_sha) == (observation.head, observation.tree)
+                and observation.clean and observation.in_progress is None
+            ):
+                return ()
+        if role == "implementation" and target_id:
+            if target_id.startswith("draft_"):
+                draft = self.repositories.get_draft_state(target_id)
+                if (
+                    draft.run_id == run.run_id and draft.status == "captured"
+                    and draft.branch == self.branch and draft.head_sha == observation.head
+                    and draft.rebase_state == observation.in_progress
+                ):
+                    return self._safe_edit_paths(draft.conflict_paths)
+            if target_id.startswith("cand_"):
+                candidate = self.repositories.get_candidate(target_id)
+                revision = self._assignment_revision(assignment_id, assignment_version)
+                if (
+                    revision and revision["candidate_id"] == target_id
+                    and candidate.run_id == run.run_id and candidate.status == "committed"
+                    and candidate.branch == observation.branch == self.branch
+                    and (candidate.head_sha, candidate.tree_sha) == (observation.head, observation.tree)
+                    and observation.clean and observation.in_progress is None
+                ):
+                    return self._safe_edit_paths(tuple(json.loads(revision["scope_json"])))
+        raise SecurityFailure(
+            "session target is outside current checkout authority",
+            code="AUTH_CHECKOUT_TARGET",
+            stage="authorization",
+        )
+
+    def _safe_edit_paths(self, paths):
+        if paths and all(
+            not Path(path).is_absolute()
+            and not set(Path(path).parts) & {"..", ".git"}
+            and not set(path) & set("*?[]{}")
+            and not (Path(self.scope) / path).is_symlink()
+            and (Path(self.scope) / path).resolve() == Path(self.scope) / path
+            for path in paths
+        ):
+            return paths
+        raise SecurityFailure(
+            "assignment edit paths cannot be represented as exact file permissions",
+            code="AUTH_CHECKOUT_PATHS",
+            stage="authorization",
+        )
+
+    def _assignment_revision(self, assignment_id, assignment_version):
+        with self.persistence.read_connection() as connection:
+            return connection.execute(
+                "SELECT r.* FROM assignment_revision r JOIN assignment a "
+                "USING (assignment_id) WHERE a.run_id = ? AND r.assignment_id = ? "
+                "AND r.revision = ?",
+                (self.run_id, assignment_id, assignment_version),
+            ).fetchone()
+
     # Authorization -------------------------------------------------------
 
-    def _authorize_prompt(self, role: str, prompt: str) -> AuthorizedPrompt:
+    def _authorize_prompt(self, role: str, prompt: str, edit_paths=None) -> AuthorizedPrompt:
         return authorize_ordinary_prompt(
             global_config=self.global_config,
             effective_settings=self.effective_settings,
@@ -315,11 +438,11 @@ class ProtectedPromptExecutor:
             agent=self.profile.role_agents[role],
             model=self.profile.model,
             variant=self.profile.selected_variant,
-            permissions=permissions_for_role(role, scope=self.scope),
+            edit_paths=edit_paths,
             forbidden_secrets=self.secret_values,
         )
 
-    def _authorize_session(self, role: str) -> tuple[str, tuple[dict[str, str], ...]]:
+    def _authorize_session(self, role: str, edit_paths=None) -> tuple[str, tuple[dict[str, str], ...]]:
         _, agent, permissions = authorize_session_creation(
             global_config=self.global_config,
             effective_settings=self.effective_settings,
@@ -330,7 +453,7 @@ class ProtectedPromptExecutor:
             agent=self.profile.role_agents[role],
             model=self.profile.model,
             variant=self.profile.selected_variant,
-            permissions=permissions_for_role(role, scope=self.scope),
+            edit_paths=edit_paths,
         )
         return agent, permissions
 
@@ -361,11 +484,21 @@ class ProtectedPromptExecutor:
         role: str,
         *,
         location: Path | str,
+        target_id: str | None = None,
+        assignment_id: str | None = None,
+        assignment_version: int | None = None,
         requested_session_id: str | None = None,
         session_creation_operation_id: str | None = None,
     ) -> AgentSessionRecord:
-        agent, permissions = self._authorize_session(role)
-        verify_projection_unchanged(self.environment, projection=self.projection)
+        if str(Path(location).expanduser().resolve()) != self.scope:
+            raise SecurityFailure(
+                "session location differs from the authorized scope",
+                code="AUTH_SESSION_LOCATION_MISMATCH",
+                stage="authorization",
+            )
+        edit_paths = self._checkout_target(role, target_id, assignment_id, assignment_version)
+        agent, permissions = self._authorize_session(role, edit_paths)
+        self._verify_live_boundary()
         requested = (
             new_session_id()
             if requested_session_id is None
@@ -392,7 +525,10 @@ class ProtectedPromptExecutor:
             "model": self.profile.registration_model_id,
             "variant": self.profile.selected_variant,
             "permissions": list(permissions),
-            "location": str(Path(location).expanduser().resolve(strict=False)),
+            "location": self.scope,
+            "target_id": target_id,
+            "assignment_id": assignment_id,
+            "assignment_version": assignment_version,
         }
         operation = self.journal.intend(
             self.run_id,
@@ -410,6 +546,7 @@ class ProtectedPromptExecutor:
         )
         self.journal.start(operation.operation_id)
         try:
+            self._verify_live_boundary()
             status, data = self.client.create_session(
                 session_id=requested,
                 agent=agent,
@@ -580,7 +717,38 @@ class ProtectedPromptExecutor:
         assignment_version: int | None = None,
         session_creation_operation_id: str | None = None,
     ) -> PromptOutcome:
-        authorized = self._authorize_prompt(role, prompt)
+        self._verify_live_boundary()
+        creation = self._completed_creation_for(session_id)
+        target_id = None
+        if self.checkout:
+            if creation is None:
+                raise SecurityFailure(
+                    "checkout session has no durable creation observation",
+                    code="AUTH_SESSION_SCOPE",
+                    stage="dispatch",
+                )
+            intent = json.loads(creation.intent_json)
+            target_id = intent.get("target_id")
+            self._verify_created_session(self.client.get_session(session_id), intent)
+            session_creation_operation_id = creation.operation_id
+        edit_paths = self._checkout_target(role, target_id, assignment_id, assignment_version)
+        if self.checkout and role == "implementation":
+            revision = self._assignment_revision(assignment_id, assignment_version)
+            if (
+                revision is None
+                or (intent.get("assignment_id"), intent.get("assignment_version"))
+                != (assignment_id, assignment_version)
+                or target_id not in (revision["draft_state_id"], revision["candidate_id"])
+                or tuple(json.loads(revision["scope_json"])) != edit_paths
+                or self.persistence.artifacts.get(revision["prompt_artifact_id"])
+                != prompt.encode("utf-8")
+            ):
+                raise SecurityFailure(
+                    "implementation prompt differs from the assigned draft revision",
+                    code="AUTH_ASSIGNMENT_REVISION",
+                    stage="dispatch",
+                )
+        authorized = self._authorize_prompt(role, prompt, edit_paths)
         session = self.repositories.get_agent_session(session_id)
         if session.run_id != self.run_id:
             raise SecurityFailure(
@@ -623,9 +791,8 @@ class ProtectedPromptExecutor:
             prompt_artifact = self._store_prompt_evidence(
                 attempt, authorized, prompt_message_id
             )
-            verify_projection_unchanged(
-                self.environment, projection=self.projection
-            )
+            self._verify_live_boundary()
+            self._checkout_target(role, target_id, assignment_id, assignment_version)
             self.repositories.mark_potentially_sent(attempt.attempt_id)
         except BaseException as exc:
             try:
@@ -755,25 +922,31 @@ class ProtectedPromptExecutor:
                 code="AUTH_EXECUTION_IDENTITY_MISSING",
                 stage="dispatch",
             )
-        terminal_artifact = self._store_terminal_evidence(
-            attempt,
-            evidence,
-            identity,
-            assistant_evidence,
-            assistant_ids,
-            prompt_artifact_id,
-        )
         if already_terminal:
-            reconciled = self.repositories.reconcile(
-                attempt.attempt_id,
-                result={
-                    "terminal_artifact_id": terminal_artifact.artifact_id,
-                    "actual_identity": dict(identity),
-                    "assistant_message_ids": list(assistant_ids),
-                },
-            )
+            terminal = json.loads(attempt.result_json or "{}")
+            result = terminal.get("result") or {}
+            artifact_id = result.get("terminal_artifact_id")
+            if (
+                not artifact_id
+                or terminal.get("evidence") != evidence
+                or result.get("actual_identity") != dict(identity)
+                or result.get("assistant_message_ids") != list(assistant_ids)
+                or attempt.execution_outcome != evidence["outcome"]
+            ):
+                raise SecurityFailure(
+                    "recovered terminal evidence differs from the durable observation",
+                    code="AUTH_TERMINAL_EVIDENCE_CHANGED",
+                    stage="dispatch",
+                )
+            self.repositories.artifacts.get(artifact_id)
+            prompt_artifact_id = result.get("prompt_artifact_id")
         else:
-            observed = self.repositories.observe_terminal(
+            terminal_artifact = self._store_terminal_evidence(
+                attempt, evidence, identity, assistant_evidence,
+                assistant_ids, prompt_artifact_id,
+            )
+            artifact_id = terminal_artifact.artifact_id
+            self.repositories.observe_terminal(
                 attempt.attempt_id,
                 execution_outcome=evidence["outcome"],
                 http_status=http_status,
@@ -781,11 +954,10 @@ class ProtectedPromptExecutor:
                     "actual_identity": dict(identity),
                     "assistant_message_ids": list(assistant_ids),
                     "prompt_artifact_id": prompt_artifact_id,
-                    "terminal_artifact_id": terminal_artifact.artifact_id,
+                    "terminal_artifact_id": artifact_id,
                 },
                 evidence=evidence,
             )
-            reconciled = self.repositories.reconcile(observed.attempt_id)
         if identity:
             self.repositories.record_agent_session_identity(
                 attempt.session_id,
@@ -794,6 +966,8 @@ class ProtectedPromptExecutor:
                 actual_variant=identity["variant"],
                 actual_agent=identity["agent"],
             )
+        # Reconciliation certifies the terminal artifact and session identity are durable.
+        reconciled = self.repositories.reconcile(attempt.attempt_id)
         return PromptOutcome(
             attempt_id=reconciled.attempt_id,
             session_id=attempt.session_id,
@@ -811,7 +985,7 @@ class ProtectedPromptExecutor:
             actual_agent=identity.get("agent"),
             assistant_message_ids=tuple(assistant_ids),
             prompt_artifact_id=prompt_artifact_id,
-            terminal_artifact_id=terminal_artifact.artifact_id,
+            terminal_artifact_id=artifact_id,
         )
 
     def _interrupt_and_reconcile(
@@ -1366,47 +1540,6 @@ class ProtectedPromptExecutor:
             "session_id": actual_id,
         }
 
-    @staticmethod
-    def _find_actual_identity(payload: Any) -> dict[str, str] | None:
-        if isinstance(payload, dict):
-            identity = payload.get("actual_identity")
-            if isinstance(identity, dict):
-                return {
-                    "provider": str(identity.get("provider", "")),
-                    "model": str(identity.get("model", "")),
-                    "variant": str(identity.get("variant", "")),
-                    "agent": str(identity.get("agent", "")),
-                }
-            for value in payload.values():
-                found = ProtectedPromptExecutor._find_actual_identity(value)
-                if found is not None:
-                    return found
-        elif isinstance(payload, list):
-            for value in payload:
-                found = ProtectedPromptExecutor._find_actual_identity(value)
-                if found is not None:
-                    return found
-        return None
-
-    def _repair_reconciled_attempt(self, attempt: DispatchAttemptRecord) -> None:
-        try:
-            payload = json.loads(attempt.result_json or "null")
-        except json.JSONDecodeError:
-            return
-        identity = self._find_actual_identity(payload)
-        if not identity or not all(identity.values()):
-            return
-        try:
-            self.repositories.record_agent_session_identity(
-                attempt.session_id,
-                actual_provider=identity["provider"],
-                actual_model=identity["model"],
-                actual_variant=identity["variant"],
-                actual_agent=identity["agent"],
-            )
-        except (InvalidInputError, SecurityFailure):
-            return
-
     def _recover_attempt(
         self, attempt: DispatchAttemptRecord
     ) -> dict[str, Any]:
@@ -1417,7 +1550,6 @@ class ProtectedPromptExecutor:
                 "status": "replay_safe_not_sent",
             }
         if attempt.phase == "reconciled":
-            self._repair_reconciled_attempt(attempt)
             return {
                 "attempt_id": attempt.attempt_id,
                 "kind": "dispatch",

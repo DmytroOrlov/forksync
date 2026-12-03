@@ -134,3 +134,39 @@ def evidence_from_change(
         keeper_risk=keeper_risk,
         security_risk=security_risk,
     )
+
+
+def collect_assignment_evidence(repository, change, draft, keepers):
+    """Capture relevant blobs and conflict index stages, including absent paths."""
+    paths = (
+        set(change.changed_paths) | set(change.deleted_paths)
+        | {old_path for old_path, _new_path in change.renamed_paths}
+        | {keeper["path"] for keeper in keepers}
+        | set(draft.conflict_paths)
+    )
+
+    def blob(ref, path):
+        spec = f"{ref}{path}" if ref.startswith(":") else f"{ref}:{path}"
+        output = run_git(repository, ["show", spec], check=False)
+        return output.stdout if output.returncode == 0 else None
+
+    return {
+        "upstream_base": change.base,
+        "endpoint": change.endpoint,
+        "draft_id": draft.draft_id,
+        "changed_paths": list(change.changed_paths),
+        "deleted_paths": list(change.deleted_paths),
+        "renamed_paths": list(change.renamed_paths),
+        "source": {
+            path: {
+                "upstream_before": blob(change.base, path),
+                "upstream_after": blob(change.endpoint, path),
+                # Stage 1 is the merge base, 2 upstream and 3 the replayed fork.
+                "conflict_stages": [
+                    blob(f":{stage}:", path) for stage in (1, 2, 3)
+                ] if path in draft.conflict_paths else [],
+            }
+            for path in sorted(paths)
+        },
+        "keepers": keepers,
+    }

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..projects import require_accepted_base, require_checkout_authority
+from ..validation.acceptance import evidence_blockers
 from ..errors import BlockedError, InvalidInputError
 from ..gitops.checkpoint import (
     checkpoint_ref_name,
@@ -14,7 +17,7 @@ from ..gitops.checkpoint import (
     observe_checkpoint_ref,
 )
 from ..gitops.topology import observation_of
-from ..ids import new_id
+from ..ids import content_sha256, new_id
 from ..state.locks import canonical_resource_key
 from ..state.persistence import Persistence
 from ..state.repositories import (
@@ -133,6 +136,10 @@ def compute_eligibility(
         "fixture_basis": context.fixture_basis,
         "observed_head": context.observed_head,
         "observed_tree": context.observed_tree,
+        "validation_bundle_id": context.validation_bundle_id,
+        "review_bundle_id": context.review_bundle_id,
+        "contract_id": context.contract_id,
+        "repository_path": str(Path(context.repository_path).resolve()),
     }
     if candidate.status != "committed":
         reasons.append(f"candidate_status:{candidate.status}")
@@ -169,8 +176,12 @@ def compute_eligibility(
         if base is not None:
             if base.project_id != run.project_id:
                 reasons.append("accepted_base_project_mismatch")
-            if base.run_id != candidate.run_id:
+            if context.fixture_only and base.run_id != candidate.run_id:
                 reasons.append("accepted_base_run_mismatch")
+            if not context.fixture_only and base.ref_name.startswith(
+                "refs/forksync/fixture-checkpoints/"
+            ):
+                reasons.append("fixture_base_not_eligible")
             payload["accepted_base_ref"] = base.ref_name
             payload["accepted_base_fork"] = base.fork_sha
 
@@ -225,7 +236,33 @@ def compute_eligibility(
             payload["lease_id"] = lease.lease_id
 
     if not context.fixture_only:
-        reasons.append("production_acceptance_requires_v04")
+        _run, registration, _lease = require_checkout_authority(
+            persistence, run.run_id, context.repository_path, context.branch,
+            lease_id=context.lease_id,
+        )
+        if candidate.branch != context.branch:
+            reasons.append("candidate_branch_changed")
+        _matches, live_reasons = _live_state_matches(candidate, context)
+        reasons.extend(live_reasons)
+        if candidate.acceptance_kind == "initial":
+            if run.start_checkpoint_id or persistence.repositories.project_has_real_checkpoint(
+                run.project_id, except_candidate=candidate.candidate_id,
+            ):
+                reasons.append("initial_acceptance_already_exists")
+        elif base is not None:
+            require_accepted_base(
+                persistence, run, base.checkpoint_id, registration.observation.root,
+                promotion_candidate_id=candidate.candidate_id,
+            )
+        if contract is not None and (
+            contract.content_artifact_id is None
+            or content_sha256(persistence.artifacts.get(contract.content_artifact_id))
+            != contract.content_hash
+        ):
+            reasons.append("approved_contract_content_missing")
+        if profile is not None and profile.status != "active":
+            reasons.append("protected_execution_profile_not_active")
+        reasons.extend(evidence_blockers(persistence, candidate, context, run))
     elif context.fixture_basis != "v03_integration_fixture":
         reasons.append("fixture_basis_missing")
     elif not is_disposable_fixture_repository(context.repository_path):
@@ -250,6 +287,8 @@ def _live_state_matches(
 ) -> tuple[bool, tuple[str, ...]]:
     reasons: list[str] = []
     observation = observation_of(context.repository_path)
+    if not observation.clean or observation.in_progress is not None:
+        reasons.append("live_checkout_not_clean")
     if observation.head != candidate.head_sha:
         reasons.append("live_head_changed")
     if observation.tree != candidate.tree_sha:
@@ -422,6 +461,27 @@ def reconcile_promotion(
         if promotion.checkpoint_id is None
         else persistence.repositories.get_checkpoint(promotion.checkpoint_id)
     )
+    production = promotion.new_ref.startswith("refs/forksync/checkpoints/")
+    if context is not None and (context.fixture_only == production):
+        return ReconciliationResult(
+            status="hold_eligibility", promotion=promotion, checkpoint=checkpoint,
+            reasons=("promotion_namespace_and_authority_disagree",),
+        )
+    if production and context is not None:
+        original = json.loads(promotion.eligibility_json)
+        current = {
+            "contract_id": context.contract_id,
+            "execution_profile_id": context.execution_profile_id,
+            "validation_bundle_id": context.validation_bundle_id,
+            "review_bundle_id": context.review_bundle_id,
+            "repository_path": str(Path(context.repository_path).resolve()),
+            "branch": context.branch,
+        }
+        if any(original.get(key) != value for key, value in current.items()):
+            return ReconciliationResult(
+                status="hold_eligibility", promotion=promotion, checkpoint=checkpoint,
+                reasons=("promotion_recovery_authority_changed",),
+            )
     ref = observe_checkpoint_ref(context.repository_path, promotion.new_ref) if context else None
 
     if checkpoint is not None:
@@ -453,6 +513,18 @@ def reconcile_promotion(
                 reasons=("checkpoint_ref_mismatch",),
             )
         if promotion.state != "accepted":
+            if production and (
+                context is None or context.fixture_only
+                or context.contract_id != checkpoint.contract_id
+                or context.validation_bundle_id != checkpoint.validation_bundle_id
+                or context.review_bundle_id != checkpoint.review_bundle_id
+                or context.execution_profile_id != checkpoint.execution_profile_id
+                or not compute_eligibility(persistence, candidate, context).eligible
+            ):
+                return ReconciliationResult(
+                    status="hold_eligibility", promotion=promotion, checkpoint=checkpoint,
+                    reasons=("production_eligibility_changed",),
+                )
             promotion = persistence.repositories.update_checkpoint_promotion(
                 promotion.promotion_id,
                 state="accepted",

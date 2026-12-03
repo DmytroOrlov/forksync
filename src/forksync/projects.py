@@ -7,8 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import BlockedError, InvalidInputError, SecurityFailure
+from .gitops.checkpoint import observe_checkpoint_ref
 from .gitops.topology import GitRepositoryObservation, observation_of, resolve_commit
 from .ids import content_sha256, validate_id
+from .runtime.launch import observe_process
 from .state.locks import LeaseRecord
 from .state.persistence import Persistence
 from .state.repositories import ProjectPathRecord, RepositoryIdentityRecord
@@ -44,12 +46,20 @@ def register_repository(
     path: Path | str,
     *,
     is_primary: bool = True,
+    integration_branch: str | None = None,
 ) -> RegisteredRepository:
     """Register one verified repository identity and its checkout path."""
 
     validate_id(project_id, "prj")
     observation = observation_of(path)
     canonical = canonical_path(observation.root)
+    approved_branch = integration_branch or observation.branch
+    if not approved_branch or approved_branch != observation.branch:
+        raise InvalidInputError(
+            "registration requires checkout of the operator-approved branch",
+            code="PROJECT_BRANCH_REQUIRED",
+            stage="project",
+        )
     identity = persistence.repositories.create_repository_identity(
         project_id,
         root_commit=observation.root_commits[0],
@@ -64,6 +74,7 @@ def register_repository(
         path=str(Path(path).expanduser()),
         canonical_path=canonical,
         is_primary=is_primary,
+        integration_branch=approved_branch,
     )
     return RegisteredRepository(
         project_id=project_id,
@@ -81,29 +92,7 @@ def verify_repository(
     """Resolve an alias-safe checkout and reject a different repository."""
 
     validate_id(project_id, "prj")
-    identity = persistence.repositories.get_repository_identity(project_id)
-    observation = observation_of(path)
-    canonical = canonical_path(observation.root)
-    if (
-        observation.fingerprint_json != identity.fingerprint_json
-        or observation.root_commits[0] != identity.root_commit
-    ):
-        raise SecurityFailure(
-            "checkout does not match the registered repository identity",
-            code="PROJECT_REPOSITORY_MISMATCH",
-            stage="project",
-        )
-    known = {
-        item.canonical_path
-        for item in persistence.repositories.list_project_paths(project_id)
-    }
-    if canonical not in known:
-        persistence.repositories.record_project_path(
-            project_id,
-            path=str(Path(path).expanduser()),
-            canonical_path=canonical,
-            is_primary=False,
-        )
+    canonical = canonical_path(path)
     project_path = next(
         (
             item
@@ -112,10 +101,21 @@ def verify_repository(
         ),
         None,
     )
-    if project_path is None:
-        raise InvalidInputError(
-            "registered project path could not be resolved",
+    if project_path is None or project_path.status != "active":
+        raise SecurityFailure(
+            "checkout is not registered for this project",
             code="PROJECT_PATH_UNKNOWN",
+            stage="project",
+        )
+    identity = persistence.repositories.get_repository_identity(project_id)
+    observation = observation_of(canonical)
+    if (
+        observation.fingerprint_json != identity.fingerprint_json
+        or observation.root_commits[0] != identity.root_commit
+    ):
+        raise SecurityFailure(
+            "checkout does not match the registered repository identity",
+            code="PROJECT_REPOSITORY_MISMATCH",
             stage="project",
         )
     return RegisteredRepository(
@@ -135,7 +135,9 @@ def pin_target(
     """Resolve and durably pin the immutable target commit."""
 
     validate_id(run_id, "run")
-    target_commit = resolve_commit(repository, target)
+    run = persistence.repositories.get_run(run_id)
+    registration = verify_repository(persistence, run.project_id, repository)
+    target_commit = resolve_commit(registration.observation.root, target)
     run = persistence.repositories.set_target_pin(run_id, target_commit)
     if run.target_pin != target_commit:
         raise InvalidInputError(
@@ -196,4 +198,96 @@ def require_owned_lease(
             code="LEASE_RESOURCE_MISMATCH",
             stage="project",
         )
+    controller = observe_process(os.getpid())
+    if (lease.owner_pid, lease.owner_start) != (
+        controller.pid, controller.process_start
+    ):
+        raise SecurityFailure(
+            "repository lease is held by another controller process",
+            code="LEASE_PROCESS_MISMATCH",
+            stage="project",
+        )
     return lease
+
+
+def require_integration_branch(registration: RegisteredRepository, branch: str) -> None:
+    if registration.project_path.integration_branch != branch:
+        raise SecurityFailure(
+            "integration branch is not authorized for this checkout",
+            code="PROJECT_BRANCH_UNAUTHORIZED",
+            stage="project",
+        )
+
+
+def require_checkout_authority(persistence, run_id, repository, branch, *, lease_id=None):
+    run = persistence.repositories.get_run(run_id)
+    registration = verify_repository(persistence, run.project_id, repository)
+    require_integration_branch(registration, branch)
+    root = registration.observation.root
+    lease = persistence.leases.get_for_resource(root)
+    if lease is None or (lease_id is not None and lease.lease_id != lease_id):
+        raise BlockedError(
+            "checkout requires the run's active lease",
+            code="HOLD_GIT_LEASE_REQUIRED",
+            stage="project",
+        )
+    require_owned_lease(
+        persistence, lease.lease_id, project_id=run.project_id, run_id=run_id, path=root
+    )
+    return run, registration, lease
+
+
+def require_accepted_base(
+    persistence, run, checkpoint_id, repository, *, bound=True, promotion_candidate_id=None,
+):
+    base = persistence.repositories.get_checkpoint(checkpoint_id)
+    with persistence.read_connection() as connection:
+        accepted = connection.execute(
+            "SELECT 1 FROM checkpoint_promotion WHERE checkpoint_id = ? "
+            "AND state = 'accepted'",
+            (checkpoint_id,),
+        ).fetchone()
+        successor = connection.execute(
+            "SELECT 1 FROM checkpoint c JOIN checkpoint_promotion p "
+            "ON p.checkpoint_id = c.checkpoint_id "
+            "WHERE c.parent_checkpoint_id = ? AND p.state IN ('committed','accepted') "
+            "AND p.candidate_id != COALESCE(?, '') LIMIT 1",
+            (checkpoint_id, promotion_candidate_id),
+        ).fetchone()
+    same_run = base.run_id == run.run_id
+    fixture = base.ref_name.startswith("refs/forksync/fixture-checkpoints/")
+    if (
+        base.project_id != run.project_id
+        or accepted is None
+        or (successor is not None and not fixture)
+        or (fixture and not same_run)
+        or (bound and not same_run and run.start_checkpoint_id != checkpoint_id)
+        or observe_checkpoint_ref(repository, base.ref_name) != {
+            "ref_name": base.ref_name, "commit": base.fork_sha, "tree": base.tree_sha,
+        }
+    ):
+        raise SecurityFailure(
+            "checkpoint is outside the authorized accepted base for this run",
+            code="GIT_BASE_CHECKPOINT_MISMATCH",
+            stage="git",
+        )
+    return base
+
+
+def bind_run_start(persistence, run_id, repository, branch, checkpoint_id):
+    run, registration, _lease = require_checkout_authority(
+        persistence, run_id, repository, branch
+    )
+    observation = registration.observation
+    base = require_accepted_base(
+        persistence, run, checkpoint_id, observation.root, bound=False
+    )
+    if (observation.head, observation.tree, observation.branch) != (
+        base.fork_sha, base.tree_sha, branch
+    ) or not observation.clean or observation.in_progress is not None:
+        raise BlockedError(
+            "checkout must be clean at the selected starting checkpoint",
+            code="HOLD_START_CHECKPOINT_CHANGED",
+            stage="project",
+        )
+    return persistence.repositories.bind_start_checkpoint(run_id, checkpoint_id)

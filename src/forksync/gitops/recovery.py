@@ -8,10 +8,10 @@ from pathlib import Path
 
 from ..errors import BlockedError, SecurityFailure
 from ..ids import validate_id
-from ..projects import require_owned_lease, verify_repository
+from ..projects import require_accepted_base, require_checkout_authority, verify_repository
 from ..state.persistence import Persistence
 from ..state.promotion import PromotionContext, reconcile_promotion
-from .draft import changed_paths_since_draft
+from .draft import changed_paths_since_draft, draft_index_matches
 from .topology import (
     is_ancestor,
     observation_of,
@@ -144,15 +144,10 @@ def _base_checkpoint(
     run_id: str,
     batch,
     base_checkpoint_id: str,
+    repository: Path | str,
 ):
-    base = persistence.repositories.get_checkpoint(base_checkpoint_id)
     run = persistence.repositories.get_run(run_id)
-    if base.run_id != run_id or base.project_id != run.project_id:
-        raise SecurityFailure(
-            "rollback base checkpoint belongs to another project or run",
-            code="HOLD_ROLLBACK_AUTHORITY",
-            stage="recovery",
-        )
+    base = require_accepted_base(persistence, run, base_checkpoint_id, repository)
     if base.upstream_sha != batch.start_upstream:
         raise SecurityFailure(
             "rollback base checkpoint does not match the batch base",
@@ -315,23 +310,10 @@ def rollback_to_backup(
     """Roll back only a uniquely attributable controller-owned mutation."""
 
     validate_id(run_id, "run")
-    run = persistence.repositories.get_run(run_id)
-    registration = verify_repository(persistence, run.project_id, repository)
-    root = registration.observation.root
-    lease = persistence.leases.get_for_resource(root)
-    if lease is None:
-        raise BlockedError(
-            "rollback requires the durable repository lease",
-            code="HOLD_GIT_LEASE_REQUIRED",
-            stage="recovery",
-        )
-    require_owned_lease(
-        persistence,
-        lease.lease_id,
-        project_id=run.project_id,
-        run_id=run_id,
-        path=root,
+    run, registration, _lease = require_checkout_authority(
+        persistence, run_id, repository, branch
     )
+    root = registration.observation.root
     if not isinstance(backup_ref, str) or not backup_ref.startswith(
         "refs/forksync/backups/"
     ):
@@ -374,7 +356,7 @@ def rollback_to_backup(
         )
     _, batch = _batch_interval(persistence, root, run_id, batch_id)
     base = _base_checkpoint(
-        persistence, run_id, batch, base_checkpoint_id
+        persistence, run_id, batch, base_checkpoint_id, root
     )
     observation = observation_of(root)
     aborted = False
@@ -403,7 +385,7 @@ def rollback_to_backup(
                 code="HOLD_ROLLBACK_UNATTRIBUTED",
                 stage="recovery",
             )
-        if changed_paths_since_draft(persistence, draft, root):
+        if not draft_index_matches(persistence, draft, root) or changed_paths_since_draft(persistence, draft, root):
             raise BlockedError(
                 "rollback would discard unknown draft changes",
                 code="HOLD_ROLLBACK_UNKNOWN_DRAFT_CHANGES",

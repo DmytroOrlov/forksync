@@ -27,7 +27,7 @@ class StateDatabaseTests(unittest.TestCase):
 
     def _initialize(self) -> Database:
         database = Database(self.path)
-        self.assertEqual(database.initialize(), 5)
+        self.assertEqual(database.initialize(), 6)
         return database
 
     def test_real_file_create_write_close_reopen_read(self):
@@ -44,7 +44,7 @@ class StateDatabaseTests(unittest.TestCase):
                 "human-1",
             )
         reopened = Database(self.path)
-        self.assertEqual(reopened.initialize(), 5)
+        self.assertEqual(reopened.initialize(), 6)
         with reopened.read_connection() as connection:
             self.assertEqual(
                 connection.execute("SELECT COUNT(*) FROM project").fetchone()[0],
@@ -56,7 +56,7 @@ class StateDatabaseTests(unittest.TestCase):
         with database.read_connection() as connection:
             self.assertEqual(
                 connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
-                5,
+                6,
             )
             tables = {
                 row[0]
@@ -90,10 +90,20 @@ class StateDatabaseTests(unittest.TestCase):
                     "draft_state",
                     "candidate",
                     "checkpoint_promotion",
+                    "keeper",
+                    "evidence",
+                    "assignment",
+                    "assignment_revision",
+                    "validation_definition",
+                    "keeper_validation",
+                    "validation_run",
+                    "review",
+                    "finding",
+                    "hold",
                 },
             )
 
-    def test_explicit_v1_database_migrates_to_v5_and_preserves_s00_rows(self):
+    def test_explicit_v1_database_migrates_to_v6_and_preserves_s00_rows(self):
         connection = sqlite3.connect(self.path)
         try:
             for statement in db._S00_SCHEMA:
@@ -132,7 +142,7 @@ class StateDatabaseTests(unittest.TestCase):
             connection.close()
 
         database = Database(self.path)
-        self.assertEqual(database.initialize(), 5)
+        self.assertEqual(database.initialize(), 6)
         backups = list(self.path.parent.glob("state.db.backup-v1-*"))
         self.assertEqual(len(backups), 1)
         self.assertTrue(backups[0].is_file())
@@ -144,7 +154,7 @@ class StateDatabaseTests(unittest.TestCase):
                         "SELECT version FROM schema_meta ORDER BY version"
                     )
                 ],
-                [1, 2, 3, 4, 5],
+                [1, 2, 3, 4, 5, 6],
             )
             self.assertEqual(
                 read.execute(
@@ -167,9 +177,9 @@ class StateDatabaseTests(unittest.TestCase):
                 )
             }
             self.assertNotIn("command_manifest_id", columns)
-        self.assertEqual(Database(self.path).initialize(), 5)
+        self.assertEqual(Database(self.path).initialize(), 6)
 
-    def test_schema_v5_version_aware_migration_verification(self):
+    def test_schema_v6_version_aware_migration_verification(self):
         database = self._initialize()
         with database.read_connection() as connection:
             self.assertEqual(
@@ -179,7 +189,7 @@ class StateDatabaseTests(unittest.TestCase):
                         "SELECT version FROM schema_meta ORDER BY version"
                     )
                 ],
-                [1, 2, 3, 4, 5],
+                [1, 2, 3, 4, 5, 6],
             )
             self.assertEqual(
                 database.required_tables_for(1),
@@ -355,7 +365,7 @@ class StateDatabaseTests(unittest.TestCase):
                 ),
             )
             connection.execute(
-                "INSERT INTO dispatch_attempt VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO dispatch_attempt VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
                 (
                     attempt_id,
                     run_id,
@@ -422,25 +432,25 @@ class StateDatabaseTests(unittest.TestCase):
             )
 
         broken_migrations = dict(db.MIGRATIONS)
-        broken_migrations[6] = (
+        broken_migrations[7] = (
             "CREATE TABLE migration_probe (id INTEGER PRIMARY KEY)",
             "CREATE TABLE deliberately_broken (",
         )
         synthetic_required = dict(db.REQUIRED_TABLES_BY_VERSION)
-        synthetic_required[6] = db.REQUIRED_TABLES_BY_VERSION[5]
-        with mock.patch.object(db, "SCHEMA_VERSION", 6), mock.patch.object(
+        synthetic_required[7] = db.REQUIRED_TABLES_BY_VERSION[6]
+        with mock.patch.object(db, "SCHEMA_VERSION", 7), mock.patch.object(
             db, "MIGRATIONS", broken_migrations
         ), mock.patch.object(
             db, "REQUIRED_TABLES_BY_VERSION", synthetic_required
         ):
             with self.assertRaises(MigrationError) as raised:
                 Database(self.path).initialize()
-        self.assertEqual(raised.exception.failing_version, 6)
+        self.assertEqual(raised.exception.failing_version, 7)
 
         with database.read_connection() as connection:
             self.assertEqual(
                 connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
-                5,
+                6,
             )
             tables = {
                 row[0]
@@ -453,13 +463,13 @@ class StateDatabaseTests(unittest.TestCase):
                 connection.execute("SELECT human_id FROM project").fetchone()[0],
                 "preserved",
             )
-        backups = list(self.path.parent.glob("state.db.backup-v5-*"))
+        backups = list(self.path.parent.glob("state.db.backup-v6-*"))
         self.assertEqual(len(backups), 1)
         backup = sqlite3.connect(backups[0])
         try:
             self.assertEqual(
                 backup.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
-                5,
+                6,
             )
             self.assertEqual(
                 backup.execute("SELECT human_id FROM project").fetchone()[0],
@@ -476,25 +486,25 @@ class StateDatabaseTests(unittest.TestCase):
                 (new_id("prj"), "preserved-fk", None, "active", now_ms(), now_ms()),
             )
         invalid_migrations = dict(db.MIGRATIONS)
-        invalid_migrations[6] = (
+        invalid_migrations[7] = (
             "CREATE TABLE bad_ref ("
             "id INTEGER PRIMARY KEY, "
             "parent_id INTEGER REFERENCES absent_parent(id))",
         )
         synthetic_required = dict(db.REQUIRED_TABLES_BY_VERSION)
-        synthetic_required[6] = db.REQUIRED_TABLES_BY_VERSION[5]
-        with mock.patch.object(db, "SCHEMA_VERSION", 6), mock.patch.object(
+        synthetic_required[7] = db.REQUIRED_TABLES_BY_VERSION[6]
+        with mock.patch.object(db, "SCHEMA_VERSION", 7), mock.patch.object(
             db, "MIGRATIONS", invalid_migrations
         ), mock.patch.object(
             db, "REQUIRED_TABLES_BY_VERSION", synthetic_required
         ):
             with self.assertRaises(MigrationError) as raised:
                 Database(self.path).initialize()
-        self.assertEqual(raised.exception.failing_version, 6)
+        self.assertEqual(raised.exception.failing_version, 7)
         with database.read_connection() as connection:
             self.assertEqual(
                 connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
-                5,
+                6,
             )
             self.assertIsNone(
                 connection.execute(
@@ -512,21 +522,21 @@ class StateDatabaseTests(unittest.TestCase):
     def test_valid_synthetic_migration_commits(self):
         database = self._initialize()
         valid_migrations = dict(db.MIGRATIONS)
-        valid_migrations[6] = (
+        valid_migrations[7] = (
             "CREATE TABLE migration_probe (id INTEGER PRIMARY KEY)",
         )
         synthetic_required = dict(db.REQUIRED_TABLES_BY_VERSION)
-        synthetic_required[6] = db.REQUIRED_TABLES_BY_VERSION[5]
-        with mock.patch.object(db, "SCHEMA_VERSION", 6), mock.patch.object(
+        synthetic_required[7] = db.REQUIRED_TABLES_BY_VERSION[6]
+        with mock.patch.object(db, "SCHEMA_VERSION", 7), mock.patch.object(
             db, "MIGRATIONS", valid_migrations
         ), mock.patch.object(
             db, "REQUIRED_TABLES_BY_VERSION", synthetic_required
         ):
-            self.assertEqual(Database(self.path).initialize(), 6)
+            self.assertEqual(Database(self.path).initialize(), 7)
         with database.read_connection() as connection:
             self.assertEqual(
                 connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
-                6,
+                7,
             )
             self.assertIsNotNone(
                 connection.execute(
@@ -554,7 +564,7 @@ class StateDatabaseTests(unittest.TestCase):
                 (new_id("prj"), "protected-row", None, "active", now_ms(), now_ms()),
             )
         with database.transaction() as connection:
-            connection.execute("UPDATE schema_meta SET version = 6 WHERE version = 5")
+            connection.execute("UPDATE schema_meta SET version = 7 WHERE version = 6")
         with self.assertRaises(SchemaNewerError):
             with Database(self.path).transaction() as connection:
                 connection.execute(
@@ -606,7 +616,7 @@ class StateDatabaseTests(unittest.TestCase):
         stale = database.connect()
         newer = sqlite3.connect(self.path)
         try:
-            newer.execute("UPDATE schema_meta SET version = 6 WHERE version = 5")
+            newer.execute("UPDATE schema_meta SET version = 7 WHERE version = 6")
             newer.commit()
         finally:
             newer.close()
@@ -640,7 +650,7 @@ class StateDatabaseTests(unittest.TestCase):
         stale.initialize()
         advancing = Database(self.path)
         with advancing.transaction() as connection:
-            connection.execute("UPDATE schema_meta SET version = 6 WHERE version = 5")
+            connection.execute("UPDATE schema_meta SET version = 7 WHERE version = 6")
         with self.assertRaises(SchemaNewerError):
             with stale.transaction() as connection:
                 connection.execute(
@@ -675,7 +685,7 @@ class StateDatabaseTests(unittest.TestCase):
         try:
             self.assertEqual(
                 connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
-                5,
+                6,
             )
             tables = {
                 row[0]
@@ -691,7 +701,7 @@ class StateDatabaseTests(unittest.TestCase):
     def test_newer_schema_is_refused_without_modification(self):
         database = self._initialize()
         with database.transaction() as connection:
-            connection.execute("UPDATE schema_meta SET version = 6 WHERE version = 5")
+            connection.execute("UPDATE schema_meta SET version = 7 WHERE version = 6")
         before = hashlib.sha256(self.path.read_bytes()).hexdigest()
         before_stat = self.path.stat()
 
@@ -722,7 +732,7 @@ class StateDatabaseTests(unittest.TestCase):
         database = self._initialize()
         before = hashlib.sha256(self.path.read_bytes()).hexdigest()
         observation = database.observe()
-        self.assertEqual(observation["version"], 5)
+        self.assertEqual(observation["version"], 6)
         self.assertEqual(observation["journal_mode"], "wal")
         self.assertTrue(observation["foreign_keys"])
         self.assertEqual(observation["missing_foreign_key_parents"], [])

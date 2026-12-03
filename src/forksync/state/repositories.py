@@ -260,6 +260,7 @@ class ProjectPathRecord:
     is_primary: bool
     last_verified_at: int
     status: str
+    integration_branch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,8 @@ class ContractVersionRecord:
     status: str
     approved_by: str | None
     approved_at: int | None
+
+    content_artifact_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -302,6 +305,10 @@ class DraftStateRecord:
     status: str
     superseded_by: str | None
     created_at: int
+
+    @property
+    def conflict_paths(self) -> tuple[str, ...]:
+        return tuple(json.loads(self.conflict_paths_json))
 
 
 @dataclass(frozen=True)
@@ -573,15 +580,16 @@ def _session(row: sqlite3.Row) -> AgentSessionRecord:
 
 
 def _attempt(row: sqlite3.Row) -> DispatchAttemptRecord:
+    assignment_id = row["assignment_id"]
+    assignment_version = row["assignment_version"]
+    if assignment_id is None and "legacy_assignment_id" in row.keys():
+        assignment_id = row["legacy_assignment_id"]
+        assignment_version = row["legacy_assignment_version"]
     return DispatchAttemptRecord(
         attempt_id=str(row["attempt_id"]),
         run_id=str(row["run_id"]),
-        assignment_id=(
-            None if row["assignment_id"] is None else str(row["assignment_id"])
-        ),
-        assignment_version=(
-            None if row["assignment_version"] is None else int(row["assignment_version"])
-        ),
+        assignment_id=None if assignment_id is None else str(assignment_id),
+        assignment_version=None if assignment_version is None else int(assignment_version),
         session_id=str(row["session_id"]),
         session_creation_operation_id=(
             None
@@ -636,6 +644,7 @@ def _project_path(row: sqlite3.Row) -> ProjectPathRecord:
         is_primary=bool(row["is_primary"]),
         last_verified_at=int(row["last_verified_at"]),
         status=str(row["status"]),
+        integration_branch=row["integration_branch"],
     )
 
 
@@ -653,6 +662,7 @@ def _contract(row: sqlite3.Row) -> ContractVersionRecord:
         approved_at=(
             None if row["approved_at"] is None else int(row["approved_at"])
         ),
+        content_artifact_id=row["content_artifact_id"] if "content_artifact_id" in row.keys() else None,
     )
 
 
@@ -3529,6 +3539,7 @@ class Repositories:
         *,
         path: str,
         canonical_path: str,
+        integration_branch: str | None = None,
         is_primary: bool = True,
         status: str = "active",
         last_verified_at: int | None = None,
@@ -3562,12 +3573,15 @@ class Repositories:
             if existing is not None:
                 connection_.execute(
                     "UPDATE project_path SET path = ?, is_primary = ?, "
-                    "last_verified_at = ?, status = ? WHERE project_path_id = ?",
+                    "last_verified_at = ?, status = ?, "
+                    "integration_branch = COALESCE(?, integration_branch) "
+                    "WHERE project_path_id = ?",
                     (
                         path,
                         int(bool(is_primary)),
                         timestamp,
                         status,
+                        integration_branch,
                         str(existing["project_path_id"]),
                     ),
                 )
@@ -3585,8 +3599,8 @@ class Repositories:
             try:
                 connection_.execute(
                     "INSERT INTO project_path(project_path_id, project_id, path, "
-                    "canonical_path, is_primary, last_verified_at, status) "
-                    "VALUES (?,?,?,?,?,?,?)",
+                    "canonical_path, is_primary, last_verified_at, status, integration_branch) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
                     (
                         identifier,
                         project_id,
@@ -3595,6 +3609,7 @@ class Repositories:
                         int(bool(is_primary)),
                         timestamp,
                         status,
+                        integration_branch,
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -3635,6 +3650,7 @@ class Repositories:
         approved_by: str | None = None,
         approved_at: int | None = None,
         contract_id: str | None = None,
+        content_artifact_id: str | None = None,
         connection: sqlite3.Connection | None = None,
     ) -> ContractVersionRecord:
         validate_id(project_id, "prj")
@@ -3676,7 +3692,7 @@ class Repositories:
                 connection_.execute(
                     "INSERT INTO contract_version(contract_id, project_id, "
                     "source_path, content_hash, version, status, approved_by, "
-                    "approved_at) VALUES (?,?,?,?,?,?,?,?)",
+                    "approved_at, content_artifact_id) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         identifier,
                         project_id,
@@ -3686,6 +3702,7 @@ class Repositories:
                         status,
                         approved_by,
                         approved_at,
+                        content_artifact_id,
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -4103,6 +4120,43 @@ class Repositories:
             )
         return _checkpoint(row)
 
+    def project_has_real_checkpoint(
+        self, project_id: str, *, except_candidate: str | None = None
+    ) -> bool:
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM checkpoint c JOIN checkpoint_promotion p "
+                "ON p.checkpoint_id = c.checkpoint_id "
+                "WHERE c.project_id = ? AND p.state IN ('committed','accepted') "
+                "AND p.candidate_id != COALESCE(?, '') "
+                "AND c.ref_name LIKE 'refs/forksync/checkpoints/%' LIMIT 1",
+                (project_id, except_candidate),
+            ).fetchone()
+        return row is not None
+
+    def bind_start_checkpoint(self, run_id: str, checkpoint_id: str) -> RunRecord:
+        with self.database.transaction() as connection:
+            updated = connection.execute(
+                "UPDATE run SET start_checkpoint_id = ? WHERE run_id = ? "
+                "AND ended_at IS NULL AND (start_checkpoint_id IS NULL "
+                "OR start_checkpoint_id = ?) AND EXISTS ("
+                "SELECT 1 FROM checkpoint c JOIN checkpoint_promotion p "
+                "ON p.checkpoint_id = c.checkpoint_id "
+                "WHERE c.checkpoint_id = ? AND c.project_id = run.project_id "
+                "AND p.state = 'accepted' "
+                "AND c.ref_name LIKE 'refs/forksync/checkpoints/%')",
+                (checkpoint_id, run_id, checkpoint_id, checkpoint_id),
+            )
+            if updated.rowcount != 1:
+                raise InvalidInputError(
+                    "starting checkpoint is not an accepted checkpoint authorized for this run",
+                    code="RUN_START_CHECKPOINT",
+                    stage="repository",
+                )
+            return _run(connection.execute(
+                "SELECT * FROM run WHERE run_id = ?", (run_id,)
+            ).fetchone())
+
     def find_accepted_checkpoint_for_run(
         self, run_id: str
     ) -> CheckpointRecord | None:
@@ -4430,11 +4484,12 @@ class Repositories:
                 "AND state IN ('eligible','intent','ref_created','ambiguous')",
                 (identifier, now_ms(), promotion_id),
             )
-            connection.execute(
-                "UPDATE run SET start_checkpoint_id = COALESCE("
-                "start_checkpoint_id, ?) WHERE run_id = ?",
-                (identifier, promotion.run_id),
-            )
+            if ref_name.startswith("refs/forksync/fixture-checkpoints/"):
+                connection.execute(
+                    "UPDATE run SET start_checkpoint_id = COALESCE("
+                    "start_checkpoint_id, ?) WHERE run_id = ?",
+                    (identifier, promotion.run_id),
+                )
             checkpoint_row = connection.execute(
                 "SELECT * FROM checkpoint WHERE checkpoint_id = ?", (identifier,)
             ).fetchone()

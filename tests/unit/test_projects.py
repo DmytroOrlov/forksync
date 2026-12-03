@@ -5,6 +5,7 @@ from pathlib import Path
 
 from forksync.errors import BlockedError, InvalidInputError, SecurityFailure
 from forksync.gitops.topology import run_git
+from forksync.runtime.launch import observe_process
 from forksync.projects import (
     acquire_repository_lease,
     pin_target,
@@ -110,7 +111,7 @@ class ProjectRegistrationTests(unittest.TestCase):
             self.fixture.run_id,
             self.git.path,
             owner_pid=os.getpid(),
-            owner_start="project-test",
+            owner_start=observe_process(os.getpid()).process_start,
         )
         self.assertEqual(
             require_owned_lease(

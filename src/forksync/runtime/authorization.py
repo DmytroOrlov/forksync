@@ -110,7 +110,7 @@ def _canonical_scope(scope: str) -> str:
 
 
 def permissions_for_role(
-    role: str, *, scope: str
+    role: str, *, scope: str, edit_paths: tuple[str, ...] | None = None
 ) -> tuple[dict[str, str], ...]:
     """Return the controller-generated ruleset for one protected role."""
 
@@ -123,11 +123,19 @@ def permissions_for_role(
     location = _canonical_scope(scope)
     rules: list[dict[str, str]] = [
         {"action": "*", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
+        {
+            "action": "read",
+            "resource": "*" if edit_paths is None else location + "/**",
+            "effect": "allow",
+        },
     ]
     if role == "implementation":
-        rules.append(
-            {"action": "edit", "resource": location + "/**", "effect": "allow"}
+        resources = (location + "/**",) if edit_paths is None else tuple(
+            str(Path(location) / path) for path in edit_paths
+        )
+        rules.extend(
+            {"action": "edit", "resource": resource, "effect": "allow"}
+            for resource in resources
         )
     for action in sorted(EXECUTION_ACTIONS | NETWORK_ACTIONS):
         if action == "edit" and role == "implementation":
@@ -141,10 +149,11 @@ def validate_permissions(
     permissions: tuple[dict[str, str], ...] | list[dict[str, str]],
     *,
     scope: str,
+    edit_paths: tuple[str, ...] | None = None,
 ) -> None:
     """Reject any caller-supplied ruleset that is not the canonical role policy."""
 
-    canonical = permissions_for_role(role, scope=scope)
+    canonical = permissions_for_role(role, scope=scope, edit_paths=edit_paths)
     if tuple(permissions) != canonical:
         raise SecurityFailure(
             "caller-supplied permissions do not match the controller role policy",
@@ -327,6 +336,7 @@ def authorize_ordinary_prompt(
     model: Mapping[str, Any] | str | None = None,
     variant: str | None = None,
     permissions: tuple[dict[str, str], ...] | list[dict[str, str]] | None = None,
+    edit_paths: tuple[str, ...] | None = None,
     mechanism: str = "ordinary_prompt",
     overrides: Mapping[str, Any] | None = None,
     forbidden_secrets: tuple[str, ...] = (),
@@ -362,9 +372,9 @@ def authorize_ordinary_prompt(
             stage="authorization",
         )
     location = _canonical_scope(scope)
-    selected_permissions = permissions_for_role(role, scope=location)
+    selected_permissions = permissions_for_role(role, scope=location, edit_paths=edit_paths)
     if permissions is not None:
-        validate_permissions(role, permissions, scope=location)
+        validate_permissions(role, permissions, scope=location, edit_paths=edit_paths)
     if not isinstance(prompt, str) or not prompt.strip():
         raise SecurityFailure(
             "ordinary prompt must be non-empty text",
@@ -437,6 +447,7 @@ def authorize_session_creation(
     model: Mapping[str, Any] | str | None = None,
     variant: str | None = None,
     permissions: tuple[dict[str, str], ...] | list[dict[str, str]] | None = None,
+    edit_paths: tuple[str, ...] | None = None,
 ) -> tuple[RuntimeProfile, str, tuple[dict[str, str], ...]]:
     """Authorize a fresh protected session for one role."""
 
@@ -461,7 +472,7 @@ def authorize_session_creation(
             stage="authorization",
         )
     location = _canonical_scope(scope)
-    selected_permissions = permissions_for_role(role, scope=location)
+    selected_permissions = permissions_for_role(role, scope=location, edit_paths=edit_paths)
     if permissions is not None:
-        validate_permissions(role, permissions, scope=location)
+        validate_permissions(role, permissions, scope=location, edit_paths=edit_paths)
     return profile, role_agent, selected_permissions

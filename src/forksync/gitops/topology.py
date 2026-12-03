@@ -104,6 +104,7 @@ def _environment(root: Path) -> dict[str, str]:
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
+        "GIT_OPTIONAL_LOCKS": "0",
         "GIT_EDITOR": "true",
         "GIT_SEQUENCE_EDITOR": "true",
         "GIT_MERGE_AUTOEDIT": "no",
@@ -484,11 +485,18 @@ def preflight_rebase(
 def worktree_manifest(repository: Path | str) -> dict[str, Any]:
     root = _git_root(repository)
     listed = run_git(
-        root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        root, ["ls-files", "-z", "--cached", "--others"]
     ).stdout
     entries: list[dict[str, Any]] = []
-    for relative in sorted(path for path in listed.split("\0") if path):
-        candidate = (root / relative).resolve()
+    for relative in sorted(set(listed.split("\0")) - {""}):
+        working_path = root / relative
+        if working_path.is_symlink():
+            entries.append({
+                "path": relative, "present": True, "kind": "symlink",
+                "target": os.readlink(working_path),
+            })
+            continue
+        candidate = working_path.resolve()
         try:
             candidate.relative_to(root)
         except ValueError as exc:
