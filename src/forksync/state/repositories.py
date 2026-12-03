@@ -48,6 +48,17 @@ DISPATCH_KINDS = frozenset(
     {"planning", "implementation", "review", "validation_feedback", "command"}
 )
 ROLES = frozenset({"planning", "implementation", "review"})
+RUNTIME_SOURCES = frozenset({"independent_install", "controller_copy"})
+RUNTIME_APPROVED_STATUS = "approved"
+RUNTIME_SUPERSEDED_STATUS = "superseded"
+RUNTIME_LEGACY_STATUSES = frozenset({"active"})
+OBSERVATION_RESULTS = frozenset({"pass", "fail", "unknown"})
+COMMAND_REGISTRATION_SOURCES = frozenset(
+    {"config_document", "markdown", "plugin", "built_in"}
+)
+COMMAND_ARGUMENT_POLICIES = frozenset(
+    {"inline_plain_prompt", "safe_token", "none"}
+)
 UNRESOLVED_SESSION_STATES = frozenset({"intended", "started", "ambiguous"})
 KIND_SESSION_ROLE = {
     "planning": "planning",
@@ -114,6 +125,60 @@ class RuntimeInstallationRecord:
     version: str
     status: str
     registered_at: int
+    dependency_closure_hash: str | None
+    source: str | None
+    owner_uid: int | None
+
+
+@dataclass(frozen=True)
+class RuntimeProcessObservationRecord:
+    observation_id: str
+    runtime_id: str
+    run_id: str | None
+    pid: int
+    owner_uid: int
+    process_start: str
+    executable_realpath: str
+    bound_address: str
+    tls_ca_mode: str
+    observed_at: int
+    result: str
+    evidence_artifact_id: str | None
+
+
+@dataclass(frozen=True)
+class TrustObservationRecord:
+    observation_id: str
+    runtime_id: str
+    process_observation_id: str | None
+    run_id: str | None
+    kind: str
+    expected: str
+    observed: str
+    result: str
+    evidence_artifact_id: str | None
+    created_at: int
+
+
+@dataclass(frozen=True)
+class CommandManifestRecord:
+    command_manifest_id: str
+    runtime_id: str
+    execution_profile_id: str
+    name: str
+    registration_source: str
+    plugin_id: str | None
+    source_path: str
+    source_hash: str
+    template_hash: str | None
+    has_shell_expression: bool
+    callback_authorized: bool
+    configured_agent: str | None
+    configured_model: str | None
+    configured_variant: str | None
+    allowed_roles_json: str
+    argument_policy: str
+    status: str
 
 
 @dataclass(frozen=True)
@@ -229,6 +294,93 @@ def _runtime(row: sqlite3.Row) -> RuntimeInstallationRecord:
         version=str(row["version"]),
         status=str(row["status"]),
         registered_at=int(row["registered_at"]),
+        dependency_closure_hash=(
+            None
+            if row["dependency_closure_hash"] is None
+            else str(row["dependency_closure_hash"])
+        ),
+        source=None if row["source"] is None else str(row["source"]),
+        owner_uid=None if row["owner_uid"] is None else int(row["owner_uid"]),
+    )
+
+
+def _process_observation(row: sqlite3.Row) -> RuntimeProcessObservationRecord:
+    return RuntimeProcessObservationRecord(
+        observation_id=str(row["observation_id"]),
+        runtime_id=str(row["runtime_id"]),
+        run_id=None if row["run_id"] is None else str(row["run_id"]),
+        pid=int(row["pid"]),
+        owner_uid=int(row["owner_uid"]),
+        process_start=str(row["process_start"]),
+        executable_realpath=str(row["executable_realpath"]),
+        bound_address=str(row["bound_address"]),
+        tls_ca_mode=str(row["tls_ca_mode"]),
+        observed_at=int(row["observed_at"]),
+        result=str(row["result"]),
+        evidence_artifact_id=(
+            None
+            if row["evidence_artifact_id"] is None
+            else str(row["evidence_artifact_id"])
+        ),
+    )
+
+
+def _trust_observation(row: sqlite3.Row) -> TrustObservationRecord:
+    return TrustObservationRecord(
+        observation_id=str(row["observation_id"]),
+        runtime_id=str(row["runtime_id"]),
+        process_observation_id=(
+            None
+            if row["process_observation_id"] is None
+            else str(row["process_observation_id"])
+        ),
+        run_id=None if row["run_id"] is None else str(row["run_id"]),
+        kind=str(row["kind"]),
+        expected=str(row["expected"]),
+        observed=str(row["observed"]),
+        result=str(row["result"]),
+        evidence_artifact_id=(
+            None
+            if row["evidence_artifact_id"] is None
+            else str(row["evidence_artifact_id"])
+        ),
+        created_at=int(row["created_at"]),
+    )
+
+
+def _command_manifest(row: sqlite3.Row) -> CommandManifestRecord:
+    return CommandManifestRecord(
+        command_manifest_id=str(row["command_manifest_id"]),
+        runtime_id=str(row["runtime_id"]),
+        execution_profile_id=str(row["execution_profile_id"]),
+        name=str(row["name"]),
+        registration_source=str(row["registration_source"]),
+        plugin_id=None if row["plugin_id"] is None else str(row["plugin_id"]),
+        source_path=str(row["source_path"]),
+        source_hash=str(row["source_hash"]),
+        template_hash=(
+            None if row["template_hash"] is None else str(row["template_hash"])
+        ),
+        has_shell_expression=bool(row["has_shell_expression"]),
+        callback_authorized=bool(row["callback_authorized"]),
+        configured_agent=(
+            None
+            if row["configured_agent"] is None
+            else str(row["configured_agent"])
+        ),
+        configured_model=(
+            None
+            if row["configured_model"] is None
+            else str(row["configured_model"])
+        ),
+        configured_variant=(
+            None
+            if row["configured_variant"] is None
+            else str(row["configured_variant"])
+        ),
+        allowed_roles_json=str(row["allowed_roles_json"]),
+        argument_policy=str(row["argument_policy"]),
+        status=str(row["status"]),
     )
 
 
@@ -1193,6 +1345,10 @@ class Repositories:
         version: str,
         status: str = "active",
         runtime_id: str | None = None,
+        dependency_closure_hash: str | None = None,
+        source: str | None = None,
+        owner_uid: int | None = None,
+        replace_existing: bool = False,
         connection: sqlite3.Connection | None = None,
     ) -> RuntimeInstallationRecord:
         validate_sha256(sha256)
@@ -1213,14 +1369,100 @@ class Repositories:
                     code="RUNTIME_IDENTITY",
                     stage="repository",
                 )
+        registration_fields = (
+            dependency_closure_hash,
+            source,
+            owner_uid,
+        )
+        if any(value is not None for value in registration_fields) and not all(
+            value is not None for value in registration_fields
+        ):
+            raise InvalidInputError(
+                "approved runtime registration requires closure, source, and owner",
+                code="RUNTIME_REGISTRATION_INCOMPLETE",
+                stage="repository",
+            )
+        if dependency_closure_hash is not None:
+            validate_sha256(dependency_closure_hash)
+        if source is not None and source not in RUNTIME_SOURCES:
+            raise InvalidInputError(
+                f"unsupported runtime installation source: {source}",
+                code="RUNTIME_SOURCE",
+                stage="repository",
+            )
+        if owner_uid is not None and (
+            type(owner_uid) is not int or owner_uid < 0
+        ):
+            raise InvalidInputError(
+                "runtime owner UID must be a non-negative integer",
+                code="RUNTIME_OWNER",
+                stage="repository",
+            )
+        if source is not None and status not in {
+            RUNTIME_APPROVED_STATUS,
+            "active",
+        }:
+            raise InvalidInputError(
+                "a newly registered runtime must be approved",
+                code="RUNTIME_REGISTRATION_STATUS",
+                stage="repository",
+            )
+        if status == RUNTIME_APPROVED_STATUS and source is None:
+            raise InvalidInputError(
+                "approved runtime registration requires explicit provenance",
+                code="RUNTIME_REGISTRATION_INCOMPLETE",
+                stage="repository",
+            )
         timestamp = now_ms()
 
         def execute(connection_: sqlite3.Connection) -> RuntimeInstallationRecord:
+            if source is not None:
+                existing = connection_.execute(
+                    "SELECT * FROM runtime_installation "
+                    "WHERE realpath = ? AND status = ?",
+                    (realpath, RUNTIME_APPROVED_STATUS),
+                ).fetchall()
+                for row in existing:
+                    current = _runtime(row)
+                    if (
+                        current.sha256 == sha256
+                        and current.dependency_closure_hash
+                        == dependency_closure_hash
+                        and current.source == source
+                        and current.owner_uid == owner_uid
+                        and current.version == version
+                    ):
+                        return current
+                    if current.runtime_id == identifier:
+                        raise InvalidInputError(
+                            "runtime identity already has a different approved record",
+                            code="RUNTIME_DUPLICATE",
+                            stage="repository",
+                        )
+                    if not replace_existing:
+                        raise SecurityFailure(
+                            "runtime installation target already has an approved "
+                            "identity; explicit re-registration is required",
+                            code="RUNTIME_REPLACEMENT_REQUIRES_REGISTRATION",
+                            stage="runtime",
+                        )
+                if replace_existing:
+                    connection_.execute(
+                        "UPDATE runtime_installation SET status = ? "
+                        "WHERE realpath = ? AND status = ? AND runtime_id <> ?",
+                        (
+                            RUNTIME_SUPERSEDED_STATUS,
+                            realpath,
+                            RUNTIME_APPROVED_STATUS,
+                            identifier,
+                        ),
+                    )
             try:
                 connection_.execute(
                     "INSERT INTO runtime_installation(runtime_id, installation_path, "
-                    "realpath, sha256, version, status, registered_at) "
-                    "VALUES (?,?,?,?,?,?,?)",
+                    "realpath, sha256, version, status, registered_at, "
+                    "dependency_closure_hash, source, owner_uid) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (
                         identifier,
                         installation_path,
@@ -1229,6 +1471,9 @@ class Repositories:
                         version,
                         status,
                         timestamp,
+                        dependency_closure_hash,
+                        source,
+                        owner_uid,
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -1260,6 +1505,382 @@ class Repositories:
                 stage="repository",
             )
         return _runtime(row)
+
+    def find_approved_runtime_by_realpath(
+        self, realpath: str
+    ) -> RuntimeInstallationRecord | None:
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM runtime_installation "
+                "WHERE realpath = ? AND status = ?",
+                (realpath, RUNTIME_APPROVED_STATUS),
+            ).fetchone()
+        return None if row is None else _runtime(row)
+
+    def record_runtime_process_observation(
+        self,
+        runtime_id: str,
+        *,
+        pid: int,
+        owner_uid: int,
+        process_start: str,
+        executable_realpath: str,
+        bound_address: str,
+        tls_ca_mode: str,
+        result: str,
+        observed_at: int | None = None,
+        run_id: str | None = None,
+        evidence_artifact_id: str | None = None,
+        observation_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> RuntimeProcessObservationRecord:
+        validate_opaque_identity(runtime_id, label="runtime identity")
+        if type(pid) is not int or pid <= 0:
+            raise InvalidInputError(
+                "process observation PID must be a positive integer",
+                code="RUNTIME_PROCESS_OBSERVATION",
+                stage="runtime",
+            )
+        if type(owner_uid) is not int or owner_uid < 0:
+            raise InvalidInputError(
+                "process observation owner must be a non-negative integer",
+                code="RUNTIME_PROCESS_OBSERVATION",
+                stage="runtime",
+            )
+        for value, label in (
+            (process_start, "process start identity"),
+            (executable_realpath, "executable realpath"),
+            (bound_address, "bound address"),
+            (tls_ca_mode, "TLS CA mode"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="RUNTIME_PROCESS_OBSERVATION",
+                    stage="runtime",
+                )
+        if result not in OBSERVATION_RESULTS:
+            raise InvalidInputError(
+                f"unsupported observation result: {result}",
+                code="RUNTIME_PROCESS_OBSERVATION",
+                stage="runtime",
+            )
+        identifier = (
+            new_opaque_id()
+            if observation_id is None
+            else validate_opaque_identity(
+                observation_id, label="process observation identity"
+            )
+        )
+        timestamp = now_ms() if observed_at is None else int(observed_at)
+
+        def execute(
+            connection_: sqlite3.Connection,
+        ) -> RuntimeProcessObservationRecord:
+            try:
+                connection_.execute(
+                    "INSERT INTO runtime_process_observation("
+                    "observation_id, runtime_id, run_id, pid, owner_uid, "
+                    "process_start, executable_realpath, bound_address, "
+                    "tls_ca_mode, observed_at, result, evidence_artifact_id) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        runtime_id,
+                        run_id,
+                        pid,
+                        owner_uid,
+                        process_start,
+                        executable_realpath,
+                        bound_address,
+                        tls_ca_mode,
+                        timestamp,
+                        result,
+                        evidence_artifact_id,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "runtime process observation is invalid or already exists",
+                    code="RUNTIME_PROCESS_OBSERVATION",
+                    stage="runtime",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM runtime_process_observation "
+                "WHERE observation_id = ?",
+                (identifier,),
+            ).fetchone()
+            return _process_observation(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_runtime_process_observation(
+        self, observation_id: str
+    ) -> RuntimeProcessObservationRecord:
+        validate_opaque_identity(
+            observation_id, label="process observation identity"
+        )
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM runtime_process_observation "
+                "WHERE observation_id = ?",
+                (observation_id,),
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"runtime process observation does not exist: {observation_id}",
+                code="RUNTIME_PROCESS_OBSERVATION_UNKNOWN",
+                stage="runtime",
+            )
+        return _process_observation(row)
+
+    def record_trust_observation(
+        self,
+        runtime_id: str,
+        *,
+        kind: str,
+        expected: str,
+        observed: str,
+        result: str,
+        process_observation_id: str | None = None,
+        run_id: str | None = None,
+        evidence_artifact_id: str | None = None,
+        observation_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> TrustObservationRecord:
+        validate_opaque_identity(runtime_id, label="runtime identity")
+        for value, label in (
+            (kind, "trust observation kind"),
+            (expected, "trust observation expectation"),
+            (observed, "trust observation result"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="TRUST_OBSERVATION",
+                    stage="runtime",
+                )
+        if result not in OBSERVATION_RESULTS:
+            raise InvalidInputError(
+                f"unsupported trust observation result: {result}",
+                code="TRUST_OBSERVATION",
+                stage="runtime",
+            )
+        identifier = (
+            new_opaque_id()
+            if observation_id is None
+            else validate_opaque_identity(
+                observation_id, label="trust observation identity"
+            )
+        )
+        timestamp = now_ms()
+
+        def execute(connection_: sqlite3.Connection) -> TrustObservationRecord:
+            try:
+                connection_.execute(
+                    "INSERT INTO trust_observation("
+                    "observation_id, runtime_id, process_observation_id, run_id, "
+                    "kind, expected, observed, result, evidence_artifact_id, "
+                    "created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        runtime_id,
+                        process_observation_id,
+                        run_id,
+                        kind,
+                        expected,
+                        observed,
+                        result,
+                        evidence_artifact_id,
+                        timestamp,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "trust observation is invalid or already exists",
+                    code="TRUST_OBSERVATION",
+                    stage="runtime",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM trust_observation WHERE observation_id = ?",
+                (identifier,),
+            ).fetchone()
+            return _trust_observation(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_trust_observation(self, observation_id: str) -> TrustObservationRecord:
+        validate_opaque_identity(
+            observation_id, label="trust observation identity"
+        )
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM trust_observation WHERE observation_id = ?",
+                (observation_id,),
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"trust observation does not exist: {observation_id}",
+                code="TRUST_OBSERVATION_UNKNOWN",
+                stage="runtime",
+            )
+        return _trust_observation(row)
+
+    def record_command_manifest(
+        self,
+        runtime_id: str,
+        execution_profile_id: str,
+        *,
+        name: str,
+        registration_source: str,
+        source_path: str,
+        source_hash: str,
+        has_shell_expression: bool,
+        allowed_roles: list[str] | tuple[str, ...],
+        argument_policy: str,
+        status: str,
+        template_hash: str | None = None,
+        callback_authorized: bool = False,
+        plugin_id: str | None = None,
+        configured_agent: str | None = None,
+        configured_model: str | None = None,
+        configured_variant: str | None = None,
+        command_manifest_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> CommandManifestRecord:
+        validate_opaque_identity(runtime_id, label="runtime identity")
+        validate_opaque_identity(
+            execution_profile_id, label="execution profile identity"
+        )
+        if not isinstance(name, str) or not name.strip():
+            raise InvalidInputError(
+                "command manifest name must be non-empty",
+                code="COMMAND_MANIFEST",
+                stage="runtime",
+            )
+        if registration_source not in COMMAND_REGISTRATION_SOURCES:
+            raise InvalidInputError(
+                f"unsupported command registration source: {registration_source}",
+                code="COMMAND_MANIFEST",
+                stage="runtime",
+            )
+        if argument_policy not in COMMAND_ARGUMENT_POLICIES:
+            raise InvalidInputError(
+                f"unsupported command argument policy: {argument_policy}",
+                code="COMMAND_MANIFEST",
+                stage="runtime",
+            )
+        if not isinstance(source_path, str) or not source_path.strip():
+            raise InvalidInputError(
+                "command manifest source path must be non-empty",
+                code="COMMAND_MANIFEST",
+                stage="runtime",
+            )
+        validate_sha256(source_hash)
+        if template_hash is not None:
+            validate_sha256(template_hash)
+        if not isinstance(status, str) or not status.strip():
+            raise InvalidInputError(
+                "command manifest status must be non-empty",
+                code="COMMAND_MANIFEST",
+                stage="runtime",
+            )
+        if not isinstance(allowed_roles, (list, tuple)) or not all(
+            role in ROLES for role in allowed_roles
+        ):
+            raise InvalidInputError(
+                "command manifest allowed roles are invalid",
+                code="COMMAND_MANIFEST",
+                stage="runtime",
+            )
+        serialized_roles = canonical_json(list(allowed_roles))
+        identifier = (
+            new_opaque_id()
+            if command_manifest_id is None
+            else validate_opaque_identity(
+                command_manifest_id, label="command manifest identity"
+            )
+        )
+
+        def execute(connection_: sqlite3.Connection) -> CommandManifestRecord:
+            profile = connection_.execute(
+                "SELECT runtime_id FROM execution_profile "
+                "WHERE execution_profile_id = ?",
+                (execution_profile_id,),
+            ).fetchone()
+            if profile is None or str(profile["runtime_id"]) != runtime_id:
+                raise InvalidInputError(
+                    "command manifest profile does not belong to the runtime",
+                    code="COMMAND_MANIFEST_PROFILE",
+                    stage="runtime",
+                )
+            try:
+                connection_.execute(
+                    "INSERT INTO command_manifest("
+                    "command_manifest_id, runtime_id, execution_profile_id, name, "
+                    "registration_source, plugin_id, source_path, source_hash, "
+                    "template_hash, has_shell_expression, callback_authorized, "
+                    "configured_agent, configured_model, configured_variant, "
+                    "allowed_roles_json, argument_policy, status) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        runtime_id,
+                        execution_profile_id,
+                        name,
+                        registration_source,
+                        plugin_id,
+                        source_path,
+                        source_hash,
+                        template_hash,
+                        int(bool(has_shell_expression)),
+                        int(bool(callback_authorized)),
+                        configured_agent,
+                        configured_model,
+                        configured_variant,
+                        serialized_roles,
+                        argument_policy,
+                        status,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "command manifest identity already exists or conflicts",
+                    code="COMMAND_MANIFEST_CONFLICT",
+                    stage="runtime",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM command_manifest WHERE command_manifest_id = ?",
+                (identifier,),
+            ).fetchone()
+            return _command_manifest(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def list_command_manifests(
+        self, runtime_id: str, execution_profile_id: str
+    ) -> list[CommandManifestRecord]:
+        validate_opaque_identity(runtime_id, label="runtime identity")
+        validate_opaque_identity(
+            execution_profile_id, label="execution profile identity"
+        )
+        with self.database.read_connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM command_manifest "
+                "WHERE runtime_id = ? AND execution_profile_id = ? "
+                "ORDER BY name",
+                (runtime_id, execution_profile_id),
+            ).fetchall()
+        return [_command_manifest(row) for row in rows]
 
     def create_execution_profile(
         self,
@@ -1346,6 +1967,28 @@ class Repositories:
                 stage="repository",
             )
         return _profile(row)
+
+    def create_discovery_execution_profile(
+        self,
+        runtime_id: str,
+        *,
+        execution_profile_id: str | None = None,
+    ) -> ExecutionProfileRecord:
+        """Create an explicitly unapproved profile used only for S01 discovery.
+
+        Provider, model, and agent facts are unknown at this stage; the record
+        says so instead of fabricating an authorization identity.
+        """
+
+        return self.create_execution_profile(
+            runtime_id,
+            provider="unknown",
+            model="unknown",
+            agent="unknown",
+            focus="unverified",
+            status="discovery_unapproved",
+            execution_profile_id=execution_profile_id,
+        )
 
     def create_agent_session(
         self,

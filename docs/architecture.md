@@ -1,9 +1,15 @@
-# ForkSync Architecture — S00 Foundation
+# ForkSync Architecture — S00 Foundation and S01 Runtime Compatibility
 
-Status: S00 (T001–T013) is implemented and awaiting independent acceptance. This
-document describes only the durable controller foundation. It does not claim
-runtime readiness, autonomous maintenance, operational Git integration, or
-historical acceptance.
+Status: S00 (T001–T013) is independently accepted. S01 (T046–T050) implements
+independent runtime registration, bounded dependency closure, controlled private
+loopback launch, authenticated read-only HTTP, distinct readiness stages, trusted
+command discovery, and the non-inference compatibility gate. S01 is not
+self-accepted, and the actual pinned-runtime lane remains HOLD when the authorized
+executable identity is unavailable.
+
+This document does not claim protected inference, provider-route trust, session
+permissions, registered-command execution, autonomous maintenance, operational Git
+integration, or historical acceptance.
 
 ## Scope
 
@@ -11,8 +17,8 @@ S00 provides:
 
 - an installable, source-tree-runnable Python package and `forksync doctor` CLI;
 - strict operator/project/run configuration authority and redacted snapshots;
-- one durable SQLite owner with schema v1, WAL, foreign keys, and forward-only
-  transactional migrations;
+- one durable SQLite owner with WAL, foreign keys, and forward-only transactional
+  migrations;
 - content-addressed artifact storage;
 - an external-operation journal;
 - durable dispatch-attempt records and session-creation operation identity;
@@ -20,10 +26,27 @@ S00 provides:
 - minimal project, run, runtime, execution-profile, and agent-session identity;
 - contract and cross-process restart gates.
 
-S00 deliberately does not implement OpenCode authorization/HTTP dispatch, runtime
-launch or readiness, provider authentication, Git rebase/promotion, evidence
-collection, assignments, validation/review, calibration, historical replay, or
-autonomous maintenance.
+S01 additionally provides:
+
+- stable runtime installation identity with explicit `independent_install` and
+  `controller_copy` provenance;
+- executable and bounded dependency-closure manifests, private controller copies,
+  replacement detection, and rejection of maintained-repository launch paths;
+- controlled loopback launch with an explicit environment allowlist, isolated
+  controller directories, a fresh process-memory password, process-group custody,
+  and macOS libproc/`lsof` observations;
+- authenticated read-only `/api/info`, `/api/model`, and `/api/command` access with
+  bundled-CA attestation, literal-loopback transport, and no dispatch methods;
+- separate installation, process, authenticated-info, plugin/model, and command
+  registration readiness stages;
+- trusted inert JSON and Markdown command probes and discovery evidence in the
+  single persistence owner.
+
+S01 deliberately does not implement protected inference, provider authentication,
+arbitrary plugin loading, project/global configuration isolation as a complete S02
+inventory, dynamic callback authorization, session permissions, registered-command
+execution, Git rebase/promotion, evidence review, calibration, historical replay,
+or autonomous maintenance.
 
 ## Module map
 
@@ -33,12 +56,17 @@ autonomous maintenance.
 | `src/forksync/ids.py` | Canonical entity prefixes and SHA-256 content identities. |
 | `src/forksync/errors.py` | Typed fail-closed errors and exit-code contract. |
 | `src/forksync/config.py` | Global/project/run configuration validation and snapshots. |
-| `src/forksync/state/db.py` | Single SQLite owner, schema v1, migrations, observations. |
+| `src/forksync/state/db.py` | Single SQLite owner, schema v2, version-aware migrations, observations. |
 | `src/forksync/state/repositories.py` | Project/run/config/runtime/session/dispatch records and guards. |
 | `src/forksync/state/artifacts.py` | Content-addressed artifact publication and verified reads. |
 | `src/forksync/state/journal.py` | Durable external-operation intent and transitions. |
 | `src/forksync/state/locks.py` | Canonical resource keys and exclusive lease reconciliation. |
 | `src/forksync/state/persistence.py` | Shared owner exposing transactions, repositories, artifacts, journal, leases. |
+| `src/forksync/runtime/identity.py` | Executable path, hash, owner, size, and alias/containment identity checks. |
+| `src/forksync/runtime/registration.py` | Approved installation registration, controller copies, closure manifests, replacement classification. |
+| `src/forksync/runtime/launch.py` | Startup-source preflight, explicit environment, loopback launch, process custody, macOS observations. |
+| `src/forksync/runtime/http.py` | Authenticated fixed-loopback read-only HTTP client and response validation. |
+| `src/forksync/runtime/readiness.py` | Distinct bounded readiness stages, trusted command projection, discovery evidence. |
 
 `Persistence` is the only production composition root. Runtime, Git, evidence,
 and workflow slices must consume it rather than opening a second state owner.
@@ -61,9 +89,9 @@ and workflow slices must consume it rather than opening a second state owner.
 - No ORM, event-sourcing framework, second database, or general repository
   framework is introduced.
 
-### Schema v1
+### Schema v2
 
-The physical S00 schema contains exactly:
+The physical schema after the S01 forward migration contains exactly:
 
 1. `schema_meta`
 2. `artifact`
@@ -73,17 +101,43 @@ The physical S00 schema contains exactly:
 6. `operation`
 7. `dispatch_attempt`
 8. `lock_lease`
-9. `runtime_installation` (minimum identity)
-10. `execution_profile` (minimum identity)
-11. `agent_session` (minimum identity)
+9. `runtime_installation`
+10. `execution_profile`
+11. `agent_session`
+12. `runtime_process_observation`
+13. `trust_observation`
+14. `command_manifest`
+
+`runtime_installation` retains the S00 identity columns and adds
+`dependency_closure_hash`, `source` (`independent_install` or `controller_copy`),
+and `owner_uid` as nullable migration columns. S00 rows remain explicitly
+unverified legacy records: they are not approved runtime registrations and cannot
+authorize a protected launch because they lack closure and provenance. New
+approved registrations require all three fields at the repository boundary.
+`source` and `owner_uid` are nullable only to preserve historical S00 rows without
+fabricating their provenance.
+
+`runtime_process_observation` records PID, owner UID, process-start identity,
+executable realpath, loopback bound address, TLS CA mode, result, and optional
+evidence. `trust_observation` records expected/observed/result facts for process
+ownership, attestation, model inventory, command registration, and discovery
+manifests. `command_manifest` records only trusted projected command sources; an
+observed registry name that has no trusted source is not inserted as an authorized
+template or callback. Unknown authorization facts remain `discovery_unapproved`,
+`callback_authorized = 0`, an empty allowed-role list, and `argument_policy =
+'none'`.
 
 Foreign-key closure is enforced. No active foreign key references a table that
-does not exist in the physical schema. Minimal parent identity rows exist so
-dispatch attribution does not require disabling foreign keys.
+does not exist in the physical schema. `dispatch_attempt.command_manifest_id`
+remains deferred to its S02 owning migration.
 
 ### Migration policy
 
-- Initial schema version is `1`.
+- Supported schema version is `2`. Initialization migrates fresh files `0 -> 1 ->
+  2` and existing version-1 files through the real `1 -> 2` migration.
+- Required physical schema verification is version-aware. Intermediate version-1
+  verification checks only the version-1 tables, so adding S01 tables does not make
+  a fresh migration fail before version 2 exists.
 - Migrations are forward-only and transactional.
 - Each migration is executed as individual statements inside an explicit
   transaction; `executescript` is not used for migrations.
@@ -114,11 +168,10 @@ their owning slice through the same forward-only migration policy:
 | Deferred item | Future owner |
 | --- | --- |
 | `run.start_checkpoint_id` and checkpoint tables | S04 / T064 |
-| `dispatch_attempt.command_manifest_id` and command manifest | S02 / T054 |
+| `dispatch_attempt.command_manifest_id` and command-manifest authorization | S02 / T054 |
 | `dispatch_attempt.assignment_id`/`assignment_version` foreign key and assignment tables | S06 |
-| Full `runtime_installation` fields and behavior | S01 / T046 |
-| Full `execution_profile` fields and behavior | S02 / T052 |
-| `agent_session.process_observation_id`, assignment/delegation/export fields | S01/S02/S06 |
+| Full `execution_profile` authorization fields and behavior | S02 / T052 |
+| `agent_session.process_observation_id`, assignment/delegation/export fields | S02/S06 |
 | Full Git alias/repository identity and crash recovery | S04/S05 |
 | Evidence, validation, review, checkpoint, calibration tables | Later owning slices |
 
@@ -126,6 +179,122 @@ their owning slice through the same forward-only migration policy:
 because the accepted canonical prefix set does not define a prefix for them.
 External OpenCode session identities remain opaque, separately attributable
 values and are not forced into a controller prefix.
+
+## S01 runtime registration, launch, HTTP, and readiness
+
+### Registration and closure
+
+- A launch identity is an approved installation row with explicit closure hash,
+  source, owner UID, status, and exact executable SHA-256. Path prefixes, symbolic
+  links, candidate-created directories, and copied bytes alone do not establish
+  trust.
+- `independent_install` accepts an already independent installation. The requested
+  and resolved paths must both be outside every maintained root.
+- `controller_copy` treats the authorized source as a copy input only. It verifies
+  the source hash without executing it, inspects the bounded packaging closure,
+  copies into a private controller-owned destination through a staging directory,
+  verifies copied bytes and closure identity, checks containment and owner, and
+  publishes atomically. It never overwrites an existing destination.
+- The closure manifest records the executable, package metadata, packaging policy,
+  bundled non-system linkage members, modes, content hashes, signature
+  observations, and explicitly bounded macOS platform dependencies resolved by the
+  shared cache. `/usr/local/lib` is not a trusted platform prefix. Non-system
+  linkage is verified recursively within a bounded depth/file budget; dependencies
+  outside the installation or inside a maintained repository are rejected.
+  Unresolved `@rpath`/`@loader_path` material is a HOLD; `otool` observations alone
+  are not claimed as exhaustive closure.
+- Packaging policy is established from the applicable current build owner:
+  `build.ts` produces a Bun-compiled executable with embedded application/plugin/
+  native assets and an adjacent `package.json`; `build-node.ts` produces a Node SEA
+  executable with embedded `seaAssetMap` assets and an adjacent `package.json`.
+  Unknown native packaging is a HOLD. Adjacent source maps and unrelated build
+  artifacts are not treated as required runtime material.
+- A changed executable, changed closure, replaced installation target, missing
+  executable, owner mismatch, or unverified legacy S00 row is distinguished and
+  refused for launch. Replacement requires explicit re-registration; the prior
+  approved identity is not silently mutated.
+
+### Launch and process custody
+
+- Version/help discovery and serving use the registered absolute realpath.
+- The child environment is constructed from an explicit allowlist. It does not
+  inherit ambient provider keys, proxy variables, TLS/CA overrides, `NODE_OPTIONS`,
+  `BUN_OPTIONS`, `BUN_BE_BUN`, `DYLD_*`, or arbitrary `OPENCODE_*` settings.
+- A fresh startup environment is explicitly created per process. Existing
+  directories are never adopted, chmodded, or silently reused. Owner, canonical
+  containment, private modes, symlinks, HOME emptiness, exact trusted projection
+  files, and the absence of unexpected executable configuration are verified
+  before launch. The trusted source hashes are rechecked before discovery evidence
+  is persisted.
+- Isolated HOME, XDG, temporary, config, state, and working directories are
+  controller-owned. A fresh cryptographically random password is passed only in the
+  child environment; it is never placed in argv, logs, config artifacts, or
+  evidence.
+- Launch reloads the current durable registration and rejects a stale or superseded
+  dataclass snapshot. It re-verifies the approved executable hash, realpath,
+  installation containment, owner, closure, and outside-maintained-root boundary
+  immediately before spawn and in version discovery.
+- The launched command is `serve --hostname 127.0.0.1 --port <controller-selected>`
+  with `--tls-ca-mode=bundled`.
+- macOS process observations use libproc for PID, UID, process start, and
+  executable path, and `lsof` for listeners. The only accepted listener is exactly
+  `127.0.0.1:<port>`; wildcard, external IPv4, unspecified IPv6, and any second
+  non-loopback listener on the protected port are rejected. A server on the
+  expected port is not readiness; the observed process must be the owned child.
+- Synthetic script fixtures use an explicitly probed interpreter executable. The
+  native lane never receives an interpreter exception.
+- Termination is limited to the owned process group and verifies process-start
+  identity before signalling. Successful termination requires establishing that
+  the group is inactive. A surviving child, unknown ownership, or an already
+  exited leader with a live group is a persistent cleanup blocker. There is no
+  `pkill`, `killall`, or process-name pattern matching.
+
+### Authenticated HTTP and readiness
+
+- The HTTP client is fixed to the literal `127.0.0.1` host, uses Basic auth
+  `opencode:<password>`, ignores proxy environment settings, never follows
+  redirects, and does not expose arbitrary URL fetching, prompt dispatch, command
+  dispatch, or mutation methods. A request-local watchdog and chunked deadline
+  checks bound connection, headers, and body; continuous slow data cannot extend a
+  request past its deadline. Duplicate JSON object keys are rejected.
+- Models are keyed by provider-qualified identity `(providerID, id)`. A distinct
+  `modelID` is preserved. The same registration id in two providers is valid;
+  duplicates within one provider are rejected. `id`, `modelID`, and `providerID`
+  are not required to be arbitrarily equal.
+- `/api/info` must report the owned PID, the registered version, and mandatory
+  `tlsCaMode = "bundled"`. Missing, system, unknown, or malformed attestation
+  fails. A wrong-password probe must be rejected before readiness is claimed.
+- `/api/model` and `/api/command` are location-bound. The returned directory must
+  equal the authorized isolated fixture location. Model inventories may be
+  transiently empty or return 503 while plugins settle; discovery polls to a
+  bounded monotonic deadline. An inventory that remains empty is an explicit HOLD,
+  distinct from claimed model availability.
+- Command registration polls a bounded deadline for the trusted inert JSON and
+  Markdown probes. Initial emptiness is not a defect; a missing required probe
+  after the deadline is a precise HOLD. `speckit.implement` is not a prerequisite.
+  Additional legitimate built-in commands are observations, not a failure.
+- Wrong-password rejection is part of the successful readiness obligation. The
+  registered version is authoritative. Process/executable/listener identity and the
+  trusted source hashes are re-observed before successful evidence is persisted.
+- Observed command names never authorize execution. S01 records trusted source
+  files, hashes, template identities, harmless templates, and unapproved discovery
+  status only; all S01 manifests remain `discovery_unapproved` with no callback or
+  argument authorization.
+
+### S01 limitations
+
+S01 non-inference compatibility was exercised successfully through the production
+registration, launch, HTTP, and readiness owners against the operator-authorized
+pinned executable. The approved controller copy is retained in private controller
+state outside both maintained repositories; a rebuilt source does not overwrite it.
+The actual gate remains explicitly HOLD whenever the operator pin is absent,
+changed, or cannot be verified.
+
+S01 does not establish protected inference, provider-route trust, Terra Low actual
+execution identity, complete configuration-source isolation, session permissions,
+registered-command execution or argument safety, current-turn terminal
+attribution, focus behavior, ambiguous-runtime reconciliation, or complete FS1
+acceptance.
 
 ## Artifact ownership
 
@@ -322,7 +491,11 @@ recovery acceptance.
 
 ## Honest S00 limits
 
-S00 does not establish: runtime compatibility/readiness, Terra Low inference,
+S00 does not establish the S01 runtime guarantees, and S01 does not establish:
+protected inference, Terra Low execution identity, provider-route trust, complete
+configuration isolation, session permissions, command execution, terminal
+attribution, focus behavior, or runtime reconciliation. S00 additionally does not
+establish: runtime compatibility/readiness, Terra Low inference,
 provider authentication, OpenCode HTTP/command dispatch, registered-command
 safety, complete project onboarding, target resolution, Git mutation/rebase,
 checkpoint promotion, evidence collection, assignments, validation/review,

@@ -134,7 +134,7 @@ print(json.dumps({
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertNotIn("Traceback", completed.stderr)
         payload = json.loads(completed.stdout)
-        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(payload["schema_version"], 2)
         self.assertEqual(payload["run_id"], run.run_id)
         self.assertEqual(payload["attempt_phase"], "potentially_sent")
         self.assertEqual(payload["attempt_outcome"], "unknown")
@@ -143,7 +143,7 @@ print(json.dumps({
         self.assertEqual(payload["lease_status"], "active")
 
         parent = Persistence(self.state_path).verify()
-        self.assertEqual(parent, 1)
+        self.assertEqual(parent, 2)
         reopened = Persistence(self.state_path)
         self.assertEqual(
             reopened.repositories.get_project(payload["child_project_id"]).human_id,

@@ -18,7 +18,7 @@ from ..errors import (
     RecoverableError,
 )
 
-SCHEMA_VERSION: Final[int] = 1
+SCHEMA_VERSION: Final[int] = 2
 BUSY_TIMEOUT_MS: Final[int] = 5000
 
 
@@ -276,7 +276,114 @@ _S00_SCHEMA: Final[tuple[str, ...]] = (
 )
 
 MIGRATIONS: dict[int, tuple[str, ...]] = {1: _S00_SCHEMA}
-REQUIRED_TABLES: Final[frozenset[str]] = frozenset(
+
+_S01_SCHEMA: Final[tuple[str, ...]] = (
+    """
+    ALTER TABLE runtime_installation
+        ADD COLUMN dependency_closure_hash TEXT
+    """,
+    """
+    ALTER TABLE runtime_installation
+        ADD COLUMN source TEXT CHECK (
+            source IS NULL
+            OR source IN ('independent_install','controller_copy')
+        )
+    """,
+    """
+    ALTER TABLE runtime_installation
+        ADD COLUMN owner_uid INTEGER CHECK (
+            owner_uid IS NULL OR owner_uid >= 0
+        )
+    """,
+    """
+    CREATE INDEX runtime_installation_realpath
+        ON runtime_installation(realpath)
+    """,
+    """
+    CREATE TABLE runtime_process_observation (
+        observation_id TEXT PRIMARY KEY,
+        runtime_id TEXT NOT NULL
+            REFERENCES runtime_installation(runtime_id),
+        run_id TEXT REFERENCES run(run_id),
+        pid INTEGER NOT NULL CHECK (pid > 0),
+        owner_uid INTEGER NOT NULL CHECK (owner_uid >= 0),
+        process_start TEXT NOT NULL,
+        executable_realpath TEXT NOT NULL,
+        bound_address TEXT NOT NULL,
+        tls_ca_mode TEXT NOT NULL,
+        observed_at INTEGER NOT NULL,
+        result TEXT NOT NULL CHECK (result IN ('pass','fail','unknown')),
+        evidence_artifact_id TEXT REFERENCES artifact(artifact_id)
+    )
+    """,
+    """
+    CREATE INDEX runtime_process_observation_runtime
+        ON runtime_process_observation(runtime_id, observed_at)
+    """,
+    """
+    CREATE TABLE trust_observation (
+        observation_id TEXT PRIMARY KEY,
+        runtime_id TEXT NOT NULL
+            REFERENCES runtime_installation(runtime_id),
+        process_observation_id TEXT
+            REFERENCES runtime_process_observation(observation_id),
+        run_id TEXT REFERENCES run(run_id),
+        kind TEXT NOT NULL,
+        expected TEXT NOT NULL,
+        observed TEXT NOT NULL,
+        result TEXT NOT NULL CHECK (result IN ('pass','fail','unknown')),
+        evidence_artifact_id TEXT REFERENCES artifact(artifact_id),
+        created_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX trust_observation_runtime
+        ON trust_observation(runtime_id, created_at)
+    """,
+    """
+    CREATE TABLE command_manifest (
+        command_manifest_id TEXT PRIMARY KEY,
+        runtime_id TEXT NOT NULL
+            REFERENCES runtime_installation(runtime_id),
+        execution_profile_id TEXT NOT NULL
+            REFERENCES execution_profile(execution_profile_id),
+        name TEXT NOT NULL,
+        registration_source TEXT NOT NULL CHECK (
+            registration_source IN (
+                'config_document','markdown','plugin','built_in'
+            )
+        ),
+        plugin_id TEXT,
+        source_path TEXT NOT NULL,
+        source_hash TEXT NOT NULL CHECK (length(source_hash) = 64),
+        template_hash TEXT CHECK (
+            template_hash IS NULL OR length(template_hash) = 64
+        ),
+        has_shell_expression INTEGER NOT NULL CHECK (
+            has_shell_expression IN (0, 1)
+        ),
+        callback_authorized INTEGER NOT NULL DEFAULT 0 CHECK (
+            callback_authorized IN (0, 1)
+        ),
+        configured_agent TEXT,
+        configured_model TEXT,
+        configured_variant TEXT,
+        allowed_roles_json TEXT NOT NULL,
+        argument_policy TEXT NOT NULL CHECK (
+            argument_policy IN ('inline_plain_prompt','safe_token','none')
+        ),
+        status TEXT NOT NULL,
+        UNIQUE (runtime_id, execution_profile_id, name)
+    )
+    """,
+    """
+    CREATE INDEX command_manifest_name
+        ON command_manifest(name)
+    """,
+)
+MIGRATIONS[2] = _S01_SCHEMA
+
+_S00_TABLES: Final[frozenset[str]] = frozenset(
     {
         "schema_meta",
         "artifact",
@@ -291,6 +398,16 @@ REQUIRED_TABLES: Final[frozenset[str]] = frozenset(
         "agent_session",
     }
 )
+REQUIRED_TABLES_BY_VERSION: Final[dict[int, frozenset[str]]] = {
+    1: _S00_TABLES,
+    2: _S00_TABLES
+    | {
+        "runtime_process_observation",
+        "trust_observation",
+        "command_manifest",
+    },
+}
+REQUIRED_TABLES: Final[frozenset[str]] = REQUIRED_TABLES_BY_VERSION[SCHEMA_VERSION]
 
 
 class Database:
@@ -560,6 +677,17 @@ class Database:
                     next_action="verify the committed state before relying on it",
                 ) from exc
 
+    @staticmethod
+    def required_tables_for(version: int) -> frozenset[str]:
+        try:
+            return REQUIRED_TABLES_BY_VERSION[version]
+        except KeyError as exc:
+            raise FatalStateError(
+                f"no required physical schema is registered for version {version}",
+                code="STATE_SCHEMA_INCOMPLETE",
+                stage="state",
+            ) from exc
+
     def _verify_migration_target(
         self, connection: sqlite3.Connection, target: int
     ) -> None:
@@ -571,7 +699,7 @@ class Database:
                 stage="state",
             )
         tables = self._table_names(connection)
-        missing_tables = sorted(REQUIRED_TABLES - tables)
+        missing_tables = sorted(self.required_tables_for(target) - tables)
         if missing_tables:
             raise IntegrityFailure(
                 "migration is missing required tables: "
@@ -649,8 +777,15 @@ class Database:
                     f"version {SCHEMA_VERSION}",
                     code="SCHEMA_NEWER_THAN_CONTROLLER",
                 )
+            if version < SCHEMA_VERSION:
+                raise IntegrityFailure(
+                    f"state schema version {version} is not the supported version "
+                    f"{SCHEMA_VERSION}",
+                    code="STATE_SCHEMA_INCOMPLETE",
+                    stage="state",
+                )
             tables = self._table_names(connection)
-            missing_tables = sorted(REQUIRED_TABLES - tables)
+            missing_tables = sorted(self.required_tables_for(version) - tables)
             if missing_tables:
                 raise IntegrityFailure(
                     "state schema is missing required tables: "

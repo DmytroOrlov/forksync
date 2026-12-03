@@ -90,6 +90,9 @@ class FoundationGateTests(unittest.TestCase):
                     "runtime_installation",
                     "execution_profile",
                     "agent_session",
+                    "runtime_process_observation",
+                    "trust_observation",
+                    "command_manifest",
                 },
             )
             references = self.persistence.database.schema_foreign_key_parents(
@@ -103,7 +106,7 @@ class FoundationGateTests(unittest.TestCase):
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertEqual(
                 connection.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0],
-                1,
+                2,
             )
 
     def test_durable_artifact_round_trip_and_integrity_failure(self):
@@ -130,7 +133,7 @@ class FoundationGateTests(unittest.TestCase):
 
     def test_newer_schema_is_refused_without_modification(self):
         with self.persistence.transaction() as connection:
-            connection.execute("UPDATE schema_meta SET version = 2")
+            connection.execute("UPDATE schema_meta SET version = 3 WHERE version = 2")
         before = hashlib.sha256(self.state_path.read_bytes()).hexdigest()
         with self.assertRaises(SchemaNewerError):
             Database(self.state_path).initialize()
