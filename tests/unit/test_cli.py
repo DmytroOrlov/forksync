@@ -126,7 +126,7 @@ class DoctorFoundationTests(unittest.TestCase):
         after = hashlib.sha256(self.state_path.read_bytes()).hexdigest()
         after_stat = self.state_path.stat()
         self.assertEqual(result, 3)
-        self.assertEqual(payload["data"]["state"]["version"], 2)
+        self.assertEqual(payload["data"]["state"]["version"], 5)
         self.assertEqual(payload["data"]["state"]["journal_mode"], "wal")
         self.assertTrue(payload["data"]["state"]["foreign_keys"])
         self.assertEqual(payload["data"]["config"]["profiles"], ["terra-low"])
@@ -137,7 +137,7 @@ class DoctorFoundationTests(unittest.TestCase):
     def test_newer_schema_is_refused_without_migration(self):
         Persistence(self.state_path).initialize()
         with Persistence(self.state_path).transaction() as connection:
-            connection.execute("UPDATE schema_meta SET version = 3 WHERE version = 2")
+            connection.execute("UPDATE schema_meta SET version = 6 WHERE version = 5")
         before = hashlib.sha256(self.state_path.read_bytes()).hexdigest()
         result, payload = self._run_json()
         self.assertEqual(result, 3)

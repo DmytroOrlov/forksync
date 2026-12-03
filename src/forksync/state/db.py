@@ -18,7 +18,7 @@ from ..errors import (
     RecoverableError,
 )
 
-SCHEMA_VERSION: Final[int] = 2
+SCHEMA_VERSION: Final[int] = 5
 BUSY_TIMEOUT_MS: Final[int] = 5000
 
 
@@ -383,6 +383,198 @@ _S01_SCHEMA: Final[tuple[str, ...]] = (
 )
 MIGRATIONS[2] = _S01_SCHEMA
 
+_V03_REPOSITORY_SCHEMA: Final[tuple[str, ...]] = (
+    """
+    CREATE TABLE repository_identity (
+        repository_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL UNIQUE REFERENCES project(project_id),
+        root_commit TEXT NOT NULL,
+        remote_fingerprint TEXT NOT NULL,
+        object_format TEXT NOT NULL,
+        fingerprint_json TEXT NOT NULL,
+        first_seen_path TEXT NOT NULL,
+        current_path TEXT NOT NULL,
+        verified_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE project_path (
+        project_path_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES project(project_id),
+        path TEXT NOT NULL,
+        canonical_path TEXT NOT NULL,
+        is_primary INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
+        last_verified_at INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        UNIQUE (project_id, canonical_path)
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX project_path_primary
+        ON project_path(project_id) WHERE is_primary = 1
+    """,
+    """
+    CREATE INDEX project_path_canonical
+        ON project_path(canonical_path)
+    """,
+)
+MIGRATIONS[3] = _V03_REPOSITORY_SCHEMA
+
+_V03_GIT_SCHEMA: Final[tuple[str, ...]] = (
+    """
+    CREATE TABLE contract_version (
+        contract_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES project(project_id),
+        source_path TEXT NOT NULL,
+        content_hash TEXT NOT NULL CHECK (length(content_hash) = 64),
+        version TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (
+            status IN ('draft', 'approved', 'superseded')
+        ),
+        approved_by TEXT,
+        approved_at INTEGER,
+        UNIQUE (project_id, content_hash)
+    )
+    """,
+    """
+    CREATE TABLE checkpoint (
+        checkpoint_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES project(project_id),
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        acceptance_kind TEXT NOT NULL CHECK (
+            acceptance_kind IN ('initial', 'migration')
+        ),
+        parent_checkpoint_id TEXT REFERENCES checkpoint(checkpoint_id),
+        upstream_sha TEXT NOT NULL,
+        fork_sha TEXT NOT NULL,
+        tree_sha TEXT NOT NULL,
+        contract_id TEXT NOT NULL REFERENCES contract_version(contract_id),
+        execution_profile_id TEXT NOT NULL
+            REFERENCES execution_profile(execution_profile_id),
+        validation_bundle_id TEXT,
+        review_bundle_id TEXT,
+        ref_name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        CHECK (
+            (acceptance_kind = 'initial' AND parent_checkpoint_id IS NULL)
+            OR (acceptance_kind = 'migration' AND parent_checkpoint_id IS NOT NULL)
+        ),
+        UNIQUE (project_id, ref_name)
+    )
+    """,
+    """
+    CREATE INDEX checkpoint_run ON checkpoint(run_id, created_at)
+    """,
+    """
+    CREATE TABLE batch (
+        batch_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        start_upstream TEXT NOT NULL,
+        end_upstream TEXT NOT NULL,
+        selection_reason TEXT NOT NULL CHECK (
+            selection_reason IN (
+                'target_selected',
+                'assignment_decomposition',
+                'earlier_endpoint_selected'
+            )
+        ),
+        status TEXT NOT NULL,
+        candidate_id TEXT,
+        created_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX batch_run ON batch(run_id, created_at)
+    """,
+    """
+    CREATE TABLE draft_state (
+        draft_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        batch_id TEXT NOT NULL REFERENCES batch(batch_id),
+        kind TEXT NOT NULL CHECK (
+            kind IN ('rebase_conflict', 'semantic_repair', 'precommit')
+        ),
+        base_checkpoint_id TEXT NOT NULL REFERENCES checkpoint(checkpoint_id),
+        head_sha TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        rebase_state TEXT NOT NULL,
+        conflict_paths_json TEXT NOT NULL,
+        index_state_json TEXT NOT NULL,
+        worktree_manifest_artifact_id TEXT NOT NULL
+            REFERENCES artifact(artifact_id),
+        status TEXT NOT NULL,
+        superseded_by TEXT REFERENCES draft_state(draft_id),
+        created_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX draft_state_batch ON draft_state(batch_id, created_at)
+    """,
+    """
+    CREATE TABLE candidate (
+        candidate_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        batch_id TEXT REFERENCES batch(batch_id),
+        upstream_sha TEXT NOT NULL,
+        acceptance_kind TEXT NOT NULL CHECK (
+            acceptance_kind IN ('initial', 'migration')
+        ),
+        base_checkpoint_id TEXT REFERENCES checkpoint(checkpoint_id),
+        draft_id TEXT REFERENCES draft_state(draft_id),
+        head_sha TEXT NOT NULL,
+        tree_sha TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        status TEXT NOT NULL,
+        untracked_manifest_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        CHECK (
+            (acceptance_kind = 'initial'
+                AND batch_id IS NULL AND base_checkpoint_id IS NULL)
+            OR (acceptance_kind = 'migration'
+                AND batch_id IS NOT NULL AND base_checkpoint_id IS NOT NULL)
+        )
+    )
+    """,
+    """
+    CREATE INDEX candidate_run ON candidate(run_id, created_at)
+    """,
+)
+MIGRATIONS[4] = _V03_GIT_SCHEMA
+
+_V03_PROMOTION_SCHEMA: Final[tuple[str, ...]] = (
+    """
+    CREATE TABLE checkpoint_promotion (
+        promotion_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES run(run_id),
+        candidate_id TEXT NOT NULL REFERENCES candidate(candidate_id),
+        checkpoint_id TEXT REFERENCES checkpoint(checkpoint_id),
+        state TEXT NOT NULL CHECK (
+            state IN (
+                'eligible', 'intent', 'ref_created', 'committed', 'accepted',
+                'failed', 'ambiguous'
+            )
+        ),
+        eligibility_json TEXT NOT NULL,
+        expected_old_ref TEXT,
+        new_ref TEXT NOT NULL,
+        intent_json TEXT NOT NULL,
+        observed_json TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (candidate_id)
+    )
+    """,
+    """
+    CREATE INDEX checkpoint_promotion_run
+        ON checkpoint_promotion(run_id, created_at)
+    """,
+    """
+    ALTER TABLE run
+        ADD COLUMN start_checkpoint_id TEXT REFERENCES checkpoint(checkpoint_id)
+    """,
+)
+MIGRATIONS[5] = _V03_PROMOTION_SCHEMA
+
 _S00_TABLES: Final[frozenset[str]] = frozenset(
     {
         "schema_meta",
@@ -405,6 +597,41 @@ REQUIRED_TABLES_BY_VERSION: Final[dict[int, frozenset[str]]] = {
         "runtime_process_observation",
         "trust_observation",
         "command_manifest",
+    },
+    3: _S00_TABLES
+    | {
+        "runtime_process_observation",
+        "trust_observation",
+        "command_manifest",
+        "repository_identity",
+        "project_path",
+    },
+    4: _S00_TABLES
+    | {
+        "runtime_process_observation",
+        "trust_observation",
+        "command_manifest",
+        "repository_identity",
+        "project_path",
+        "contract_version",
+        "checkpoint",
+        "batch",
+        "draft_state",
+        "candidate",
+    },
+    5: _S00_TABLES
+    | {
+        "runtime_process_observation",
+        "trust_observation",
+        "command_manifest",
+        "repository_identity",
+        "project_path",
+        "contract_version",
+        "checkpoint",
+        "batch",
+        "draft_state",
+        "candidate",
+        "checkpoint_promotion",
     },
 }
 REQUIRED_TABLES: Final[frozenset[str]] = REQUIRED_TABLES_BY_VERSION[SCHEMA_VERSION]

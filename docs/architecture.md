@@ -1,4 +1,4 @@
-# ForkSync Architecture — S00 Foundation, S01 Runtime Compatibility, and V02 Protected Prompts
+# ForkSync Architecture — S00/S01 Foundation, V02 Protected Prompts, and V03 Git Path
 
 Status: S00 (T001–T013) is independently accepted. S01 (T046–T050) implements
 independent runtime registration, bounded dependency closure, controlled private
@@ -12,11 +12,18 @@ trusted configuration-source isolation, pre-dispatch authorization, durable sess
 creation and dispatch attempts, current-turn attribution, post-execution identity
 verification, ambiguity recovery, and the structured V02 gate. V02 is not
 self-accepted. The actual protected-inference lane remains HOLD while the authorized
-local provider endpoint is unavailable.
+local provider endpoint is unavailable; V03 does not depend on V02 acceptance.
 
-This document does not claim remote provider-route trust, registered-command
-execution, autonomous maintenance, operational Git integration, or historical
-acceptance.
+V03 adds the target-first controller-owned Git path: project/repository registration,
+immutable target pinning, exclusive lease binding, topology preflight, genuine
+rebase with backup refs and intent-before-mutation journaling, conflict/draft capture,
+controller staging and continuation, committed candidate identity, fixture-scoped
+checkpoint promotion, rollback, and ref/DB reconciliation. Production initial or
+ordinary acceptance remains V04 scope; V03 fixture eligibility is restricted to
+disposable integration repositories beneath the system temporary root.
+
+This document does not claim V04 behavioral acceptance, remote provider-route trust,
+registered-command execution, autonomous maintenance, or historical acceptance.
 
 ## Scope
 
@@ -63,9 +70,30 @@ V02 additionally provides:
   private prompt/terminal artifacts, and restart reconciliation without blind replay.
 
 V02 deliberately does not implement registered-command execution, command argument
-expansion, callbacks, plugin execution, focus hooks, remote provider routes, Git
-rebase/promotion, evidence review, calibration, historical replay, or autonomous
-maintenance.
+expansion, callbacks, plugin execution, focus hooks, remote provider routes, or
+historical replay.
+
+V03 additionally provides:
+
+- repository fingerprint registration, alias-safe project paths, immutable target
+  pins, and repository-scoped lease binding;
+- ordinary-topology preflight for authorized checkout/branch, accepted `(U0, F0)`
+  pair, clean state, target ancestry, required objects, and no in-progress Git
+  operation;
+- isolated explicit-argv Git execution with no hooks, signing, editors, autostash,
+  submodule recursion, credential helpers, or inherited Git configuration;
+- genuine `git rebase --onto U1 U0`, backup refs, durable operation intent before
+  every mutation, conflict draft capture, controller-owned staging/continuation, and
+  committed candidate identity;
+- target-first endpoint selection from net upstream change, owners, dependencies,
+  conflicts, keepers, deleted paths, and coherent decomposition;
+- fixture-only checkpoint eligibility and staged promotion (`eligible -> intent ->
+  ref_created -> committed -> accepted`), rollback to backup, and ref/DB
+  reconciliation. Non-fixture promotion is explicitly blocked until V04.
+
+V03 deliberately does not implement semantic adaptation, controller validation,
+keeper acceptance, independent review, real initial/ordinary acceptance, the
+autonomous loop, publication, or automatic worktrees.
 
 ## Module map
 
@@ -75,12 +103,21 @@ maintenance.
 | `src/forksync/ids.py` | Canonical entity prefixes and SHA-256 content identities. |
 | `src/forksync/errors.py` | Typed fail-closed errors and exit-code contract. |
 | `src/forksync/config.py` | Global/project/run configuration validation and snapshots. |
-| `src/forksync/state/db.py` | Single SQLite owner, schema v2, version-aware migrations, observations. |
-| `src/forksync/state/repositories.py` | Project/run/config/runtime/session/dispatch records and guards. |
+| `src/forksync/state/db.py` | Single SQLite owner, schema v5, version-aware migrations, observations. |
+| `src/forksync/state/repositories.py` | Project/run/config/runtime/session/dispatch and V03 Git/checkpoint records. |
 | `src/forksync/state/artifacts.py` | Content-addressed artifact publication and verified reads. |
 | `src/forksync/state/journal.py` | Durable external-operation intent and transitions. |
 | `src/forksync/state/locks.py` | Canonical resource keys and exclusive lease reconciliation. |
 | `src/forksync/state/persistence.py` | Shared owner exposing transactions, repositories, artifacts, journal, leases. |
+| `src/forksync/state/promotion.py` | Fixture-scoped eligibility, staged checkpoint promotion, ref/DB reconciliation. |
+| `src/forksync/projects.py` | Repository fingerprint registration, alias paths, target pin, lease binding. |
+| `src/forksync/maintenance.py` | Target-first endpoint selection and initial-candidate onboarding. |
+| `src/forksync/evidence/collector.py` | Deterministic net upstream change and semantic evidence assembly. |
+| `src/forksync/gitops/topology.py` | Isolated Git argv, repository observation, topology preflight, manifests. |
+| `src/forksync/gitops/transaction.py` | Backup ref, genuine rebase, draft continuation, candidate identity. |
+| `src/forksync/gitops/draft.py` | Immutable conflict/worktree draft capture and scope checks. |
+| `src/forksync/gitops/checkpoint.py` | Checkpoint ref creation and observation. |
+| `src/forksync/gitops/recovery.py` | Interruption classification, rollback, promotion reconciliation. |
 | `src/forksync/runtime/identity.py` | Executable path, hash, owner, size, and alias/containment identity checks. |
 | `src/forksync/runtime/registration.py` | Approved installation registration, controller copies, closure manifests, replacement classification. |
 | `src/forksync/runtime/launch.py` | Startup-source preflight, explicit environment, loopback launch, process custody, macOS observations. |
@@ -111,9 +148,9 @@ and workflow slices must consume it rather than opening a second state owner.
 - No ORM, event-sourcing framework, second database, or general repository
   framework is introduced.
 
-### Schema v2
+### Schema v5
 
-The physical schema after the S01 forward migration contains exactly:
+The physical schema after the V03 forward migrations contains exactly:
 
 1. `schema_meta`
 2. `artifact`
@@ -129,6 +166,24 @@ The physical schema after the S01 forward migration contains exactly:
 12. `runtime_process_observation`
 13. `trust_observation`
 14. `command_manifest`
+15. `repository_identity`
+16. `project_path`
+17. `contract_version`
+18. `checkpoint`
+19. `batch`
+20. `draft_state`
+21. `candidate`
+22. `checkpoint_promotion`
+
+`run.start_checkpoint_id` is added by the V03 promotion migration and references
+`checkpoint`. `repository_identity` is keyed by project and stores the root commit,
+remote fingerprint, object format, canonical fingerprint JSON, and verified path.
+`project_path` resolves aliases to one canonical checkout while preserving one
+primary path per project. `batch`, `draft_state`, and `candidate` model the coherent
+upstream interval, immutable conflict draft, and committed candidate tree.
+`checkpoint_promotion` records the staged eligibility/intent/ref/DB boundary.
+`contract_version` and `checkpoint` are the required parent storage for promotion;
+V03 creates approved contract fixtures and fixture checkpoints only.
 
 `runtime_installation` retains the S00 identity columns and adds
 `dependency_closure_hash`, `source` (`independent_install` or `controller_copy`),
@@ -155,11 +210,11 @@ remains deferred to its S02 owning migration.
 
 ### Migration policy
 
-- Supported schema version is `2`. Initialization migrates fresh files `0 -> 1 ->
-  2` and existing version-1 files through the real `1 -> 2` migration.
-- Required physical schema verification is version-aware. Intermediate version-1
-  verification checks only the version-1 tables, so adding S01 tables does not make
-  a fresh migration fail before version 2 exists.
+- Supported schema version is `5`. Initialization migrates fresh files `0 -> 1 ->
+  2 -> 3 -> 4 -> 5` and existing files through the real forward migrations.
+- Required physical schema verification is version-aware. Intermediate version
+  checks only the tables owned through that version, so a fresh migration does not
+  fail before later tables exist.
 - Migrations are forward-only and transactional.
 - Each migration is executed as individual statements inside an explicit
   transaction; `executescript` is not used for migrations.
@@ -189,13 +244,10 @@ their owning slice through the same forward-only migration policy:
 
 | Deferred item | Future owner |
 | --- | --- |
-| `run.start_checkpoint_id` and checkpoint tables | S04 / T064 |
-| `dispatch_attempt.command_manifest_id` and command-manifest authorization | S02 / T054 |
-| `dispatch_attempt.assignment_id`/`assignment_version` foreign key and assignment tables | S06 |
-| Full `execution_profile` authorization fields and behavior | S02 / T052 |
-| `agent_session.process_observation_id`, assignment/delegation/export fields | S02/S06 |
-| Full Git alias/repository identity and crash recovery | S04/S05 |
-| Evidence, validation, review, checkpoint, calibration tables | Later owning slices |
+| `dispatch_attempt.command_manifest_id` and command-manifest authorization | Deferred; registered commands are unsupported in V0 |
+| `dispatch_attempt.assignment_id`/`assignment_version` foreign key and assignment tables | V04 |
+| Evidence, keeper, validation, review, finding, and HOLD tables | V04 |
+| `maintenance_outcome` | V05 |
 
 `config_snapshot.config_id` and `lock_lease.lease_id` use opaque controller UUIDs
 because the accepted canonical prefix set does not define a prefix for them.
@@ -524,3 +576,33 @@ checkpoint promotion, evidence collection, assignments, validation/review,
 calibration, historical replay, autonomous maintenance, or Final Convergence.
 `forksync doctor` therefore reports `blocked` with exit code `3` even when the
 foundation database and configuration are healthy.
+
+## V03 Git path and fixture boundary
+
+The V03 integration demonstration is:
+
+```sh
+PYTHONPATH=src python -m unittest tests.integration.test_v03_git_target_first -v
+```
+
+It creates disposable repositories beneath the system temporary root and exercises
+the production `gitops`/`promotion` path, not a test-only Git implementation:
+
+- target-first selection from the pinned final target, with the requested target
+  evaluated before any earlier coherent endpoint;
+- repository fingerprint registration, immutable target pin, alias-safe lease, and
+  ordinary topology preflight;
+- `git rebase --onto U1 U0` with a journaled intent, backup ref, genuine upstream
+  ancestry, and no intermediate fork checkpoint;
+- conflict draft capture with index-stage identities and worktree hashes before an
+  authorized edit; controller staging and continuation after the edit;
+- committed candidate identity bound to the selected upstream endpoint and accepted
+  base;
+- fixture-scoped promotion and ref/DB reconciliation, rollback to the backup ref,
+  lease/child safety, and preservation of accepted checkpoint refs.
+
+The promotion seam requires `fixture_only=True`, the explicit
+`v03_integration_fixture` basis, and a repository beneath the system temporary root.
+A non-fixture request reports `production_acceptance_requires_v04` and creates no
+checkpoint ref or accepted checkpoint. V03 does not claim real initial acceptance,
+keeper validation, behavioral acceptance, or independent review.

@@ -200,14 +200,14 @@ satisfy the real-inference portion.
 captured during conflict, committed by the controller, promoted, and recovered after
 interruption. Target-first behavior is demonstrated before the first useful maintenance run.
 
-- [ ] V007 [US4] Implement project registration, repository identity/path, target pinning, and
+- [x] V007 [US4] Implement project registration, repository identity/path, target pinning, and
   lease binding in `src/forksync/projects.py`; verify repository fingerprint, authorized
   checkout and integration branch, clean state, immutable target, and alias-safe exclusive
   lease; add the forward-only migration for `repository_identity` and `project_path`. Add
   `tests/unit/test_projects.py`; extend `tests/integration/test_v03_git_target_first.py`.
   FR-V0-040, FR-V0-072; data-model.md `repository_identity`, `project_path`, `run`;
   depends S00.
-- [ ] V008 [US4] Implement Git topology preflight, controlled execution, genuine rebase,
+- [x] V008 [US4] Implement Git topology preflight, controlled execution, genuine rebase,
   backup refs, conflict/draft capture, controller-owned staging/continuation/commit, and
   committed candidate identity in `src/forksync/gitops/topology.py`,
   `transaction.py`, and `draft.py`; support only the ordinary rebase topology, with explicit
@@ -217,7 +217,7 @@ interruption. Target-first behavior is demonstrated before the first useful main
   `contract_version` parent storage (no production acceptance yet). Extend
   `tests/integration/test_v03_git_target_first.py`. FR-V0-040–FR-V0-043; data-model.md
   `batch`, `draft_state`, `candidate`, `operation`; depends V007.
-- [ ] V009 [US4] Implement checkpoint eligibility input, promotion, ref/DB reconciliation,
+- [x] V009 [US4] Implement checkpoint eligibility input, promotion, ref/DB reconciliation,
   rollback, and crash recovery in `src/forksync/state/promotion.py`,
   `src/forksync/gitops/checkpoint.py`, and `src/forksync/gitops/recovery.py`; sequence
   eligibility → intent → ref → observed ref → SQLite commit → accepted; preserve accepted
@@ -225,7 +225,7 @@ interruption. Target-first behavior is demonstrated before the first useful main
   reuse V008 checkpoint storage. Extend
   `tests/integration/test_v03_git_target_first.py`. FR-V0-041–FR-V0-044; SC-V0-004;
   data-model.md `checkpoint`, `checkpoint_promotion`; depends V008.
-- [ ] V010 [US1] Implement target-first endpoint selection and the two independent workload
+- [x] V010 [US1] Implement target-first endpoint selection and the two independent workload
   controls in `src/forksync/maintenance.py` and `src/forksync/evidence/collector.py`; start from
   the pinned target, compute net upstream change, surviving/replaced owners, APIs/callers,
   dependencies, conflicts, keepers, and deleted files; prefer direct adaptation when
@@ -238,14 +238,14 @@ interruption. Target-first behavior is demonstrated before the first useful main
   `tests/integration/test_v03_git_target_first.py` with the five required target-first fixture
   behaviors. FR-V0-010–FR-V0-016; SC-V0-005–SC-V0-009; data-model.md `batch`,
   `maintenance_outcome` (optional input from V05, not a V03 table dependency); depends V007.
-- [ ] V011 [US4] Implement the initial-acceptance discriminator and generic onboarding path in
+- [x] V011 [US4] Implement the initial-acceptance discriminator and generic onboarding path in
   `src/forksync/state/promotion.py` and `src/forksync/maintenance.py`; support
   `acceptance_kind=initial` with no base and no fabricated parent, and `migration` with an
   accepted base; use fixture eligibility only for isolated V03 promotion tests; do not claim a
   real initial checkpoint before V018. Extend
   `tests/integration/test_v03_git_target_first.py`. FR-V0-044; data-model.md `candidate`,
   `checkpoint`; depends V009.
-- [ ] V012 [US4] Implement the V03 gate in `tests/integration/test_v03_git_target_first.py`:
+- [x] V012 [US4] Implement the V03 gate in `tests/integration/test_v03_git_target_first.py`:
   genuine clean and conflicting rebases, `HEAD != F0`/dirty/alias/unrelated-branch negatives,
   draft capture, controller commit, interrupted rebase and promotion, ref-created/DB-missing and
   DB/ref-missing reconciliation, rollback preserving accepted checkpoints, lease/child safety,

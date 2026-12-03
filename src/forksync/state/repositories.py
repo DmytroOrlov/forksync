@@ -114,6 +114,7 @@ class RunRecord:
     created_at: int
     ended_at: int | None
     escalation_reason: str | None
+    start_checkpoint_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -237,8 +238,139 @@ class DispatchAttemptRecord:
     result_json: str | None
 
 
+@dataclass(frozen=True)
+class RepositoryIdentityRecord:
+    repository_id: str
+    project_id: str
+    root_commit: str
+    remote_fingerprint: str
+    object_format: str
+    fingerprint_json: str
+    first_seen_path: str
+    current_path: str
+    verified_at: int
+
+
+@dataclass(frozen=True)
+class ProjectPathRecord:
+    project_path_id: str
+    project_id: str
+    path: str
+    canonical_path: str
+    is_primary: bool
+    last_verified_at: int
+    status: str
+
+
+@dataclass(frozen=True)
+class ContractVersionRecord:
+    contract_id: str
+    project_id: str
+    source_path: str
+    content_hash: str
+    version: str
+    status: str
+    approved_by: str | None
+    approved_at: int | None
+
+
+@dataclass(frozen=True)
+class BatchRecord:
+    batch_id: str
+    run_id: str
+    start_upstream: str
+    end_upstream: str
+    selection_reason: str
+    status: str
+    candidate_id: str | None
+    created_at: int
+
+
+@dataclass(frozen=True)
+class DraftStateRecord:
+    draft_id: str
+    run_id: str
+    batch_id: str
+    kind: str
+    base_checkpoint_id: str
+    head_sha: str
+    branch: str
+    rebase_state: str
+    conflict_paths_json: str
+    index_state_json: str
+    worktree_manifest_artifact_id: str
+    status: str
+    superseded_by: str | None
+    created_at: int
+
+
+@dataclass(frozen=True)
+class CandidateRecord:
+    candidate_id: str
+    run_id: str
+    batch_id: str | None
+    upstream_sha: str
+    acceptance_kind: str
+    base_checkpoint_id: str | None
+    draft_id: str | None
+    head_sha: str
+    tree_sha: str
+    branch: str
+    status: str
+    untracked_manifest_json: str
+    created_at: int
+
+
+@dataclass(frozen=True)
+class CheckpointRecord:
+    checkpoint_id: str
+    project_id: str
+    run_id: str
+    acceptance_kind: str
+    parent_checkpoint_id: str | None
+    upstream_sha: str
+    fork_sha: str
+    tree_sha: str
+    contract_id: str
+    execution_profile_id: str
+    validation_bundle_id: str | None
+    review_bundle_id: str | None
+    ref_name: str
+    created_at: int
+
+
+@dataclass(frozen=True)
+class CheckpointPromotionRecord:
+    promotion_id: str
+    run_id: str
+    candidate_id: str
+    checkpoint_id: str | None
+    state: str
+    eligibility_json: str
+    expected_old_ref: str | None
+    new_ref: str
+    intent_json: str
+    observed_json: str | None
+    created_at: int
+    updated_at: int
+
+
 def _json(value: Any) -> str:
     return canonical_json(value)
+
+
+def _git_sha(value: str, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) not in (40, 64)
+        or any(character not in "0123456789abcdef" for character in value)
+    ):
+        raise InvalidInputError(
+            f"{label} must be a full lowercase Git object identity",
+            code="GIT_OBJECT_IDENTITY",
+            stage="git",
+        )
+    return value
 
 
 def _project(row: sqlite3.Row) -> ProjectRecord:
@@ -281,6 +413,12 @@ def _run(row: sqlite3.Row) -> RunRecord:
         ended_at=None if row["ended_at"] is None else int(row["ended_at"]),
         escalation_reason=(
             None if row["escalation_reason"] is None else str(row["escalation_reason"])
+        ),
+        start_checkpoint_id=(
+            None
+            if "start_checkpoint_id" not in row.keys()
+            or row["start_checkpoint_id"] is None
+            else str(row["start_checkpoint_id"])
         ),
     )
 
@@ -472,6 +610,165 @@ def _attempt(row: sqlite3.Row) -> DispatchAttemptRecord:
         result_json=(
             None if row["result_json"] is None else str(row["result_json"])
         ),
+    )
+
+
+def _repository_identity(row: sqlite3.Row) -> RepositoryIdentityRecord:
+    return RepositoryIdentityRecord(
+        repository_id=str(row["repository_id"]),
+        project_id=str(row["project_id"]),
+        root_commit=str(row["root_commit"]),
+        remote_fingerprint=str(row["remote_fingerprint"]),
+        object_format=str(row["object_format"]),
+        fingerprint_json=str(row["fingerprint_json"]),
+        first_seen_path=str(row["first_seen_path"]),
+        current_path=str(row["current_path"]),
+        verified_at=int(row["verified_at"]),
+    )
+
+
+def _project_path(row: sqlite3.Row) -> ProjectPathRecord:
+    return ProjectPathRecord(
+        project_path_id=str(row["project_path_id"]),
+        project_id=str(row["project_id"]),
+        path=str(row["path"]),
+        canonical_path=str(row["canonical_path"]),
+        is_primary=bool(row["is_primary"]),
+        last_verified_at=int(row["last_verified_at"]),
+        status=str(row["status"]),
+    )
+
+
+def _contract(row: sqlite3.Row) -> ContractVersionRecord:
+    return ContractVersionRecord(
+        contract_id=str(row["contract_id"]),
+        project_id=str(row["project_id"]),
+        source_path=str(row["source_path"]),
+        content_hash=str(row["content_hash"]),
+        version=str(row["version"]),
+        status=str(row["status"]),
+        approved_by=(
+            None if row["approved_by"] is None else str(row["approved_by"])
+        ),
+        approved_at=(
+            None if row["approved_at"] is None else int(row["approved_at"])
+        ),
+    )
+
+
+def _batch(row: sqlite3.Row) -> BatchRecord:
+    return BatchRecord(
+        batch_id=str(row["batch_id"]),
+        run_id=str(row["run_id"]),
+        start_upstream=str(row["start_upstream"]),
+        end_upstream=str(row["end_upstream"]),
+        selection_reason=str(row["selection_reason"]),
+        status=str(row["status"]),
+        candidate_id=(
+            None if row["candidate_id"] is None else str(row["candidate_id"])
+        ),
+        created_at=int(row["created_at"]),
+    )
+
+
+def _draft(row: sqlite3.Row) -> DraftStateRecord:
+    return DraftStateRecord(
+        draft_id=str(row["draft_id"]),
+        run_id=str(row["run_id"]),
+        batch_id=str(row["batch_id"]),
+        kind=str(row["kind"]),
+        base_checkpoint_id=str(row["base_checkpoint_id"]),
+        head_sha=str(row["head_sha"]),
+        branch=str(row["branch"]),
+        rebase_state=str(row["rebase_state"]),
+        conflict_paths_json=str(row["conflict_paths_json"]),
+        index_state_json=str(row["index_state_json"]),
+        worktree_manifest_artifact_id=str(
+            row["worktree_manifest_artifact_id"]
+        ),
+        status=str(row["status"]),
+        superseded_by=(
+            None if row["superseded_by"] is None else str(row["superseded_by"])
+        ),
+        created_at=int(row["created_at"]),
+    )
+
+
+def _candidate(row: sqlite3.Row) -> CandidateRecord:
+    return CandidateRecord(
+        candidate_id=str(row["candidate_id"]),
+        run_id=str(row["run_id"]),
+        batch_id=None if row["batch_id"] is None else str(row["batch_id"]),
+        upstream_sha=str(row["upstream_sha"]),
+        acceptance_kind=str(row["acceptance_kind"]),
+        base_checkpoint_id=(
+            None
+            if row["base_checkpoint_id"] is None
+            else str(row["base_checkpoint_id"])
+        ),
+        draft_id=None if row["draft_id"] is None else str(row["draft_id"]),
+        head_sha=str(row["head_sha"]),
+        tree_sha=str(row["tree_sha"]),
+        branch=str(row["branch"]),
+        status=str(row["status"]),
+        untracked_manifest_json=str(row["untracked_manifest_json"]),
+        created_at=int(row["created_at"]),
+    )
+
+
+def _checkpoint(row: sqlite3.Row) -> CheckpointRecord:
+    return CheckpointRecord(
+        checkpoint_id=str(row["checkpoint_id"]),
+        project_id=str(row["project_id"]),
+        run_id=str(row["run_id"]),
+        acceptance_kind=str(row["acceptance_kind"]),
+        parent_checkpoint_id=(
+            None
+            if row["parent_checkpoint_id"] is None
+            else str(row["parent_checkpoint_id"])
+        ),
+        upstream_sha=str(row["upstream_sha"]),
+        fork_sha=str(row["fork_sha"]),
+        tree_sha=str(row["tree_sha"]),
+        contract_id=str(row["contract_id"]),
+        execution_profile_id=str(row["execution_profile_id"]),
+        validation_bundle_id=(
+            None
+            if row["validation_bundle_id"] is None
+            else str(row["validation_bundle_id"])
+        ),
+        review_bundle_id=(
+            None
+            if row["review_bundle_id"] is None
+            else str(row["review_bundle_id"])
+        ),
+        ref_name=str(row["ref_name"]),
+        created_at=int(row["created_at"]),
+    )
+
+
+def _promotion(row: sqlite3.Row) -> CheckpointPromotionRecord:
+    return CheckpointPromotionRecord(
+        promotion_id=str(row["promotion_id"]),
+        run_id=str(row["run_id"]),
+        candidate_id=str(row["candidate_id"]),
+        checkpoint_id=(
+            None if row["checkpoint_id"] is None else str(row["checkpoint_id"])
+        ),
+        state=str(row["state"]),
+        eligibility_json=str(row["eligibility_json"]),
+        expected_old_ref=(
+            None
+            if row["expected_old_ref"] is None
+            else str(row["expected_old_ref"])
+        ),
+        new_ref=str(row["new_ref"]),
+        intent_json=str(row["intent_json"]),
+        observed_json=(
+            None if row["observed_json"] is None else str(row["observed_json"])
+        ),
+        created_at=int(row["created_at"]),
+        updated_at=int(row["updated_at"]),
     )
 
 
@@ -3093,3 +3390,1056 @@ class Repositories:
         record = self.get_dispatch_attempt(attempt_id)
         with self.database.read_connection() as connection:
             return self._require_send_preconditions(connection, record)
+
+    # V03 repository identity, Git work records, and checkpoint promotion ---
+
+    def create_repository_identity(
+        self,
+        project_id: str,
+        *,
+        root_commit: str,
+        remote_fingerprint: str,
+        object_format: str,
+        fingerprint_json: str | dict[str, Any],
+        first_seen_path: str,
+        current_path: str,
+        repository_id: str | None = None,
+        verified_at: int | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> RepositoryIdentityRecord:
+        validate_id(project_id, "prj")
+        _git_sha(root_commit, "repository root commit")
+        validate_sha256(remote_fingerprint)
+        if object_format not in {"sha1", "sha256"}:
+            raise InvalidInputError(
+                f"unsupported repository object format: {object_format}",
+                code="REPOSITORY_OBJECT_FORMAT",
+                stage="repository",
+            )
+        fingerprint = (
+            canonical_json(fingerprint_json)
+            if isinstance(fingerprint_json, dict)
+            else fingerprint_json
+        )
+        if not isinstance(fingerprint, str) or not fingerprint:
+            raise InvalidInputError(
+                "repository fingerprint must be canonical JSON",
+                code="REPOSITORY_FINGERPRINT",
+                stage="repository",
+            )
+        for value, label in (
+            (first_seen_path, "repository first path"),
+            (current_path, "repository current path"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="REPOSITORY_PATH",
+                    stage="repository",
+                )
+        identifier = (
+            new_id("repo")
+            if repository_id is None
+            else validate_id(repository_id, "repo")
+        )
+        timestamp = now_ms() if verified_at is None else int(verified_at)
+
+        def execute(
+            connection_: sqlite3.Connection,
+        ) -> RepositoryIdentityRecord:
+            existing = connection_.execute(
+                "SELECT * FROM repository_identity WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            if existing is not None:
+                current = _repository_identity(existing)
+                if (
+                    current.root_commit != root_commit
+                    or current.fingerprint_json != fingerprint
+                ):
+                    raise SecurityFailure(
+                        "project repository identity changed or is ambiguous",
+                        code="REPOSITORY_IDENTITY_MISMATCH",
+                        stage="repository",
+                        next_action="re-register only through an authorized identity change",
+                    )
+                connection_.execute(
+                    "UPDATE repository_identity SET current_path = ?, verified_at = ? "
+                    "WHERE repository_id = ?",
+                    (current_path, timestamp, current.repository_id),
+                )
+                row = connection_.execute(
+                    "SELECT * FROM repository_identity WHERE repository_id = ?",
+                    (current.repository_id,),
+                ).fetchone()
+                return _repository_identity(row)
+            try:
+                connection_.execute(
+                    "INSERT INTO repository_identity(repository_id, project_id, "
+                    "root_commit, remote_fingerprint, object_format, "
+                    "fingerprint_json, first_seen_path, current_path, verified_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        project_id,
+                        root_commit,
+                        remote_fingerprint,
+                        object_format,
+                        fingerprint,
+                        first_seen_path,
+                        current_path,
+                        timestamp,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "repository identity could not be persisted",
+                    code="REPOSITORY_IDENTITY_CONFLICT",
+                    stage="repository",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM repository_identity WHERE repository_id = ?",
+                (identifier,),
+            ).fetchone()
+            return _repository_identity(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_repository_identity(self, project_id: str) -> RepositoryIdentityRecord:
+        validate_id(project_id, "prj")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM repository_identity WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"repository identity is not registered for project {project_id}",
+                code="REPOSITORY_UNKNOWN",
+                stage="repository",
+            )
+        return _repository_identity(row)
+
+    def record_project_path(
+        self,
+        project_id: str,
+        *,
+        path: str,
+        canonical_path: str,
+        is_primary: bool = True,
+        status: str = "active",
+        last_verified_at: int | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> ProjectPathRecord:
+        validate_id(project_id, "prj")
+        for value, label in (
+            (path, "project path"),
+            (canonical_path, "canonical path"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="PROJECT_PATH",
+                    stage="repository",
+                )
+        if not isinstance(status, str) or not status.strip():
+            raise InvalidInputError(
+                "project path status must be non-empty",
+                code="PROJECT_PATH",
+                stage="repository",
+            )
+        timestamp = now_ms() if last_verified_at is None else int(last_verified_at)
+
+        def execute(connection_: sqlite3.Connection) -> ProjectPathRecord:
+            existing = connection_.execute(
+                "SELECT * FROM project_path WHERE project_id = ? "
+                "AND canonical_path = ?",
+                (project_id, canonical_path),
+            ).fetchone()
+            if existing is not None:
+                connection_.execute(
+                    "UPDATE project_path SET path = ?, is_primary = ?, "
+                    "last_verified_at = ?, status = ? WHERE project_path_id = ?",
+                    (
+                        path,
+                        int(bool(is_primary)),
+                        timestamp,
+                        status,
+                        str(existing["project_path_id"]),
+                    ),
+                )
+                row = connection_.execute(
+                    "SELECT * FROM project_path WHERE project_path_id = ?",
+                    (str(existing["project_path_id"]),),
+                ).fetchone()
+                return _project_path(row)
+            if is_primary:
+                connection_.execute(
+                    "UPDATE project_path SET is_primary = 0 WHERE project_id = ?",
+                    (project_id,),
+                )
+            identifier = new_id("repo")
+            try:
+                connection_.execute(
+                    "INSERT INTO project_path(project_path_id, project_id, path, "
+                    "canonical_path, is_primary, last_verified_at, status) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        project_id,
+                        path,
+                        canonical_path,
+                        int(bool(is_primary)),
+                        timestamp,
+                        status,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "project path could not be persisted",
+                    code="PROJECT_PATH_CONFLICT",
+                    stage="repository",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM project_path WHERE project_path_id = ?",
+                (identifier,),
+            ).fetchone()
+            return _project_path(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def list_project_paths(self, project_id: str) -> list[ProjectPathRecord]:
+        validate_id(project_id, "prj")
+        with self.database.read_connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM project_path WHERE project_id = ? "
+                "ORDER BY is_primary DESC, canonical_path",
+                (project_id,),
+            ).fetchall()
+        return [_project_path(row) for row in rows]
+
+    def create_contract_version(
+        self,
+        project_id: str,
+        *,
+        source_path: str,
+        content_hash: str,
+        version: str,
+        status: str = "draft",
+        approved_by: str | None = None,
+        approved_at: int | None = None,
+        contract_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> ContractVersionRecord:
+        validate_id(project_id, "prj")
+        validate_sha256(content_hash)
+        for value, label in (
+            (source_path, "contract source path"),
+            (version, "contract version"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="CONTRACT_IDENTITY",
+                    stage="repository",
+                )
+        if status not in {"draft", "approved", "superseded"}:
+            raise InvalidInputError(
+                f"unsupported contract status: {status}",
+                code="CONTRACT_STATUS",
+                stage="repository",
+            )
+        if status == "approved" and (
+            not isinstance(approved_by, str)
+            or not approved_by.strip()
+            or approved_at is None
+        ):
+            raise InvalidInputError(
+                "an approved contract requires explicit approval authority and time",
+                code="CONTRACT_APPROVAL",
+                stage="repository",
+            )
+        identifier = (
+            new_opaque_id()
+            if contract_id is None
+            else validate_opaque_identity(contract_id, label="contract identity")
+        )
+
+        def execute(connection_: sqlite3.Connection) -> ContractVersionRecord:
+            try:
+                connection_.execute(
+                    "INSERT INTO contract_version(contract_id, project_id, "
+                    "source_path, content_hash, version, status, approved_by, "
+                    "approved_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        project_id,
+                        source_path,
+                        content_hash,
+                        version,
+                        status,
+                        approved_by,
+                        approved_at,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "contract version could not be persisted",
+                    code="CONTRACT_VERSION_CONFLICT",
+                    stage="repository",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM contract_version WHERE contract_id = ?",
+                (identifier,),
+            ).fetchone()
+            return _contract(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_contract_version(self, contract_id: str) -> ContractVersionRecord:
+        validate_opaque_identity(contract_id, label="contract identity")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM contract_version WHERE contract_id = ?",
+                (contract_id,),
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"contract version does not exist: {contract_id}",
+                code="CONTRACT_UNKNOWN",
+                stage="repository",
+            )
+        return _contract(row)
+
+    def create_batch(
+        self,
+        run_id: str,
+        *,
+        start_upstream: str,
+        end_upstream: str,
+        selection_reason: str,
+        status: str = "selected",
+        batch_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> BatchRecord:
+        validate_id(run_id, "run")
+        _git_sha(start_upstream, "batch start upstream")
+        _git_sha(end_upstream, "batch end upstream")
+        if selection_reason not in {
+            "target_selected",
+            "assignment_decomposition",
+            "earlier_endpoint_selected",
+        }:
+            raise InvalidInputError(
+                f"unsupported batch selection reason: {selection_reason}",
+                code="BATCH_SELECTION",
+                stage="git",
+            )
+        if not isinstance(status, str) or not status.strip():
+            raise InvalidInputError(
+                "batch status must be non-empty",
+                code="BATCH_STATUS",
+                stage="git",
+            )
+        identifier = new_id("bat") if batch_id is None else validate_id(batch_id, "bat")
+
+        def execute(connection_: sqlite3.Connection) -> BatchRecord:
+            if connection_.execute(
+                "SELECT run_id FROM run WHERE run_id = ?", (run_id,)
+            ).fetchone() is None:
+                raise InvalidInputError(
+                    f"run does not exist: {run_id}",
+                    code="RUN_UNKNOWN",
+                    stage="git",
+                )
+            try:
+                connection_.execute(
+                    "INSERT INTO batch(batch_id, run_id, start_upstream, "
+                    "end_upstream, selection_reason, status, candidate_id, "
+                    "created_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        run_id,
+                        start_upstream,
+                        end_upstream,
+                        selection_reason,
+                        status,
+                        None,
+                        now_ms(),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "batch could not be persisted",
+                    code="BATCH_INSERT_FAILED",
+                    stage="git",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM batch WHERE batch_id = ?", (identifier,)
+            ).fetchone()
+            return _batch(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_batch(self, batch_id: str) -> BatchRecord:
+        validate_id(batch_id, "bat")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM batch WHERE batch_id = ?", (batch_id,)
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"batch does not exist: {batch_id}",
+                code="BATCH_UNKNOWN",
+                stage="git",
+            )
+        return _batch(row)
+
+    def set_batch_status(
+        self,
+        batch_id: str,
+        status: str,
+        *,
+        candidate_id: str | None = None,
+    ) -> BatchRecord:
+        validate_id(batch_id, "bat")
+        if not isinstance(status, str) or not status.strip():
+            raise InvalidInputError(
+                "batch status must be non-empty",
+                code="BATCH_STATUS",
+                stage="git",
+            )
+        if candidate_id is not None:
+            validate_id(candidate_id, "cand")
+        with self.database.transaction() as connection:
+            connection.execute(
+                "UPDATE batch SET status = ?, "
+                "candidate_id = COALESCE(?, candidate_id) WHERE batch_id = ?",
+                (status, candidate_id, batch_id),
+            )
+            row = connection.execute(
+                "SELECT * FROM batch WHERE batch_id = ?", (batch_id,)
+            ).fetchone()
+            if row is None:
+                raise InvalidInputError(
+                    f"batch does not exist: {batch_id}",
+                    code="BATCH_UNKNOWN",
+                    stage="git",
+                )
+            return _batch(row)
+
+    def create_draft_state(
+        self,
+        run_id: str,
+        batch_id: str,
+        *,
+        kind: str,
+        base_checkpoint_id: str,
+        head_sha: str,
+        branch: str,
+        rebase_state: str,
+        conflict_paths: list[str] | tuple[str, ...],
+        index_state: dict[str, Any],
+        worktree_manifest_artifact_id: str,
+        status: str = "captured",
+        draft_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> DraftStateRecord:
+        validate_id(run_id, "run")
+        validate_id(batch_id, "bat")
+        validate_id(base_checkpoint_id, "chk")
+        _git_sha(head_sha, "draft head")
+        if kind not in {"rebase_conflict", "semantic_repair", "precommit"}:
+            raise InvalidInputError(
+                f"unsupported draft kind: {kind}",
+                code="DRAFT_KIND",
+                stage="git",
+            )
+        for value, label in (
+            (branch, "draft branch"),
+            (rebase_state, "draft rebase state"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="DRAFT_IDENTITY",
+                    stage="git",
+                )
+        if not isinstance(conflict_paths, (list, tuple)) or not all(
+            isinstance(path, str) and path for path in conflict_paths
+        ):
+            raise InvalidInputError(
+                "draft conflict paths must be non-empty strings",
+                code="DRAFT_CONFLICT_PATHS",
+                stage="git",
+            )
+        validate_id(worktree_manifest_artifact_id, "art")
+        identifier = (
+            new_id("draft") if draft_id is None else validate_id(draft_id, "draft")
+        )
+
+        def execute(connection_: sqlite3.Connection) -> DraftStateRecord:
+            try:
+                connection_.execute(
+                    "INSERT INTO draft_state(draft_id, run_id, batch_id, kind, "
+                    "base_checkpoint_id, head_sha, branch, rebase_state, "
+                    "conflict_paths_json, index_state_json, "
+                    "worktree_manifest_artifact_id, status, superseded_by, "
+                    "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        run_id,
+                        batch_id,
+                        kind,
+                        base_checkpoint_id,
+                        head_sha,
+                        branch,
+                        rebase_state,
+                        _json(list(conflict_paths)),
+                        _json(index_state),
+                        worktree_manifest_artifact_id,
+                        status,
+                        None,
+                        now_ms(),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "draft state could not be persisted",
+                    code="DRAFT_INSERT_FAILED",
+                    stage="git",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM draft_state WHERE draft_id = ?", (identifier,)
+            ).fetchone()
+            return _draft(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_draft_state(self, draft_id: str) -> DraftStateRecord:
+        validate_id(draft_id, "draft")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM draft_state WHERE draft_id = ?", (draft_id,)
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"draft state does not exist: {draft_id}",
+                code="DRAFT_UNKNOWN",
+                stage="git",
+            )
+        return _draft(row)
+
+    def set_draft_status(
+        self,
+        draft_id: str,
+        status: str,
+        *,
+        superseded_by: str | None = None,
+    ) -> DraftStateRecord:
+        validate_id(draft_id, "draft")
+        if superseded_by is not None:
+            validate_id(superseded_by, "draft")
+        with self.database.transaction() as connection:
+            connection.execute(
+                "UPDATE draft_state SET status = ?, "
+                "superseded_by = COALESCE(?, superseded_by) WHERE draft_id = ?",
+                (status, superseded_by, draft_id),
+            )
+            row = connection.execute(
+                "SELECT * FROM draft_state WHERE draft_id = ?", (draft_id,)
+            ).fetchone()
+            if row is None:
+                raise InvalidInputError(
+                    f"draft state does not exist: {draft_id}",
+                    code="DRAFT_UNKNOWN",
+                    stage="git",
+                )
+            return _draft(row)
+
+    def create_candidate(
+        self,
+        run_id: str,
+        *,
+        upstream_sha: str,
+        acceptance_kind: str,
+        head_sha: str,
+        tree_sha: str,
+        branch: str,
+        untracked_manifest: dict[str, Any] | list[Any] | None = None,
+        batch_id: str | None = None,
+        base_checkpoint_id: str | None = None,
+        draft_id: str | None = None,
+        status: str = "committed",
+        candidate_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> CandidateRecord:
+        validate_id(run_id, "run")
+        _git_sha(upstream_sha, "candidate upstream")
+        _git_sha(head_sha, "candidate head")
+        _git_sha(tree_sha, "candidate tree")
+        if acceptance_kind not in {"initial", "migration"}:
+            raise InvalidInputError(
+                f"unsupported acceptance kind: {acceptance_kind}",
+                code="CANDIDATE_ACCEPTANCE_KIND",
+                stage="git",
+            )
+        if acceptance_kind == "initial":
+            if batch_id is not None or base_checkpoint_id is not None:
+                raise InvalidInputError(
+                    "initial candidate must not have a batch or accepted base",
+                    code="CANDIDATE_INITIAL_BASE",
+                    stage="git",
+                )
+        else:
+            if batch_id is None or base_checkpoint_id is None:
+                raise InvalidInputError(
+                    "migration candidate requires a batch and accepted base",
+                    code="CANDIDATE_BASE_REQUIRED",
+                    stage="git",
+                )
+            validate_id(batch_id, "bat")
+            validate_id(base_checkpoint_id, "chk")
+        if draft_id is not None:
+            validate_id(draft_id, "draft")
+        for value, label in (
+            (branch, "candidate branch"),
+            (status, "candidate status"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise InvalidInputError(
+                    f"{label} must be non-empty",
+                    code="CANDIDATE_IDENTITY",
+                    stage="git",
+                )
+        identifier = (
+            new_id("cand")
+            if candidate_id is None
+            else validate_id(candidate_id, "cand")
+        )
+        manifest = {} if untracked_manifest is None else untracked_manifest
+
+        def execute(connection_: sqlite3.Connection) -> CandidateRecord:
+            try:
+                connection_.execute(
+                    "INSERT INTO candidate(candidate_id, run_id, batch_id, "
+                    "upstream_sha, acceptance_kind, base_checkpoint_id, draft_id, "
+                    "head_sha, tree_sha, branch, status, "
+                    "untracked_manifest_json, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        run_id,
+                        batch_id,
+                        upstream_sha,
+                        acceptance_kind,
+                        base_checkpoint_id,
+                        draft_id,
+                        head_sha,
+                        tree_sha,
+                        branch,
+                        status,
+                        _json(manifest),
+                        now_ms(),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "candidate could not be persisted",
+                    code="CANDIDATE_INSERT_FAILED",
+                    stage="git",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM candidate WHERE candidate_id = ?", (identifier,)
+            ).fetchone()
+            return _candidate(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_candidate(self, candidate_id: str) -> CandidateRecord:
+        validate_id(candidate_id, "cand")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM candidate WHERE candidate_id = ?", (candidate_id,)
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"candidate does not exist: {candidate_id}",
+                code="CANDIDATE_UNKNOWN",
+                stage="git",
+            )
+        return _candidate(row)
+
+    def get_checkpoint(self, checkpoint_id: str) -> CheckpointRecord:
+        validate_id(checkpoint_id, "chk")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM checkpoint WHERE checkpoint_id = ?",
+                (checkpoint_id,),
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"checkpoint does not exist: {checkpoint_id}",
+                code="CHECKPOINT_UNKNOWN",
+                stage="git",
+            )
+        return _checkpoint(row)
+
+    def find_accepted_checkpoint_for_run(
+        self, run_id: str
+    ) -> CheckpointRecord | None:
+        validate_id(run_id, "run")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM checkpoint WHERE run_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        return None if row is None else _checkpoint(row)
+
+    def create_checkpoint_promotion(
+        self,
+        run_id: str,
+        candidate_id: str,
+        *,
+        state: str,
+        eligibility: dict[str, Any],
+        expected_old_ref: str | None,
+        new_ref: str,
+        intent: dict[str, Any],
+        observed: dict[str, Any] | None = None,
+        checkpoint_id: str | None = None,
+        promotion_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> CheckpointPromotionRecord:
+        validate_id(run_id, "run")
+        validate_id(candidate_id, "cand")
+        if state not in {
+            "eligible",
+            "intent",
+            "ref_created",
+            "committed",
+            "accepted",
+            "failed",
+            "ambiguous",
+        }:
+            raise InvalidInputError(
+                f"unsupported promotion state: {state}",
+                code="PROMOTION_STATE",
+                stage="promotion",
+            )
+        if checkpoint_id is not None:
+            validate_id(checkpoint_id, "chk")
+        if not isinstance(new_ref, str) or not new_ref.startswith("refs/"):
+            raise InvalidInputError(
+                "promotion target must be an explicit fully qualified ref",
+                code="PROMOTION_REF",
+                stage="promotion",
+            )
+        identifier = (
+            new_id("prom")
+            if promotion_id is None
+            else validate_id(promotion_id, "prom")
+        )
+        timestamp = now_ms()
+
+        def execute(connection_: sqlite3.Connection) -> CheckpointPromotionRecord:
+            try:
+                connection_.execute(
+                    "INSERT INTO checkpoint_promotion(promotion_id, run_id, "
+                    "candidate_id, checkpoint_id, state, eligibility_json, "
+                    "expected_old_ref, new_ref, intent_json, observed_json, "
+                    "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        run_id,
+                        candidate_id,
+                        checkpoint_id,
+                        state,
+                        _json(eligibility),
+                        expected_old_ref,
+                        new_ref,
+                        _json(intent),
+                        _json(observed) if observed is not None else None,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "checkpoint promotion could not be persisted",
+                    code="PROMOTION_INSERT_FAILED",
+                    stage="promotion",
+                ) from exc
+            row = connection_.execute(
+                "SELECT * FROM checkpoint_promotion WHERE promotion_id = ?",
+                (identifier,),
+            ).fetchone()
+            return _promotion(row)
+
+        if connection is None:
+            with self.database.transaction() as transaction:
+                return execute(transaction)
+        return execute(connection)
+
+    def get_checkpoint_promotion(
+        self, promotion_id: str
+    ) -> CheckpointPromotionRecord:
+        validate_id(promotion_id, "prom")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM checkpoint_promotion WHERE promotion_id = ?",
+                (promotion_id,),
+            ).fetchone()
+        if row is None:
+            raise InvalidInputError(
+                f"checkpoint promotion does not exist: {promotion_id}",
+                code="PROMOTION_UNKNOWN",
+                stage="promotion",
+            )
+        return _promotion(row)
+
+    def find_promotion_for_candidate(
+        self, candidate_id: str
+    ) -> CheckpointPromotionRecord | None:
+        validate_id(candidate_id, "cand")
+        with self.database.read_connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM checkpoint_promotion WHERE candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()
+        return None if row is None else _promotion(row)
+
+    def list_checkpoint_promotions(
+        self, run_id: str
+    ) -> list[CheckpointPromotionRecord]:
+        validate_id(run_id, "run")
+        with self.database.read_connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM checkpoint_promotion WHERE run_id = ? "
+                "ORDER BY created_at, rowid",
+                (run_id,),
+            ).fetchall()
+        return [_promotion(row) for row in rows]
+
+    def update_checkpoint_promotion(
+        self,
+        promotion_id: str,
+        *,
+        state: str,
+        expected_old_ref: str | None = None,
+        intent: dict[str, Any] | None = None,
+        observed: dict[str, Any] | None = None,
+        checkpoint_id: str | None = None,
+    ) -> CheckpointPromotionRecord:
+        validate_id(promotion_id, "prom")
+        if state not in {
+            "eligible",
+            "intent",
+            "ref_created",
+            "committed",
+            "accepted",
+            "failed",
+            "ambiguous",
+        }:
+            raise InvalidInputError(
+                f"unsupported promotion state: {state}",
+                code="PROMOTION_STATE",
+                stage="promotion",
+            )
+        with self.database.transaction() as connection:
+            connection.execute(
+                "UPDATE checkpoint_promotion SET state = ?, "
+                "expected_old_ref = COALESCE(?, expected_old_ref), "
+                "intent_json = COALESCE(?, intent_json), "
+                "observed_json = COALESCE(?, observed_json), "
+                "checkpoint_id = COALESCE(?, checkpoint_id), updated_at = ? "
+                "WHERE promotion_id = ?",
+                (
+                    state,
+                    expected_old_ref,
+                    _json(intent) if intent is not None else None,
+                    _json(observed) if observed is not None else None,
+                    checkpoint_id,
+                    now_ms(),
+                    promotion_id,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM checkpoint_promotion WHERE promotion_id = ?",
+                (promotion_id,),
+            ).fetchone()
+            if row is None:
+                raise InvalidInputError(
+                    f"checkpoint promotion does not exist: {promotion_id}",
+                    code="PROMOTION_UNKNOWN",
+                    stage="promotion",
+                )
+            return _promotion(row)
+
+    def commit_promotion_checkpoint(
+        self,
+        promotion_id: str,
+        *,
+        project_id: str,
+        acceptance_kind: str,
+        parent_checkpoint_id: str | None,
+        upstream_sha: str,
+        fork_sha: str,
+        tree_sha: str,
+        contract_id: str,
+        execution_profile_id: str,
+        validation_bundle_id: str | None,
+        review_bundle_id: str | None,
+        ref_name: str,
+        checkpoint_id: str | None = None,
+    ) -> tuple[CheckpointRecord, CheckpointPromotionRecord]:
+        """Insert the checkpoint and mark the promotion committed atomically."""
+
+        validate_id(promotion_id, "prom")
+        validate_id(project_id, "prj")
+        _git_sha(upstream_sha, "checkpoint upstream")
+        _git_sha(fork_sha, "checkpoint fork")
+        _git_sha(tree_sha, "checkpoint tree")
+        if acceptance_kind not in {"initial", "migration"}:
+            raise InvalidInputError(
+                f"unsupported checkpoint acceptance kind: {acceptance_kind}",
+                code="CHECKPOINT_ACCEPTANCE_KIND",
+                stage="promotion",
+            )
+        if acceptance_kind == "initial" and parent_checkpoint_id is not None:
+            raise InvalidInputError(
+                "initial checkpoint cannot have a parent",
+                code="CHECKPOINT_INITIAL_PARENT",
+                stage="promotion",
+            )
+        if acceptance_kind == "migration" and parent_checkpoint_id is None:
+            raise InvalidInputError(
+                "migration checkpoint requires an accepted parent",
+                code="CHECKPOINT_PARENT_REQUIRED",
+                stage="promotion",
+            )
+        if parent_checkpoint_id is not None:
+            validate_id(parent_checkpoint_id, "chk")
+        validate_opaque_identity(contract_id, label="contract identity")
+        validate_opaque_identity(
+            execution_profile_id, label="execution profile identity"
+        )
+        identifier = (
+            new_id("chk")
+            if checkpoint_id is None
+            else validate_id(checkpoint_id, "chk")
+        )
+
+        with self.database.transaction() as connection:
+            promotion_row = connection.execute(
+                "SELECT * FROM checkpoint_promotion WHERE promotion_id = ?",
+                (promotion_id,),
+            ).fetchone()
+            if promotion_row is None:
+                raise InvalidInputError(
+                    f"checkpoint promotion does not exist: {promotion_id}",
+                    code="PROMOTION_UNKNOWN",
+                    stage="promotion",
+                )
+            promotion = _promotion(promotion_row)
+            if promotion.state not in {
+                "eligible",
+                "intent",
+                "ref_created",
+                "ambiguous",
+            }:
+                raise InvalidInputError(
+                    f"promotion state {promotion.state} cannot commit a checkpoint",
+                    code="PROMOTION_STATE",
+                    stage="promotion",
+                )
+            contract_row = connection.execute(
+                "SELECT * FROM contract_version WHERE contract_id = ?",
+                (contract_id,),
+            ).fetchone()
+            if contract_row is None:
+                raise InvalidInputError(
+                    f"contract version does not exist: {contract_id}",
+                    code="CONTRACT_UNKNOWN",
+                    stage="promotion",
+                )
+            if str(contract_row["status"]) != "approved":
+                raise SecurityFailure(
+                    "only an approved contract can authorize acceptance",
+                    code="CHECKPOINT_CONTRACT_NOT_APPROVED",
+                    stage="promotion",
+                )
+            if contract_row["project_id"] != project_id:
+                raise SecurityFailure(
+                    "checkpoint contract belongs to a different project",
+                    code="CHECKPOINT_CONTRACT_PROJECT",
+                    stage="promotion",
+                )
+            try:
+                connection.execute(
+                    "INSERT INTO checkpoint(checkpoint_id, project_id, run_id, "
+                    "acceptance_kind, parent_checkpoint_id, upstream_sha, "
+                    "fork_sha, tree_sha, contract_id, execution_profile_id, "
+                    "validation_bundle_id, review_bundle_id, ref_name, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        project_id,
+                        promotion.run_id,
+                        acceptance_kind,
+                        parent_checkpoint_id,
+                        upstream_sha,
+                        fork_sha,
+                        tree_sha,
+                        contract_id,
+                        execution_profile_id,
+                        validation_bundle_id,
+                        review_bundle_id,
+                        ref_name,
+                        now_ms(),
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise InvalidInputError(
+                    "checkpoint could not be persisted",
+                    code="CHECKPOINT_INSERT_FAILED",
+                    stage="promotion",
+                ) from exc
+            connection.execute(
+                "UPDATE checkpoint_promotion SET state = 'committed', "
+                "checkpoint_id = ?, updated_at = ? WHERE promotion_id = ? "
+                "AND state IN ('eligible','intent','ref_created','ambiguous')",
+                (identifier, now_ms(), promotion_id),
+            )
+            connection.execute(
+                "UPDATE run SET start_checkpoint_id = COALESCE("
+                "start_checkpoint_id, ?) WHERE run_id = ?",
+                (identifier, promotion.run_id),
+            )
+            checkpoint_row = connection.execute(
+                "SELECT * FROM checkpoint WHERE checkpoint_id = ?", (identifier,)
+            ).fetchone()
+            refreshed = connection.execute(
+                "SELECT * FROM checkpoint_promotion WHERE promotion_id = ?",
+                (promotion_id,),
+            ).fetchone()
+            return _checkpoint(checkpoint_row), _promotion(refreshed)

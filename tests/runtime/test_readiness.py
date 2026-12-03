@@ -543,7 +543,7 @@ class ReadinessTests(unittest.TestCase):
         )
         result = self.run_readiness(client)
         reopened = Persistence(self.state / "state.db")
-        self.assertEqual(reopened.verify(), 2)
+        self.assertEqual(reopened.verify(), 5)
         self.assertEqual(
             reopened.repositories.get_runtime_installation(
                 self.registration.runtime_id

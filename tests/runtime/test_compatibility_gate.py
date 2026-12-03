@@ -349,7 +349,7 @@ class DeterministicCompatibilityGateTests(unittest.TestCase):
         )
 
         reopened = Persistence(self.state / "state.db")
-        self.assertEqual(reopened.verify(), 2)
+        self.assertEqual(reopened.verify(), 5)
         evidence = reopened.artifacts.get(result.evidence_artifact.artifact_id)
         evidence_payload = json.loads(evidence)
         self.assertEqual(
