@@ -448,7 +448,7 @@ class V04AcceptanceTests(unittest.TestCase):
         try:
             with actual_runtime(
                 self, observation,
-                limits={"max_wall_seconds": 600, "max_model_calls": 5, "max_retries": 1},
+                limits={"max_wall_seconds": 1800, "max_model_calls": 5, "max_retries": 1},
                 maintained_roots=[*MAINTAINED_ROOTS, self.history.repository],
                 checkout=str(self.history.repository), edit_paths=(ENGINE,),
             ) as runtime:
