@@ -1,783 +1,883 @@
-# Feature Specification: ForkSync Autonomous Fork Maintenance (V0)
+# Feature Specification: ForkSync v0.1 — Autonomous Fork Maintenance
 
-**Feature Branch**: `Existing operator-authorized branch (unchanged; no branch created)`
+**Feature directory**: `specs/001-autonomous-fork-maintenance`
 
-**Created**: 2026-12-02
+**Created**: 2026-12-04
 
-**Revised**: 2026-12-03 (operator-authorized V0 scope revision)
+**Revised**: 2026-12-04 (R01–R15 targeted correction).
 
-**Status**: Active V0 product contract. Implementation has not been authorized by this document.
+**Approved**: 2026-12-04 by the operator; Tasks generation authorized.
 
-**Governing Constitution**: `ForkSync Constitution v2.0.0`
+**Status**: **Approved v0.1 product contract.** This document does not by itself authorize
+implementation, Analyze, inference, Git mutation, or historical acceptance; those remain subject
+to the applicable governance gates.
 
-**Historical acceptance provenance**: S00 (T001–T013) and S01 (T046–T050) were independently
-accepted under Constitution 1.0.0. Their code, evidence, task markers, and acceptance records
-remain valid under that version and are not retroactively reinterpreted under 2.0.0.
+**Governing Constitution**: `.specify/memory/constitution.md` v2.0.0, retained without
+amendment. No genuine contradiction with the v0.1 design was identified.
 
-**Input**: User description: "Deliver a simple, extensible autonomous fork-maintenance tool
-that advances an accepted fork to a pinned upstream target, preserves approved fork behavior,
-validates and independently accepts checkpoints, recovers from interruption, and reports
-genuine blockers without routine human coordination."
+**Supersedes**: The V0 specification and associated planning artifacts, archived at
+[`design-history/pre-v01-2026-12-04/README.md`](../../design-history/pre-v01-2026-12-04/README.md).
+V0 documents are historical, not active v0.1 obligations.
 
-## 1. Product Purpose and V0 Boundary
+**Historical provenance**: S00 (T001–T013) and S01 (T046–T050) were independently accepted under
+Constitution 1.0.0. Their code, tests, evidence, task markers, and acceptance records remain
+valid under that version. The V0 proof of concept remains historical engineering evidence; its
+database is not a v0.1 migration input.
 
-ForkSync V0 is an autonomous fork-maintenance tool, not a general-purpose agent orchestration
-platform. An operator defines:
+**Input**: Operator assignment of 2026-12-04: deliver a small, readable autonomous
+fork-maintenance controller that advances an accepted fork to a pinned upstream target while
+preserving approved customizations, using one configured non-frontier model across planning,
+implementation, and independent review.
 
-- the project and its upstream;
-- an approved execution profile (provider, model, reasoning variant, agent, runtime);
-- the product contract and behavioral keepers;
-- validation commands and resource limits;
-- an explicitly authorized checkout and integration branch.
+## 1. Product Purpose and Scope
 
-ForkSync then advances the fork to a pinned upstream target, preserves approved user value,
-validates and independently accepts checkpoints, recovers from interruption, and reports
-genuine blockers. The normal successful path does not require routine human approvals, manual
-prompt preparation, artifact collection, Git mutation by a person, or per-stage intervention.
-The operator retains control of model and variant selection, budgets, product decisions, and
-explicitly authorized repository mutation.
+ForkSync v0.1 is a small deterministic controller for autonomous fork maintenance. An operator
+supplies a maintained project and its approved inputs. ForkSync advances the accepted fork to a
+pinned target, preserves approved customizations, obtains controller-run validation and fresh
+independent review, and accepts only an exact final-shaped candidate commit. When it cannot
+establish a safe next step, it reports an actionable HOLD.
 
-The first useful product is the smallest complete path: one project, one pinned target, one
-genuine rebase integration loop, simple assignments, controller-run validation, fresh
-independent review, durable recovery, and actionable status. Extension points remain possible
-without building a general workflow or calibration platform first.
+It is not a general agent-orchestration platform, calibration system, model-provider platform,
+generalized sandbox, or historical fork-archaeology system. Infrastructure exists only where it
+serves an actual maintenance run.
+
+The first priority is one actual useful maintenance run, not infrastructure completeness. The
+first release criterion is an independently accepted, nontrivial, architecture-affecting
+historical advance using one approved non-frontier model across planning, implementation, and
+review. The verified 63-commit target in section 7 is an operator-selected first-acceptance
+fixture, not the product's endpoint-selection algorithm. v0.1 MUST independently select
+meaningful endpoints for arbitrary operator-supplied accepted pairs and pinned targets. The first
+historical fixture demonstrates useful real maintenance and reports the exact reached upstream,
+distinguishing target reached from partial advancement or HOLD. The full 852-commit interval is a
+subsequent measured ordinary run with its ultimate target supplied and no operator-prescribed
+intermediate endpoint; it must not delay the first usable product.
+
+**Supported scope**: Python standard library, Git, SQLite, and OpenCode V2; one active controller
+and one explicitly authorized checkout per run; a temporary integration branch in the existing
+checkout; trusted local engineering repositories and approved validation entry points; one
+operator-provisioned native OpenCode profile; one small SQLite database plus Git objects and
+references. Git and OpenCode V2 are binding v0.1 integration and security boundaries, not
+provisional implementation preferences.
+
+**Trust boundary**: v0.1 makes no containment claim against malicious upstream code or malicious
+dependencies and does not implement an OS sandbox. Repository content, upstream changes, model
+output, and candidate-controlled configuration are treated as potentially untrusted input, but
+application-level role permissions are not operating-system isolation. Missing trust or
+authority facts fail closed or produce HOLD.
 
 ## 2. User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Autonomous Target-First Upstream Advance (Priority: P1)
+### User Story 1 - Autonomous Target-First Advance and Historical Acceptance (Priority: P1)
 
-An operator registers an accepted fork, its upstream base, a pinned target revision, an
-approved execution profile, a product contract, behavioral keepers, and validation commands.
-ForkSync evaluates the net change to the requested target, selects a coherent upstream
-endpoint, performs a genuine rebase, adapts only where needed, validates behavior, obtains
-independent review, repairs findings, and advances accepted checkpoints until the target is
-reached or a legitimate HOLD is reported.
+An operator registers the accepted pair, authorized checkout, pinned target, native OpenCode
+profile, Contract/Keepers/Seams, validation entry points, and limits. ForkSync assesses the pinned
+final target first, may adapt directly or select an earlier coherent endpoint with a concrete
+rationale, adapts the fork, validates the exact final candidate, obtains fresh independent review,
+and promotes an accepted checkpoint. The verified 63-commit target is only the first acceptance
+fixture; it does not define the endpoint-selection algorithm.
 
-**Why this priority**: This is the product's value: replacing routine human coordination while
-preserving approved fork behavior.
+**Why this priority**: A real historical advance proves that approved behavior is preserved while
+the fork moves forward, and autonomous endpoint selection is the product behavior that must work
+for arbitrary accepted pairs and pinned targets. It is the first release criterion.
 
-**Independent Test**: On a synthetic fixture with an accepted fork and a nontrivial upstream
-history, run maintenance to a pinned target. Verify accepted checkpoint advancement, all
-keepers, exact source/evidence identity, zero routine confirmations, and no unaccepted
-publication. Separate target-first fixture histories verify that a later manageable endpoint is
-preferred over an unnecessary intermediate adaptation, a transient difficult state does not
-hide a later endpoint, a large interval is retained when internal assignments make it
-manageable, and a materially unmanageable interval falls back to an earlier coherent endpoint.
+**Independent Test**: Run the ordinary path on the verified pair and 63-commit target, and run the
+target-first synthetic histories. Verify draft evidence, exact final candidate, keeper
+preservation, controller validation, independent review, accepted checkpoint identity, exact
+reached upstream, endpoint decisions, and an unchanged original fork branch.
 
 **Acceptance Scenarios**:
 
-1. **Given** an accepted fork, upstream base, and pinned target, **When** maintenance runs,
-   **Then** ForkSync advances accepted checkpoints without routine human confirmation.
-2. **Given** a target that moves after the run starts, **When** the run continues, **Then**
-   ForkSync remains pinned to the revision resolved at run start.
-3. **Given** a mechanically clean rebase that introduces a semantic regression, **When**
-   validation runs, **Then** ForkSync detects the regression, repairs it, and does not accept
-   the candidate until approved behavior is preserved.
-4. **Given** an upstream interval with textual conflicts, **When** integration encounters
-   them, **Then** ForkSync captures a draft, obtains an evidence-backed adaptation, and accepts
-   only after semantic validation and independent review.
-5. **Given** a later coherent upstream endpoint whose architecture supersedes an intermediate
-   implementation, **When** ForkSync selects the endpoint, **Then** it may adapt directly to
-   the later endpoint while integrating all upstream ancestry through genuine rebase.
-6. **Given** an indivisible transition that exceeds the assignment limit, **When** ForkSync
-   plans the work, **Then** it first decomposes the adaptation within the same upstream
-   interval and reduces the interval only when evidence justifies doing so.
+1. **Given** the verified pair, pinned target, approved profile, and authorized checkout,
+   **When** maintenance runs, **Then** it produces an independently accepted,
+   architecture-affecting advance using the same non-frontier model across all roles, records the
+   exact reached upstream, and distinguishes target reached from partial advancement or HOLD.
+2. **Given** a target that moves after pinning, **When** the run continues, **Then** it stays on
+   the revision resolved at run start.
+3. **Given** a mechanically clean tree with a semantic regression, **When** validation and review
+   run, **Then** the candidate is not accepted until behavior is restored and the exact
+   replacement candidate is reviewed.
+4. **Given** a final target whose direct adaptation is manageable, **When** ForkSync assesses it,
+   **Then** it does not insert an unnecessary intermediate adaptation.
+5. **Given** a transient difficult architecture followed by a manageable later endpoint, **When**
+   ForkSync assesses the final target, **Then** the transient state does not hide the later
+   endpoint.
+6. **Given** genuine interval-level infeasibility, **When** an earlier coherent endpoint is
+   justified, **Then** ForkSync selects and mechanically verifies that endpoint, preserves the
+   abandoned attempt, and renews accepted progress toward the original pin.
+7. **Given** an oversized assignment within a manageable interval, **When** ForkSync plans,
+   **Then** it decomposes within the same endpoint rather than selecting an earlier endpoint
+   solely to reduce conflicts.
+8. **Given** a synthetic history that forces actual fallback, **When** the run continues, **Then**
+   an accepted advance follows from the earlier endpoint; a model recommendation alone is
+   insufficient.
 
----
+### User Story 2 - Trusted Native OpenCode Execution (Priority: P1)
 
-### User Story 2 - Trusted Ordinary Prompt Execution and Recovery (Priority: P1)
+ForkSync starts the independently installed executable and native pipe-owned server, reads the
+JSON ready URL, verifies literal loopback, authenticates the HTTP API, verifies the owned process,
+and dispatches ordinary prompts with deterministic role-tool authority and exact current-turn
+attribution.
 
-An operator selects a compatible provider, model, reasoning variant, agent, and approved
-OpenCode runtime. ForkSync starts the runtime in a controlled trusted configuration, authorizes
-the selected profile before dispatch, sends ordinary prompts through durable sessions, observes
-the current turn's terminal state, verifies the actual execution identity, and reconciles
-interruption without blind redispatch.
+**Why this priority**: A controller is unsafe if it reconstructs provider behavior, leaks
+credentials, mistakes an earlier turn for the current result, or cannot enforce a read-only
+reviewer boundary.
 
-**Why this priority**: Autonomous maintenance is unsafe and unverifiable if candidate inputs
-can redirect inference, if a previous turn can be mistaken for the current result, or if an
-interrupted dispatch is replayed.
-
-**Independent Test**: Exercise positive and negative controls: authorized profile, unauthorized
-profile/model/variant/agent, project-controlled configuration override, missing readiness,
-current-turn attribution after a prior turn, connection loss, controller restart, and
-post-execution identity mismatch. Verify only the authorized profile is dispatched, unsupported
-mechanisms are denied or reported unsupported, credentials do not enter prompts/evidence/logs,
-and no uncertain dispatch is blindly replayed.
+**Independent Test**: Start the actual executable with private configuration and state. Verify
+authenticated `/api/info`, PID match, bundled CA mode, unauthenticated rejection, and clean stdin
+close. Exercise role-tool controls, same-session continuation, prior-turn attribution, model
+mismatch, interruption, and restart reconciliation. No blind replay is allowed.
 
 **Acceptance Scenarios**:
 
-1. **Given** an explicitly selected compatible profile and approved runtime, **When** protected
-   work begins, **Then** ForkSync verifies runtime identity, controlled trusted startup,
-   configuration-source isolation, and pre-dispatch profile authorization.
-2. **Given** a candidate or project configuration that attempts to change the runtime,
-   provider, model, variant, agent, permissions, or acceptance policy, **When** the override is
-   evaluated, **Then** ForkSync rejects it before dispatch.
-3. **Given** a completed earlier assistant turn, **When** a later request is dispatched in the
-   same session, **Then** the earlier turn cannot satisfy the later request's terminal
-   attribution.
-4. **Given** an interrupted or ambiguous dispatch, **When** the controller resumes, **Then**
-   ForkSync reconciles durable state and never blindly redispatches a request that may have
-   executed.
-5. **Given** a completed turn with a different actual model, variant, or agent, **When**
-   ForkSync inspects it, **Then** the mismatch is a security failure and cannot advance a
-   checkpoint.
-6. **Given** a slash-prefixed ordinary prompt, **When** it is delivered, **Then** it remains an
-   ordinary prompt; registered command execution is not implied or simulated.
+1. **Given** an approved native profile, **When** a protected implementation prompt runs,
+   **Then** OpenCode performs inference through its own provider and credential ownership, and
+   ForkSync records only the selected native identity and observed turn.
+2. **Given** a planner or reviewer session, **When** it attempts an edit, Git mutation, shell
+   execution, delegation, external access, or trusted-state change, **Then** runtime authority
+   denies the action or the mode fails closed before dispatch.
+3. **Given** an interrupted or ambiguous dispatch, **When** the controller resumes, **Then** it
+   reconciles durable state and never blindly resends a request that may have executed.
 
----
+### User Story 3 - Net-Delta Git and Behavior Preservation (Priority: P1)
 
-### User Story 3 - Deterministic Git Integration and Checkpoint Recovery (Priority: P1)
-
-The deterministic controller owns authorized Git mutations. It verifies repository identity,
-the authorized checkout and integration branch, clean state, an immutable target, an exclusive
-lease, and a real accepted upstream/fork pair. It performs genuine rebase-based integration,
-captures conflicts, stages and continues the rebase, commits the candidate, promotes accepted
-checkpoints, and reconciles ref/database boundaries after interruption.
+The controller owns every Git mutation. It prepares exactly one net-delta draft with the
+authorized `merge-tree` command, preserves conflict evidence, creates a provisional draft commit,
+uses a temporary integration branch, retains objects through references, and creates the
+final-shaped candidate before final validation and review. It preserves keeper semantics through
+controller validation and independent review.
 
 **Why this priority**: Lost, replayed, or unowned Git operations can corrupt accepted state or
-destroy user work.
+destroy user work. Conflict evidence and keeper preservation are how the product keeps approved
+behavior.
 
-**Independent Test**: Use disposable synthetic repositories with clean and conflicting
-intervals and injected failures before, during, and after rebase and promotion. Verify intent
-ordering, conflict capture, controller-owned staging/continue/commit, committed candidate
-identity, ref/database reconciliation, rollback, lease/child-process safety, no unrelated
-branch mutation, and no publication of unaccepted work.
-
-**Acceptance Scenarios**:
-
-1. **Given** a clean starting state, **When** the controller begins a rebase, **Then** it
-   verifies identity, lease, checkout, branch, `HEAD == F0`, ancestry, and target pin, records
-   intent, and creates recoverable backups before mutation.
-2. **Given** an interruption during rebase or promotion, **When** the run resumes, **Then** the
-   controller reconciles recorded intent with actual repository state before continuing,
-   retrying, or rolling back.
-3. **Given** an unresolved conflict, **When** adaptation is prepared, **Then** the assignment
-   binds to the captured draft state rather than a nonexistent final tree.
-4. **Given** an accepted checkpoint, **When** it is inspected, **Then** it identifies the exact
-   upstream base, fork source, candidate tree, applicable contract, execution profile, and
-   validation/review evidence.
-5. **Given** an imported fork state, **When** onboarding runs, **Then** the initial acceptance
-   uses the same evidence and acceptance path as an ordinary candidate with an explicit initial
-   distinction and no fabricated parent checkpoint.
-6. **Given** an unrelated branch or an unpublished candidate, **When** integration runs,
-   **Then** the branch is not mutated and no publication occurs.
-
----
-
-### User Story 4 - Simple Adaptation, Validation, and Independent Acceptance (Priority: P1)
-
-For authorized work, ForkSync assembles a deterministic assignment containing the exact
-repository/target identity, scope, relevant changes and conflicts, approved behavior and
-keepers, restrictions, validation commands, and acceptance requirements. The implementation
-agent may inspect relevant source and choose the engineering solution inside that scope.
-ForkSync runs approved validation through the controller, preserves keeper assertions, obtains
-a fresh read-only review, permits bounded repair, and accepts only through the deterministic
-controller.
-
-**Why this priority**: The simpler workflow is the product default. Acceptance must remain
-independent and assertion-preserving even when preparation is lean.
-
-**Independent Test**: Create an upstream API change that breaks a fork-owned caller. Assemble a
-simple assignment, execute it in a fresh session, run approved validation, introduce a failing
-keeper and repair it, obtain independent review, and accept the committed candidate. Verify that
-the agent's completion claim is insufficient, the candidate cannot change its own acceptance
-rules, and a validation-definition change requires operator authority and assertion-preserving
-approval.
+**Independent Test**: Use disposable repositories and the verified pair. Verify the exact
+`merge-tree` invocation and exit interpretation, stage evidence, provisional parent, temporary
+branch activation, pending-effect recovery, promotion compare-and-swap, keeper relocation, and
+rejection of weakened coverage.
 
 **Acceptance Scenarios**:
 
-1. **Given** sufficient evidence for a low-risk change, **When** an assignment is assembled,
-   **Then** it is concise and self-contained and no additional planning session is required.
-2. **Given** material uncertainty about an upstream architecture change, **When** more
-   preparation is needed, **Then** targeted evidence collection or bounded planning is used
-   because a concrete reason exists, not as a mandatory stage.
-3. **Given** a completed assistant turn, **When** acceptance is evaluated, **Then** an
-   incomplete authorized scope does not advance a checkpoint.
-4. **Given** a keeper assertion weakened, deleted, or replaced with weaker coverage, **When**
-   validation is evaluated, **Then** the candidate is rejected.
-5. **Given** upstream implements equivalent behavior, **When** redundant fork code is retired,
-   **Then** equivalent positive and negative keeper behavior is established first.
-6. **Given** a validation-definition change, **When** the candidate would benefit from it,
-   **Then** operator authority and independent assertion-preserving approval are required; the
-   candidate cannot silently change its own acceptance rules.
-7. **Given** uncertain evidence applicability, **When** the affected validation could be rerun,
-   **Then** ForkSync reruns it rather than claiming an elaborate proof.
+1. **Given** the accepted pair and selected endpoint, **When** draft preparation runs, **Then**
+   exactly the authorized `merge-tree` command is used, with exit 0 as clean, exit 1 as
+   conflicted, and any other exit as failure.
+2. **Given** a conflicted result, **When** evidence is persisted, **Then** the result tree, exact
+   `(path, mode, stage, object ID)` records, absent sides, typed messages, and related paths are
+   preserved with stage 1 = accepted upstream, stage 2 = selected upstream, and stage 3 = accepted
+   fork.
+3. **Given** no unmerged index entries but an unresolved conflict obligation, **When** acceptance
+   is evaluated, **Then** the candidate is not accepted.
+4. **Given** a keeper relocated under an already approved entry point, **When** validation is
+   evaluated, **Then** the keeper ID, old/new assertion mapping, and decisive positive and
+   negative observations are recorded and the obligation is not weakened.
 
----
+### User Story 4 - Operator Control and Actionable HOLD (Priority: P2)
 
-### User Story 5 - One Maintenance Loop, Operator Control, and Isolation (Priority: P2)
+An operator uses a small CLI to onboard, pin a target, run, inspect status, interrupt, resume, and
+recover. Status identifies the exact stage, pending effect, obligation, candidate or draft
+identity, budget state, and next permitted recovery action without database inspection.
 
-An operator uses a small CLI to initialize, pin a target, run, inspect status, interrupt,
-resume, and recover. The controller-owned loop is authorize/onboard, pin target, select a
-coherent endpoint, rebase, adapt if needed, validate, independently review, repair or accept,
-and repeat until the target or a legitimate HOLD. Multiple projects remain isolated while
-sharing only global configuration.
+**Why this priority**: A single understandable loop and actionable status make the product
+operable without a general workflow engine.
 
-**Why this priority**: A single understandable loop and actionable status make the tool
-operable without a general workflow engine or database inspection.
-
-**Independent Test**: Register two projects, run maintenance on both, attempt concurrent
-mutation through a path alias, interrupt and resume one run, and verify state isolation,
-alias-safe leases, actionable blocked status, and no cross-project leakage of prompts,
-evidence, credentials, or checkpoints.
+**Independent Test**: Onboard a project, pin a target, run, interrupt during a model turn and a
+Git effect, resume, force budget exhaustion, and inspect status. Verify alias-safe locking, one
+active checkout, no cross-project leakage, and a HOLD not based on commit, file, or conflict count
+alone.
 
 **Acceptance Scenarios**:
 
-1. **Given** a blocked run, **When** status is requested, **Then** it identifies the exact
-   stage, unresolved obligation, initial-acceptance state, and next permitted recovery action
-   without database inspection.
-2. **Given** two paths that resolve to the same repository, **When** concurrent mutation is
-   attempted, **Then** the second operation is prevented.
-3. **Given** two projects, **When** both run, **Then** project-specific contracts, validations,
-   profiles, prompts, evidence, and checkpoints do not leak between them.
-4. **Given** an unsupported governance automation requirement, **When** the project is
-   evaluated, **Then** ForkSync returns an actionable unsupported/HOLD result rather than
-   silently skipping a mandatory project procedure.
-
----
-
-### User Story 6 - Real Historical OpenCode Advancement (Priority: P1 acceptance gate)
-
-ForkSync demonstrates the product on a pinned nontrivial historical OpenCode interval using an
-explicitly authorized dedicated checkout. The starting state is actually accepted, the
-applicable contract and keepers are approved, and the resulting advance is independently
-accepted through the ordinary maintenance path.
-
-**Why this priority**: Synthetic success alone does not establish that the product works on a
-real fork. This is a final V0 acceptance obligation, not an implementation prerequisite.
-
-**Independent Test**: Perform an ordinary ForkSync maintenance run from an accepted historical
-starting pair to a frozen benchmark endpoint on the authorized dedicated checkout. Verify a
-genuine rebase, preserved keepers, independent acceptance, exact attribution, and measured
-human intervention. A synthetic pass, documentation-only transition, or unaccepted candidate
-does not satisfy the criterion.
-
-**Acceptance Scenarios**:
-
-1. **Given** a frozen historical interval, approved contract/keepers, and authorized dedicated
-   checkout, **When** the ordinary maintenance run executes, **Then** at least one nontrivial
-   architecture-affecting advance is independently accepted.
-2. **Given** missing historical fixtures, contract evidence, or the authorized checkout,
-   **When** final acceptance is evaluated, **Then** the historical criterion remains HOLD and
-   is not replaced by a synthetic result.
-3. **Given** the historical run uses the selected execution profile, **When** results are
-   reported, **Then** the actual profile and human interventions are recorded and no Terra Low
-   requirement is implied.
-
----
+1. **Given** a blocked or ambiguous run, **When** status is requested, **Then** it reports the
+   exact stage, pending effect, obligation, budget state, and next permitted recovery action.
+2. **Given** two paths resolving to one repository, **When** concurrent mutation is attempted,
+   **Then** the second operation is prevented by the canonical lock.
+3. **Given** infrastructure failure or inefficient model behavior, **When** the run is diagnosed,
+   **Then** it is not described as architectural overload and the upstream interval is not
+   silently reduced.
 
 ### Edge Cases
 
-- The upstream target moves after pinning; the run remains on the resolved revision.
-- An intermediate upstream revision is broken or harder than a later coherent endpoint.
-- A rebase is mechanically clean but semantically regresses approved behavior.
-- An indivisible transition exceeds the assignment limit; decompose before shrinking the
-  upstream interval.
-- The agent reports success while the authorized scope is incomplete.
-- A keeper test is relocated, renamed, deleted, or weakened.
-- A validation definition no longer matches the historical or upstream test layout.
-- A source file is deleted but still affects applicability or keeper coverage.
-- A candidate or project configuration attempts to change trust, profile, permissions, or
-  acceptance rules.
-- A command, callback, plugin, focus hook, or governance automation is unsupported.
-- An earlier assistant turn or idle record could be mistaken for the current turn.
-- A dispatch or Git operation is interrupted at an unknown boundary.
-- Credentials or provider authentication could leak into prompts, snapshots, evidence, or logs.
-- Two project paths alias the same repository.
-- A hard resource limit cannot be measured or conservatively enforced.
-- The approved runtime, selected profile, or local provider route is unavailable.
-- Historical fixtures, contract evidence, or the dedicated checkout are unavailable.
+- The target moves after pinning.
+- `merge-tree` exits 0 but the tree semantically regresses approved behavior.
+- A draft contains conflict markers, binary choices, unfinished code, or a non-compiling state.
+- Git has no unmerged entries but a conflict obligation has no verified disposition.
+- A stage object is unreachable from retained trees, or a rename makes its historical path differ.
+- The mechanical draft omits paths that still require adaptation (the 36 `packages/` paths
+  observed in the full 852-commit interval).
+- The final target replaces an architecture owner, or a transient difficult endpoint hides a
+  manageable later one.
+- A model proposes an earlier endpoint without a concrete rationale, with invalid ancestry, or
+  repeatedly proposes the same endpoint.
+- An oversized assignment is mistaken for an unsuitable upstream interval.
+- A new endpoint draft is prepared from an unaccepted draft instead of the latest accepted pair.
+- Endpoint changes reset the overall run budget or discard retained provisional work.
+- A timeout or interrupt acknowledgement is mistaken for prompt failure or quiescence.
+- An earlier assistant turn looks like the current turn's terminal result.
+- Pre-dispatch authority is omitted because current-turn identity happens to match.
+- A runtime falls back to an unauthorized model, title model, or compaction model.
+- A reviewer can edit, invoke shell, mutate Git, or reach external resources despite policy.
+- Branch activation or promotion is interrupted after a ref changed.
+- An earlier writer or relevant validation process remains active or its effects are uncertain.
+- The original fork branch has unknown user work or is not the accepted branch.
+- A supplied starting pair, hash, ref, or model PASS is mistaken for an accepted checkpoint.
+- A keeper is relocated, renamed, deleted, or replaced with weaker coverage.
+- A verified keeper relocation or Seams update is unnecessarily blocked as a product decision.
+- A validation entry point expands authority or is unavailable.
+- The PoC database is present but is not a migration input.
+- Feature-commit consolidation is requested after acceptance.
 
-## 3. Clarifications and Authorized Revision
+## 3. Requirements *(mandatory)*
 
-### 3.1 New V0 decision (CL07)
+### 3.1 Product Outcome and Supported Scope
 
-The operator authorized a lean V0 product-contract revision on 2026-12-03:
+- **FR-V01-001**: ForkSync MUST accept the approved project inputs and autonomously advance an
+  accepted fork to the pinned target, preserving approved behavior, until an accepted checkpoint
+  reaches the target or an actionable HOLD is established. Ordinary success MUST NOT require
+  routine human confirmation at assignment, implementation, validation, review, repair, or
+  acceptance.
+- **FR-V01-002**: The same configured non-frontier model MUST suffice for planning,
+  implementation, and independent review. ForkSync MUST NOT require a stronger coordinator or
+  silently substitute an unauthorized model, agent, variant, or provider.
+- **FR-V01-003**: The first priority MUST be an actual useful run, not infrastructure
+  completeness. v0.1 MUST support one project, one pinned target, one authorized checkout, and
+  one active controller per run, with a usable CLI for onboarding, pinning, run, status,
+  interrupt, resume, and recovery.
+- **FR-V01-004**: ForkSync MUST preserve current accepted behavior, not development history.
+  Ordinary maintenance MUST use the latest accepted fork and relevant target sources; earlier
+  fork versions are not mandatory inputs.
+- **FR-V01-005**: Integration MUST use a temporary integration branch in the existing authorized
+  checkout. The original fork branch MUST remain unchanged. v0.1 MUST NOT create automatic
+  worktrees, automatically push or publish, claim containment against malicious upstream code or
+  dependencies, or implement an OS sandbox. It operates on trusted local repositories and
+  explicitly approved validation entry points; unknown trust states fail closed or HOLD.
 
-- The first product is autonomous fork maintenance, not a general orchestration or calibration
-  platform.
-- The simple sufficient workflow is the default: deterministic assignment, implementation,
-  controller validation, independent review, acceptance. Additional planning, prepared edits,
-  feasibility layers, or assignment hierarchies require a concrete reason.
-- Target-first endpoint selection is mandatory from the first real maintenance version.
-  Intermediate adaptation is not required per upstream commit.
-- Ordinary prompt delivery is the only required V0 runtime path. Registered commands, command
-  argument expansion, command/agent overrides, implementation-focus hooks, callbacks, plugins,
-  and project-controlled configuration overrides are deferred and must be denied or reported
-  unsupported.
-- The V0 actual-runtime and historical demonstrations use an explicitly operator-selected
-  compatible execution profile consistently across model-based roles. Terra Low is no longer a
-  V0 release requirement.
-- Historical validation is an ordinary ForkSync maintenance run on an authorized dedicated
-  checkout. No separate historical replay engine is required.
-- Basic outcome records and simple batch/assignment adjustments replace the calibration
-  subsystem. Comparative replay, capability learning, focus diagnostics, and capability
-  transfer are deferred.
-- Deferred obligations are outside the authorized V0 scope. They are not implemented,
-  accepted, or waived failures.
+### 3.2 Project Inputs and Maintained Knowledge
 
-### 3.2 Original clarifications
+- **FR-V01-010**: ForkSync MUST accept the latest accepted upstream/fork pair, pinned target,
+  authorized checkout, native OpenCode profile, selected provider/model/variant, approved
+  validation entry points, and resource limits. A supplied starting pair is accepted only after
+  the initial-checkpoint obligations below are verified.
+- **FR-V01-011**: ForkSync MUST use three project documents: **Contract** (stable behavioral
+  obligations; only the operator approves changes), **Keepers** (failure mechanisms, dangerous
+  simplifications, and decisive positive/negative assertions), and **Seams** (current
+  architectural owners and integration points).
+- **FR-V01-012**: Keepers MUST be extended with independently verified engineering experience;
+  Seams MUST be updated with accepted adaptations. Verified keeper relocation, equivalent
+  assertion migration, a changed test selector under existing execution authority, a new
+  independently verified keeper, and a Seams update MUST NOT require routine human approval.
+  Changes to approved behavior, weakening or removal of mandatory obligations, genuine product
+  contradictions, or expanded execution authority require explicit human authorization. Keepers
+  and Seams MUST NOT silently redefine the Contract or weaken existing obligations. v0.1 MUST NOT
+  require a semantic source analyzer, historical-document census, automated knowledge-extraction
+  framework, or generalized feature registry.
+- **FR-V01-013**: Onboarding MUST verify an imported starting upstream/fork pair, applicable
+  approved behavioral obligations, exact source identity, and independent acceptance evidence.
+  Applicable prior evidence MAY be reused where established; otherwise missing validation and
+  fresh independent review MUST use the normal acceptance mechanism. A user-supplied pair, Git
+  hash, ref, or model PASS alone MUST NOT establish an accepted checkpoint. No separate onboarding
+  subsystem is required.
 
-| Original | Disposition in V0 |
+### 3.3 Git Net-Delta Integration and Accepted State
+
+- **FR-V01-020**: ForkSync MUST replace genuine-rebase semantics, including superseded
+  FR-V0-013 and FR-V0-041, with net-delta semantics. Draft preparation MUST use exactly one
+  mechanism:
+
+  ```sh
+  git merge-tree --write-tree --messages -z \
+    --merge-base="$ACCEPTED_UPSTREAM" \
+    "$SELECTED_ENDPOINT" "$ACCEPTED_FORK"
+  ```
+
+  Exit 0 MUST mean a clean merge result, exit 1 a conflicted result, and any other exit a failure.
+  No alternate rebase, cherry-pick, patch application, or second draft mechanism may silently
+  substitute.
+- **FR-V01-021**: ForkSync MUST preserve the result tree, exact conflict stage tuples
+  `(path, mode, stage, object ID)`, absent sides, typed conflict messages, and related paths.
+  Stage 1 MUST represent accepted upstream, stage 2 selected upstream, and stage 3 accepted fork.
+  Stage object identity MUST NOT be required to match the same path across renames.
+- **FR-V01-022**: ForkSync MUST create the initial provisional draft commit with `git commit-tree`,
+  using the result tree and selected endpoint as sole parent, and MUST persist expected identities
+  before activating the temporary branch. Subsequent provisional slice commits MAY form a chain.
+  The provisional tree MAY contain conflict markers, provisional binary choices, unfinished code,
+  and non-compiling intermediate states.
+- **FR-V01-023**: The absence of Git unmerged index entries MUST NOT establish semantic conflict
+  resolution. ForkSync MUST preserve explicit conflict obligations until each disposition is
+  verified with evidence.
+- **FR-V01-024**: ForkSync MUST retain source and draft objects through Git references and retain
+  additional stage objects explicitly when they are not reachable from retained trees. It MUST
+  NOT duplicate all source content in SQLite. All Git mutations MUST be controller-owned; agents
+  and reviewers MUST NOT stage, commit, rebase, reset, checkout, switch branches, create
+  worktrees, or mutate references.
+- **FR-V01-025**: After adaptation, ForkSync MUST create the final-shaped net-delta candidate
+  commit with the selected endpoint as sole parent BEFORE final validation and independent review,
+  independent of any provisional slice chain. It MUST accept exactly that commit and MUST NOT
+  replace it after acceptance merely because another commit has the same tree. Feature-commit
+  consolidation is deferred; if later enabled, it MUST preserve the exact accepted tree and MUST
+  NOT invalidate or destroy the accepted functional result.
+- **FR-V01-026**: Promotion MUST use an accepted-ref compare-and-swap followed by SQLite
+  completion. The accepted checkpoint MUST bind the exact upstream/fork pair, selected endpoint,
+  final candidate commit and tree, project authority, frozen Contract/Keepers/Seams identities,
+  execution profile, validation evidence, and independent review evidence. On restart, ForkSync
+  MUST reconcile the original pending promotion; an unexpected ref identity MUST produce HOLD.
+- **FR-V01-027**: The approved Contract, keeper obligations, validation authority, and profile
+  identities MUST be frozen independently of the mutable migration candidate. A candidate MUST NOT
+  weaken its own acceptance rules. Verified Keepers/Seams updates MUST be promoted with the
+  accepted checkpoint.
+
+### 3.4 Target-First Execution and Workload Control
+
+- **FR-V01-030**: The controller MUST implement the maintenance flow below, readable from top to
+  bottom; names and steps are illustrative and need not each become an abstraction.
+
+  ```text
+  maintain:
+      acquire repository lock
+      reconcile pending effect or HOLD
+      onboard or load an accepted checkpoint
+      pin final target
+
+      while checkpoint.upstream != target:
+          endpoint = target
+
+          while endpoint budget remains:
+              prepare draft from latest accepted pair to endpoint
+              assess adaptation and determine coherent assignments
+
+              if evidence justifies an earlier endpoint:
+                  preserve current attempt
+                  choose and verify earlier endpoint
+                  continue endpoint loop
+
+              execute bounded adaptation and repair loop:
+                  persist intent
+                  execute and attribute current turn
+                  reconcile ambiguity or HOLD
+                  save attributable provisional work
+                  execute applicable closure checks
+                  return feedback to the implementation session
+                  perform optional slice review
+                  record verified progress
+
+                  when assignments are complete:
+                      create final-shaped candidate
+                      run final validation and fresh independent review
+
+                      if accepted:
+                          exit adaptation loop with exact candidate
+
+                      if actionable findings and budget remains:
+                          create repair assignment
+                          continue adaptation loop
+
+                      otherwise:
+                          return bounded failure or HOLD
+
+              if accepted:
+                  promote exact candidate
+                  update checkpoint
+                  break endpoint loop
+
+              if evidence establishes interval-level overload:
+                  preserve current attempt
+                  choose and verify earlier endpoint
+                  continue endpoint loop
+
+              otherwise:
+                  HOLD
+
+          if endpoint budget exhausted:
+              HOLD
+
+      return accepted ref, reached upstream, pinned target and evidence
+  ```
+- **FR-V01-031**: Endpoint selection MUST be autonomous and target-first. Before expensive
+  implementation, ForkSync MUST assess the final target using the current accepted fork delta, net
+  upstream changes, relevant deletions and renames, conflict evidence, Contract/Keepers/Seams, and
+  targeted source evidence. The model MUST identify surviving or replaced architecture owners and
+  determine whether direct adaptation to the final architecture is preferable. ForkSync MAY choose
+  direct adaptation, coherent decomposition at the same endpoint, bounded evidence acquisition, or
+  an earlier endpoint. For an earlier endpoint, ForkSync MUST provide bounded relevant upstream
+  history and exact candidate commit identities, require a concrete engineering rationale that
+  explains why the intermediate adaptation helps reach the ultimate target rather than merely
+  producing fewer conflicts, and mechanically verify strict forward ancestry, target bounds,
+  candidate identity, applicable evidence, and non-repetition. It MUST consider meaningful
+  alternatives within a bounded endpoint budget and MUST NOT assume monotonic difficulty, use
+  fixed commit-count batches, or require a model call per upstream commit. Python MUST collect
+  mechanical evidence, enforce workflow constraints, and own the final transition; the model
+  performs semantic analysis. No semantic analyzer, capability scoring engine, or route optimizer
+  is required.
+- **FR-V01-032**: Endpoint-selection acceptance MUST demonstrate, with a small number of executable
+  synthetic histories, the behavioral intent of archived SC-V0-005 through SC-V0-009: direct later
+  adaptation avoids unnecessary intermediate work; a transient difficult architecture does not
+  hide a manageable later endpoint; a large interval remains selected when coherent assignments
+  make it manageable; genuine interval-level infeasibility can cause autonomous selection of an
+  earlier coherent endpoint followed by renewed accepted progress toward the original pin; and no
+  keeper or security obligation is sacrificed. At least one fixture MUST force an actual fallback
+  and subsequent accepted advancement, not merely inspect a model recommendation. The histories
+  MUST distinguish an oversized assignment from an unsuitable upstream interval.
+- **FR-V01-033**: Selecting another endpoint MUST preserve abandoned endpoint attempts through
+  retained Git refs, provisional commits, and existing assignment/evidence records. ForkSync MUST
+  NOT silently delete useful retained work. New endpoint drafts MUST be prepared from the latest
+  accepted pair, not an unaccepted draft treated as a checkpoint. Prior edits, checks, decisions,
+  and findings MAY be reused only when applicability is re-established; patches MUST NOT be blindly
+  replayed and acceptance evidence MUST NOT be transferred across architectures. The overall run budget MUST NOT reset on endpoint changes,
+  retries, session changes, or intermediate checkpoint advancement. Per-assignment and endpoint
+  bounds MUST remain simple and independent. Early feasibility decisions MUST be distinguished
+  from overload discovered during implementation, and an obviously unsuitable transient
+  architecture MUST be considered before exhausting the implementation budget. The control flow
+  SHOULD use explicit outcomes for accepted, actionable repair, evidence needed, interval-level
+  overload, infrastructure failure, authorization failure, inconclusive result, and exhausted
+  budget; no new framework or comprehensive state taxonomy is required.
+
+### 3.5 OpenCode Execution Boundary
+
+- **FR-V01-040**: OpenCode exclusively owns providers, credentials, model definitions, inference,
+  native network trust, session context, and compaction. ForkSync MUST select the approved
+  provider/model/variant and trusted agents, and MUST NOT extract credentials or reconstruct
+  provider endpoints, model capabilities, reasoning parameters, or provider-specific request
+  bodies. Any supported provider route MUST use OpenCode's native verified network trust policy;
+  an unverified route fails closed or produces HOLD.
+- **FR-V01-041**: ForkSync MUST support one operator-provisioned native OpenCode profile, without a
+  profile-management platform, using the independently installed executable and native pipe-owned
+  server:
+
+  ```sh
+  opencode --tls-ca-mode=bundled serve --stdio \
+    --hostname 127.0.0.1 --port 0
+  ```
+
+  It MUST read the native JSON ready URL, verify literal loopback, authenticate the HTTP API,
+  maintain and drain child streams, verify owned process identity, and bound startup and shutdown.
+- **FR-V01-042**: ForkSync MUST use private native configuration and state locations and project-
+  configuration disable. Supported settings established from source include
+  `OPENCODE_CONFIG_DIR`, `OPENCODE_DB`, `OPENCODE_CONFIG_PROJECT_DISABLE`, and
+  `OPENCODE_DISABLE_CLAUDE_CODE`. Native OpenCode provisioning owns credentials. Credentials and
+  authentication data MUST NOT enter model prompts, model-visible evidence, ordinary logs, status,
+  or unapproved exports. ForkSync MUST NOT build a configuration-projection framework.
+- **FR-V01-043**: ForkSync MUST prove the trusted configuration boundary and effective role tool
+  authority using the actual executable. Planner and reviewer sessions MUST be read-only;
+  implementation receives only approved reads and edits. Agent Git mutations, shell execution,
+  unauthorized execution or delegation, external access, and trusted-state modification MUST be
+  denied or fail closed. The controller MUST run approved checks separately. Role-tool enforcement
+  MUST be demonstrated by a deterministic tool-catalog positive/negative control or authoritative
+  runtime denial evidence; a model saying it cannot edit is not proof.
+- **FR-V01-044**: Before inference, ForkSync MUST authorize runtime/profile identity, provider
+  route, role, permissions, provider/model/variant, and applicable trusted configuration.
+  Candidate-controlled or ambient configuration MUST NOT expand execution authority. ForkSync MUST
+  pin the actual execution model and verify current-turn attribution; current-turn verification is
+  an additional control, not a substitute for pre-dispatch authorization. It MUST avoid
+  unauthorized fallback, title-model, and compaction-model overrides. The first supported provider
+  route is the explicitly approved local route; no broader remote-route support follows from the
+  current preflight. Runtime preflight MAY establish startup, authentication, owned process
+  identity, and immediate child shutdown; it MUST NOT be reported as establishing inference,
+  complete configuration isolation, effective tool restrictions, or descendant-process
+  containment. Effective runtime enforcement controls remain part of milestone 1.
+
+### 3.6 Sessions and Weaker-Model Policy
+
+- **FR-V01-050**: ForkSync MUST reuse implementation sessions across slices within a batch and use
+  native compaction, including existing background behavior, unless a concrete problem requires
+  otherwise. Planning sessions MAY be reused; a separate planning session MUST NOT be required
+  for every simple assignment. Optional implementation-first instructions MUST use native agent
+  configuration (the native `system` field; ordinary `session.prompt` has no per-prompt system
+  field). Assignments SHOULD be evidence-rich, and prepared first edits SHOULD be used where the
+  engineering solution is established. Repeated discovery MUST be avoided while targeted
+  investigation remains permitted. v0.1 MUST NOT add Spec Kit runtime integration, custom
+  context hooks, or custom compaction.
+- **FR-V01-051**: Independent reviews MUST use fresh read-only sessions. Optional slice review MUST
+  be configurable, enabled in the initial historical run, and able to review completed scope
+  without requiring the entire draft to compile. Final independent review is mandatory.
+- **FR-V01-052**: After rollback, a fresh implementation session MUST receive the restored anchor
+  and failed-approach evidence. If a prior turn is ambiguous or active, ForkSync MUST reconcile
+  before retrying and MUST NOT blindly resend.
+- **FR-V01-053**: The controller MUST provide each assignment with exact draft or anchor identity,
+  authorized scope, relevant Contract/Keepers/Seams, mechanical Git evidence, available closure
+  checks, and acceptance criteria. Planner and implementer MUST have access to relevant latest
+  accepted fork content, upstream source, conflict stages, and targeted upstream history without
+  direct Git or arbitrary shell authority. Additional Git-object reads or existing approved
+  validation entry points MUST use bounded controller-provided evidence and narrowly authorized
+  structured requests. Actual validation failures and relevant observations MUST return to the
+  existing implementation session for repair. v0.1 MUST NOT implement a generic command executor,
+  tool framework, custom context hook, or semantic analyzer. Implementation-first policy, optional
+  verified first edits, proportionate slice review, and non-compiling intermediate drafts MAY
+  remain.
+
+### 3.7 Durable State and Recovery
+
+- **FR-V01-060**: ForkSync MUST use Git for source snapshots and SQLite for operational state.
+  Minimal durable information MUST include project authority and accepted checkpoint; run,
+  target, endpoint attempts, and temporary branch; retained provisional work; assignment, attempt,
+  and OpenCode session/message identity; unresolved obligations, findings, budgets, and progress;
+  and one outstanding external-operation intent with expected before/after identities.
+- **FR-V01-061**: ForkSync MUST use one canonical repository OS lock and the pending record; it
+  MUST NOT implement the old lease-manager or operation-journal hierarchy. Durable operations MUST
+  be classified as intended, started, completed, failed, or ambiguous; accepted checkpoints are a
+  separate durable state. ForkSync MUST persist intent before an external effect, reconcile exact
+  old/new ref identities and actual model-turn evidence, and MUST NOT overwrite contradictory
+  observations.
+- **FR-V01-062**: Before rollback or retry, ForkSync MUST establish previous-turn quiescence,
+  correct branch/anchor ownership, and attribution of changes. Unknown changes or unresolved
+  ownership MUST produce actionable HOLD. ForkSync MUST NOT use unconditional destructive cleanup.
+  A timeout MUST NOT prove a prompt failed or stopped, and an interrupt acknowledgement MUST NOT
+  prove quiescence. Conservative HOLD is acceptable; exhaustive automatic crash recovery is not
+  required.
+- **FR-V01-063**: ForkSync MUST NOT migrate the experimental PoC database. PoC evidence MUST be
+  preserved separately; the existing PoC schema is not a v0.1 migration input.
+
+### 3.8 Validation, Progress, and Acceptance
+
+- **FR-V01-070**: Validation MUST be tied to the exact final-shaped candidate, approved entry
+  points, and actual results. The controller MUST verify exact candidate identity and relevant
+  source state before and after validation and review, execute approved checks with real exit
+  status and bounded execution, preserve raw output, and record candidate, command, working
+  directory, profile, environment identity, and date. It MUST NOT advance while an earlier writer
+  or relevant validation process remains active or its effects are uncertain. No general
+  process-management framework is required. Evidence reuse MUST record applicability to the
+  candidate; changed premises invalidate affected evidence.
+- **FR-V01-071**: ForkSync MUST preserve keeper semantics, not necessarily old paths or selectors.
+  Verified relocation under already approved executable entry points is permitted when keeper ID,
+  old/new assertion mapping, and decisive positive/negative observations are recorded. Verified
+  relocation, equivalent assertion migration, a changed test selector under existing execution
+  authority, a new independently verified keeper, and a Seams update do not require routine human
+  approval. A weaker or removed obligation, a genuine product contradiction, or expanded execution
+  authority requires explicit human approval.
+- **FR-V01-072**: ForkSync MUST use simple bounded progress tracking: repeated tree or failing-
+  check identities, consecutive attempts without verified progress, absolute wall-time/turn/retry
+  budgets, and bounded endpoint reconsideration. Meaningless edits and model self-report MUST NOT
+  reset no-progress; a closed conflict obligation, newly passing decisive check, or independently
+  closed finding IS meaningful progress.
+- **FR-V01-073**: ForkSync MUST NOT claim enforcement of token or cost budgets unavailable from the
+  actual runtime. Capability judgments MUST use observed engineering outcomes, not model names or
+  public benchmark scores.
+- **FR-V01-074**: Acceptance MUST require the exact candidate, controller validation, fresh
+  independent review, keeper preservation, complete evidence, and promotion compare-and-swap. An
+  agent completion claim, passing subset, or checked task box MUST NOT suffice. The accepted
+  checkpoint MUST bind the exact candidate and tree, project authority, Contract/Keepers/Seams
+  identities, execution profile, validation evidence, and review evidence. The acceptance record
+  MUST state the governing Constitution version and identify any waiver.
+- **FR-V01-075**: The first historical acceptance MUST use the verified 63-commit target as an
+  operator-selected first-acceptance fixture, not as a product endpoint assumption. The interval
+  contains a material change in HTTP timeout ownership involving the AI request executor, HTTP
+  transport, timeout options, and tests. ForkSync MUST preserve the approved fork's request-local
+  adaptive Splash idle timing, explicit deadlines, cancellation, compaction calibration, and
+  terminal observations. It MUST report the exact reached upstream and distinguish reaching the
+  requested target from partial advancement or HOLD. The full 852-commit interval is a subsequent
+  measured ordinary run with its ultimate target supplied and no operator-prescribed intermediate
+  endpoint; it MUST NOT delay the first usable product. Historical fixture details and SHA values
+  are planning and acceptance evidence, not hardcoded product assumptions. Later 016
+  Keepers/Seams MAY be supplied as explicitly recorded engineering assistance subject to operator
+  approval; the completed later implementation diff MUST NOT be supplied, assisted reproduction
+  MUST NOT be described as an unassisted benchmark, and the packaged Desktop release exception
+  remains open. Focused historical checks located in historical trees MUST NOT be treated as
+  executed against the v0.1 candidate until applicable authority is established and the exact
+  checks run against that candidate.
+
+### 3.9 Governance and Deferrals
+
+- **FR-V01-080**: Feature-commit consolidation, automatic capability calibration, route
+  optimization, historical fork archaeology, cross-project capability transfer, Spec Kit runtime
+  integration, custom context hooks, a provider-management framework, a generalized sandbox,
+  remote-provider breadth, automatic worktrees, automatic publication, and comprehensive
+  ambiguous-state recovery are deferred. No empty abstractions, database fields, or interfaces may
+  be created solely for them.
+- **FR-V01-081**: The implementation MUST selectively extract proven PoC mechanisms, not inherit
+  the PoC architecture. It MUST NOT claim a mechanism is proven merely because source or a
+  synthetic test exists. Obsolete genuine-rebase machinery, synthetic command discovery/projection,
+  provider reconstruction, calibration configuration, redundant persistence adapters, and the
+  existing schema MUST remain historical and MUST NOT become v0.1 foundations. Spec Kit remains
+  repository governance, not a runtime dependency. No Tasks, Analyze, implementation, Git
+  mutation, inference, or historical acceptance is authorized until operator approval and the
+  applicable governance gates. ForkSync MUST NOT manufacture evidence, conceal unsuccessful
+  execution, or claim unproven autonomy, historical success, or security guarantees.
+
+## 4. Key Entities
+
+- **Project authority**: Approved project identity, upstream, checkout, profile, validation entry
+  points, limits, and maintenance-document identities.
+- **Contract / Keepers / Seams**: Stable behavioral obligations; accumulated failure mechanisms,
+  dangerous simplifications, and decisive assertions; current architectural owners and
+  integration points.
+- **Accepted checkpoint**: Exact upstream/fork pair, selected endpoint, final candidate commit and
+  tree, project authority, frozen Contract/Keepers/Seams identities, profile, validation evidence,
+  and review evidence.
+- **Run**: One maintenance invocation with pinned target, accepted baseline, endpoint attempts,
+  temporary branch, status, budgets, obligations, and evidence. The overall run budget does not
+  reset on endpoint or session changes.
+- **Endpoint attempt**: A preserved proposed or selected upstream endpoint, including its draft,
+  provisional commits, evidence, rationale, and verification result.
+- **Net-delta draft**: `merge-tree` result tree, conflict stage evidence, absent sides, typed
+  messages, related paths, and the initial provisional commit.
+- **Conflict obligation**: An unresolved conflict or semantic disposition that remains open until
+  verified, even with no unmerged index entries.
+- **Provisional commit**: The initial provisional draft commit has the selected endpoint as sole
+  parent; subsequent provisional slice commits may form a chain. A provisional commit is not an
+  accepted candidate.
+- **Final-shaped candidate**: Controller-created net-delta commit with the selected endpoint as
+  sole parent, created before final validation and review; acceptance binds this exact commit.
+- **Assignment and attempt**: Authorized scope, controller-provided evidence, restrictions,
+  validations, acceptance requirements, exact session/message identity, terminal attribution, and
+  validation feedback.
+- **Pending external intent**: One durable record of an intended effect with expected before/after
+  identities, reconciled after interruption.
+- **Progress record**: Repeated tree/failing-check identities, no-progress attempts, budgets,
+  endpoint reconsideration, and verified meaningful progress.
+- **Validation record / finding**: Exact command, working directory, exit code, raw output,
+  candidate identity, result, reviewer context, and closure criterion.
+- **HOLD**: Actionable blocked state with stage, obligation, evidence, and next permitted recovery
+  action.
+
+## 5. Success Criteria *(mandatory)*
+
+- **SC-V01-001**: The starting pair is verified as an accepted checkpoint with applicable approved
+  behavioral obligations, exact source identity, and independent acceptance evidence; a supplied
+  pair, hash, ref, or model PASS alone is insufficient. An ordinary run from that checkpoint to the
+  operator-selected 63-commit fixture produces at least one nontrivial, architecture-affecting
+  advance independently accepted with the same configured non-frontier model across planning,
+  implementation, and review. The exact candidate and evidence are recorded, the exact reached
+  upstream is reported, target reached is distinguished from partial advancement or HOLD, no
+  stronger coordinator is required, and the original fork branch is unchanged.
+- **SC-V01-002**: For the verified first target, draft evidence verifies the result tree
+  `fc614b15d61330d26429451d383e1c1b7493d8a2`, selected-endpoint parent
+  `73215c55ebba6ce79c4e8597e047eb024ea64bb5`, exact stage evidence, absent sides, typed messages,
+  related paths, and conflict obligations with their recorded dispositions, including open
+  obligations. The recorded 4 conflicting paths and 11 stage records are the applicable historical
+  observation. The provisional commit
+  `5a10e16de1ad59ea296ac53315d902e36253bc65` is recorded as an observation, not a required future
+  reproducible SHA; commit metadata, author, and timestamp can change commit identity even with
+  identical tree and parent. Any tree or stage difference is explained as an environment or
+  Git-version difference and does not by itself establish semantic acceptance.
+- **SC-V01-003**: The final-shaped candidate is created before final validation and independent
+  review with the selected endpoint as sole parent; acceptance names that exact commit; a later
+  commit with the same tree does not replace it; promotion compare-and-swap and restart
+  reconciliation are demonstrated.
+- **SC-V01-004**: No-unmerged-entry drafts with unresolved conflict obligations are not accepted.
+  Every conflict obligation has a verified disposition and evidence; positive and negative
+  controls show open obligations block acceptance.
+- **SC-V01-005**: Deterministic tool-catalog positive/negative control or authoritative runtime
+  denial proves that planner and reviewer sessions cannot edit, mutate Git, invoke shell, delegate
+  unauthorized work, reach external resources, or modify trusted state, while implementation can
+  perform only approved reads and edits. A model's self-report is not proof.
+- **SC-V01-006**: Current-turn attribution distinguishes an earlier turn; interrupted or ambiguous
+  dispatch is reconciled with no blind resend; model/agent/variant/provider mismatch fails closed;
+  timeout and interrupt acknowledgement are not proof of failure or quiescence.
+- **SC-V01-007**: Before inference, runtime/profile identity, provider route, role, permissions,
+  provider/model/variant, and applicable trusted configuration are authorized; candidate or
+  ambient configuration cannot expand authority; credentials and authentication data are absent
+  from prompts, model-visible evidence, ordinary logs, status, and unapproved exports. Actual
+  executable preflight records executable hash, version, authenticated `/api/info` HTTP 200, owned
+  PID match, `tlsCaMode = bundled`, unauthenticated HTTP 401, and exit 0 on stdin close. Private
+  configuration/state and project-configuration disable are verified. The first supported route
+  is the explicitly approved local route; no broader remote-route support is claimed. Missing or
+  mismatched facts produce HOLD; the preflight is not reported as proof of inference, complete
+  configuration isolation, effective tool restrictions, or descendant containment.
+- **SC-V01-008**: Assignments provide exact draft or anchor identity, authorized scope, relevant
+  Contract/Keepers/Seams, mechanical Git evidence, available closure checks, and acceptance
+  criteria; planner and implementer can inspect relevant source and structured evidence without
+  direct Git or arbitrary shell authority; actual validation failures return to the existing
+  implementation session for repair. Every applicable keeper and decisive positive/negative
+  assertion passes for the accepted candidate. Relocations record keeper ID, old/new assertion
+  mapping, and observations. A weaker obligation, removed obligation, genuine product
+  contradiction, or expanded execution authority is rejected without explicit human approval.
+- **SC-V01-009**: Progress tracking uses repeated tree/failing-check identities, no-progress
+  attempts, wall-time/turn/retry budgets, and bounded endpoint reconsideration. The overall run
+  budget does not reset on endpoint changes, retries, session changes, or intermediate checkpoint
+  advancement; per-assignment and endpoint bounds remain simple and independent. Meaningless edits
+  and self-report do not reset no-progress; closed conflict obligations, newly passing decisive
+  checks, or independently closed findings do. Abandoned endpoint attempts retain their refs,
+  provisional commits, assignments, and evidence.
+- **SC-V01-010**: Every blocked, ambiguous, infrastructure-failed, authorization-failed,
+  inconclusive, or budget-exhausted run produces an actionable HOLD or explicit bounded outcome
+  with stage, pending effect, obligation, evidence, and next recovery action. The control flow
+  distinguishes accepted, actionable repair, evidence needed, interval-level overload,
+  infrastructure failure, authorization failure, inconclusive result, and exhausted budget without
+  creating a general state framework. Infrastructure failure or inefficient model behavior is not
+  reported as architectural overload.
+- **SC-V01-011**: The original fork branch remains unchanged; no automatic worktree, push, or
+  publication occurs; only the authorized checkout and temporary branch are mutated; the canonical
+  lock prevents concurrent mutation through aliases.
+- **SC-V01-012**: Documentation and status explicitly state that v0.1 has no OS sandbox and makes no
+  containment claim against malicious upstream code or dependencies. No test, report, or status
+  output claims otherwise.
+- **SC-V01-013**: The three maintenance documents use the stated authority split; Contract changes
+  and changes to approved behavior, mandatory obligations, or execution authority require explicit
+  human authorization; verified keeper relocation, equivalent assertion migration, changed test
+  selectors under existing authority, new independently verified keepers, and Seams updates do not
+  require routine human approval. Keepers/Seams never silently redefine the Contract or weaken
+  obligations. No semantic analyzer, historical census, automated extraction framework, or
+  generalized registry is required.
+- **SC-V01-014**: The CLI supports onboarding, target pinning, run, status, interrupt, resume, and
+  recovery; status is actionable without database inspection; the first real historical interval
+  can be exercised early through the ordinary path.
+- **SC-V01-015**: No PoC database migration is performed; PoC evidence is preserved separately; the
+  PoC schema is not a v0.1 migration input; extracted mechanisms and obsolete mechanisms are
+  explicitly identified.
+- **SC-V01-016**: Deferred capabilities are not required, implemented as empty placeholders, or
+  claimed. Feature-commit consolidation, if later performed, preserves the exact accepted tree and
+  does not invalidate or destroy the accepted result. Spec Kit remains governance, not runtime.
+- **SC-V01-017**: Any 016 Keepers/Seams assistance is disclosed and operator-approved; no completed
+  later implementation diff is supplied; assisted reproduction is not described as an unassisted
+  benchmark; the packaged Desktop release exception remains open.
+- **SC-V01-018**: Exact candidate identity and relevant source state are verified before and after
+  validation and review; no advancement occurs while an earlier writer or relevant validation
+  process remains active or its effects are uncertain; approved Contract, keeper obligations,
+  validation authority, and profile identities are frozen independently of the candidate; a
+  candidate cannot weaken its own acceptance rules. No evidence is manufactured or concealed;
+  missing mandatory evidence remains unproven; unavailable token/cost measurements are not claimed
+  as enforced; source presence or a synthetic test alone does not establish a mechanism as proven.
+- **SC-V01-019**: Target-first endpoint selection is demonstrated on a small number of executable
+  synthetic histories. Direct adaptation to a manageable later target avoids unnecessary
+  intermediate work; a transient difficult architecture does not hide a manageable later endpoint;
+  a large interval remains selected when coherent assignments make it manageable; genuine
+  interval-level infeasibility causes autonomous selection of an earlier coherent endpoint followed
+  by accepted progress toward the original pin; at least one fixture forces actual fallback and
+  subsequent acceptance, not merely a model recommendation; no keeper or security obligation is
+  sacrificed; oversized assignments are distinguished from unsuitable upstream intervals. The
+  controller mechanically verifies ancestry, bounds, candidate identity, evidence, and
+  non-repetition. The model performs semantic analysis; no semantic analyzer, capability scoring
+  engine, or route optimizer is used.
+
+### 5.1 Acceptance coverage
+
+| Success criterion | Requirements |
 | --- | --- |
-| CL01 — isolation vs calibration transfer | Project isolation is retained (FR-V0-063). Cross-project capability transfer is deferred. |
-| CL02 — adaptive behavior without monotonic improvement | Superseded for V0 by simple outcome records and independent batch/assignment adjustments (FR-V0-060–FR-V0-064). Comparative replay is deferred. |
-| CL03 — synthetic vs protected vs historical | Retained with revision: synthetic, real protected-runtime, and real historical layers remain distinct. The selected profile replaces Terra Low; historical validation is an ordinary run (FR-V0-090–FR-V0-094; SC-V0-012). |
-| CL04 — pre-dispatch authorization and post-execution identity | Retained (FR-V0-022, FR-V0-024, SC-V0-010). |
-| CL05 — checklist semantics | Retained: checklist completion establishes specification coverage only, never implementation or acceptance. |
-| CL06 — prepared first edit without full-slice preimplementation | Superseded by the simple assignment default (FR-V0-050–FR-V0-053). Prepared first edits are optional when justified, not mandatory. |
+| SC-V01-001 | FR-V01-001–004, FR-V01-013, FR-V01-030–032, FR-V01-074–075 |
+| SC-V01-002 | FR-V01-020–022 |
+| SC-V01-003 | FR-V01-022–027, FR-V01-074 |
+| SC-V01-004 | FR-V01-023, FR-V01-071 |
+| SC-V01-005 | FR-V01-040–043 |
+| SC-V01-006 | FR-V01-044, FR-V01-052, FR-V01-061–062 |
+| SC-V01-007 | FR-V01-041–042, FR-V01-044 |
+| SC-V01-008 | FR-V01-053, FR-V01-070–071, FR-V01-074 |
+| SC-V01-009 | FR-V01-031–033, FR-V01-072 |
+| SC-V01-010 | FR-V01-001, FR-V01-031–033, FR-V01-044, FR-V01-062 |
+| SC-V01-011 | FR-V01-005, FR-V01-024, FR-V01-030, FR-V01-060–061 |
+| SC-V01-012 | FR-V01-005, FR-V01-044 |
+| SC-V01-013 | FR-V01-010–012 |
+| SC-V01-014 | FR-V01-003, FR-V01-031, FR-V01-050–051, FR-V01-072 |
+| SC-V01-015 | FR-V01-060, FR-V01-063, FR-V01-081 |
+| SC-V01-016 | FR-V01-025, FR-V01-050, FR-V01-080–081 |
+| SC-V01-017 | FR-V01-075 |
+| SC-V01-018 | FR-V01-027, FR-V01-043, FR-V01-070, FR-V01-073, FR-V01-075, FR-V01-081 |
+| SC-V01-019 | FR-V01-030–033 |
 
-### 3.3 Explicit changes against named original obligations
+## 6. Assumptions and Limits
 
-- **FR-233**: Revised. V0 MUST demonstrate the complete autonomous workflow with the explicitly
-  selected compatible execution profile across all model-based roles. Terra Low is not a V0
-  release requirement; it remains a historical calibration reference and optional later
-  comparative benchmark.
-- **SC-017**: Revised to SC-V0-010. Actual protected inference and the complete supported
-  workflow MUST be demonstrated with the selected profile. No stronger coordinator or silent
-  substitution is permitted. A specific named model is not required.
-- **SC-019**: Revised to SC-V0-012. Historical OpenCode advancement remains mandatory for final
-  V0 acceptance, uses the selected profile, and is produced by an ordinary maintenance run on
-  an authorized dedicated checkout. It does not block implementation or unrelated ordinary
-  maintenance runs.
-- **CL03**: Revised as described above. Synthetic, protected-runtime, and historical acceptance
-  remain distinct; the historical layer remains non-vacuous.
+- The operator has approved the project authority, Contract, Keepers, Seams, validation entry
+  points, checkout, profile, provider/model/variant, and limits. Missing approval blocks the
+  affected operation. The starting pair becomes an accepted checkpoint only after initial
+  acceptance evidence is verified.
+- Maintained repositories are trusted local engineering environments. v0.1 does not protect
+  against malicious upstream code, malicious dependencies, or a compromised operator environment.
+- OpenCode owns provider credentials, model definitions, network trust, inference, session context,
+  and compaction. The selected provider/model/variant is configurable and not a product default.
+- One native OpenCode profile is available. Profile management, remote-provider breadth, and
+  configuration projection are out of scope. The first supported provider route is the explicitly
+  approved local route.
+- The initial verified environment is macOS with the Python 3 standard library, Git 2.56.0,
+  SQLite, and the pinned OpenCode executable. Cross-platform portability is not a v0.1 acceptance
+  criterion.
+- One active controller and one authorized checkout are used per run. Multiple projects may be
+  registered sequentially; concurrent mutation of one repository is prevented by the canonical
+  lock.
+- The verified historical pair, first target, and extended target in section 7 are reachable. The
+  63-commit target is the operator-selected first-acceptance fixture, not the endpoint-selection
+  algorithm. The 852-commit run supplies its ultimate target and no operator-prescribed
+  intermediate endpoint.
+- Endpoint selection is autonomous for arbitrary accepted pairs and pinned targets. The model
+  performs semantic analysis; the controller verifies mechanical constraints and owns the final
+  transition.
+- Verified keeper relocation, equivalent assertion migration, changed test selectors under
+  existing authority, new independently verified keepers, and Seams updates do not require routine
+  human approval. Behavioral, obligation, or authority changes do.
+- Focused historical checks were located in historical trees but not executed against the proposed
+  candidate. Validation authority and full keeper obligations must be established before
+  acceptance.
+- Later 016 Keepers/Seams may be supplied as recorded assistance subject to operator approval. No
+  completed later implementation diff is supplied; assisted reproduction is not an unassisted
+  benchmark; the packaged Desktop release exception remains open.
+- Token and cost measurements may be unavailable; v0.1 records only actual runtime observations and
+  does not claim unavailable enforcement.
+- Feature-commit consolidation is deferred and, if later performed, preserves the exact accepted
+  tree without invalidating the accepted result.
 
-## 4. Requirements *(mandatory)*
+## 7. Verified Historical Evidence
 
-### 4.1 Product Outcome and Scope
+These are verified draft-preparation results and planning/acceptance evidence, not semantic
+acceptance and not hardcoded product assumptions.
 
-- **FR-V0-001**: ForkSync MUST accept an existing accepted fork, its upstream base, a pinned
-  target, an approved execution profile, a product contract, behavioral keepers, validation
-  commands, and resource limits, and autonomously advance the fork until the target is reached
-  or a legitimate HOLD is reported.
-- **FR-V0-002**: ForkSync MUST resolve a target specified as a commit SHA, tag, or branch to an
-  immutable revision at run start and MUST NOT silently follow a moving target.
-- **FR-V0-003**: Ordinary successful maintenance MUST NOT require human confirmation at
-  planning, assignment, implementation, validation, review, repair, or checkpoint stages.
-  Human intervention MUST be limited to genuine product decisions, missing mandatory
-  infrastructure, exhausted bounded recovery, security failures, or explicit publication.
-  The operator retains control of model and reasoning-variant selection, budgets, product
-  decisions, and explicitly authorized repository mutation. Routine operation MUST NOT require a
-  human to prepare prompts, assemble evidence archives, perform Git mutations, or intervene
-  between stages.
-- **FR-V0-004**: ForkSync MUST NOT silently weaken, reinterpret, defer, or delete an approved
-  product requirement, behavioral keeper, mandatory assertion, or security guarantee.
-- **FR-V0-005**: ForkSync MUST remain a fork-maintenance tool. It MUST NOT hardcode OpenCode,
-  Splash, mlx-dspark, or another maintained project's architecture, and it MUST NOT become a
-  general-purpose agent orchestration platform in V0.
-
-### 4.2 Target-First Selection and Two Workload Controls
-
-- **FR-V0-010**: ForkSync MUST start from the requested final target and use the net upstream
-  change, surviving/replaced architecture owners, fork features, relevant dependencies,
-  conflicts, and keepers to estimate direct adaptation.
-- **FR-V0-011**: ForkSync MUST prefer the final target when manageable. If one assignment is
-  too large, it MUST first consider coherent decomposition within the same upstream interval.
-- **FR-V0-012**: ForkSync MUST evaluate a bounded set of meaningful earlier endpoints when
-  evidence justifies it, and MUST NOT require one adaptation per upstream commit, fixed
-  commit-count batches, or monotonic difficulty as history advances.
-- **FR-V0-013**: ForkSync MAY skip unnecessary intermediate fork checkpoints, but MUST NOT skip
-  upstream ancestry. Every accepted advance MUST use genuine rebase and retain the complete
-  applicable upstream history.
-- **FR-V0-014**: ForkSync MUST keep two independent workload controls: the upstream batch and
-  the implementation assignment. Each MUST have simple understandable bounds, outcomes, and
-  heuristics.
-- **FR-V0-015**: V0 acceptance MUST demonstrate: direct adaptation to a later endpoint avoids
-  an unnecessary intermediate adaptation; a transient difficult upstream state does not hide a
-  manageable later endpoint; a large interval remains selected when internal assignments make
-  it manageable; a materially unmanageable interval can fall back to an earlier coherent
-  endpoint; and no keeper or security requirement is sacrificed to increase progress.
-- **FR-V0-016**: Endpoint evaluation MUST be bounded and proportionate. No learning algorithm,
-  global route optimizer, per-commit model call, or complex scoring system is required.
-
-### 4.3 Trusted Runtime and Ordinary Prompt Delivery
-
-- **FR-V0-020**: ForkSync MUST support ordinary prompt delivery through the existing trusted
-  OpenCode runtime using an explicitly selected compatible provider, model, reasoning variant,
-  and agent.
-- **FR-V0-021**: ForkSync MUST use controlled trusted startup and applicable configuration-source
-  isolation. Candidate-controlled configuration MUST NOT expand execution authority.
-- **FR-V0-022**: Before dispatch, ForkSync MUST authorize the selected profile, role, agent,
-  model, reasoning variant, scope, and permissions. Unauthorized overrides MUST fail closed.
-- **FR-V0-023**: Independent review MUST use a fresh read-only session that is not the
-  implementation session and cannot edit, invoke shell, or mutate Git.
-- **FR-V0-024**: ForkSync MUST durably record session creation and each dispatch attempt,
-  establish actual current-turn terminal attribution, verify post-execution identity, and
-  never blindly redispatch an attempt whose admission or completion is uncertain.
-- **FR-V0-025**: Execution MUST be bounded with interruption and recovery. Hard time, token,
-  cost, retry, and total-resource limits MUST terminate or block the run; a limit that cannot
-  be measured or conservatively enforced MUST NOT be advertised as enforced.
-- **FR-V0-026**: Credentials, provider authentication data and session passwords MUST be excluded
-  from model prompts, ordinary configuration snapshots, evidence exports and logs. Authorized
-  prompt/transcript artifacts required for attribution MAY be retained privately in the owning
-  project state under the existing isolation and retention rules; they MUST NOT be exposed in
-  ordinary logs, status output, other projects, or unapproved exports.
-- **FR-V0-027**: Unsupported command execution, callbacks, project-controlled configuration
-  overrides, plugins, and other unproven mechanisms MUST be denied or explicitly reported
-  unsupported. Deferral is not permission to execute them without their protection.
-- **FR-V0-028**: Specialized registered-command execution, command argument expansion,
-  automatic command overrides, and implementation-focus hook integration are deferred. A
-  slash-prefixed ordinary prompt MUST remain an ordinary prompt.
-- **FR-V0-029**: Project governance in V0 MUST be a small explicit trusted policy expressed
-  through ordinary assignments and approved validations. A project requiring unsupported
-  governance automation MUST receive an actionable unsupported/HOLD result; a mandatory
-  project procedure MUST NOT be silently skipped.
-- **FR-V0-030**: Spec Kit integration MUST be an extension, not a dependency of every
-  maintained project.
-
-### 4.4 Deterministic Git and Checkpoints
-
-- **FR-V0-040**: ForkSync MUST require an explicitly authorized checkout and integration
-  branch, verified repository identity, clean starting state, an immutable target, an exclusive
-  lease, and a real accepted upstream/fork pair before mutation.
-- **FR-V0-041**: ForkSync MUST perform genuine rebase-based integration with backup refs,
-  journaled mutation boundaries, conflict capture, controller-owned staging/continuation/
-  commit, and a committed candidate identity.
-- **FR-V0-042**: ForkSync MUST require exact validation and independent acceptance, reconcile
-  ref and database checkpoint records, and provide safe rollback and interruption recovery.
-- **FR-V0-043**: ForkSync MUST NOT automatically create worktrees, allow coding agents or
-  reviewers to mutate Git, change unrelated branches, lose unknown user work, or publish
-  automatically.
-- **FR-V0-044**: ForkSync MUST NOT fabricate an accepted initial checkpoint. Onboarding MAY use
-  the same acceptance path as an ordinary candidate with an explicit initial-state distinction
-  and no parent checkpoint.
-
-### 4.5 Simple Assignment, Adaptation, and Acceptance
-
-- **FR-V0-050**: A deterministic assignment MUST contain the exact repository/target or
-  candidate/draft identity, authorized scope, relevant available changes and conflicts,
-  approved product behavior and keepers, restrictions, validation commands, and acceptance
-  requirements.
-- **FR-V0-051**: The implementation agent MAY inspect relevant source and choose the engineering
-  solution inside the established scope. Additional planning, prepared edits, or independent
-  feasibility reasoning MUST be used only when justified by material uncertainty, complexity,
-  risk, or observed model limitations.
-- **FR-V0-052**: ForkSync MUST retain a record of the actual prompt and execution identity using
-  existing artifact and journal facilities. A materially changed premise MUST produce an
-  immutable revised assignment record; no separate database entity is required merely because
-  a reasoning step has a name.
-- **FR-V0-053**: Generalized proposal language, exhaustive structured edit-map validation,
-  mandatory first-edit preparation, and a comprehensive assignment-version hierarchy are
-  deferred.
-- **FR-V0-054**: Acceptance MUST execute approved validation commands through the controller,
-  preserve raw outcomes and candidate identity, require meaningful positive and negative keeper
-  assertions, independently review semantic change and assertion preservation, permit bounded
-  repair, and never accept a candidate solely because the implementing agent reports success.
-- **FR-V0-055**: If upstream implements the same behavior, ForkSync MAY retire redundant fork
-  code only after equivalent keeper behavior is established.
-- **FR-V0-056**: A validation-definition change MUST retain operator authority and independent
-  assertion-preserving approval. A candidate MUST NOT silently change its own acceptance rules.
-- **FR-V0-057**: Applicability MUST use one simple mechanism based on relevant source,
-  dependency, contract, assertion, and environment identity, including deleted files. When
-  applicability is uncertain, ForkSync MUST rerun the affected validation rather than invent an
-  elaborate proof system.
-
-### 4.6 Basic Measurement and Isolation
-
-- **FR-V0-060**: ForkSync MUST maintain basic outcome records associated with the actual
-  execution profile, recording supported provider/model/variant/runtime, upstream interval and
-  assignment scope, accepted progress, duration, available token/cost observations, repair
-  attempts, human intervention, and a concrete failure category.
-- **FR-V0-061**: Unavailable measurements MUST remain unavailable. Simple independent
-  batch/assignment adjustments MUST use observed outcomes. Infrastructure failure, invalid
-  preparation, or slow first edit alone MUST NOT be treated as insufficient engineering
-  capability.
-- **FR-V0-062**: Multiple projects MUST remain isolated. Shared global configuration is
-  permitted, but project-specific prompts, credentials, evidence, and checkpoints MUST NOT leak
-  between projects.
-- **FR-V0-063**: V0 MUST NOT require automatic capability transfer, comprehensive
-  capability-profile learning, detailed first-edit telemetry, focus diagnostics, a controlled
-  calibration replay engine, or automatic cognitive-workflow optimization.
-- **FR-V0-064**: V0 MUST NOT require comparative superiority over an elaborate baseline to ship.
-  It MUST record enough real operational data to evaluate whether later extensions are
-  worthwhile.
-
-### 4.7 One Maintenance Loop, CLI, and Recovery
-
-- **FR-V0-070**: ForkSync MUST implement one controller-owned maintenance loop: authorize and
-  onboard, pin target, select a coherent endpoint, rebase, adapt if needed, validate,
-  independently review, repair or accept, and repeat until the target or a legitimate HOLD.
-- **FR-V0-071**: Durable states and transaction boundaries MUST exist where interruption,
-  uncertain external effects, authority, or recovery require them. ForkSync MUST NOT encode
-  every reasoning action as an independent durable state or build a general workflow engine.
-- **FR-V0-072**: The CLI and recovery path MUST remain usable. Project-local configuration MUST
-  cover contract location, validations, runtime, and the selected profile. Mutation authority
-  MUST be alias-safe across project paths.
-
-### 4.8 Validation Practice and Testing
-
-- **FR-V0-080**: This documentation revision MUST NOT change accepted S00/S01 code or tests.
-  Later authorized implementation MAY extend existing owners when necessary for active V0
-  behavior, preserving meaningful regression assertions and revalidating affected guarantees.
-  Do not undertake unrelated refactoring.
-- **FR-V0-081**: New development gates MUST NOT create another slice-specific evidence framework
-  patterned after the S01 evidence runner. A small reusable runner MAY be used where repetition
-  warrants it. For `unittest` suites, structured `TestLoader`/`TestResult` observations MUST be
-  preferred over parsing text output. Gates MUST record the actual selected/executed tests,
-  results, source identities, and required real integration observations.
-- **FR-V0-082**: Validation of arbitrary maintained projects MUST use the approved argv, working
-  directory, exit code, raw output, and applicable validation policy. A universal
-  test-framework output interpreter MUST NOT be built.
-- **FR-V0-083**: Meaningful invariants SHOULD be combined into integration scenarios. There MUST
-  NOT be a test-module-per-feature policy, a target test count, nested reruns of the same gate,
-  or a mandatory test for each newly named abstraction.
-- **FR-V0-084**: Decisive existing security, Git recovery, keeper, authorization, and
-  evidence-integrity obligations MUST be preserved. An omitted test MUST have a legitimate
-  applicability or consolidation rationale; mandatory behavioral coverage MUST NOT be silently
-  removed.
-
-### 4.9 V0 Acceptance and Historical Demonstration
-
-- **FR-V0-090**: Active V0 acceptance MUST use SC-V0-001 through SC-V0-013 and MUST retain
-  autonomous synthetic progress, genuine protected inference, keeper preservation, exact
-  checkpoint/evidence attribution, safe recovery, supported-path security, target-first
-  selection with independent workload scales, actionable HOLD/status, project isolation, and
-  real historical OpenCode advancement.
-- **FR-V0-091**: The V0 actual-runtime and historical demonstrations MUST use an explicitly
-  operator-selected compatible execution profile consistently across model-based roles. The
-  complete workflow MUST operate without a stronger coordinator, and optional role-specific
-  assignments MAY be configured explicitly without silent escalation. Terra Low MUST NOT be a V0
-  release requirement. It remains a previous calibration reference and a potential later
-  comparative benchmark.
-- **FR-V0-092**: Historical validation MUST be an ordinary ForkSync maintenance run against an
-  authorized dedicated checkout and a pinned nontrivial historical interval. A separate
-  historical replay engine MUST NOT be implemented merely to run the product.
-- **FR-V0-093**: The historical starting state MUST be actually accepted, the applicable
-  contract/keepers approved, and the resulting advance independently accepted. A synthetic pass
-  or documentation-only transition is insufficient.
-- **FR-V0-094**: SC-V0-012 MUST remain mandatory for final V0 acceptance. It MUST NOT block
-  implementation or unrelated ordinary maintenance runs.
-- **FR-V0-095**: Extended benchmark metrics, capability transfer, focus work, registered-command
-  demonstrations, and elaborate preparation experiments are deferred. ForkSync MUST NOT claim
-  their completion.
-- **FR-V0-096**: ForkSync MUST NOT manufacture evidence, conceal unsuccessful execution, or claim
-  unproven autonomy, historical success, or security guarantees. Missing mandatory evidence
-  MUST remain explicitly unproven.
-
-## 5. Key Entities *(include if feature involves data)*
-
-- **Project**: A maintained repository with a stable identity independent of its path,
-  repository fingerprint, upstream, approved configuration, and durable operational history.
-- **Run**: One maintenance invocation for a project and pinned target, with status, phase,
-  attempts, findings, outcomes, and resulting checkpoints.
-- **Upstream Batch**: A coherent consecutive upstream interval selected for integration before
-  the next accepted checkpoint. It may contain several implementation assignments.
-- **Accepted Checkpoint**: A recoverable repository state bound to exact upstream/fork/tree
-  identities, the applicable approved contract, execution profile, validation evidence, and
-  independent review evidence.
-- **Candidate**: A committed, reproducible source state proposed for acceptance.
-- **Draft State**: A controller-captured rebase/conflict state used when no final candidate tree
-  exists.
-- **Assignment**: The authorized scope and target for one implementation execution, including
-  relevant changes/conflicts, keepers, restrictions, validations, and acceptance requirements.
-  A revised assignment is a new immutable record; a simple revision field is sufficient.
-- **Execution Profile**: The configured runtime, provider, model, reasoning variant, agent, and
-  related settings selected by the operator for a run.
-- **Evidence Record**: Reproducible source or observation with identity, provenance,
-  applicability, and observed/estimated/unexecuted status.
-- **Validation Record**: The approved argv, working directory, exit code, raw output, source
-  identity, and result used to evaluate a candidate.
-- **Review and Finding**: A fresh read-only review result and a concrete unresolved defect,
-  contradiction, regression, or missing evidence with a closure criterion.
-- **HOLD Record**: A scoped blocked state with findings, affected requirements, evidence, and
-  closure criteria.
-- **Operation Journal Entry**: A durable record of intended, started, completed, failed, or
-  ambiguous external operations, including Git mutations, session creation, and dispatch.
-- **Maintenance Outcome**: A basic observed outcome tied to the actual execution profile,
-  selected interval/assignment, accepted progress, duration, available tokens/cost, repairs,
-  human intervention, and failure category.
-- **Product Contract and Behavioral Keeper**: The human-approved behavior and mandatory
-  positive/negative assertions for a project.
-
-Deferred entities and mechanisms: capability profiles and transfer, detailed execution
-diagnostics, calibration replay records, proposal schemas, assignment-turn hierarchies, and
-implementation-focus profiles are not required by V0. Existing S00/S01 physical tables and
-interfaces are retained even where a field is not used by the V0 path.
-
-## 6. Success Criteria *(mandatory)*
-
-- **SC-V0-001**: On a representative synthetic upstream history, ForkSync advances at least one
-  accepted checkpoint from a known accepted fork state to a pinned target with zero routine
-  human confirmations during planning, assignment, implementation, review, repair, or
-  acceptance. Human interventions are limited to the allowed escalation categories.
-- **SC-V0-002**: Every accepted checkpoint passes 100% of applicable behavioral keepers,
-  mandatory positive assertions, and mandatory negative assertions, with no weakened,
-  deleted, or semantically reduced coverage.
-- **SC-V0-003**: Every accepted checkpoint identifies the exact upstream base, fork source,
-  candidate tree, applicable product contract, execution profile, validation evidence, and
-  independent review evidence in a form that can be independently reproduced.
-- **SC-V0-004**: Fault-injection tests show zero blind redispatches of requests with uncertain
-  admission or completion, and interrupted Git operations recover to a known state with zero
-  lost accepted checkpoints and zero mutations to unrelated branches.
-- **SC-V0-005**: A target-first fixture demonstrates that direct adaptation to a later endpoint
-  avoids an unnecessary intermediate adaptation while retaining complete upstream ancestry.
-- **SC-V0-006**: A fixture demonstrates that a transient difficult upstream state does not hide
-  a manageable later endpoint.
-- **SC-V0-007**: A fixture demonstrates that a large interval remains selected when coherent
-  internal assignments make it manageable.
-- **SC-V0-008**: A fixture demonstrates that a materially unmanageable interval falls back to
-  an earlier coherent endpoint or justified decomposition.
-- **SC-V0-009**: No keeper, product invariant, or security requirement is sacrificed to
-  increase progress in any target-first fixture or accepted run.
-- **SC-V0-010**: Supported-path security controls reject before dispatch unauthorized runtime,
-  configuration, profile, model, variant, agent, permission, or candidate override; actual
-  protected inference is demonstrated with the operator-selected execution profile across all
-  model-based roles; post-execution identity is verified; no silent substitution or stronger
-  coordinator is required.
-- **SC-V0-011**: 100% of tested blocked runs produce an actionable status report identifying the
-  exact stage, unresolved obligation, initial-acceptance state, and next permitted recovery
-  action. Multi-project tests demonstrate isolation, alias-safe leases, and no cross-project
-  leakage.
-- **SC-V0-012**: Historical OpenCode validation, using an accepted starting state, approved
-  contract/keepers, a pinned nontrivial interval, and an explicitly authorized dedicated
-  checkout, produces at least one independently accepted architecture-affecting advance through
-  the ordinary maintenance path and the selected execution profile. Documentation-only
-  transitions, generated plans, successful invocations, unaccepted candidates, and synthetic
-  results do not satisfy it. If mandatory inputs are unavailable, it remains HOLD; it is not a
-  prerequisite for implementation.
-- **SC-V0-013**: The delivered tool provides a working CLI, documented configuration,
-  reproducible automated integration tests, recovery behavior, and actual end-to-end acceptance
-  evidence. Every reported success is traceable to reproducible evidence, and every missing
-  mandatory obligation is reported as unproven.
-
-## 7. Assumptions
-
-- Each maintained project has, or receives through explicit onboarding, a human-approved product
-  contract, behavioral keepers, and validation definitions. The absence of an approved contract
-  blocks autonomous invention of product requirements.
-- The approved OpenCode runtime is available, and the operator can select a compatible
-  provider/model/variant/agent. The current local development fixture is:
-  provider `splashNext`, package `aisdk:@ai-sdk/openai-compatible`, base URL
-  `http://127.0.0.1:8002/v1`, registration model `qwen38-next-256k`, provider model
-  `ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF:IQ1_M`, variant `xhigh`. This is a
-  configurable fixture, never a product default or hardcoded core requirement.
-- The local loopback route must be explicitly authorized and verified before use. Successful
-  local inference does not establish remote HTTPS provider-route trust. Remote routes remain
-  unsupported in V0 until their pre-dispatch and route-trust obligations are implemented and
-  proven. Process-local bundled-CA requirements remain in force; no broader network-security
-  claim follows from a successful local run.
-- The initial development and operating environment is macOS with Python 3.15.x and Git
-  available. Cross-platform support is not a V0 success criterion.
-- Real maintenance uses an explicitly authorized dedicated checkout and integration branch.
-  Synthetic Git fixtures are used for development, regression, and destructive failure testing.
-- Provider credentials and network access are supplied to the approved runtime, not to
-  ForkSync. Credentials are never inspected, logged, or copied into evidence.
-- The same selected model may serve all model-based roles. Optional role-specific assignments
-  may be configured explicitly but are not required.
-- The historical OpenCode migration is representative benchmark context. The precise interval,
-  keeper set, and starting checkpoint are frozen from verified Git evidence before the run.
-  The approximately 852-commit range is an extended benchmark, not an automatic endpoint.
-- A runtime that cannot safely isolate the supported profile fails closed for the affected mode.
-- Unsupported mechanisms are reported as unsupported/HOLD rather than silently executed or
-  silently skipped.
-
-## 8. Planning Inputs and Preliminary Evidence (Non-Binding)
-
-This section distinguishes established development evidence from unresolved technical
-obligations. It is not a binding product requirement and does not claim completed verification.
-
-### 8.1 Established evidence
-
-- The S00 foundation and S01 non-inference runtime compatibility were independently accepted
-  under Constitution 1.0.0. Their implementation, tests, evidence, and task markers are
-  preserved.
-- Available patched OpenCode V2 executable (development fixture):
-  `/Users/do/.local/state/forksync/s01-runtime/installations/pinned/bin/opencode`,
-  version `0.0.0-dev-202612022312`,
-  SHA-256 `78eaa3c0f41a2abbe11614b3787cbaacdc099670fe9dd7c9f2a8fc5afc57ea58`.
-- Authenticated loopback startup with `--tls-ca-mode=bundled`, a fresh server password, and
-  `/api/info` reporting the expected PID/version/`tlsCaMode` was observed in S01.
-- S01 established controlled launch, registration/closure identity, readiness distinctions,
-  bounded non-inference discovery, and non-inference API compatibility. It did not dispatch a
-  prompt or command and did not claim protected inference.
-- Source inspection established the ordinary prompt endpoint and session/message/export
-  observation endpoints. HTTP success is not terminal execution evidence.
-
-### 8.2 Unresolved obligations
-
-- First actual protected inference through the selected local profile.
-- Provider authentication under the isolated trusted configuration without credential leakage.
-- Full applicable configuration-source isolation and pre-dispatch authorization for the
-  supported ordinary prompt path.
-- Current-turn terminal attribution and ambiguous-dispatch reconciliation with real sessions.
-- Post-execution identity verification against the selected profile.
-- Real project onboarding and initial checkpoint acceptance.
-- Genuine historical interval freeze, contract/keeper activation, authorized dedicated
-  checkout, and historical acceptance.
-- Exact effects of unsupported mechanisms (registered commands, callbacks, plugins, focus) must
-  be denied or reported unsupported; they are not silently assumed harmless.
-
-These obligations remain unproven until executable evidence establishes them.
-
-### 8.3 Deferred scope
-
-- Registered command execution, command argument expansion, command-specific agent/model
-  overrides, callbacks, and implementation-focus hooks.
-- General proposal schemas, exhaustive edit-map validation, mandatory first-edit preparation,
-  and comprehensive assignment-version hierarchies.
-- Capability-profile learning, calibration transfer, controlled replay, focus diagnostics,
-  detailed first-edit telemetry, and automatic cognitive-workflow optimization.
-- Project move, calibration transfer, extended benchmark metrics, and general governance
-  automation.
-- Remote provider routes and any broader network-security claim.
-- Automatic worktree creation, agent Git mutation, and automatic publication.
-
-Deferred items are outside the authorized V0 product scope. They are not implemented,
-accepted, or waived failures.
-
-## 9. Original Contract Traceability (Compact)
-
-The original FR-001–FR-240, SC-001–SC-020, and CL01–CL06 were accepted under Constitution 1.0.0.
-This table records their V0 disposition by contiguous group. The authoritative detailed
-disposition, including every task ID, is in
-[v0-scope-revision.md](v0-scope-revision.md).
-
-### 9.1 Functional requirements
-
-| Original group | V0 disposition |
+| Item | Verified value |
 | --- | --- |
-| FR-001–FR-018 | Retained and simplified as FR-V0-001–FR-V0-005, FR-V0-010–FR-V0-016, FR-V0-040–FR-V0-044. |
-| FR-019–FR-038 | Target-first selection and two workload controls retained as FR-V0-010–FR-V0-016. Simple outcomes retained as FR-V0-060–FR-V0-064. Same-model/no-stronger-coordinator retained in FR-V0-091/SC-V0-010. Calibration, transfer, and named-model reference requirements deferred or superseded. |
-| FR-039–FR-057 | Simplified into FR-V0-050–FR-V0-052, FR-V0-057, FR-V0-081. Mandatory separate planning and exhaustive evidence preparation removed. |
-| FR-058–FR-078 | Superseded by FR-V0-050–FR-V0-055. Mandatory self-contained prepared prompt, complete edit map, and prepared first edit are no longer unconditional. |
-| FR-079–FR-095 | Focus and detailed diagnostics deferred. Shell/command safety retained as FR-V0-027–FR-V0-028; basic outcomes as FR-V0-060. |
-| FR-096–FR-107 | Retained and simplified as FR-V0-004, FR-V0-044, FR-V0-054–FR-V0-056. |
-| FR-108–FR-127 | Retained as FR-V0-020–FR-V0-029 and the Git/checkpoint controls. Remote route breadth is deferred and explicitly unsupported. |
-| FR-128–FR-145 | Registered commands, command expansion, and Spec Kit gate machinery deferred or simplified. Ordinary prompts and trusted governance policy retained as FR-V0-027–FR-V0-030. |
-| FR-146–FR-155 | Retained as FR-V0-024 and FR-V0-042. |
-| FR-156–FR-174 | Retained as FR-V0-040–FR-V0-044. |
-| FR-175–FR-194 | Retained and simplified as FR-V0-054–FR-V0-057 and FR-V0-080–FR-V0-084. |
-| FR-195–FR-211 | Simplified as FR-V0-062, FR-V0-070–FR-V0-072. Project move and capability transfer deferred. |
-| FR-212–FR-224 | Retained and simplified as FR-V0-070–FR-V0-072, FR-V0-080–FR-V0-084, FR-V0-096. |
-| FR-225–FR-232 | Simplified as FR-V0-090–FR-V0-094. Extended benchmark metrics deferred. |
-| FR-233–FR-239 | Explicitly revised: selected profile replaces Terra Low (FR-V0-091); historical obligations retained as FR-V0-090–FR-V0-094; broad claims remain prohibited (FR-V0-096). |
-| FR-240 | Retained as FR-V0-005. |
+| Accepted upstream | `7828491cc9d8e482eda4f7ca7bb2287fdbecca00` |
+| Accepted fork | `75eac78b27f20096e95b832034208aab0882693f` |
+| First target | `73215c55ebba6ce79c4e8597e047eb024ea64bb5` |
+| Extended target | `9e65f320a08ceb93528a22d718a4b3504a6a09b5` |
+| Git version | 2.56.0 |
+| First target | 63 upstream commits; exit 1; 4 conflicting paths; 11 stage records; tree `fc614b15d61330d26429451d383e1c1b7493d8a2`; provisional `5a10e16de1ad59ea296ac53315d902e36253bc65` observed; selected-endpoint parent verified |
+| Extended target | 852 upstream commits; exit 1; 51 conflicting paths; 152 stage records; tree `44dc35bebe2d48b164bf40b630451a30eb29404a`; provisional `95a5ab024bbf649f60ff4f7ba0db649b25b6d1c7` observed; selected-endpoint parent verified |
+| Stage object reachability | The historical probe observed that all captured stage IDs occurred in at least one retained base, endpoint, fork, or draft tree inventory. This is an observation, not a general precondition; future unreachable stage objects must be retained explicitly. |
+| Rename nuance | Two stage records for `packages/app/src/composer/composer.lab.tsx` are at different historical paths; stage identity need not match the same path across renames |
+| Adaptation scope | Historical manual adaptation of the full 852-commit interval touched 36 `packages/` paths absent from the mechanical draft; the draft is not the full adaptation scope |
 
-### 9.2 Success criteria
+The first historical fixture is an operator-selected acceptance fixture. The 852-commit run uses
+the ultimate target and no operator-prescribed intermediate endpoint. The historical provisional
+commit SHAs are observations; commit metadata, author, and timestamp can change commit identity
+even with identical tree and parent.
 
-| Original | V0 disposition |
+First-target conflict paths: `AGENTS.md`,
+`packages/ai/src/route/transport/http.ts`, `packages/ai/test/http-timeout.test.ts`,
+`packages/app/src/shell/titlebar/titlebar.tsx`.
+
+The first interval contains a material HTTP timeout ownership change involving the AI request
+executor, HTTP transport, timeout options, and tests. Preserve request-local adaptive Splash idle
+timing, explicit deadlines, cancellation, compaction calibration, and terminal observations.
+
+Focused historical checks were located but not executed against the proposed candidate:
+
+```sh
+# packages/ai
+bun test --timeout 30000 --only-failures test/http-timeout.test.ts \
+  test/request-transport.test.ts test/http-hooks.test.ts \
+  test/compaction-http.test.ts test/promise.test.ts
+bun run typecheck
+
+# packages/core
+bun run script/test.ts test/model-resolver.test.ts test/aisdk.test.ts \
+  test/session-compaction-transport.test.ts test/session-model-request-hooks.test.ts
+bun run typecheck
+```
+
+## 8. Supersession and Material Changes
+
+The archived V0 spec, plan, tasks, data model, research, quickstart, contracts, checklist, and
+scope-revision record remain byte-for-byte historical. They are not active obligations and must not
+enter active task execution or convergence.
+
+Constitution 2.0.0 is retained. The v0.1 simplifications—one pending external effect, conservative
+HOLD, and no exhaustive automatic crash recovery—retain the Constitution's recoverability
+requirement rather than weakening it. S00/S01 acceptance remains under Constitution 1.0.0 and is
+not retroactively reinterpreted.
+
+| V0 obligation or design | v0.1 disposition |
 | --- | --- |
-| SC-001, SC-003 | Retained as SC-V0-001. |
-| SC-002 | Retained as SC-V0-002. |
-| SC-004 | Retained as SC-V0-003. |
-| SC-005, SC-006 | Retained as SC-V0-004. |
-| SC-007 | Retained and revised as SC-V0-010. |
-| SC-008 | Deferred; V0 uses basic outcome records (FR-V0-060–FR-V0-064) without a replay engine or comparative-superiority claim. |
-| SC-009 | Simplified as SC-V0-011. |
-| SC-010 | Folded into SC-V0-012 reporting; extended metrics deferred. |
-| SC-011 | Superseded: mandatory prepared first edit removed by FR-V0-050–FR-V0-053. |
-| SC-012 | Deferred with focus work. |
-| SC-013 | Simplified by FR-V0-057. |
-| SC-014 | Deferred with registered command execution. |
-| SC-015 | Simplified into the deterministic mechanical-operation allowance in FR-V0-051. |
-| SC-016 | Retained as part of SC-V0-011. |
-| SC-017 | Revised to SC-V0-010. Selected profile replaces Terra Low. |
-| SC-018 | Retained as part of SC-V0-013. |
-| SC-019 | Revised to SC-V0-012. Still mandatory for final V0; uses an ordinary run and selected profile. |
-| SC-020 | Retained as SC-V0-013. |
+| Genuine-rebase integration, including FR-V0-013/FR-V0-041 | Replaced by net-delta semantics and exactly one `merge-tree` draft mechanism. |
+| Archived V0 contract | The archived V0 specification contains 56 numbered functional requirements (numbering extends to FR-V0-096 with gaps) and 13 success criteria; superseded by this compact v0.1 set and archived for history. |
+| PoC 32-table schema and approximately 20,575-line implementation | Not inherited; selective extraction and minimal state only; no PoC database migration. |
+| General planning/evidence hierarchy, calibration, route optimization, focus, provider reconstruction, configuration projection | Deferred or removed; no empty abstractions or fields. |
+| Named Terra Low or other model requirement | Removed; one configured non-frontier model must suffice. |
+| Separate historical replay engine | Not required; ordinary run on authorized checkout. |
+| 63-commit target as the endpoint-selection algorithm | Not a product assumption; it is the operator-selected first-acceptance fixture. Autonomous target-first selection is mandatory. |
+| 852-commit interval as first historical acceptance | Deferred to a subsequent ordinary measured run with its ultimate target supplied and no operator-prescribed intermediate endpoint; first acceptance uses the 63-commit fixture. |
+| Feature-commit consolidation | Optional post-maintenance operation; deferred and tree-preserving. |
+| Broad containment or OS-sandbox claim | Explicitly not claimed; trusted local repositories and approved checks only. |
+| Detailed Tasks before approval | Not generated; this is a proposal pending operator authorization. |
 
-### 9.3 Clarifications
+## 9. Approval Status
 
-See section 3.2. CL01 simplified, CL02 superseded for V0, CL03 revised, CL04–CL05 retained,
-CL06 superseded by the simple assignment default.
+The operator approved this specification and the architecture plan on 2026-12-04 and authorized
+Tasks generation. Implementation, Analyze, inference, Git mutation, schema migration, and
+historical acceptance remain subject to the applicable governance gates. Tasks generation does
+not authorize production-source changes.
+
+Constitution 2.0.0 remains active, the V0 PoC remains historical engineering evidence, the V0
+planning artifacts remain archived, and the pre-V0 archive and evidence directories remain
+untouched.

@@ -1,565 +1,611 @@
-# Tasks: ForkSync Autonomous Fork Maintenance (V0)
+# Tasks: ForkSync v0.1 — Two-Stage Delivery
 
 **Feature directory**: `specs/001-autonomous-fork-maintenance`
-**Input**: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md), [data-model.md](data-model.md), [contracts/](contracts/), [quickstart.md](quickstart.md), [v0-scope-revision.md](v0-scope-revision.md)
-**Governing Constitution**: `.specify/memory/constitution.md` v2.0.0
-**Status**: Tasks stage only. This revision authorizes no implementation, runtime probe,
-inference, historical run, Git mutation, schema migration, test change, acceptance, Analyze,
-Implement, or Convergence.
 
-**Planning identities**:
+**Input**: [spec.md](spec.md), [plan.md](plan.md), Constitution 2.0.0
 
-| Input | Identity |
+**Approved identities**:
+
+| Document | SHA-256 |
 | --- | --- |
-| Specification | `spec.md` SHA-256 `ddee38859faae816a9342876ec1f9d2a2bf5c0b7003ec868104da0a7f26a6f1d` |
-| Plan | `plan.md` SHA-256 `81ae79f2e7cd7eb897ec36271f974d0b9df7aa8a5c406d8beba23f4f46d8a728` |
-| Data model | `data-model.md` SHA-256 `495ed0ec7e229f5a55b5ee5a07eeff309cc6d0d31e48fd14e02c63e12d22ed1c` |
-| Constitution | `.specify/memory/constitution.md` v2.0.0 SHA-256 `c252880ff122629018a830da9f945ff40d47b3021cf95622d168c233ef821a7d` |
+| `spec.md` | `3472be24a85cb592271cd5c901f877fca400a8a653550b620ba29eafee02d3a5` |
+| `plan.md` | `b71d4f5e3487845d3c80e0ac58a14d6a4cc423f9994a2d4ee59da2499c03b48f` |
+| `.specify/memory/constitution.md` | `c252880ff122629018a830da9f945ff40d47b3021cf95622d168c233ef821a7d` |
 
-## 1. Accepted Implementation History (Preserved)
+**Status**: Two-stage delivery revision. This resolves the Analyze findings A01–A08 and X01–X04.
+Stage A is an independently useful product but not full v0.1 convergence. Stage B completes the
+remaining approved v0.1 contract. Analyze and implementation are not authorized by this file.
 
-S00 (T001–T013) and S01 (T046–T050) were independently accepted under Constitution 1.0.0. The
-task text, checkboxes, code, tests, evidence, and original acceptance provenance are unchanged.
-Do not reset, rewrite, or reinterpret these acceptances under Constitution 2.0.0.
+**Transition boundary**: Replace the V0 PoC's active responsibilities with one compact `forksync`
+package and CLI. Preserve the PoC in Git history and the design-history archives. Do not create a
+second active package, dual controller, compatibility facade, duplicate PoC archive, temporary
+fixed-commit selector, alternative Git engine, or PoC database migration.
 
-### S00 — Foundation (accepted)
+**Tests**: Behavioral acceptance checks, not one test per requirement. Independent review is
+required at the validation/acceptance and historical gates, not after every checklist task.
 
-- [x] T001 Create the installable package skeleton and console entry point in `pyproject.toml`, `src/forksync/__init__.py`, `src/forksync/__main__.py`, and `src/forksync/cli.py`; implement `forksync --help` and a JSON-capable `doctor` placeholder with stable exit codes and no runtime or Git mutation. Add `tests/unit/test_cli.py`. FR-212, FR-220, FR-240; slice S00; no external prerequisites.
-- [x] T002 Create the mandatory test layout and disposable Git fixture helper in `tests/__init__.py`, `tests/unit/__init__.py`, `tests/contract/__init__.py`, `tests/integration/__init__.py`, `tests/runtime/__init__.py`, `tests/historical/__init__.py`, `tests/fixtures/__init__.py`, and `tests/fixtures/git_repo.py`; the helper creates temporary repositories only under the test temporary directory and records the exact fixture path, branch, HEAD, and object format. FR-214, FR-227; slice S00; depends T001.
-- [x] T003 Implement typed identifiers, content identities, and fail-closed error outcomes in `src/forksync/ids.py` and `src/forksync/errors.py`; use the stable prefixes and SHA-256 content identities defined in `data-model.md` and map the operator-interface error categories to exit codes. Add `tests/unit/test_ids.py` and `tests/unit/test_errors.py`. FR-217, FR-221; slice S00; depends T001.
-- [x] T004 Implement strict configuration loading and authority boundaries in `src/forksync/config.py`; global configuration may hold runtime profiles, limits, security policy, and calibration defaults but must not declare projects; project configuration is controller-owned and versioned; unknown keys, duplicate declarations, unredacted secrets, and unsupported trust overrides fail closed. Add `tests/unit/test_config.py`. FR-206, FR-213, FR-215; data-model.md `config_snapshot.scope`, `config_snapshot.project_id`, `config_snapshot.version`, `config_snapshot.content_hash`, `config_snapshot.redacted_json`, `project.active_config_id`; slice S00; depends T003.
-- [x] T005 Implement the SQLite schema version, WAL connection, transaction context, forward-only migration infrastructure, and minimal foundation schema in `src/forksync/state/db.py` and `src/forksync/state/repositories.py`; refuse a newer schema, leave the prior file intact on migration failure, and cover durable write/restart read and rollback. S00 creates only `schema_meta`, `artifact`, `project` (including `created_at`/`updated_at`), `config_snapshot`, `run` (without the later checkpoint FK), `operation`, `dispatch_attempt`, `lock_lease`, and the minimum `runtime_installation`/`execution_profile`/`agent_session` identity records required by foundation foreign keys. Implement the necessary foreign-key dependency closure; SQLite must not contain active foreign keys referring to absent parent tables when foundation records are inserted or updated. Introduce genuinely required referenced identity tables or add the corresponding field/constraint through the later owning migration; never disable foreign-key enforcement or silently drop a canonical constraint. Do not create every future domain table upfront. Add `tests/unit/test_state_db.py`. FR-202, FR-215; data-model.md `schema_meta.version`, `schema_meta.applied_at`, `project.project_id`, `project.created_at`, `project.updated_at`, `run.run_id`, `run.status`, `run.phase`, `execution_profile.execution_profile_id`, `agent_session.session_id`; slice S00; depends T003, T004.
-- [x] T006 Implement the content-addressed artifact store in `src/forksync/state/artifacts.py`; write by temp file, fsync, rename, then insert the metadata row; verify SHA-256 and size on read; treat missing/corrupt content as invalidating dependents; prune orphans only after a reference scan. Add `tests/unit/test_state_artifacts.py`. FR-121, FR-192; data-model.md `artifact.sha256`, `artifact.size`, `artifact.media_type`, `artifact.relative_path`, `evidence.artifact_id`, `assignment_version.prompt_artifact_id`; slice S00; depends T005.
-- [x] T007 Implement the shared persistence interface in `src/forksync/state/persistence.py`; expose transactions, repositories, artifact references, and journal access without creating a second state owner; document that runtime, Git, evidence, and workflow consume this interface. Add `tests/contract/test_foundation_gate.py`. FR-146–FR-150; data-model.md `dispatch_attempt.attempt_id`, `operation.operation_id`; slice S00; depends T005, T006.
-- [x] T008 Implement the external-operation journal in `src/forksync/state/journal.py`; record intent, preconditions, expected old/new identities, observed state, and result before and after external boundary operations; support intended/started/completed/failed/ambiguous classification, including a distinct `session_create` operation subject. Add `tests/unit/test_state_journal.py`. FR-150, FR-170, FR-171; data-model.md `operation.subject_type`, `operation.subject_id`, `operation.kind`, `operation.state`, `operation.intent_json`, `operation.preconditions_json`, `operation.expected_old_json`, `operation.expected_new_json`, `operation.observed_json`, `operation.result_json`; slice S00; depends T007.
-- [x] T009 Implement durable dispatch-attempt records and session-creation-operation identity in `src/forksync/state/repositories.py`; record session creation as a distinct external operation before its boundary, reconcile it, persist the actual session identity and pre-dispatch session state, then persist the prompt/command attempt `prepared` and commit `potentially_sent` before the external boundary. S00 stores `assignment_id`/`assignment_version` as nullable correlation columns; the assignment FK is added by the S06 assignment migration so no active FK references an absent parent table. Record the controller phase separately from the external `execution_outcome`; a definite pre-boundary failure is `failed`, while an ambiguous/`potentially_sent` attempt remains recoverable through later observation and never becomes failed merely because evidence is pending. Preserve admission identity and prior-session state so a prior assistant turn cannot satisfy a later request, including same-session validation-feedback continuations. Add `tests/unit/test_state_dispatch_attempts.py`. FR-146–FR-155; N02; data-model.md `dispatch_attempt.attempt_id`, `dispatch_attempt.run_id`, `dispatch_attempt.assignment_id`, `dispatch_attempt.assignment_version`, `dispatch_attempt.session_id`, `dispatch_attempt.session_creation_operation_id`, `dispatch_attempt.role`, `dispatch_attempt.execution_profile_id`, `dispatch_attempt.kind`, `dispatch_attempt.request_hash`, `dispatch_attempt.requested_identity_json`, `dispatch_attempt.prior_session_state_json`, `dispatch_attempt.admission_identity_json`, `dispatch_attempt.phase`, `dispatch_attempt.execution_outcome`, `dispatch_attempt.prepared_at`, `dispatch_attempt.boundary_crossed_at`, `dispatch_attempt.observed_at`, `dispatch_attempt.http_status`, `dispatch_attempt.result_json`, `operation.subject_type`, `agent_session.session_id`, `agent_session.role`, `agent_session.status`; slice S00; depends T007, T008.
-- [x] T010 Implement repository lease foundation and recovery primitives in `src/forksync/state/locks.py`; one active lease per resource key, alias-safe resolution, owner PID/start and child observations, and no takeover on expiry or dead PID alone. Add `tests/unit/test_state_locks.py`. FR-160, FR-174, FR-203; data-model.md `lock_lease.resource_key`, `lock_lease.project_id`, `lock_lease.run_id`, `lock_lease.owner_pid`, `lock_lease.owner_start`, `lock_lease.child_observations_json`, `lock_lease.acquired_at`, `lock_lease.expires_at`, `lock_lease.reconciled_at`, `lock_lease.status`; slice S00; depends T005.
-- [x] T011 Implement minimal project/run repositories and the read-only `doctor` JSON envelope in `src/forksync/state/repositories.py` and `src/forksync/cli.py`; create stable project identity and a run record sufficient for real adapter tests, without claiming full project registration, target pinning, or checkpoint ownership. `project.created_at`/`project.updated_at` are persisted and covered. The later `run.start_checkpoint_id` FK is added by the S04 checkpoint-identity migration, not fabricated in S00. Add `tests/unit/test_state_repositories.py` and extend `tests/unit/test_cli.py`. FR-195–FR-199, FR-202, FR-206; data-model.md `project.project_id`, `project.human_id`, `project.active_config_id`, `project.status`, `project.created_at`, `project.updated_at`, `run.target_requested`, `run.target_pin`, `run.budget_snapshot_json`, `run.config_id`; slice S00; depends T005, T009.
-- [x] T012 Implement the foundation acceptance gate in `tests/contract/test_foundation_gate.py` and `tests/integration/test_foundation_restart.py`; use actual temporary SQLite files to prove durable writes, restart reads, artifact integrity, transaction rollback, incompatible newer schema refusal, foreign-key closure with no active reference to an absent parent table, dispatch-phase durability including session-creation-operation identity, and exclusive-ownership primitives. The gate executes every S00 mandatory module listed in the test-module manifest; no aggregate wrapper may hide a missing or zero-selected module. FR-214, FR-215; slice S00; depends T005–T011.
-- [x] T013 Document the foundation module boundaries, configuration authority, incremental schema/migration ownership, foreign-key closure policy, and no-second-state-owner rule in `docs/architecture.md` and `docs/configuration.md`; include the exact foundation test command, the complete S00 test-module manifest, and the evidence the gate must retain. FR-213, FR-220, FR-240; slice S00; depends T012.
+## Stage A — Directed ForkSync
 
-### S01 — Non-inference runtime compatibility (accepted)
+**Product outcome**: Working fork maintenance on an operator-selected upstream endpoint. The
+operator supplies the accepted pair, selected endpoint, and optionally a later ultimate target
+(defaulting to the selected endpoint). The planner assesses the selected endpoint and relevant
+final architecture before expensive implementation and may return an actionable HOLD with
+rationale. Automatic discovery or selection of alternative endpoints is not required.
 
-These tasks were originally listed in Phase 5 / US3. Their IDs, acceptance status, and text are
-preserved. S01 is non-inference compatibility only; it does not claim protected inference.
+**Stage A implementation slices (maximum four)**:
 
-Forward-looking references to S02–S11 or the old S06/S07 slice names inside accepted task text
-are historical planning context. The active destination for every unimplemented obligation is the
-V0 milestone map in section 2 and the per-ID record in `v0-scope-revision.md`. Accepted task text
-is not rewritten.
-
-- [x] T046 [US3] Implement independent runtime registration, executable/dependency-closure identity, and replacement detection in `src/forksync/runtime/registration.py` and `src/forksync/runtime/identity.py`; reject candidate-build paths and paths inside maintained repositories, and distinguish an unchanged restart from a replacement. This is non-inference compatibility work. Add `tests/runtime/test_runtime_identity.py`. FR-108, FR-116, FR-117; data-model.md `runtime_installation.installation_path`, `runtime_installation.realpath`, `runtime_installation.sha256`, `runtime_installation.version`, `runtime_installation.dependency_closure_hash`, `runtime_installation.source`, `runtime_installation.owner_uid`, `runtime_installation.registered_at`, `runtime_installation.status`; slice S01; depends S00.
-- [x] T047 [US3] Implement controlled private loopback launch with an explicit environment allowlist, controller-owned isolated home, fresh random password, loopback bind, and process observation in `src/forksync/runtime/launch.py`; do not inherit arbitrary proxy/TLS/CA/runtime-injection variables. Add `tests/runtime/test_runtime_launch.py`. FR-111, FR-114; data-model.md `runtime_process_observation.observation_id`, `runtime_process_observation.runtime_id`, `runtime_process_observation.pid`, `runtime_process_observation.owner_uid`, `runtime_process_observation.process_start`, `runtime_process_observation.executable_realpath`, `runtime_process_observation.bound_address`, `runtime_process_observation.tls_ca_mode`, `runtime_process_observation.observed_at`, `runtime_process_observation.result`, `runtime_process_observation.evidence_artifact_id`; slice S01; depends T046.
-- [x] T048 [US3] Implement distinct readiness stages and bounded plugin/model/command discovery for process, authenticated info, plugin/model barrier, and command registration in `src/forksync/runtime/readiness.py`; use controlled isolated startup and trusted source projection. Persist the trusted discovery manifest identity; authorization fields/behavior remain S02. Do not load arbitrary candidate-controlled executable extensions merely to discover available commands. An initially empty command registry is not a defect, and missing `speckit.implement` is not a runtime prerequisite. Add `tests/runtime/test_readiness.py`. FR-132, FR-133; data-model.md `command_manifest.name`, `command_manifest.status`, `execution_profile.status`; slice S01; depends T047.
-- [x] T049 [US3] Implement the authenticated loopback HTTP client, `/api/info` verification, bundled-CA attestation handling, and supported non-inference endpoint contracts in `src/forksync/runtime/http.py`; use the actual protocol/source schemas and do not invent endpoint fields. Do not dispatch a prompt or command. Add `tests/runtime/test_http.py`. FR-110, FR-118, FR-146, FR-147; data-model.md `trust_observation.kind`, `trust_observation.expected`, `trust_observation.observed`, `trust_observation.result`, `trust_observation.evidence_artifact_id`; slice S01; depends T047.
-- [x] T050 [US3] Implement the non-inference early compatibility gate in `tests/runtime/test_compatibility_gate.py`; establish authenticated startup, readiness, bounded plugin/model/command discovery, and non-inference API compatibility. Do not dispatch prompts or commands and do not claim protected inference. Record the exact runtime binary/version/hash and every unproven lane. If a required capability is missing, report the narrowest concrete blocker and stop. FR-225, FR-226; SC-017 not claimed; slice S01; depends T046–T049; runtime prerequisite: approved independent installation.
-
-## 2. V0 Scope Revision
-
-The operator authorized a lean V0 revision on 2026-12-03. The authoritative per-ID disposition
-of every unimplemented original task is in
-[v0-scope-revision.md](v0-scope-revision.md#5-original-task-disposition). Summary:
-
-| Original tasks | Disposition | V0 destination |
+| Slice | Tasks | Working outcome |
 | --- | --- | --- |
-| T014, T017, T020 | Retained/simplified | V010, V013/V019 |
-| T015, T016 | Simplified/consolidated | V020 |
-| T018, T019 | Simplified/deferred | V021; Spec Kit gate machinery deferred |
-| T021, T022 | Retained with profile revision | V023 |
-| T023–T026 | Retained/simplified | V013 |
-| T027, T028 | Simplified/deferred | V014; independent feasibility layer deferred |
-| T029–T031 | Simplified | V014 |
-| T032 | Deferred | Deterministic mechanical-patch specialist path |
-| T033 | Retained/simplified | V008 |
-| T034, T035 | Consolidated/superseded | V019 |
-| T036 | Simplified | V015 |
-| T037–T039 | Retained/simplified | V016 |
-| T040 | Simplified | V015/V016 |
-| T041 | Retained/simplified | V017 |
-| T042 | Retained/simplified | V018 |
-| T043 | Simplified | V017/V018 |
-| T044, T045 | Consolidated | V018/V019 |
-| T051 | Retained/simplified | V001 |
-| T052 | Simplified | V002 |
-| T053 | Deferred | Registered-command shell policy |
-| T054, T055 | Retained/simplified | V003 |
-| T056 | Deferred | Implementation-focus hook |
-| T057 | Retained with profile revision | V005 |
-| T058 | Simplified | V006 |
-| T059 | Deferred | Registered-command expansion |
-| T060, T061 | Retained/simplified | V004, V006 |
-| T062–T069 | Retained/simplified | V007–V008 |
-| T070–T073 | Retained/simplified | V009/V007 |
-| T074–T076 | Simplified/consolidated | V021, V012 |
-| T077–T078 | Deferred | Capability profiles/measurement identity |
-| T079–T080 | Retained/simplified | V010, V022 |
-| T081–T084 | Deferred | Detailed diagnostics, transfer, replay engine |
-| T085 | Retained/simplified | V022 |
-| T086 | Deferred | SC-008 calibration replay |
-| T087 | Retained/simplified | V021 |
-| T088 | Deferred | Project move |
-| T089 | Retained/simplified | V007/V021 |
-| T090 | Simplified | V001 |
-| T091 | Retained/simplified | V021 |
-| T092 | Retained/simplified | V004 |
-| T093 | Simplified | V023 |
-| T094–T095 | Deferred | Command discovery use, Spec Kit gate order |
-| T096 | Retained/simplified | V017 |
-| T097–T099 | Deferred | Command overrides, fallback machinery, Spec Kit governance e2e |
-| T100–T103 | Deferred | Implementation-focus profiles/diagnostics |
-| T104–T106 | Retained/simplified | V024 |
-| T107 | Superseded | V025 ordinary maintenance run; no replay engine |
-| T108 | Retained/simplified | V025/V026 |
-| T109 | Retained/simplified | V027 |
-| T110–T111, T113–T115 | Retained/simplified | V028–V030 |
-| T112 | Retained/simplified | V029 |
+| **S1** | T001–T008 | Transition guard, compact shared primitives, complete native OpenCode boundary, authority, sessions, role controls, M1 acceptance |
+| **S2** | T009–T012 | Merge-tree/commit-tree engine, compact durable state, lock, pending effect, recovery, ref transitions, M2 acceptance |
+| **S3** | T013–T019 | Selected-endpoint feasibility, coherent assignments, validation feedback, configurable slice review, ordinary and initial acceptance, single-endpoint controller, usable CLI, interrupt/resume |
+| **S4** | T020–T022 | First 63-commit historical fixture, actual accepted advance, Stage A convergence |
 
-Deferred items are outside the authorized V0 scope. They are not implementation failures and
-must not be reintroduced as V0 prerequisites. Unsupported mechanisms must be denied or reported
-unsupported.
+**Stage A acceptance**: An actual independently accepted historical advance through the ordinary
+product path using one approved non-frontier model across roles. HOLD is a bounded operational
+result but not Stage A success. The 63-commit fixture is acceptance evidence, not a hardcoded
+product assumption.
 
-## 3. Format
+**Stage A limitations**: No autonomous endpoint discovery/selection, no earlier-endpoint fallback,
+no multi-batch orchestration, and no later-target reassessment. The operator may select another
+endpoint; retained provisional work is preserved, new endpoint drafts originate from the latest
+accepted pair, and prior work is reusable only after applicability is re-established.
 
-`- [ ] Vnnn [P?] [USn?] Action and outcome with exact path; active FRs; milestone; dependencies
-and acceptance obligations.`
+## Stage B — Autonomous ForkSync
 
-- `[P]` marks a task that can proceed independently once its stated prerequisites are complete.
-- `[USn]` is used for active user-story work.
-- A task is not a model invocation. A milestone is a coherent implementation and acceptance
-  boundary, not a required number of assistant turns.
-- Tests are mandatory. Decisive invariants may be combined into milestone integration scenarios;
-  there is no test-module-per-feature rule and no target test count.
+**Product outcome**: Complete the remaining approved v0.1 requirements on the permanent Stage A
+batch path. Stage B adds autonomous target-first endpoint discovery and selection, bounded history,
+architectural feasibility, actual earlier-endpoint fallback, multi-batch execution, reassessment of
+the original target, applicability-gated reuse of retained work, non-resetting run budgets, and
+multi-batch recovery. It completes FR-V01-031–033 and SC-V01-019, including executable fallback
+histories and the distinction between controller mechanics and real-model semantic planning.
 
-## 4. V0 Task Inventory
+**Stage B provisional groups** (not a prematurely fixed slice schedule):
 
-### Milestone V02 — Minimal protected prompt execution and recovery
+| Group | Tasks | Working outcome |
+| --- | --- | --- |
+| **B1** | T023 | Autonomous endpoint discovery/selection and feasibility |
+| **B2** | T024–T025 | Multi-batch orchestration, fallback, reassessment, retained work, multi-batch recovery |
+| **B3** | T026 | 852-commit measured operation and full v0.1 convergence |
 
-**Included tasks**: V001–V006.
-**Acceptance outcome**: The supported ordinary-prompt path can be authorized, dispatched,
-observed, identity-verified, interrupted, and recovered without blind redispatch. This is the
-earliest executable product milestone, not yet fork maintenance.
+Stage B reuses the permanent Stage A controller, Git engine, store, and CLI. The extended target
+`9e65f320a08ceb93528a22d718a4b3504a6a09b5` is run subsequently without an operator-prescribed
+intermediate endpoint and remains non-prerequisite for the first usable release.
 
-- [x] V001 [US3] Implement the selected execution-profile configuration and trusted
-  configuration-source isolation for the ordinary prompt path in `src/forksync/config.py` and
-  `src/forksync/runtime/config_isolation.py`; require an explicitly selected provider, model,
-  variant, agent, and runtime profile; record the actual selected values; do not hardcode a
-  product default; inventory system/MDM, global, project/ancestor, instruction, agent, skill,
-  command, plugin, MCP, provider/endpoint, and environment sources; candidate/project overrides
-  must not affect the protected profile. Extend `tests/unit/test_config.py` and
-  `tests/runtime/test_v02_protected_path.py`. FR-V0-020–FR-V0-022, FR-V0-026–FR-V0-027;
-  data-model.md `execution_profile`, `config_snapshot`, `trust_observation`; depends S01.
-- [x] V002 [US3] Implement pre-dispatch authorization and unsupported-mechanism denial in
-  `src/forksync/runtime/authorization.py`; authorize the ordinary prompt role, selected profile,
-  agent/model/variant, scope, and permissions; reject candidate-controlled trust, profile,
-  permission, or acceptance overrides; explicitly deny registered-command execution, command
-  argument expansion, argument/agent/model overrides, callbacks, plugin-provided execution, and
-  implementation-focus hooks; a slash-prefixed string remains an ordinary prompt. Extend
-  `tests/runtime/test_v02_protected_path.py`. FR-V0-022, FR-V0-027–FR-V0-028; depends V001.
-- [x] V003 [US3] Implement session creation, durable dispatch attempts, current-turn terminal
-  attribution, and post-execution identity verification in `src/forksync/runtime/sessions.py`;
-  record `session_create` as a distinct operation before its boundary; persist the actual session
-  identity; persist `prepared` and `potentially_sent` before the prompt boundary; observe the
-  current turn; record actual provider/model/variant/agent; an earlier turn or idle record must
-  not satisfy a later request; a mismatch is a security failure. Extend
-  `tests/runtime/test_v02_protected_path.py` plus focused unit tests using the existing S00
-  repositories. FR-V0-022–FR-V0-024, FR-V0-026; data-model.md `agent_session`,
-  `dispatch_attempt`, `operation`; depends V002.
-- [x] V004 [US3] Implement dispatch ambiguity, restart recovery, and credential exclusion in
-  `src/forksync/runtime/sessions.py` and the existing state owners; reconcile a
-  `potentially_sent` attempt and an interrupted session creation; never blindly redispatch;
-  block checkpoint advance on an unknown outcome; ensure credentials, server passwords, and
-  private prompts are absent from ordinary logs, public evidence exports, configuration snapshots,
-  and error output; retain only authorized project-private prompt evidence. Extend
-  `tests/runtime/test_v02_protected_path.py`. FR-V0-024–FR-V0-026; SC-V0-004; depends V003.
-- [ ] V005 [US3] Execute and record the first actual protected ordinary-prompt inference using
-  the operator-selected compatible local fixture if available; verify pre-dispatch
-  authorization, controlled trusted startup, actual identity, and terminal attribution; record
-  the exact profile and runtime identity; do not inspect credentials; do not claim remote route
-  trust; if the runtime or profile is unavailable, report HOLD rather than substitute a
-  simulated result. Add the real integration observation to
-  `tests/runtime/test_v02_protected_path.py`. FR-V0-020–FR-V0-026; SC-V0-010 partial; depends
-  V001–V004. Before the first real request, establish all applicable pre-dispatch controls,
-  including effective role permissions, exact local route, and enforceable resource limits.
-- [x] V006 [US3] Implement the small structured V0 gate runner in `tests/support/v0_gate.py`
-  using `unittest.TestLoader`/`TestResult`; record the selected module and test identifiers,
-  result, source identity, and required real integration observations without parsing text
-  output. Run the V02 gate: configuration isolation, pre-dispatch denial, ordinary prompt
-  dispatch, current-turn attribution, actual identity, ambiguous/restart recovery, credential
-  exclusion, unsupported-mechanism denial, and the real inference observation. Update
-  `docs/architecture.md` only if the implemented boundary needs correction. FR-V0-080–FR-V0-084;
-  milestone V02; depends V001–V005.
+**Task count**: 26 total — Stage A 22 (Setup 1, Foundational 2, US2/M1 5, US3/M2 4, US1/M3 core 5,
+US4/M3 operator 2, US1/M3 historical 2, Stage A convergence 1); Stage B 4 (US1 3, US4 1).
 
-**V02 acceptance**: The gate reports the actual selected tests and results. The real inference
-observation is present, or the protected claim is HOLD. Synthetic transport alone does not
-satisfy the real-inference portion.
+---
 
-### Milestone V03 — Git integration, checkpoint recovery, and target-first selection
+## Phase 1: Setup
 
-**Included tasks**: V007–V012.
-**Acceptance outcome**: A genuine rebase can be selected from the final target, executed,
-captured during conflict, committed by the controller, promoted, and recovered after
-interruption. Target-first behavior is demonstrated before the first useful maintenance run.
+- [ ] T001 Verify the transition guard in `src/forksync/` and `tests/` before any legacy replacement:
+  capture exact Git commit/tree/blob identities for the production and test content being replaced
+  — the design-history manifests cover historical documents, not production/test retention —
+  confirm there are no unknown operator changes, and record the replacement/deletion order. Do not
+  duplicate the PoC, create a second package, or migrate the PoC database. Acceptance: actual
+  production/test content is recoverable from Git; unknown changes produce HOLD; no legacy file is
+  removed before its replacement passes. FR-V01-080–081; SC-V01-015–016.
 
-- [x] V007 [US4] Implement project registration, repository identity/path, target pinning, and
-  lease binding in `src/forksync/projects.py`; verify repository fingerprint, authorized
-  checkout and integration branch, clean state, immutable target, and alias-safe exclusive
-  lease; add the forward-only migration for `repository_identity` and `project_path`. Add
-  `tests/unit/test_projects.py`; extend `tests/integration/test_v03_git_target_first.py`.
-  FR-V0-040, FR-V0-072; data-model.md `repository_identity`, `project_path`, `run`;
-  depends S00.
-- [x] V008 [US4] Implement Git topology preflight, controlled execution, genuine rebase,
-  backup refs, conflict/draft capture, controller-owned staging/continuation/commit, and
-  committed candidate identity in `src/forksync/gitops/topology.py`,
-  `transaction.py`, and `draft.py`; support only the ordinary rebase topology, with explicit
-  argv, isolated Git config/environment, no hooks/signing/editors/autostash/submodule
-  recursion/credential helpers, and intent before every mutation; add the forward-only
-  migration for `batch`, `draft_state`, `candidate`, and their required `checkpoint` and
-  `contract_version` parent storage (no production acceptance yet). Extend
-  `tests/integration/test_v03_git_target_first.py`. FR-V0-040–FR-V0-043; data-model.md
-  `batch`, `draft_state`, `candidate`, `operation`; depends V007.
-- [x] V009 [US4] Implement checkpoint eligibility input, promotion, ref/DB reconciliation,
-  rollback, and crash recovery in `src/forksync/state/promotion.py`,
-  `src/forksync/gitops/checkpoint.py`, and `src/forksync/gitops/recovery.py`; sequence
-  eligibility → intent → ref → observed ref → SQLite commit → accepted; preserve accepted
-  checkpoints; never lose unknown user work; add the forward-only migration for `checkpoint_promotion` and `run.start_checkpoint_id`;
-  reuse V008 checkpoint storage. Extend
-  `tests/integration/test_v03_git_target_first.py`. FR-V0-041–FR-V0-044; SC-V0-004;
-  data-model.md `checkpoint`, `checkpoint_promotion`; depends V008.
-- [x] V010 [US1] Implement target-first endpoint selection and the two independent workload
-  controls in `src/forksync/maintenance.py` and `src/forksync/evidence/collector.py`; start from
-  the pinned target, compute net upstream change, surviving/replaced owners, APIs/callers,
-  dependencies, conflicts, keepers, and deleted files; prefer direct adaptation when
-  manageable; decompose internally before reducing the interval; evaluate a bounded set of
-  earlier coherent endpoints only when interval evidence justifies it; consume supplied verified
-  keeper/semantic evidence in V03 fixtures, using the real V013 import and V05 outcomes only
-  when available. Unknown semantics require bounded investigation, not guessed feasibility. Produce
-  `target_selected`, `assignment_decomposition`, `earlier_endpoint_selected`, `needs_evidence`,
-  or `hold`; no per-commit model call, learning algorithm, or global route optimizer. Extend
-  `tests/integration/test_v03_git_target_first.py` with the five required target-first fixture
-  behaviors. FR-V0-010–FR-V0-016; SC-V0-005–SC-V0-009; data-model.md `batch`,
-  `maintenance_outcome` (optional input from V05, not a V03 table dependency); depends V007.
-- [x] V011 [US4] Implement the initial-acceptance discriminator and generic onboarding path in
-  `src/forksync/state/promotion.py` and `src/forksync/maintenance.py`; support
-  `acceptance_kind=initial` with no base and no fabricated parent, and `migration` with an
-  accepted base; use fixture eligibility only for isolated V03 promotion tests; do not claim a
-  real initial checkpoint before V018. Extend
-  `tests/integration/test_v03_git_target_first.py`. FR-V0-044; data-model.md `candidate`,
-  `checkpoint`; depends V009.
-- [x] V012 [US4] Implement the V03 gate in `tests/integration/test_v03_git_target_first.py`:
-  genuine clean and conflicting rebases, `HEAD != F0`/dirty/alias/unrelated-branch negatives,
-  draft capture, controller commit, interrupted rebase and promotion, ref-created/DB-missing and
-  DB/ref-missing reconciliation, rollback preserving accepted checkpoints, lease/child safety,
-  and the five target-first fixture behaviors. FR-V0-040–FR-V0-044, FR-V0-010–FR-V0-016;
-  SC-V0-004–SC-V0-009; milestone V03; depends V007–V011.
+---
 
-**V03 acceptance**: Synthetic Git and target-first evidence only. No real protected inference,
-keeper acceptance, or historical claim is made here.
+## Phase 2: Foundational
 
-### Milestone V04 — Simple adaptation, validation, review, and checkpoint acceptance
+**Purpose**: Minimal shared primitives and test controls. No compatibility layer or full schema.
 
-**Included tasks**: V013–V019.
-**Acceptance outcome**: A genuine conflict/adaptation receives a simple assignment, controller
-validation, fresh independent review, bounded repair, and a real accepted initial or ordinary
-checkpoint. No prepared-first-edit or full planning framework is required.
+- [ ] T002 Implement compact typed outcomes, project inputs, and maintenance-document loading in new
+  active modules `src/forksync/outcomes.py`, `src/forksync/project_inputs.py`, and
+  `src/forksync/knowledge.py`; do not rewrite legacy `src/forksync/config.py` or
+  `src/forksync/errors.py` while their consumers exist, and do not add a compatibility facade or
+  projection layer. Load Contract/Keepers/Seams identities, selected native profile/provider/model/
+  variant/role, approved validation entry points, and limits; fail closed on missing or ambiguous
+  authority. Add `tests/unit/test_compact_primitives.py` and `tests/unit/test_knowledge.py`.
+  Acceptance: new code uses the new modules; valid inputs load deterministically; missing docs,
+  unauthorized profiles, and contradictory limits fail closed. FR-V01-010–012, FR-V01-040–042,
+  FR-V01-060; SC-V01-013.
+- [ ] T003 [P] Add small runtime test support in `tests/support/runtime_fixture.py`: bounded
+  stdio ready URL/auth/process/session/message/pagination/interruption controls, plus a loopback
+  scripted provider exercising the actual executable. Extract relevant request handlers, not the
+  legacy indefinite text-listener lifecycle. Keep scripted controls distinct from real configured
+  inference; a fake server cannot prove native tool authority. No Git fixture until T010.
+  Acceptance: decisive positive/negative M1 checks and bounded resource cleanup.
+  FR-V01-040–044, FR-V01-070; SC-V01-005, SC-V01-007.
 
-- [ ] V013 [US2] Implement contract/keeper import, deterministic impact evidence, and simple
-  applicability in `src/forksync/evidence/collector.py`; import approved contract versions and
-  keeper semantics without hardcoded filenames; collect old/new source, changed paths, deleted
-  files, conflicts, callers, owners, tests, keepers, prior findings, and draft identity; store
-  evidence metadata with the existing artifact owner; applicability uses source/dependency/
-  contract/assertion/environment identity including deletions; uncertain applicability reruns
-  the affected validation. Activate V008 `contract_version` storage and add `keeper` and
-  `evidence`; V016 owns `keeper_validation` after `validation_definition` exists. Extend `tests/integration/test_v04_acceptance.py`.
-  FR-V0-050, FR-V0-057; data-model.md `contract_version`, `keeper`, `keeper_validation`,
-  `evidence`; depends V008.
-- [X] V014 [US2] Implement the deterministic simple assignment builder in
-  `src/forksync/assignment/builder.py`; include exact repository/target or candidate/draft
-  identity, authorized scope, relevant changes/conflicts, approved behavior/keepers,
-  restrictions, validation commands, and acceptance requirements; store the actual prompt as an
-  artifact; create an immutable new revision when a premise materially changes; allow the
-  implementation agent to inspect source and choose the engineering solution; do not require a
-  separated planning session, complete edit map, feasibility layer, or prepared first edit. Add
-  the forward-only migration for `assignment` and `assignment_revision`. Extend
-  `tests/integration/test_v04_acceptance.py`. FR-V0-050–FR-V0-053; depends V013.
-- [X] V015 [US2] Implement implementation execution, complete-work accounting, and bounded
-  repair in `src/forksync/maintenance.py` and `src/forksync/runtime/sessions.py`; use the
-  supported ordinary prompt path; a completed assistant turn is not a completed scope; allow
-  bounded local investigation and correction inside the authorized scope; if evidence
-  invalidates the decision or scope, return to a new assignment revision; do not require a
-  first-edit pattern. Extend `tests/integration/test_v04_acceptance.py`. FR-V0-051–FR-V0-054;
-  depends V014.
-- [ ] V016 [US2] Implement operator-owned validation policy, exact argv execution, and keeper
-  integrity in `src/forksync/validation/policy.py`, `runner.py`, and `keepers.py`; execute
-  approved argv/cwd without a shell, preserve real exit codes and raw output, reject
-  candidate-controlled commands and zero-selected mandatory keeper selectors, include deleted
-  files in applicability, and require operator authority plus independent assertion-preserving
-  approval for a validation-definition change. Add the forward-only migration for
-  `validation_definition`, `validation_run`, and `keeper_validation`. Extend
-  `tests/integration/test_v04_acceptance.py`. FR-V0-054–FR-V0-057; SC-V0-002; depends V013.
-- [ ] V017 [US2] Implement fresh independent read-only review, typed findings, HOLD, and
-  targeted repair in `src/forksync/validation/review.py`; the review session is not the
-  implementation session, cannot edit, invoke shell, or mutate Git; the verdict is advisory; a
-  critical/security finding or inconclusive result is not a pass; close only affected findings
-  and keep unresolved findings open. Add the forward-only migration for `review`, `finding`, and
-  `hold`. Extend `tests/integration/test_v04_acceptance.py`. FR-V0-054; SC-V0-002–SC-V0-003;
-  depends V015, V016.
-- [X] V018 [US2] Implement acceptance eligibility and real initial/ordinary checkpoint
-  onboarding in `src/forksync/validation/acceptance.py` and
-  `src/forksync/state/promotion.py`; bind eligibility to the committed candidate, approved
-  contract, all keepers, review closure, execution profile, lease, and no blocking ambiguity;
-  perform real initial acceptance with `acceptance_kind=initial`, no fabricated parent, exact
-  U0/F0/tree identity, approved contract/keepers, targeted missing validation/review, and the
-  existing promotion mechanism; reject an ordinary migration candidate without an accepted
-  base; permit ordinary rebase only after initial acceptance. Extend
-  `tests/integration/test_v04_acceptance.py`. FR-V0-044, FR-V0-054–FR-V0-057; SC-V0-002–
-  SC-V0-003; depends V009, V011, V016, V017.
-- [ ] V019 [US2] Implement the V04 gate in `tests/integration/test_v04_acceptance.py`: a
-  genuine conflicting rebase, semantic adaptation, keeper preservation, weak/deleted/relocated
-  keeper negatives, deleted-file applicability, candidate-controlled validation rejection,
-  validation-definition change approval, fresh review, bounded repair, exact candidate binding,
-  and real initial plus ordinary checkpoint acceptance. FR-V0-050–FR-V0-057; SC-V0-002–
-  SC-V0-003; milestone V04; depends V013–V018.
+---
 
-**V04 acceptance**: Real initial acceptance and ordinary checkpoint promotion on synthetic
-repositories. No real protected inference claim is added by this milestone alone.
+## Phase 3: User Story 2 — Trusted Native OpenCode Execution / Stage A S1
 
-### Milestone V05 — Autonomous loop, basic adaptation, and operator CLI
+**Goal**: Complete native protected execution before the controller exists.
 
-**Included tasks**: V020–V023.
-**Acceptance outcome**: One controller-owned loop advances a synthetic fork autonomously through
-the real supported runtime, reports actionable HOLD/status, keeps projects isolated, and records
-basic outcomes without a calibration engine.
+**Independent Test**: Selected executable preflight; actual planning, implementation, and review
+turns; two-assignment continuation; prior-turn rejection/pagination; authoritative tool authority
+including Code Mode; credential exclusion; fail-closed interruption.
 
-- [ ] V020 [US1] Implement the single controller-owned maintenance loop and typed outcomes in
-  `src/forksync/maintenance.py`; sequence authorize/onboard → pin target → select endpoint →
-  rebase → adapt → validate → review → repair/accept → next/HOLD; reject unknown transitions;
-  bound repair loops and detect repeated findings or lack of progress; do not encode every
-  reasoning action as a durable state or build a general workflow engine. Extend
-  `tests/integration/test_v05_loop.py`. FR-V0-001–FR-V0-004, FR-V0-070–FR-V0-071;
-  SC-V0-001; depends V018, V010.
-- [ ] V021 [US6] Implement the operator CLI lifecycle and actionable status in
-  `src/forksync/cli.py`; support init, plan, run, status, interrupt, resume, recover, and thin
-  runtime register/verify commands reusing accepted S01 registration;
-  `status` reports the exact stage, unresolved obligation, initial-acceptance state, current
-  interval/assignment, lease, profile, and next permitted action without database inspection;
-  enforce project isolation and alias-safe mutation; return exit 3/HOLD for unsupported
-  governance automation or missing mandatory infrastructure. Extend
-  `tests/integration/test_v05_loop.py`. FR-V0-003, FR-V0-062, FR-V0-070–FR-V0-072;
-  SC-V0-011; depends V020.
-- [ ] V022 [US5] Implement basic maintenance outcomes and simple independent adjustments in
-  `src/forksync/outcomes.py`; record supported profile, interval, assignment scope, accepted
-  progress, duration, available token/cost, repair attempts, human interventions, and failure
-  category; unavailable values remain null; keep a valid batch when only an assignment is
-  oversized; select an earlier endpoint only on interval-level evidence; grow only after
-  accepted manageable work; enforce or honestly report hard limits. Add the forward-only
-  migration for `maintenance_outcome`. Extend `tests/integration/test_v05_loop.py`.
-  FR-V0-060–FR-V0-064; depends V020.
-- [ ] V023 [US1] Implement the V05 gate in `tests/integration/test_v05_loop.py` with two
-  distinct evidence legs: a synthetic autonomous end-to-end run (no real inference required)
-  and a complete supported workflow run through the real runtime and selected profile. Verify
-  target-first selection, keeper preservation, controller validation/review/acceptance, zero
-  routine human confirmations, actionable HOLD, multi-project isolation, and basic outcome
-  records. A simulated runtime cannot satisfy the protected leg; synthetic evidence cannot
-  satisfy the historical layer. FR-V0-001–FR-V0-016, FR-V0-060–FR-V0-072; SC-V0-001–SC-V0-011;
-  milestone V05; depends V019–V022.
+- [ ] T004 [US2] Implement the compact native OpenCode boundary in
+  `src/forksync/runtime/native.py`: selected executable hash/version identity,
+  `serve --stdio --hostname 127.0.0.1 --port 0`, JSON ready URL, literal loopback, authenticated HTTP,
+  `/api/info` PID/TLS checks, stdout/stderr drain, bounded startup, stdin-close shutdown, and
+  owned-process verification. Use OpenCode source revision
+  `33681ab40c65a3d62a33ad35f25e6a5f0fff772c`, especially
+  `packages/cli/src/server-process.ts`; extract only small mechanics from
+  `src/forksync/runtime/identity.py`, `launch.py`, `http.py`, and `tests/runtime/test_http.py`. Do
+  not reuse registration, readiness, command discovery, or provider projection. Add
+  `tests/runtime/test_native_boundary.py`. Acceptance: authenticated 200, unauthenticated 401,
+  PID/TLS match, clean stdin exit, and wrong binary/URL/auth/owner fail closed. FR-V01-041–044;
+  SC-V01-007, SC-V01-012.
+- [ ] T005 [P] [US2] Implement trusted profile and pre-dispatch authority in
+  `src/forksync/runtime/authority.py`: private native configuration/state, project-configuration
+  disable, and authorization of runtime/profile identity, provider route, role, permissions,
+  provider/model/variant, and applicable trusted configuration before inference; account for system
+  and macOS managed configuration; reject candidate or ambient authority expansion; exclude
+  credentials/authentication data from prompts, model-visible evidence, logs, status, and exports;
+  configure native implementation-first agent `system` instructions. Use OpenCode
+  `packages/schema/src/config/agent.ts`, `packages/core/src/config/plugin/agent.ts`,
+  `packages/core/src/permission.ts`, and `packages/core/src/config/discovery.ts`; extract from
+  `src/forksync/runtime/authorization.py` and `config_isolation.py`. Add
+  `tests/runtime/test_authority.py`. Acceptance: allowed profile passes; unauthorized route, role,
+  model, permission, or profile fails; project/system config cannot expand authority; native
+  `system` field applies. FR-V01-040–044, FR-V01-050; SC-V01-007, SC-V01-013.
+- [ ] T006 [US2] Implement the protected session protocol in
+  `src/forksync/runtime/session.py`: session creation with agent/model/permissions; ordinary
+  prompt, wait, interrupt, and running-session observation; descending message pagination with
+  opaque `cursor.next`, unchanged type filter, and inbox exclusion; earlier-message rejection;
+  exact current-turn attribution; and implementation-session continuation across two distinct
+  assignments with different write scopes. After attributed completion, no pending input/approval
+  and quiescence, PATCH the full next permissions array, require 204 and exact GET readback of
+  session identity and ordered rules before dispatch. Ambiguous updates block dispatch until
+  reconciled. Reuse the native session export mechanism and keep records recoverable on HOLD.
+  Use OpenCode `packages/protocol/src/groups/session.ts`,
+  `packages/server/src/handlers/session.ts`, `packages/server/src/handlers/message.ts`, and
+  `packages/protocol/src/groups/message.ts`; extract from `src/forksync/runtime/sessions.py` and
+  `http.py`. Add `tests/runtime/test_session_protocol.py`. Acceptance: a prior turn cannot satisfy
+  the current request; cursor rules are enforced; two assignments continue one implementation
+  session; ambiguous interruption fails closed. Use native compaction and background behavior;
+  M1 uses in-memory attempt records, with durable restart reconciliation in S2/S3. Do not implement
+  custom compaction. FR-V01-044, FR-V01-050–052; SC-V01-006.
+- [ ] T007 [US2] Implement protected role turns and authoritative tool evidence through
+  `src/forksync/runtime/session.py` and `authority.py`: actual planning, implementation, and fresh
+  read-only review turns; deterministic positive/negative evidence across the actual exposed tool
+  catalog, including direct tools, Code Mode, and equivalent execution paths — absence of one direct
+  edit tool is not proof; implementation may edit approved paths; planner/reviewer cannot edit,
+  invoke Git/shell, reach external resources, or modify trusted state. Add
+  `tests/runtime/test_role_authority.py` and protection evidence. Distinguish scripted-provider
+  controls from real configured non-frontier-model inference; verify credential exclusion.
+  Acceptance: tool controls are decisive across all exposed authority paths; a model self-report is
+  insufficient; deny execute in every role, disable opencode.tools and formatter, and verify actual
+  direct-tool catalogs. In one implementation session prove A-only edit, then B-only edit after
+  replacement/readback, with old-scope and sentinel bytes unchanged; exercise native compaction
+  without a custom compaction mechanism. Reject ambiguous, wildcard, symlink or hard-link edit
+  targets and incompatible filesystem case semantics. No fallback, title-model, compaction-model,
+  shell, or Git authority leak.
+  FR-V01-043–044, FR-V01-051; SC-V01-005–006.
+- [ ] T008 [US2] Run the M1 execution gate and complete the runtime transition: use the selected
+  dev-v2.4.2 executable (keep the old pin intact; do not transfer executable-specific evidence),
+  record hash/version, authenticated `/api/info` 200, unauthenticated 401, PID/TLS, stdin exit 0,
+  planning/implementation/review turns, two-assignment continuation, attribution/pagination,
+  role/tool authority including Code Mode, interruption/fail-closed behavior, and credential
+  exclusion. Retire obsolete active runtime modules/tests (`registration.py`, `readiness.py`, old
+  command discovery/projection, compatibility tests) once their consumers no longer use them. Add
+  `tests/runtime/test_m1_acceptance.py` and ordinary M1 acceptance evidence under
+  `evidence/forksync-v0.1-m1-*/`.
+  Acceptance: M1 passes; a HOLD is recorded as bounded evidence but is not a pass and blocks S3+
+  and Stage B; one runtime owner remains; no custom provider adapter, compaction, or Spec Kit
+  runtime; no full-SQLite claim. FR-V01-040–044, FR-V01-050–052, FR-V01-080–081; SC-V01-005–007,
+  SC-V01-015.
 
-**V05 acceptance**: The synthetic product path is complete. Historical acceptance is not claimed.
+---
 
-### Milestone V06 — Real historical OpenCode demonstration
+## Phase 4: User Story 3 — Net-Delta Git and Behavior Preservation / Stage A S2
 
-**Included tasks**: V024–V026.
-**Acceptance outcome**: The ordinary product path is exercised on a frozen, nontrivial historical
-OpenCode interval on an authorized dedicated checkout, producing an independently accepted
-advance or an honest HOLD.
+**Goal**: Complete the controller-owned draft, durable recovery, and ref transition path.
 
-- [ ] V024 [US1] Implement read-only historical input freeze and authorized-checkout
-  verification in `src/forksync/maintenance.py`; select and record the reachable consecutive
-  upstream interval, actually accepted starting upstream/fork pair, bounded benchmark endpoint
-  separate from the extended target, complete approved contract/keepers or an explicitly
-  approved derivative contract, revision-appropriate validation definitions, evidence-reuse
-  applicability, and the dedicated checkout identity; do not mutate Git or treat read-only
-  discovery as mutation authority; do not create worktrees. Extend
-  `tests/historical/test_v06_historical.py`. FR-V0-092–FR-V0-093; depends V023.
-- [ ] V025 [US1] Execute the ordinary historical maintenance run in
-  `src/forksync/maintenance.py` on the verified dedicated checkout using the selected profile;
-  perform genuine rebase, adaptation if needed, controller validation, fresh independent
-  review, repair, and checkpoint acceptance through the existing path; record exact interval,
-  starting/ending identities, keepers, human interventions, duration, available tokens/cost,
-  repairs, and failure category; never use a replay engine, synthetic substitute, or the active
-  development checkout destructively. Extend `tests/historical/test_v06_historical.py`.
-  FR-V0-090–FR-V0-095; SC-V0-012; depends V024.
-- [ ] V026 [US1] Implement the V06 gate and historical report in
-  `tests/historical/test_v06_historical.py`; independently accept the produced advance or report
-  HOLD with the exact missing prerequisite; reject a documentation-only transition, generated
-  plan, successful invocation, unaccepted candidate, or synthetic pass; record measured human
-  intervention and the actual execution profile. FR-V0-090–FR-V0-095; SC-V0-012; milestone V06;
-  depends V025.
+**Independent Test**: Synthetic Git histories and interruption boundaries; exact `merge-tree`
+evidence, provisional commits, unreachable stage-object retention, one pending effect, safe
+rollback/retry, ambiguous HOLD, preserved attempts, accepted-ref CAS, original branch untouched.
 
-**V06 acceptance**: SC-V0-012 is established or honestly HOLD. An honest HOLD does not authorize
-final V0 acceptance PASS.
+- [ ] T009 [P] [US3] Implement the compact operational store in `src/forksync/store.py`: one small
+  SQLite schema for project authority/checkpoint, run/target/endpoint attempts/branch, retained
+  provisional work, assignment/attempt/session identity, obligations/findings/progress, one
+  outstanding pending effect, and accepted candidate/evidence; WAL/foreign keys/forward-only minimal
+  setup; canonical repository OS lock. Do not build the old 32-table schema, lease manager, generic
+  journal, artifact platform, or PoC migration. Add `tests/state/test_store.py`. Acceptance: restart
+  reads, alias-safe lock, one pending effect, contradictory observations preserved, unknown schema
+  HOLD. FR-V01-060–063; SC-V01-009–011, SC-V01-015.
+- [ ] T010 [P] [US3] Implement the net-delta Git engine in `src/forksync/git_engine.py`: verify the
+  authorized checkout and exact accepted pair/selected endpoint before any mutation. Supply the
+  disposable Git fixture (`tests/support/git_fixture.py`) and bounded byte-safe Git reads and
+  mechanical identity checks consumed by S3; parse merge-tree NUL output directly, not a legacy
+  text-mode rebase index reader. Use exactly the
+  approved `git merge-tree --write-tree --messages -z` command and 0/1/other exit handling; preserve
+  result tree, exact `(path, mode, stage, object ID)` records, absent sides, typed messages, related
+  paths; retain base/endpoint/fork/draft refs and explicitly retain otherwise unreachable stage
+  objects; create the initial provisional commit via `git commit-tree` with the selected endpoint as
+  sole parent; permit provisional slice chains and non-compiling states; create the final candidate
+  with the endpoint as sole parent; leave the original fork branch, unknown changes, and publication
+  state untouched. Mechanical fixture verification uses disposable repositories or read-only object
+  inspection; do not mutate the authorized historical checkout or run historical inference before
+  T020/T021. Add `tests/git/test_draft_engine.py`. Acceptance: exact tree/stage evidence when the
+  environment matches; rename nuance preserved; no rebase/cherry-pick/patch fallback; no
+  worktree/push/publication; no SQLite source duplication. FR-V01-020–027, FR-V01-005;
+  SC-V01-002–004, SC-V01-011.
+- [ ] T011 [US3] Integrate `git_engine.py` with `store.py` for durable recovery and promotion: persist
+  one pending external-effect intent with expected old/new refs before branch/ref effects; reconcile
+  interruption; support continuation of a safe existing draft from the last applicable provisional
+  anchor when durable state and effects reconcile; support rollback of a failed assignment and fresh
+  implementation-session evidence; preserve abandoned endpoint attempts; promote the exact candidate
+  through accepted-ref CAS then SQLite completion; reconcile pending promotion on restart; unexpected
+  ref identity produces HOLD; no unconditional destructive cleanup. New endpoint drafts originate
+  from the latest accepted pair; earlier work is reusable only after applicability is established.
+  Add `tests/integration/test_m2_recovery.py` with interruption at draft, branch, ref-CAS, and
+  promotion boundaries. S2 owns the single pending-effect record; S3 uses it for model turns and
+  uncertain validation effects with S1 observations. Acceptance: no lost accepted checkpoint or
+  safe provisional anchor, no blind
+  replay, no unrelated branch/unknown-work mutation, exact ref/DB reconciliation. FR-V01-022–027,
+  FR-V01-060–062; SC-V01-003, SC-V01-006, SC-V01-009–011.
+- [ ] T012 [US3] Run the M2 execution gate and complete the Stage A Git/state transition using
+  synthetic/disposable repositories or read-only object verification, not the authorized historical
+  checkout and not historical inference: clean and conflicted drafts, non-compiling provisional
+  state, unreachable stage object, interruption at branch activation/ref CAS/promotion, safe
+  provisional-anchor resume, recovered HOLD, retained endpoint attempt, unchanged original branch,
+  and no worktree/push/publication. Retire obsolete active Git/state modules/tests only as their
+  active consumers are replaced; do not add compatibility facades or a second controller. Add
+  `tests/integration/test_m2_git.py` and evidence under `evidence/forksync-v0.1-m2-*/`. Acceptance:
+  M2 passes; HOLD is bounded evidence and blocks S3+ and Stage B, not a pass; no dual
+  controller/database; legacy removal only after retention is verified. FR-V01-020–027,
+  FR-V01-060–063, FR-V01-080–081; SC-V01-002–004, SC-V01-009–011, SC-V01-015–016.
 
-### Milestone V07 — Operator documentation and final V0 acceptance
+---
 
-**Included tasks**: V027–V030.
-**Acceptance outcome**: The tool is operable and documented; final V0 acceptance reports every
-active requirement, the real evidence, and every unproven obligation.
+## Phase 5: User Story 1 — Directed Single-Endpoint Controller / Stage A S3
 
-- [ ] V027 Implement concise operator documentation and quickstart validation in
-  `docs/operator-guide.md`, `docs/architecture.md`, `docs/security-boundary.md`, and
-  `docs/maintenance-policy.md`; document configuration, selected profile, CLI, recovery, trust
-  boundary, unsupported mechanisms, maintenance policy, and evidence obligations without
-  hardcoded project architecture. Add `tests/integration/test_v07_acceptance.py` quickstart
-  checks. FR-V0-003, FR-V0-072, FR-V0-080–FR-V0-084; SC-V0-013; depends V023.
-- [ ] V028 Implement the final V0 acceptance matrix and Convergence/HOLD report in
-  `docs/acceptance-matrix.md` and `src/forksync/maintenance.py` or an existing CLI path; verify
-  every FR-V0/SC-V0, accepted checkpoints, keeper coverage, target-first fixtures, security
-  controls, isolation, and mandatory historical evidence; distinguish observed, estimated, and
-  unexecuted obligations; do not PASS while SC-V0-012 or any other mandatory evidence is
-  unresolved; do not accept checked tasks or model reports as evidence. Extend
-  `tests/integration/test_v07_acceptance.py`. FR-V0-090–FR-V0-096; SC-V0-013; depends V023
-  for implementation; final PASS requires accepted V026 evidence.
-- [ ] V029 Implement the project-independence and no-deferred-prerequisite audit in
-  `tests/unit/test_project_independence.py`; prove the core does not hardcode OpenCode, Splash,
-  mlx-dspark, a provider/model, a benchmark, or machine-specific paths; prove V0 does not depend
-  on calibration, focus, registered commands, or a replay engine. FR-V0-005, FR-V0-063,
-  FR-V0-095; depends V023.
-- [ ] V030 Implement the V07 gate in `tests/integration/test_v07_acceptance.py`: documented
-  configuration and CLI, quickstart scenarios actually supported, project independence,
-  unproven-obligation reporting, bootstrap retirement/ordinary-controller operation, and the
-  final acceptance decision. Final PASS requires all mandatory evidence including SC-V0-012.
-  FR-V0-080–FR-V0-096; SC-V0-013; milestone V07; depends V027–V029.
+**Goal**: Deliver working maintenance on the operator-selected endpoint. Automatic endpoint
+discovery/selection is Stage B and must not be implemented here.
 
-## 5. Dependencies and Execution Order
+**Independent Test**: Selected endpoint feasible or HOLD with rationale; coherent sequential
+assignments; validation feedback; configurable slice review; bounded repair; progress/budget; initial
+checkpoint acceptance; exact ordinary acceptance.
+
+- [ ] T013 [US1] Implement onboarding identity and authority in `src/forksync/projects.py`: verify
+  the accepted upstream/fork pair, applicable approved Contract/Keepers/Seams, exact source identity,
+  and available prior evidence; freeze Contract, keeper obligations, validation authority, and
+  profile identities; prepare verified Keeper/Seam updates. Initial checkpoint acceptance is
+  performed in T016 through the ordinary mechanism; do not claim initial acceptance here and do not
+  build a separate onboarding acceptance path. Add `tests/integration/test_onboarding_identity.py`.
+  Acceptance: supplied hash/ref/model PASS alone is insufficient; missing approval/authority HOLD;
+  frozen identities cannot be weakened by the candidate. FR-V01-010–012, FR-V01-027, FR-V01-071;
+  SC-V01-008, SC-V01-013, SC-V01-018.
+- [ ] T014 [P] [US1] Implement selected-endpoint feasibility and planning in
+  `src/forksync/selected_endpoint.py`: assess the operator-selected endpoint and relevant final
+  architecture before expensive implementation using accepted fork delta, net upstream changes,
+  deletions/renames, conflict evidence, Contract/Keepers/Seams, and targeted source; allow direct
+  adaptation or coherent decomposition at the same endpoint; return an actionable HOLD with
+  rationale when the selected endpoint is unsuitable or wasteful. Verify an optional ultimate
+  target's identity/ancestry and provide bounded owner/source evidence to the same planner; no
+  second draft, mandatory additional planning turn or history search. Do not discover or select
+  alternative endpoints, implement a fixed-commit selector, score routes, or add a second Git
+  engine. Add `tests/integration/test_selected_endpoint.py`. Acceptance: selected endpoint
+  feasible/decomposed or HOLD with concrete rationale; no alternative endpoint selection; no
+  obsolete intermediate adaptation. FR-V01-030–031 (Stage A subset); SC-V01-010.
+- [ ] T015 [P] [US1] Implement assignment evidence and feedback in
+  `src/forksync/assignment_plan.py` and `src/forksync/git_evidence.py`: exact draft/anchor identity,
+  scope, Contract/Keepers/Seams, mechanical Git evidence, closure checks, and acceptance criteria;
+  controller-provided latest accepted fork, upstream, conflict stages, and targeted history;
+  narrowly authorized structured Git-object or approved-validation requests; actual validation
+  failures return to the existing implementation session; implementation-first policy, optional
+  prepared edits, proportionate slice review, non-compiling intermediate drafts. Use non-conflicting
+  module names; do not edit or delete the legacy `assignment/` or `evidence/` packages yet. No
+  generic command executor, tool framework, context hook, or semantic analyzer. Add
+  `tests/integration/test_assignment_feedback.py`. Acceptance: no direct Git/shell, exact evidence
+  binding, repair uses the same session. FR-V01-050–053, FR-V01-070; SC-V01-006, SC-V01-008,
+  SC-V01-014.
+- [ ] T016 [US1] Implement validation, review, and acceptance in
+  `src/forksync/candidate_validation.py` and `src/forksync/review.py`: controller-run approved checks
+  with real exit status and bounded execution; candidate/source identity before and after validation
+  and review; active-writer or validation-process uncertainty blocks advancement; keeper semantics
+  and verified relocation; frozen acceptance authority; fresh read-only review; structured findings;
+  bounded repair; exact final candidate and ref-CAS evidence; unavailable token/cost budgets reported
+  as unavailable. Implement configurable independent slice review: fresh read-only context, completed
+  scope review without requiring the entire provisional draft to compile, enabled for the initial
+  historical run, and mandatory final independent review. Apply the same ordinary acceptance
+  mechanism to the initial checkpoint (T013 identifies/freezes inputs; T016 accepts) and to ordinary
+  candidates; no duplicate acceptance framework. Add
+  `tests/integration/test_validation_acceptance.py` and `tests/integration/test_initial_acceptance.py`.
+  Acceptance: weaker/removed keeper or expanded authority rejected; self-report insufficient; exact
+  candidate not replaced; slice review configurable and initial-run enabled; no advancement under
+  uncertain effects. FR-V01-013, FR-V01-026–027, FR-V01-051, FR-V01-070–075; SC-V01-001,
+  SC-V01-003–004, SC-V01-008, SC-V01-014, SC-V01-018.
+- [ ] T017 [US1] Implement the Stage A single-endpoint controller loop in
+  `src/forksync/maintenance.py`: use the operator-selected endpoint; run coherent sequential
+  assignments; return validation feedback to the existing implementation session; perform
+  configurable slice review; bounded repair; progress/stall detection; absolute budgets; actionable
+  HOLD; report exact reached endpoint and partial/later-target status. Continue safe existing drafts
+  from the last applicable provisional anchor; do not autonomously discover/select another endpoint
+  or perform multi-batch fallback/reassessment. Distinguish early infeasibility, interval overload
+  and infrastructure/authority failure; keep run budget separate from endpoint/session identity.
+  Add `tests/integration/test_single_endpoint.py`.
+  Acceptance: selected-endpoint advance or HOLD with evidence; no temporary selector; no automatic
+  alternative endpoint; no silent batch shrink; no budget reset; controller mechanics tested without
+  claiming Stage B semantic selection. FR-V01-001–005 (Stage A subset), FR-V01-030–033 (Stage A
+  subset), FR-V01-060–062, FR-V01-072; SC-V01-009–011 (Stage A subset).
+- [ ] T018 [US4] Implement the Stage A CLI and status surface in `src/forksync/cli.py` over
+  `src/forksync/store.py` and `maintenance.py`: `run` and `status` for the selected endpoint, plus
+  onboarding and target pinning; JSON envelopes and stable exit codes; status reports stage, pending
+  effect, obligation, endpoint/draft/candidate identity, budgets, HOLD, and next recovery action
+  without database inspection; no cross-project leakage; alias-safe lock; explicit no-OS-sandbox/no-
+  containment statement; unavailable token/cost budgets not represented as enforced. Add
+  `tests/cli/test_status.py`. Acceptance: usable run/status; target-reached/partial/HOLD distinct;
+  no DB inspection; no worktree/push/publication. FR-V01-003, FR-V01-060–062, FR-V01-072;
+  SC-V01-010–012, SC-V01-014.
+- [ ] T019 [US4] Implement Stage A `interrupt`, `resume`, and `recover` in `src/forksync/cli.py`,
+  `maintenance.py`, and `store.py`: bounded interruption, quiescence evidence, no blind resend,
+  pending-effect reconciliation, unknown ownership/change HOLD, continuation of a safe existing draft
+  from the last applicable provisional anchor when reconciled, rollback of a failed assignment,
+  fresh implementation session after rollback with failed-approach evidence, operator-selected
+  endpoint retention, and safe recovery. Direct interruption to the verified active owner without
+  waiting for its repository lock or becoming a second state writer; reuse S2 pending-effect
+  records and S1 turn/quiescence observations. Prove a live interrupt while the lock is held and a
+  restart after an ambiguous model turn. Multi-batch recovery is Stage B (T025). Add
+  `tests/integration/test_operator_recovery.py` with model-turn and Git-effect interruption.
+  Acceptance: timeout or interrupt acknowledgement is not proof; no blind replay; unknown changes
+  HOLD; safe provisional progress is not lost; new endpoint drafts later start from the latest
+  accepted pair. FR-V01-052, FR-V01-060–062; SC-V01-006, SC-V01-010–011, SC-V01-014.
+
+**Checkpoint**: Stage A S3 is a usable single-endpoint controller/CLI on synthetic histories.
+Coordinate replacement of `projects.py`, `maintenance.py`, `cli.py` and their legacy consumers;
+retire superseded active modules and test-discovery dependencies once the new path passes and
+retention is verified. Do not leave the cutover to S4. Verify native records/export and attempt
+correlations remain accessible on success, HOLD and interrupt before S4 historical use. These
+synthetic checks are ordinary acceptance evidence, not the Stage B operational corpus.
+
+---
+
+## Phase 6: User Story 1 — Stage A Historical Acceptance / S4
+
+- [ ] T020 [US1] Create the Stage A historical fixture and authority checks in
+  `tests/historical/test_first_acceptance.py` and `tests/fixtures/historical_checkout.py`: accepted
+  upstream `7828491cc9d8e482eda4f7ca7bb2287fdbecca00`, accepted fork
+  `75eac78b27f20096e95b832034208aab0882693f`, selected endpoint
+  `73215c55ebba6ce79c4e8597e047eb024ea64bb5`, 63 upstream commits, 4 conflict paths, 11 stage
+  records, result tree `fc614b15d61330d26429451d383e1c1b7493d8a2`, approved
+  Contract/Keepers/Seams, and approved validation commands. Verify the exact starting checkpoint and
+  applicable keeper obligations; the fixture is evidence, not a product assumption. Do not execute
+  the historical run during Tasks generation. Acceptance: fixture identities/validation authority
+  exact; missing approval/authority HOLD. FR-V01-010–013, FR-V01-070–075; SC-V01-001, SC-V01-008,
+  SC-V01-017.
+- [ ] T021 [US1] Execute the Stage A historical acceptance on the authorized checkout: exact
+  final-shaped candidate, approved keeper validation commands actually executed on that candidate,
+  configurable slice review enabled for this initial run, fresh independent review, exact reached
+  upstream and target/partial/HOLD, and evidence under `evidence/forksync-v0.1-stage-a-*/`. This
+  operational-evidence regime applies to every actual Stage A maintenance run on a real maintained
+  repository, not only this 63-commit fixture. Preserve every associated OpenCode session ID,
+  including failed, interrupted, abandoned, and review sessions; native session exports, prompts,
+  responses, and tool calls through the existing OpenCode listing/export APIs before ephemeral
+  runtime teardown; runtime logs and available inference timings, token usage, and cost observations;
+  correlations to the selected endpoint, ultimate target, accepted baseline, assignments, and actual
+  outcomes; actual validation logs, findings, abandoned drafts, rollback, HOLD, and operator
+  interventions. Exclude ForkSync development and synthetic S1–S3 test sessions from this operational
+  corpus; ordinary development acceptance evidence remains as already required. Use
+  `RuntimeHTTPClient.export_session()` only as the extraction reference; exclude
+  credentials/authentication data and explicitly identify incomplete or unavailable observations.
+  Do not add a duplicate session database, event-stream framework, analytics platform,
+  development-session collector, or automatic extraction subsystem. Use only actual approved entry
+  points; do not accept historical selectors or prior results as current evidence. Disclose any 016
+  Keepers/Seams assistance and keep the packaged Desktop release exception open; the 852-commit run
+  is not a prerequisite. Acceptance: an independently accepted advance is required for Stage A
+  success; HOLD is a bounded operational result but not Stage A success; original branch unchanged;
+  Stage A operational evidence is locally retained. FR-V01-070–075; SC-V01-001, SC-V01-008,
+  SC-V01-014, SC-V01-017–018.
+- [ ] T022 Run Stage A convergence, not full v0.1 convergence: verify all applicable Stage A gates and
+  current evidence; re-execute only checks whose premises changed or whose evidence is missing; do not
+  repeat sufficient real inference, historical work, or independent reviews merely at the boundary.
+  Ensure HOLD is not treated as Stage A acceptance; verify S3 completed the active PoC cutover;
+  remove only concrete residual obsolete dependencies if found. Ensure one active `forksync`
+  package/CLI, no dual
+  controller, compatibility facade, duplicate PoC, database migration, worktree/push/publication,
+  token/cost overclaim, or deferred capability placeholder. Verify operational evidence from every
+  actual Stage A maintenance run on a real maintained repository, not only the initial 63-commit
+  fixture: all associated OpenCode session IDs and native exports, prompts/responses/tool calls,
+  logs, available timings/tokens/cost, correlations to selected endpoint, ultimate target, accepted
+  baseline, assignments and outcomes, validation logs/findings, abandoned drafts, rollback/HOLD
+  evidence, and operator interventions. Exclude ForkSync development and synthetic S1–S3 test
+  sessions; credentials/authentication data are absent and incomplete observations are explicit.
+  The retained evidence must support later operator-driven, read-only analysis of observed Stage A
+  maintenance behavior for Stage B design. Do not add a duplicate session database, event-stream
+  framework, analytics platform, development-session collector, or automatic extraction subsystem;
+  offline analysis remains an external operator activity. The 852-commit run and autonomous endpoint
+  selection remain Stage B. Add only a concise active `docs/v0.1-quickstart.md` if needed.
+  Acceptance: Stage A converged; full v0.1 not claimed; all applicable evidence current and
+  operational evidence from every actual Stage A run retained. FR-V01-080–081; SC-V01-011–012,
+  SC-V01-015–016, SC-V01-018.
+
+---
+
+## Phase 7: Stage B — Autonomous ForkSync
+
+**Purpose**: Complete the remaining approved v0.1 contract on the permanent Stage A path. Do not
+reopen architecture, add a temporary controller/database/Git engine, or prematurely specify numerous
+slices before Stage A experience exists.
+
+- [ ] T023 [US1] Implement autonomous target-first endpoint discovery and selection in
+  `src/forksync/endpoint_selection.py`: final target first; accepted fork delta, net upstream
+  changes, deletions/renames, conflict evidence, Contract/Keepers/Seams, targeted source evidence,
+  bounded relevant history and exact candidate identities; model semantic proposal for direct
+  adaptation, same-endpoint decomposition, evidence acquisition, or earlier endpoint; mechanical
+  verification of strict ancestry, target bounds, candidate identity, evidence, and non-repetition
+  scoped to accepted baseline plus proposed endpoint; bounded endpoint budget; no fixed commit
+  batches, per-commit model calls, scoring engine, semantic analyzer, or route optimizer. Add
+  `tests/integration/test_endpoint_selection.py` for direct, transient, large, oversized, and
+  genuine-fallback recommendations. Acceptance: model recommendation alone is not transition
+  evidence; FR-V01-031–033 selection mechanics covered; controller-versus-model capability is
+  distinguished. FR-V01-031–033; SC-V01-019.
+- [ ] T024 [US1] Extend the permanent `src/forksync/maintenance.py` path for multi-batch
+  orchestration: operate the endpoint loop, accept a mechanically verified earlier endpoint, execute
+  actual fallback and subsequent accepted advancement, reassess the original pinned target, preserve
+  abandoned endpoint attempts, start new drafts from the latest accepted pair, reuse earlier work
+  only after applicability, and keep the overall run budget non-resetting across endpoint/session/
+  checkpoint changes. Add `tests/integration/test_multi_batch.py` and
+  `tests/integration/test_endpoint_fallback.py` with an actual fallback followed by acceptance,
+  retained work/budget, and intact keepers/authority. Acceptance: interval-level overload returns to
+  endpoint selection rather than terminating the run; no silent batch shrink; no temporary selector;
+  Stage A path reused. FR-V01-030–033, FR-V01-001–002; SC-V01-009–010, SC-V01-019.
+- [ ] T025 [US4] Extend recovery for multi-batch operation in `src/forksync/store.py`,
+  `maintenance.py`, and `cli.py`: continue a safe existing draft across batches, rollback failed
+  assignments, start fresh implementation sessions with failed-approach evidence, retain abandoned
+  endpoint attempts, reconcile ambiguous state to HOLD, and preserve the non-resetting run budget and
+  operator status. Reuse Stage A pending-effect, CAS, resume, and no-blind-replay mechanisms; no
+  parallel database or recovery framework. Add `tests/integration/test_multi_batch_recovery.py`.
+  Acceptance: no completed slices lost; no blind replay; endpoint attempts retained; ambiguous state
+  HOLD; budget not reset. FR-V01-052, FR-V01-060–062; SC-V01-006, SC-V01-009–010.
+- [ ] T026 [US1] Perform Stage B operation and full v0.1 convergence: run the ordinary measured
+  interval to `9e65f320a08ceb93528a22d718a4b3504a6a09b5` with no operator-prescribed intermediate
+  endpoint; record controller-mechanics evidence separately from real-model semantic planning
+  capability; verify all mandatory FR/SC coverage using applicable current evidence; re-execute only
+  changed or missing checks; do not repeat sufficient Stage A real inference, historical work, or
+  independent review merely for Stage B. Full v0.1 convergence requires all mandatory evidence; HOLD
+  is useful evidence but not convergence. Evidence under `evidence/forksync-v0.1-stage-b-*/`.
+  Acceptance: autonomous endpoint selection/fallback demonstrated by the controller; 852 interval
+  reported exactly; full v0.1 contract not weakened; no worktree, push, or publication; unavailable
+  token/cost enforcement is not claimed; no unproven mandatory evidence passes. FR-V01-001–005,
+  FR-V01-031–033, FR-V01-073, FR-V01-075, FR-V01-080–081; SC-V01-001, SC-V01-009–010,
+  SC-V01-011, SC-V01-018–019.
+
+---
+
+## Dependencies and execution order
 
 ```text
-S00 (accepted) -> S01 (accepted) -> V02 (V001–V006)
-                                   |
-                                   v
-V03 (V007–V012) -------------------+----> V04 (V013–V019) -> V05 (V020–V023)
-                                                                   |
-                                                                   v
-                                                         V06 (V024–V026)
-                                                                   |
-                                                                   v
-                                                         V07 (V027–V030)
+T001
+  -> T002, T003
+       -> T004, T005
+            -> T006 -> T007 -> T008
+       -> T009, T010
+            -> T011 -> T012
+  T008 + T012
+       -> T013
+            -> T014, T015
+                 -> T016 -> T017
+                      -> T018 -> T019
+                           -> T020 -> T021 -> T022
+                                -> T023 -> T024 -> T025 -> T026
 ```
 
-- V02 has no Git dependency. It completes the minimal protected prompt path.
-- V03 has no model dependency; synthetic Git and target-first fixtures are deterministic.
-- V04 requires V02 for implementation/review sessions and V03 for draft/candidate/promotion.
-- V05 requires V04 and V02. V06 requires V05 and the frozen historical inputs plus the authorized
-  dedicated checkout.
-- V07 requires V05 for implementation/reporting; final PASS requires V06/SC-V0-012 or an honest
-  HOLD that withholds PASS.
+- **Stage A S1**: T001 → T002/T003 → T004/T005 → T006 → T007 → T008.
+- **Stage A S2**: T009/T010 → T011 → T012.
+- **Stage A S3**: T013 → T014/T015 → T016 → T017 → T018 → T019.
+- **Stage A S4**: T020 → T021 → T022.
+- **Stage B**: T023 → T024 → T025 → T026.
+- M1/M2 HOLD is not a pass and blocks S3+/Stage B. Stage A accepted advance is required for Stage A
+  convergence. Stage B completes full v0.1.
+- US2 and US3 are prerequisites for US1. US1 is not started before S1/S2 checkpoints pass.
 
-Within V02, V001 precedes V002/V003; V004 follows V003; V005 follows V001–V004; V006 consumes all.
-Within V03, V007 → V008 → V009; V010 can start after V007; V011 follows V009; V012 consumes all.
-Within V04, V013 → V014 → V015; V016 can start after V013; V017 follows V015/V016; V018 follows
-V009/V011/V016/V017; V019 consumes all.
-Within V05, V020 → V021/V022; V023 consumes V019–V022.
-Within V06, V024 → V025 → V026.
-Within V07, V027/V028/V029 may proceed after V023; V030 consumes those results and the
-actual V026 result or explicit historical HOLD. Only final PASS requires accepted V026 evidence.
+## Parallel opportunities
 
-Do not reintroduce a deferred mechanism as a prerequisite. Do not treat a task as a model call
-count. Do not mutate a shared owner concurrently without serializing the actual edits.
+- T002/T003: compact primitives versus test support.
+- T004/T005: native process boundary versus trusted authority.
+- T009/T010: compact store versus Git engine.
+- T014/T015: selected-endpoint planning versus assignment evidence.
+- Stage B tasks remain sequential; no premature parallel slices before Stage A experience.
 
-## 6. Test and Gate Policy
+## FR/SC coverage by stage
 
-- S00/S01 accepted test modules remain intact. Their accepted evidence and S00 documentation
-  remain the historical record; this revision does not rewrite them.
-- New V0 gates use `tests/support/v0_gate.py` (`TestLoader`/`TestResult`) to record exact selected
-  tests, results, source identity, and required real integration observations. Do not parse
-  human-readable unittest output into a classification system.
-- V0 gate modules are milestone scenarios, not one module per feature:
-  - `tests/runtime/test_v02_protected_path.py`;
-  - `tests/integration/test_v03_git_target_first.py`;
-  - `tests/integration/test_v04_acceptance.py`;
-  - `tests/integration/test_v05_loop.py`;
-  - `tests/historical/test_v06_historical.py`;
-  - `tests/integration/test_v07_acceptance.py`.
-- Focused unit tests may be added where a small deterministic invariant is clearer than a large
-  scenario, but no target test count, test-module-per-feature rule, or nested rerun is required.
-- Arbitrary maintained-project validation uses approved argv, cwd, exit code, raw output, and
-  policy. Do not build a universal test-framework output interpreter.
-- Combine meaningful invariants into integration scenarios. Keep decisive security, Git
-  recovery, keeper, authorization, and evidence-integrity negatives. An omitted test must have
-  an applicability or consolidation rationale.
-- Real protected inference and historical observations must be recorded as observed evidence.
-  Simulated transport, `tlsCaMode=bundled` alone, HTTP 204, a model PASS, or a checked box does
-  not establish real inference or historical acceptance.
+| Requirement group | Stage A tasks | Stage B tasks | Status |
+| --- | --- | --- | --- |
+| FR-V01-001–005 | T017, T018, T021, T022 | T024, T026 | Stage A selected-endpoint subset; Stage B full target/multi-batch |
+| FR-V01-010–013 | T013, T016, T020 | — | Stage A full |
+| FR-V01-020–027 | T010, T011, T016, T022 | — | Stage A full |
+| FR-V01-030–033 | T014, T017 | T023, T024, T026 | Stage A selected endpoint only; Stage B autonomous selection/fallback |
+| FR-V01-040–044 | T004–T008 | — | Stage A full |
+| FR-V01-050–053 | T005–T007, T015, T016, T018–T019 | T025 | Stage A full except multi-batch recovery |
+| FR-V01-060–063 | T009, T011, T012, T017–T019 | T025 | Stage A full except multi-batch recovery |
+| FR-V01-070–075 | T015, T016, T020, T021, T022 | T026 | Stage A 63 fixture; Stage B 852/full evidence |
+| FR-V01-080–081 | T001, T008, T012, T022 | T026 | Stage A transition; Stage B full convergence |
 
-## 7. Coverage
+| Success criterion | Stage A tasks | Stage B tasks | Status |
+| --- | --- | --- | --- |
+| SC-V01-001 | T013, T016, T020, T021 | — | Stage A accepted 63 fixture |
+| SC-V01-002 | T010, T012 | — | Stage A |
+| SC-V01-003 | T010, T011, T016 | — | Stage A |
+| SC-V01-004 | T010, T016 | — | Stage A |
+| SC-V01-005 | T007, T008 | — | Stage A |
+| SC-V01-006 | T006, T019 | T025 | Stage A single-batch; Stage B multi-batch |
+| SC-V01-007 | T004, T005, T008 | — | Stage A |
+| SC-V01-008 | T013, T015, T016, T021 | — | Stage A |
+| SC-V01-009 | T011, T017, T019 | T024–T026 | Stage A partial; Stage B full |
+| SC-V01-010 | T014, T017, T018, T019 | T024–T026 | Stage A subset; Stage B full |
+| SC-V01-011 | T001, T009, T010, T012, T018–T019, T022 | T026 | Stage A; full negative checks |
+| SC-V01-012 | T018, T022 | | Stage A |
+| SC-V01-013 | T002, T016 | — | Stage A |
+| SC-V01-014 | T016, T018, T019, T021 | — | Stage A |
+| SC-V01-015 | T001, T009, T012, T022 | T026 | Stage A transition; Stage B convergence |
+| SC-V01-016 | T001, T022 | T026 | Stage A transition; Stage B full |
+| SC-V01-017 | T020, T021 | — | Stage A |
+| SC-V01-018 | T009, T011, T016, T021, T022 | T026 | Stage A; Stage B full evidence |
+| SC-V01-019 | — | T023, T024, T026 | Stage B required; not claimed by Stage A |
 
-### Functional requirements
+## Resolved Analyze findings
 
-| Active requirements | Tasks | Primary acceptance |
-| --- | --- | --- |
-| FR-V0-001–FR-V0-005 | V020, V021, V029 | SC-V0-001, SC-V0-013 |
-| FR-V0-010–FR-V0-016 | V010, V012, V023 | SC-V0-005–SC-V0-009 |
-| FR-V0-020–FR-V0-030 | V001–V006 | SC-V0-010 |
-| FR-V0-040–FR-V0-044 | V007–V009, V011, V018 | SC-V0-003, SC-V0-004 |
-| FR-V0-050–FR-V0-057 | V013–V019 | SC-V0-002, SC-V0-003 |
-| FR-V0-060–FR-V0-064 | V022 | SC-V0-011 |
-| FR-V0-070–FR-V0-072 | V020, V021 | SC-V0-001, SC-V0-011 |
-| FR-V0-080–FR-V0-084 | V006, V030 | SC-V0-013 |
-| FR-V0-090–FR-V0-096 | V026, V028, V030 | SC-V0-012, SC-V0-013 |
-
-### Success criteria
-
-| Criterion | Decisive task(s) | Layer |
-| --- | --- | --- |
-| SC-V0-001 | V023 | Synthetic + real protected runtime |
-| SC-V0-002 | V016, V017, V019 | Synthetic |
-| SC-V0-003 | V018, V019, V023 | Synthetic |
-| SC-V0-004 | V004, V009, V012 | Synthetic |
-| SC-V0-005–SC-V0-009 | V010, V012, V023 | Synthetic target-first fixtures |
-| SC-V0-010 | V005, V006, V023 | Real protected runtime |
-| SC-V0-011 | V021, V023 | Synthetic multi-project |
-| SC-V0-012 | V024–V026 | Real historical |
-| SC-V0-013 | V027–V030 | Documentation + evidence |
-
-### Clarifications, corrections, and deferred scope
-
-| Item | Tasks / status |
+| Finding | Resolution |
 | --- | --- |
-| CL07 V0 revision | This inventory and `v0-scope-revision.md` |
-| CL01 isolation | V021; transfer deferred |
-| CL02 simple outcomes | V022; replay deferred |
-| CL03 synthetic/protected/historical layers | V023, V026, V028 |
-| CL04 pre-dispatch authorization/identity | V002–V006 |
-| CL05 checklist semantics | V028, V030 |
-| CL06 simple assignment default | V014–V015 |
-| FR-233/SC-017/SC-019 revision | V005, V023, V025–V026 |
-| Deferred focus/commands/calibration | Not in active tasks; must not block V0 |
+| A01 | Replaced the 18-slice schedule with exactly four Stage A slices and three provisional Stage B groups; 26 checklist tasks retained for traceability. |
+| A02 | T001 verifies exact production/test retention; T002 uses new non-conflicting compact modules (`outcomes.py`, `project_inputs.py`) and does not rewrite legacy `config.py`/`errors.py`; no compatibility facade. |
+| A03 | T015 uses `assignment_plan.py`/`git_evidence.py`; T016 uses `candidate_validation.py`/`review.py`; legacy `assignment/`, `evidence/`, `validation/` packages retire at the S3 cutover. |
+| A04 | T013 identifies/freezes onboarding authority; T016 performs initial checkpoint acceptance through the same ordinary validation/review mechanism. |
+| A05 | T011/T017/T019 support safe existing-draft continuation, rollback, fresh-session evidence, operator-selected endpoint retention, and latest-accepted-pair drafts; T025 extends multi-batch recovery. |
+| A06 | T008/T012 HOLD blocks dependents; T021 HOLD is not Stage A success; T022/T026 never pass on unproven mandatory evidence. |
+| A07 | T022/T026 require applicable current evidence; re-execute only changed/missing checks; no Stage-boundary repetition of sufficient expensive evidence. |
+| A08 | T016 implements configurable fresh read-only slice review, completed-scope review, initial-run enablement, and mandatory final review; T021 uses it. |
+| X01 | T007 requires positive/negative authority evidence across direct tools, Code Mode, and equivalent execution paths. |
+| X02 | T010/T012 limit mechanical fixture verification to disposable/read-only object inspection; authorized historical mutation/inference remains T020/T021. |
+| X03 | T010/T012/T018/T022/T026 include no-worktree/no-push/no-publication checks. |
+| X04 | T016/T018/T022/T026 keep unavailable token/cost budgets explicitly unenforced. |
 
-## 8. Structural Validation
+## Decisive Stage A gates
 
-| Check | Result |
-| --- | --- |
-| Accepted history preserved | PASS — 18 original tasks remain checked with original text and provenance. |
-| New task IDs unique and sequential | PASS — V001–V030, no duplicate or gap. |
-| Every unimplemented original task dispositioned | PASS — `v0-scope-revision.md` §5 covers T014–T045 and T051–T115; §2 summarizes. |
-| Active requirement coverage | PASS — All 56 defined FR-V0 requirements (sparse numbering) mapped to tasks and SC-V0-001–SC-V0-013. |
-| Deferred prerequisites absent | PASS — no V0 task requires calibration, focus, registered commands, command expansion, or a replay engine. |
-| Target-first before useful maintenance | PASS — V010/V012 precede V020/V023. |
-| Security and recovery preserved | PASS — V001–V006, V007–V009, V012, V018. |
-| Historical acceptance non-vacuous | PASS — V024–V026 require real accepted inputs and advance; HOLD withholds final PASS. |
-| Test practice simplified | PASS — milestone scenarios and a small structured runner; no per-feature module rule or output parser. |
-| No implementation/Git change by this revision | PASS — documentation only. |
+1. **M1**: selected executable identity, authenticated 200, unauthenticated 401, PID/TLS, clean stdin
+   exit; actual planning/implementation/review, continuation, attribution/pagination, Code Mode and
+   direct-tool authority, credential exclusion, fail-closed interruption.
+2. **M2**: exact merge-tree evidence, provisional/final commits, unreachable stage retention, one
+   pending effect, interruption at branch/ref/promotion, safe provisional-anchor resume, retained
+   attempts, ref CAS, original branch untouched.
+3. **S3**: selected endpoint feasible or HOLD with rationale; sequential assignments; validation
+   feedback; configurable slice review; bounded repair; progress/budget; initial checkpoint
+   acceptance; usable run/status/interrupt/resume/recover.
+4. **S4**: actual independently accepted historical advance to the 63-commit fixture through the
+   ordinary path. HOLD is bounded evidence, not Stage A success. Stage A convergence is not full
+   v0.1 convergence.
 
-## 9. Notes
+## Decisive Stage B gates
 
-- A checked task is not acceptance. Every milestone requires independent review and recorded
-  evidence. No implementation agent may accept its own work.
-- Preserve S00/S01 code, tests, evidence, and task markers. Do not retroactively reinterpret
-  their acceptance under Constitution 2.0.0.
-- A task is not a model invocation. Use the largest coherent implementation assignment that
-  the selected model can complete reliably.
-- Do not add mandatory planning, prepared first edits, feasibility layers, proposal schemas, or
-  assignment-turn hierarchies merely because the old plan named them.
-- Do not claim deferred mechanisms are implemented, accepted, or waived failures.
-- Unsupported mechanisms must be denied or reported unsupported with an actionable result.
-- An honest SC-V0-012 HOLD is not historical acceptance and cannot authorize final V0 PASS.
-- No task authorizes a contract change, a waiver, a Git mutation by a coding agent, an automatic
-  worktree, an automatic publication, or a model-controlled state transition.
+1. **B1**: autonomous target-first selection, bounded history, architectural feasibility, earlier
+   endpoint rationale/ancestry, non-repetition scoped to accepted baseline + proposed endpoint.
+2. **B2**: actual earlier-endpoint fallback, subsequent accepted advancement, target reassessment,
+   retained abandoned work, applicability-gated reuse, non-resetting budgets, multi-batch recovery.
+3. **B3**: full 852-commit measured interval to `9e65f320a08ceb93528a22d718a4b3504a6a09b5` with no
+   prescribed intermediate endpoint; controller-mechanics evidence separated from real-model
+   semantic planning; full v0.1 convergence with applicable current evidence. HOLD is not convergence.
+
+## Open decisions and blockers
+
+- **M1 execution inputs**: selected `dev-v2.4.2` executable is outside the maintained checkout.
+  Record its verified identity and approve the native profile/local route/model before protected
+  inference. The old pin stays intact; no executable-specific evidence transfers silently.
+- **Selected endpoint / historical inputs**: Stage A needs the operator-selected endpoint,
+  authorized checkout, approved Contract/Keepers/Seams, applicable keeper obligations, and validation
+  authority before T020/T021. The first fixture endpoint is `73215c55...`; Stage B ultimate target is
+  `9e65f320...`.
+- **Inference availability**: actual configured non-frontier-model inference may be unavailable;
+  scripted-provider controls do not substitute for protected inference.
+- **016 assistance**: any later assistance must be recorded/approved; packaged Desktop release
+  exception remains open.
+- No architecture decision is reopened. Stage B details remain provisional until Stage A experience
+  exists.
+
+## Format and status notes
+
+- All tasks are unchecked.
+- Task IDs are sequential; `[P]` marks independent work only.
+- Stage A has exactly four implementation slices. Stage B has three provisional groups, not a fixed
+  premature slice schedule.
+- No task authorizes deferred capabilities, a second persistence system, a generic command executor,
+  a provider adapter, custom compaction, or Spec Kit runtime integration.
+- Analyze and Implement are not launched by this tasks document.
