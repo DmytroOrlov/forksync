@@ -79,7 +79,7 @@ US4/M3 operator 2, US1/M3 historical 2, Stage A convergence 1); Stage B 4 (US1 3
 
 ## Phase 1: Setup
 
-- [ ] T001 Verify the transition guard in `src/forksync/` and `tests/` before any legacy replacement:
+- [X] T001 Verify the transition guard in `src/forksync/` and `tests/` before any legacy replacement:
   capture exact Git commit/tree/blob identities for the production and test content being replaced
   — the design-history manifests cover historical documents, not production/test retention —
   confirm there are no unknown operator changes, and record the replacement/deletion order. Do not
@@ -93,7 +93,7 @@ US4/M3 operator 2, US1/M3 historical 2, Stage A convergence 1); Stage B 4 (US1 3
 
 **Purpose**: Minimal shared primitives and test controls. No compatibility layer or full schema.
 
-- [ ] T002 Implement compact typed outcomes, project inputs, and maintenance-document loading in new
+- [X] T002 Implement compact typed outcomes, project inputs, and maintenance-document loading in new
   active modules `src/forksync/outcomes.py`, `src/forksync/project_inputs.py`, and
   `src/forksync/knowledge.py`; do not rewrite legacy `src/forksync/config.py` or
   `src/forksync/errors.py` while their consumers exist, and do not add a compatibility facade or
@@ -103,7 +103,7 @@ US4/M3 operator 2, US1/M3 historical 2, Stage A convergence 1); Stage B 4 (US1 3
   Acceptance: new code uses the new modules; valid inputs load deterministically; missing docs,
   unauthorized profiles, and contradictory limits fail closed. FR-V01-010–012, FR-V01-040–042,
   FR-V01-060; SC-V01-013.
-- [ ] T003 [P] Add small runtime test support in `tests/support/runtime_fixture.py`: bounded
+- [X] T003 [P] Add small runtime test support in `tests/support/runtime_fixture.py`: bounded
   stdio ready URL/auth/process/session/message/pagination/interruption controls, plus a loopback
   scripted provider exercising the actual executable. Extract relevant request handlers, not the
   legacy indefinite text-listener lifecycle. Keep scripted controls distinct from real configured
@@ -121,7 +121,7 @@ US4/M3 operator 2, US1/M3 historical 2, Stage A convergence 1); Stage B 4 (US1 3
 turns; two-assignment continuation; prior-turn rejection/pagination; authoritative tool authority
 including Code Mode; credential exclusion; fail-closed interruption.
 
-- [ ] T004 [US2] Implement the compact native OpenCode boundary in
+- [X] T004 [US2] Implement the compact native OpenCode boundary in
   `src/forksync/runtime/native.py`: selected executable hash/version identity,
   `serve --stdio --hostname 127.0.0.1 --port 0`, JSON ready URL, literal loopback, authenticated HTTP,
   `/api/info` PID/TLS checks, stdout/stderr drain, bounded startup, stdin-close shutdown, and
@@ -133,7 +133,7 @@ including Code Mode; credential exclusion; fail-closed interruption.
   `tests/runtime/test_native_boundary.py`. Acceptance: authenticated 200, unauthenticated 401,
   PID/TLS match, clean stdin exit, and wrong binary/URL/auth/owner fail closed. FR-V01-041–044;
   SC-V01-007, SC-V01-012.
-- [ ] T005 [P] [US2] Implement trusted profile and pre-dispatch authority in
+- [X] T005 [P] [US2] Implement trusted profile and pre-dispatch authority in
   `src/forksync/runtime/authority.py`: private native configuration/state, project-configuration
   disable, and authorization of runtime/profile identity, provider route, role, permissions,
   provider/model/variant, and applicable trusted configuration before inference; account for system
@@ -146,7 +146,7 @@ including Code Mode; credential exclusion; fail-closed interruption.
   `tests/runtime/test_authority.py`. Acceptance: allowed profile passes; unauthorized route, role,
   model, permission, or profile fails; project/system config cannot expand authority; native
   `system` field applies. FR-V01-040–044, FR-V01-050; SC-V01-007, SC-V01-013.
-- [ ] T006 [US2] Implement the protected session protocol in
+- [X] T006 [US2] Implement the protected session protocol in
   `src/forksync/runtime/session.py`: session creation with agent/model/permissions; ordinary
   prompt, wait, interrupt, and running-session observation; descending message pagination with
   opaque `cursor.next`, unchanged type filter, and inbox exclusion; earlier-message rejection;
@@ -163,7 +163,7 @@ including Code Mode; credential exclusion; fail-closed interruption.
   session; ambiguous interruption fails closed. Use native compaction and background behavior;
   M1 uses in-memory attempt records, with durable restart reconciliation in S2/S3. Do not implement
   custom compaction. FR-V01-044, FR-V01-050–052; SC-V01-006.
-- [ ] T007 [US2] Implement protected role turns and authoritative tool evidence through
+- [X] T007 [US2] Implement protected role turns and authoritative tool evidence through
   `src/forksync/runtime/session.py` and `authority.py`: actual planning, implementation, and fresh
   read-only review turns; deterministic positive/negative evidence across the actual exposed tool
   catalog, including direct tools, Code Mode, and equivalent execution paths — absence of one direct
@@ -179,7 +179,7 @@ including Code Mode; credential exclusion; fail-closed interruption.
   targets and incompatible filesystem case semantics. No fallback, title-model, compaction-model,
   shell, or Git authority leak.
   FR-V01-043–044, FR-V01-051; SC-V01-005–006.
-- [ ] T008 [US2] Run the M1 execution gate and complete the runtime transition: use the selected
+- [X] T008 [US2] Run the M1 execution gate and complete the runtime transition: use the selected
   dev-v2.4.2 executable (keep the old pin intact; do not transfer executable-specific evidence),
   record hash/version, authenticated `/api/info` 200, unauthenticated 401, PID/TLS, stdin exit 0,
   planning/implementation/review turns, two-assignment continuation, attribution/pagination,

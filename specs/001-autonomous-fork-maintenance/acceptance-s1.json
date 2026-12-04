@@ -1,0 +1,79 @@
+{
+  "slice": "Stage A S1",
+  "tasks": "T001-T008",
+  "decision": "ACCEPT",
+  "constitution": "2.0.0",
+  "waivers": [],
+  "accepted_at": "2026-12-05T01:34:32.280421+00:00",
+  "operator_authorization": "execution of acceptance script",
+  "head_at_acceptance": "663b0a45400cc83db9038267f630d2839158b08f",
+  "identity_basis": "reviewed source and evidence hashes",
+  "authorities": {
+    "AGENTS.md": "86873e54eb03d6d9de72d2719023c725783dd86b81505932291a41b1c7d5d2c3",
+    ".specify/memory/constitution.md": "c252880ff122629018a830da9f945ff40d47b3021cf95622d168c233ef821a7d",
+    "specs/001-autonomous-fork-maintenance/spec.md": "3472be24a85cb592271cd5c901f877fca400a8a653550b620ba29eafee02d3a5",
+    "specs/001-autonomous-fork-maintenance/plan.md": "b71d4f5e3487845d3c80e0ac58a14d6a4cc423f9994a2d4ee59da2499c03b48f"
+  },
+  "reviewed_sources": {
+    "src/forksync/outcomes.py": "6194636dde8188491df8ea8a8dd73a1c074ea026f5fcaae760a97b9deaf421aa",
+    "src/forksync/project_inputs.py": "4cdce88472f359b0b65a6874b992d505135dec98a18b49627910dc4976999337",
+    "src/forksync/knowledge.py": "d9bf83bc9d8c96e5872fd2d6560f15ab4aedfded1afd77e2c047144206d5471c",
+    "src/forksync/runtime/native.py": "5227cade9e7def6f2455aaa4529a27484cc43754eb0d26e409b7acf6ce9f07d1",
+    "src/forksync/runtime/authority.py": "f2ec4a3d6df694fd446260013e6e9ac0757601abf137ab74ce4adb839c69c91a",
+    "src/forksync/runtime/session.py": "10622e83048160340e27c2fed053f887646d055d52ca249aa2ce59526482faa3",
+    "tests/runtime/test_m1_acceptance.py": "d87fd030938a4061e2ed3e20c849145fd94da4ea396e44f016de2c2c209c615f"
+  },
+  "tasks_sha256": "f027e8a5a32f22b2c76ae5cf655f7c0c8791fd4d20e458a5c509476db7321a05",
+  "independent_review": {
+    "session_id": "ses_dbca398c3ffeXWbkfAMR8sDYwx",
+    "agent": "plan",
+    "model": "opencode-go/deepseek-v4.1-flash#max",
+    "reported_verdict": "PASS",
+    "acceptance_blockers": [],
+    "s2_authorized": true
+  },
+  "m1": {
+    "decision": "accepted by independent evidence adjudication",
+    "original_runner_exit": 2,
+    "original_runner_status": "hold",
+    "original_error": "M1_REVIEWER_FINDING_MISSING",
+    "original_evidence_preserved": true,
+    "inference_repeated": false,
+    "model": "splashNext/qwen38-next-256k#xhigh",
+    "executable_sha256": "c333302e75b3c4ddc7098871fa78f6becea1cc9800c681b8d7465b6cc308fe40",
+    "private_run": "20261204T230137Z-y6dxbjfg",
+    "original_evidence_sha256": {
+      "m1-gate.json": "f476550ba0f3f278e746f693b02956133fa1e458db35a1bea29d487c18ef9544",
+      "native-sessions/planner.json": "208ee849acac91e050d7864584a20b50b85424767b23c626488c0f0374192e81",
+      "native-sessions/implementation.json": "f557ca4bd0c904f9ee9d04a955acf1147cad10a0c29a662af9c428abd7e3c3be",
+      "native-sessions/reviewer.json": "a1ccb6fb07a043fe073a8312efa8bfd07f399f049d8acb50b49dd7e40f264035"
+    },
+    "offline_closure": {
+      "evidence/forksync-v0.1-m1-real-20261204T230137Z-y6dxbjfg/offline-closure/gate-correction.patch": "09d2c5e56ecaf64a9ad971560487d2a39181947d89d9f64e81bc0a00ebed1cf8",
+      "evidence/forksync-v0.1-m1-real-20261204T230137Z-y6dxbjfg/offline-closure/receipt.json": "23407d020bd55732a735a6e987383a58cac7f4e1172d0b00fb470a18f46ad5ee",
+      "evidence/forksync-v0.1-m1-real-20261204T230137Z-y6dxbjfg/offline-closure/regression.txt": "503cacd9ed7134b20c285059bbbc21c5ef3a01e0166124b759968c7d62f0254c"
+    },
+    "corrected_scripted_proof": {
+      "path": "evidence/forksync-v0.1-m1-20261204T164559Z/corrections-r01-r06/authority-proof.json",
+      "sha256": "548642832977086a7b9aedb0f5b6f3837fcb7cd5dc0e03545896315accf7c63e"
+    }
+  },
+  "remaining_obligations": {
+    "D-01": "S3: legitimate repository configuration admission",
+    "D-02": "S3: coordinated legacy PoC cutover",
+    "F-04": "S3: exclude secrets from controller-visible log tails"
+  },
+  "nonblocking_findings": {
+    "F-01": "corrected scripted proof referenced by this record",
+    "F-02": "historical correction README retained",
+    "F-03": "optional additional compaction negative coverage",
+    "F-05": "optional stronger reviewer presentation predicate"
+  },
+  "limitations": [
+    "Native pathname authority, not an OS sandbox",
+    "Legacy runtime retained until consumers are replaced",
+    "Reviewer did not independently resolve current Git HEAD",
+    "Original M1 gate result remains HOLD"
+  ],
+  "next_slice": "Stage A S2 T009-T012"
+}
