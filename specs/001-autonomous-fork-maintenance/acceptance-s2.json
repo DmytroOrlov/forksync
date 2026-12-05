@@ -1,0 +1,79 @@
+{
+  "slice": "Stage A S2",
+  "tasks": "T009-T012",
+  "decision": "ACCEPT",
+  "constitution": "2.0.0",
+  "waivers": [],
+  "accepted_at": "2026-12-05T14:05:59.656284+00:00",
+  "operator_authorization": "execution of acceptance script",
+  "head_at_acceptance": "5458c3abba86e3fdc11f78db3cdd0db10463346f",
+  "authorities": {
+    ".specify/memory/constitution.md": "c252880ff122629018a830da9f945ff40d47b3021cf95622d168c233ef821a7d",
+    "AGENTS.md": "86873e54eb03d6d9de72d2719023c725783dd86b81505932291a41b1c7d5d2c3",
+    "specs/001-autonomous-fork-maintenance/acceptance-s1.json": "4409ef84c09321629bba01d7f26bf8b9d0908fadafac0536d3d706bf38382725",
+    "specs/001-autonomous-fork-maintenance/plan.md": "b71d4f5e3487845d3c80e0ac58a14d6a4cc423f9994a2d4ee59da2499c03b48f",
+    "specs/001-autonomous-fork-maintenance/spec.md": "3472be24a85cb592271cd5c901f877fca400a8a653550b620ba29eafee02d3a5",
+    "specs/001-autonomous-fork-maintenance/tasks.md": "41f4e8f23f9880d6438042f1350ff210e45cadbc3724b7bf3abcfe4a2e43b585"
+  },
+  "reviewed_sources": {
+    "src/forksync/git_engine.py": "efdfba6a69d78b0256fd868f9003d322a74798a24bd74d205838118a1873827f",
+    "src/forksync/store.py": "54d2ec8465d153ecf5728d84db64aee7ef20432ce4eea0ea67670aa6e85d12e3",
+    "tests/git/test_draft_engine.py": "20a58b56e20a92325a4b5d2dcbc69bab7ced5c01c1851fc0604d2cca0640d7d9",
+    "tests/integration/test_m2_git.py": "a5f6cecc4ba150f8b1efb9cc2e9e82ad3d2ebc31d3a6a50e541d99ebf09b3771",
+    "tests/integration/test_m2_recovery.py": "06aca7c435dacd4fc747e010ecb6b34b08a227f7c235c443cc31278962597c0e",
+    "tests/state/test_store.py": "66134382c3dc9090ac598460b6a8128bfad66dd391fdc7c05d6627191fa6366d",
+    "tests/support/git_fixture.py": "3630892cbc17ab045661496e99d58b8b31180cd1e5fdb77ee9fb6298a5555ed4",
+    "tests/support/m2_harness.py": "abbaebf240f2580f5323608d9be1a3c0e077856203b4446cfe1c813a74c37e4d"
+  },
+  "evidence_sha256": {
+    "evidence/forksync-v0.1-m2-final-20261205T125428Z/m2-gate.json": "842959f23518809476ebfcd58d2f24763f00d2fe3b1cd31211513a837806ce3c",
+    "evidence/forksync-v0.1-m2-targeted-20261205T134100Z-8zimrmet/targeted-result.json": "633d02b53fb9aca758b2b90a930f2d227d394c1c439c4752b50a89e73ada2a4d",
+    "evidence/forksync-v0.1-m2-targeted-20261205T134100Z-8zimrmet/test-results.txt": "938fcef848608732b66e5c3a4896b5ea6491959791681e288ae223a2ab06b72b",
+    "evidence/forksync-v0.1-m2-targeted-20261205T134100Z-8zimrmet/exit-code.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+  },
+  "independent_review": {
+    "source": "operator-supplied final independent review verdict",
+    "reported_verdict": "ACCEPT",
+    "acceptance_blockers": [],
+    "closed_findings": [
+      "F-01",
+      "F-02",
+      "F-03",
+      "F-04"
+    ],
+    "s3_authorized": true
+  },
+  "m2": {
+    "decision": "accepted by independent evidence adjudication",
+    "baseline_tests": 54,
+    "baseline_exit_code": 0,
+    "targeted_tests": 4,
+    "targeted_exit_code": 0,
+    "targeted_seconds": 33.894,
+    "full_corrected_suite_rerun": false,
+    "historical_semantic_acceptance": false,
+    "verified_corrections": [
+      "Normal provisional completion uses verified reconciliation",
+      "Lost staging result yields conservative actionable HOLD",
+      "Same-object draft/candidate still completes adoption",
+      "Second promotion recovery and same-run repair remain valid"
+    ]
+  },
+  "remaining_s3_obligations": {
+    "S2-F-05": "Verify substantive conflict disposition evidence before promotion; preserve original mechanical evidence",
+    "S2-F-06": "Create pending effect before recording PromptIntent with its operation_id",
+    "S2-F-07": "Add necessary attempt/candidate/progress/finding/resolved-obligation reads as S3 callers require them",
+    "S2-F-08": "Use exact assignment paths or directory-boundary prefixes; derive quiescence from actual native observations",
+    "S1-D-01": "Admit legitimate repository configuration safely",
+    "S1-D-02": "Coordinate legacy PoC consumer and test cutover",
+    "S1-F-04": "Exclude secrets from controller-visible log tails"
+  },
+  "limitations": [
+    "Synthetic mechanical acceptance only",
+    "Native pathname authority, not an OS sandbox",
+    "No descendant-process containment claim",
+    "Legacy PoC remains until coordinated S3 cutover",
+    "Stage B and historical acceptance not claimed"
+  ],
+  "next_slice": "Stage A S3 T013-T019"
+}

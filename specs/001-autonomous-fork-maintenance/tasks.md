@@ -203,7 +203,7 @@ including Code Mode; credential exclusion; fail-closed interruption.
 evidence, provisional commits, unreachable stage-object retention, one pending effect, safe
 rollback/retry, ambiguous HOLD, preserved attempts, accepted-ref CAS, original branch untouched.
 
-- [ ] T009 [P] [US3] Implement the compact operational store in `src/forksync/store.py`: one small
+- [X] T009 [P] [US3] Implement the compact operational store in `src/forksync/store.py`: one small
   SQLite schema for project authority/checkpoint, run/target/endpoint attempts/branch, retained
   provisional work, assignment/attempt/session identity, obligations/findings/progress, one
   outstanding pending effect, and accepted candidate/evidence; WAL/foreign keys/forward-only minimal
@@ -211,7 +211,7 @@ rollback/retry, ambiguous HOLD, preserved attempts, accepted-ref CAS, original b
   journal, artifact platform, or PoC migration. Add `tests/state/test_store.py`. Acceptance: restart
   reads, alias-safe lock, one pending effect, contradictory observations preserved, unknown schema
   HOLD. FR-V01-060–063; SC-V01-009–011, SC-V01-015.
-- [ ] T010 [P] [US3] Implement the net-delta Git engine in `src/forksync/git_engine.py`: verify the
+- [X] T010 [P] [US3] Implement the net-delta Git engine in `src/forksync/git_engine.py`: verify the
   authorized checkout and exact accepted pair/selected endpoint before any mutation. Supply the
   disposable Git fixture (`tests/support/git_fixture.py`) and bounded byte-safe Git reads and
   mechanical identity checks consumed by S3; parse merge-tree NUL output directly, not a legacy
@@ -228,7 +228,7 @@ rollback/retry, ambiguous HOLD, preserved attempts, accepted-ref CAS, original b
   environment matches; rename nuance preserved; no rebase/cherry-pick/patch fallback; no
   worktree/push/publication; no SQLite source duplication. FR-V01-020–027, FR-V01-005;
   SC-V01-002–004, SC-V01-011.
-- [ ] T011 [US3] Integrate `git_engine.py` with `store.py` for durable recovery and promotion: persist
+- [X] T011 [US3] Integrate `git_engine.py` with `store.py` for durable recovery and promotion: persist
   one pending external-effect intent with expected old/new refs before branch/ref effects; reconcile
   interruption; support continuation of a safe existing draft from the last applicable provisional
   anchor when durable state and effects reconcile; support rollback of a failed assignment and fresh
@@ -242,7 +242,7 @@ rollback/retry, ambiguous HOLD, preserved attempts, accepted-ref CAS, original b
   safe provisional anchor, no blind
   replay, no unrelated branch/unknown-work mutation, exact ref/DB reconciliation. FR-V01-022–027,
   FR-V01-060–062; SC-V01-003, SC-V01-006, SC-V01-009–011.
-- [ ] T012 [US3] Run the M2 execution gate and complete the Stage A Git/state transition using
+- [X] T012 [US3] Run the M2 execution gate and complete the Stage A Git/state transition using
   synthetic/disposable repositories or read-only object verification, not the authorized historical
   checkout and not historical inference: clean and conflicted drafts, non-compiling provisional
   state, unreachable stage object, interruption at branch activation/ref CAS/promotion, safe
