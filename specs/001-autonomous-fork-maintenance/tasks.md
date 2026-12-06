@@ -265,7 +265,7 @@ discovery/selection is Stage B and must not be implemented here.
 assignments; validation feedback; configurable slice review; bounded repair; progress/budget; initial
 checkpoint acceptance; exact ordinary acceptance.
 
-- [ ] T013 [US1] Implement onboarding identity and authority in `src/forksync/projects.py`: verify
+- [X] T013 [US1] Implement onboarding identity and authority in `src/forksync/projects.py`: verify
   the accepted upstream/fork pair, applicable approved Contract/Keepers/Seams, exact source identity,
   and available prior evidence; freeze Contract, keeper obligations, validation authority, and
   profile identities; prepare verified Keeper/Seam updates. Initial checkpoint acceptance is
@@ -274,7 +274,7 @@ checkpoint acceptance; exact ordinary acceptance.
   Acceptance: supplied hash/ref/model PASS alone is insufficient; missing approval/authority HOLD;
   frozen identities cannot be weakened by the candidate. FR-V01-010–012, FR-V01-027, FR-V01-071;
   SC-V01-008, SC-V01-013, SC-V01-018.
-- [ ] T014 [P] [US1] Implement selected-endpoint feasibility and planning in
+- [X] T014 [P] [US1] Implement selected-endpoint feasibility and planning in
   `src/forksync/selected_endpoint.py`: assess the operator-selected endpoint and relevant final
   architecture before expensive implementation using accepted fork delta, net upstream changes,
   deletions/renames, conflict evidence, Contract/Keepers/Seams, and targeted source; allow direct
@@ -286,7 +286,7 @@ checkpoint acceptance; exact ordinary acceptance.
   engine. Add `tests/integration/test_selected_endpoint.py`. Acceptance: selected endpoint
   feasible/decomposed or HOLD with concrete rationale; no alternative endpoint selection; no
   obsolete intermediate adaptation. FR-V01-030–031 (Stage A subset); SC-V01-010.
-- [ ] T015 [P] [US1] Implement assignment evidence and feedback in
+- [X] T015 [P] [US1] Implement assignment evidence and feedback in
   `src/forksync/assignment_plan.py` and `src/forksync/git_evidence.py`: exact draft/anchor identity,
   scope, Contract/Keepers/Seams, mechanical Git evidence, closure checks, and acceptance criteria;
   controller-provided latest accepted fork, upstream, conflict stages, and targeted history;
@@ -298,7 +298,7 @@ checkpoint acceptance; exact ordinary acceptance.
   `tests/integration/test_assignment_feedback.py`. Acceptance: no direct Git/shell, exact evidence
   binding, repair uses the same session. FR-V01-050–053, FR-V01-070; SC-V01-006, SC-V01-008,
   SC-V01-014.
-- [ ] T016 [US1] Implement validation, review, and acceptance in
+- [X] T016 [US1] Implement validation, review, and acceptance in
   `src/forksync/candidate_validation.py` and `src/forksync/review.py`: controller-run approved checks
   with real exit status and bounded execution; candidate/source identity before and after validation
   and review; active-writer or validation-process uncertainty blocks advancement; keeper semantics
@@ -314,7 +314,7 @@ checkpoint acceptance; exact ordinary acceptance.
   candidate not replaced; slice review configurable and initial-run enabled; no advancement under
   uncertain effects. FR-V01-013, FR-V01-026–027, FR-V01-051, FR-V01-070–075; SC-V01-001,
   SC-V01-003–004, SC-V01-008, SC-V01-014, SC-V01-018.
-- [ ] T017 [US1] Implement the Stage A single-endpoint controller loop in
+- [X] T017 [US1] Implement the Stage A single-endpoint controller loop in
   `src/forksync/maintenance.py`: use the operator-selected endpoint; run coherent sequential
   assignments; return validation feedback to the existing implementation session; perform
   configurable slice review; bounded repair; progress/stall detection; absolute budgets; actionable
@@ -327,7 +327,7 @@ checkpoint acceptance; exact ordinary acceptance.
   alternative endpoint; no silent batch shrink; no budget reset; controller mechanics tested without
   claiming Stage B semantic selection. FR-V01-001–005 (Stage A subset), FR-V01-030–033 (Stage A
   subset), FR-V01-060–062, FR-V01-072; SC-V01-009–011 (Stage A subset).
-- [ ] T018 [US4] Implement the Stage A CLI and status surface in `src/forksync/cli.py` over
+- [X] T018 [US4] Implement the Stage A CLI and status surface in `src/forksync/cli.py` over
   `src/forksync/store.py` and `maintenance.py`: `run` and `status` for the selected endpoint, plus
   onboarding and target pinning; JSON envelopes and stable exit codes; status reports stage, pending
   effect, obligation, endpoint/draft/candidate identity, budgets, HOLD, and next recovery action

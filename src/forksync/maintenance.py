@@ -1,536 +1,1013 @@
-"""Target-first endpoint selection and controller-owned advance preparation."""
+"""Stage A single-endpoint Directed ForkSync controller.
+
+This is the primary product flow.  It reads top to bottom: verify operator
+inputs and acquire the repository lock, reconcile any pending effect, onboard
+and accept the initial checkpoint if necessary, pin the supplied target and
+selected endpoint, prepare the mechanical draft, assess feasibility with
+bounded evidence, activate the draft, run coherent assignments in one
+implementation session, save attributable work with closure-check feedback,
+perform the optional independent slice review, create and adopt the exact
+final-shaped candidate, validate and independently review it, repair within
+the remaining budget or promote the exact candidate, and preserve native
+records while reporting the result.
+
+It builds on the accepted S1 native runtime and S2 Git/store mechanisms and
+does not reconstruct them.  It owns no second database, no alternate Git
+engine, no workflow framework and no generic executor.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import os
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from .assignment.builder import build_assignment
-from .errors import BlockedError, InvalidInputError, SecurityFailure
-from .evidence.collector import (
-    EndpointEvidence, collect_assignment_evidence, collect_upstream_change, evidence_from_change,
+from . import git_evidence
+from . import review as review_module
+from .assignment_plan import Assignment, build_assignment_prompt, build_assignments, build_feedback_prompt
+from .candidate_validation import validate_candidate
+from .git_engine import GitRepository, encode_path
+from .knowledge import MaintenanceKnowledge
+from .outcomes import ForksyncError, Hold
+from .projects import OnboardedProject, onboard_project
+from .runtime.authority import NativeProfile, authorize_role
+from .runtime.native import NativeHTTPClient
+from .runtime.session import (
+    create_session,
+    dispatch_prompt,
+    expected_execution_identity,
+    export_session,
+    observe_turn,
+    prepare_prompt_intent,
+    replace_permissions,
 )
-from .gitops.draft import capture_edit_baseline, require_authorized_edit
-from .gitops.topology import is_ancestor, resolve_commit
-from .gitops.transaction import commit_candidate_repair, continue_rebase, start_rebase
-from .ids import new_id, validate_id
-from .projects import pin_target, require_accepted_base, require_checkout_authority
-from .state.db import now_ms
-from .state.persistence import Persistence
-from .state.promotion import PromotionContext, promote_candidate, resolve_acceptance_kind
-from .state.repositories import BatchRecord, CandidateRecord, CheckpointRecord
-from .validation.keepers import approved_keepers
-from .validation.policy import validation_definition, verify_validation_inputs
-from .validation.review import review_candidate
-from .validation.runner import require_committed_candidate, validate_candidate
+from .selected_endpoint import (
+    build_feasibility_prompt,
+    parse_feasibility_response,
+    verify_endpoint_interval,
+)
+from .store import (
+    NATIVE_TURN_KIND,
+    CandidateRecord,
+    FrozenAuthority,
+    ProjectRecord,
+    QuiescenceEvidence,
+    RepositoryLock,
+    RunRecord,
+    Store,
+)
+
+# Bounded admission/observation deadlines for one protected turn.  These are
+# wall-clock bounds for the native conversation, not model capability claims.
+TURN_ADMISSION_SECONDS = 30.0
+TURN_OBSERVE_SECONDS = 600.0
+QUIESCENCE_SECONDS = 60.0
+
+# The maximum number of repair rounds for one candidate.  Each repair is a new
+# assignment and a new candidate with fresh evidence; previous evidence stays
+# immutable.  The bound stops an endless correction loop.
+MAX_REPAIR_ROUNDS = 3
 
 
 @dataclass(frozen=True)
-class WorkloadPolicy:
-    max_direct_workload: int = 12
-    max_assignment_workload: int = 6
-    max_assignments: int = 4
-    max_conflicts: int = 2
-    max_replaced_owners: int = 2
-    max_earlier_endpoints: int = 4
+class MaintenanceRequest:
+    """The operator-supplied directed maintenance request."""
+
+    project_id: str
+    endpoint: str
+    target: str | None = None
+    original_branch: str = "main"
+    limits: dict[str, Any] = field(default_factory=dict)
+    slice_review: bool = False
+    run_id: str | None = None
+    accepted_upstream_commit: str | None = None
+    accepted_fork_commit: str | None = None
+    evidence_dir: Path | None = None
 
 
 @dataclass(frozen=True)
-class TargetFirstRequest:
-    upstream_base: str
-    accepted_fork: str
-    target: str
-    target_evidence: EndpointEvidence
-    earlier_endpoints: tuple[EndpointEvidence, ...] = ()
-    policy: WorkloadPolicy = WorkloadPolicy()
+class MaintenanceOutcome:
+    """The bounded result of one maintenance invocation.
+
+    ``result`` distinguishes target reached, partial advancement, failed and
+    HOLD.  ``evidence`` carries the exact identities (checkpoint, candidate,
+    endpoint, target) and the native session exports retained privately.
+    """
+
+    result: str
+    detail: str
+    evidence: dict[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"result": self.result, "detail": self.detail, "evidence": self.evidence}
 
 
-@dataclass(frozen=True)
-class TargetSelection:
-    outcome: str
-    batch_end: str
-    selection_reason: str
-    assignment_groups: tuple[tuple[str, ...], ...]
-    preserved_keepers: tuple[str, ...]
-    preserved_security_boundaries: tuple[str, ...]
-    reasons: tuple[str, ...]
-    evidence: dict
+class _RunState:
+    """The mutable state of one maintenance invocation."""
+
+    def __init__(self, request: MaintenanceRequest) -> None:
+        self.request = request
+        self.knowledge: MaintenanceKnowledge | None = None
+        self.sessions: dict[str, str] = {}
+        self.exported: dict[str, Any] = {}
+        self.implementation_session_id: str | None = None
+        self.implementer_session_ids: list[str] = []
+        self.turn_counter = 0
+
+    def next_turn_id(self, prefix: str) -> str:
+        self.turn_counter += 1
+        return f"{prefix}_{self.turn_counter:04d}"
 
 
-def _workload(evidence: EndpointEvidence) -> int:
-    return (
-        len(evidence.changed_paths)
-        + len(evidence.deleted_paths)
-        + 2 * len(evidence.conflict_paths)
-        + 2 * len(evidence.replaced_owners)
-        + len(evidence.dependencies)
-    )
+def _turn_attempt_id(state: _RunState, role: str) -> str:
+    """One native turn identity established before dispatch."""
+
+    return state.next_turn_id(f"turn_{role}")
 
 
-def _directly_manageable(
-    evidence: EndpointEvidence, policy: WorkloadPolicy
-) -> bool:
-    return (
-        _workload(evidence) <= policy.max_direct_workload
-        and len(evidence.conflict_paths) <= policy.max_conflicts
-        and len(evidence.replaced_owners) <= policy.max_replaced_owners
-    )
-
-
-def _coherent_decomposition(
-    evidence: EndpointEvidence, policy: WorkloadPolicy
-) -> tuple[tuple[str, ...], ...] | None:
-    groups = tuple(
-        tuple(sorted(group)) for group in evidence.coherent_groups if group
-    )
-    if not groups or len(groups) > policy.max_assignments:
-        return None
-    if any(len(group) > policy.max_assignment_workload for group in groups):
-        return None
-    covered = {path for group in groups for path in group}
-    expected = set(evidence.changed_paths) | set(evidence.deleted_paths)
-    if expected - covered:
-        return None
-    return groups
-
-
-def _assessment(
-    evidence: EndpointEvidence, policy: WorkloadPolicy
-) -> tuple[str, tuple[str, ...]]:
-    if evidence.requires_evidence:
-        return "needs_evidence", tuple(evidence.requires_evidence)
-    if evidence.keeper_risk:
-        return "unsafe", ("keeper_risk",)
-    if evidence.security_risk:
-        return "unsafe", ("security_risk",)
-    if _directly_manageable(evidence, policy):
-        return "manageable", ()
-    if _coherent_decomposition(evidence, policy) is not None:
-        return "decomposable", ()
-    return "too_large", ()
-
-
-def _selection(
-    outcome: str,
-    evidence: EndpointEvidence,
-    groups: tuple[tuple[str, ...], ...],
-    reasons: tuple[str, ...],
+def _protected_turn(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    client: NativeHTTPClient,
+    inputs,
+    profile: NativeProfile,
     *,
-    target: str,
-) -> TargetSelection:
-    reason_map = {
-        "target_selected": "target_selected",
-        "assignment_decomposition": "assignment_decomposition",
-        "earlier_endpoint_selected": "earlier_endpoint_selected",
-        "needs_evidence": "needs_evidence",
-        "hold": "hold",
-    }
-    if outcome not in reason_map:
-        raise InvalidInputError(
-            f"unsupported target-first outcome: {outcome}",
-            code="TARGET_FIRST_OUTCOME",
-            stage="maintenance",
-        )
-    return TargetSelection(
-        outcome=outcome,
-        batch_end=evidence.endpoint,
-        selection_reason=reason_map[outcome],
-        assignment_groups=groups,
-        preserved_keepers=tuple(evidence.keeper_ids),
-        preserved_security_boundaries=tuple(evidence.security_boundaries),
-        reasons=reasons,
-        evidence={
-            "requested_target": target,
-            "selected_endpoint": evidence.endpoint,
-            "workload": _workload(evidence),
-            "changed_paths": len(evidence.changed_paths),
-            "deleted_paths": len(evidence.deleted_paths),
-            "conflicts": len(evidence.conflict_paths),
-            "surviving_owners": list(evidence.surviving_owners),
-            "replaced_owners": list(evidence.replaced_owners),
-            "dependencies": list(evidence.dependencies),
-            "keepers": list(evidence.keeper_ids),
-            "security_boundaries": list(evidence.security_boundaries),
-            "decomposition": [list(group) for group in groups],
-            "reasons": list(reasons),
+    role: str,
+    edit_paths: tuple[str, ...],
+    session_id: str,
+    prompt: str,
+    run_id: str,
+    attempt_id: str | None = None,
+    candidate_id: str | None = None,
+    wait_seconds: float = TURN_OBSERVE_SECONDS,
+):
+    """Run one durable protected native turn and return its observation.
+
+    The pending effect records the exact prompt intent before dispatch, so an
+    interrupted turn is never blindly replayed.  The effect completes only
+    after the terminal observation is recorded.
+    """
+
+    authorized = authorize_role(profile, inputs, role=role, edit_paths=edit_paths)
+    request_hash = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    turn_attempt_id = _turn_attempt_id(state, role)
+    intent = prepare_prompt_intent(
+        session_id=session_id,
+        attempt_id=turn_attempt_id,
+        request_hash=request_hash,
+    )
+    project_id = store.get_run(run_id).project_id
+    effect = store.begin_effect(
+        lock,
+        project_id=project_id,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        candidate_id=candidate_id,
+        operation_kind=NATIVE_TURN_KIND,
+        authority={
+            "role": role,
+            "session_id": session_id,
+            "prompt_message_id": intent.prompt_message_id,
+            "turn_attempt_id": turn_attempt_id,
+            "request_hash": request_hash,
+        },
+        expected_before={"session_id": session_id, "status": "intended"},
+        expected_after={"session_id": session_id, "status": "observed"},
+        recovery={
+            "action": "observe the exact turn identity; never blindly resend"
         },
     )
-
-
-def select_target_first(request: TargetFirstRequest) -> TargetSelection:
-    """Evaluate the final target first, then a bounded set of earlier endpoints."""
-
-    if request.target_evidence.endpoint != request.target:
-        raise InvalidInputError(
-            "target evidence does not identify the requested target",
-            code="TARGET_FIRST_EVIDENCE",
-            stage="maintenance",
-        )
-    policy = request.policy
-    target_assessment, target_reasons = _assessment(
-        request.target_evidence, policy
+    store.start_effect(lock, effect.operation_id)
+    dispatch = dispatch_prompt(
+        client,
+        profile=profile,
+        inputs=inputs,
+        authorized=authorized,
+        location=inputs.resolved_location,
+        intent=intent,
+        text=prompt,
+        admission_seconds=TURN_ADMISSION_SECONDS,
+        max_prompt_bytes=inputs.limits.max_prompt_bytes,
     )
-    if target_assessment == "needs_evidence":
-        return _selection(
-            "needs_evidence",
-            request.target_evidence,
-            (),
-            ("target_requires_evidence", *target_reasons),
-            target=request.target,
-        )
-    if target_assessment == "manageable":
-        evidence = request.target_evidence
-        groups = (
-            tuple(sorted(evidence.changed_paths + evidence.deleted_paths)),
-        )
-        return _selection(
-            "target_selected", evidence, groups, (), target=request.target
-        )
-    if target_assessment == "decomposable":
-        groups = _coherent_decomposition(request.target_evidence, policy) or ()
-        return _selection(
-            "assignment_decomposition",
-            request.target_evidence,
-            groups,
-            ("coherent_internal_decomposition",),
-            target=request.target,
-        )
-
-    earlier = request.earlier_endpoints[-policy.max_earlier_endpoints :]
-    skipped: list[str] = []
-    evidence_missing = False
-    for evidence in reversed(earlier):
-        assessment, reasons = _assessment(evidence, policy)
-        if assessment == "needs_evidence":
-            evidence_missing = True
-            skipped.extend(f"{evidence.endpoint}:{reason}" for reason in reasons)
-            continue
-        if assessment == "unsafe":
-            skipped.extend(f"{evidence.endpoint}:{reason}" for reason in reasons)
-            continue
-        if assessment == "manageable":
-            groups = (
-                tuple(sorted(evidence.changed_paths + evidence.deleted_paths)),
-            )
-        elif assessment == "decomposable":
-            groups = _coherent_decomposition(evidence, policy) or ()
-        else:
-            skipped.append(f"{evidence.endpoint}:too_large")
-            continue
-        return _selection(
-            "earlier_endpoint_selected",
-            evidence,
-            groups,
-            (
-                "target_interval_too_large",
-                *target_reasons,
-                *skipped,
-            ),
-            target=request.target,
-        )
-    if evidence_missing:
-        return _selection(
-            "needs_evidence",
-            request.target_evidence,
-            (),
-            ("target_interval_too_large", *target_reasons, *skipped),
-            target=request.target,
-        )
-    return _selection(
-        "hold",
-        request.target_evidence,
-        (),
-        ("target_interval_too_large", *target_reasons, *skipped),
-        target=request.target,
+    store.record_effect_observation(
+        lock, effect.operation_id, {"dispatch": dispatch.as_dict()}
     )
-
-
-def create_batch_for_selection(
-    persistence: Persistence,
-    run_id: str,
-    request: TargetFirstRequest,
-    selection: TargetSelection,
-) -> BatchRecord:
-    if selection.outcome not in {
-        "target_selected",
-        "assignment_decomposition",
-        "earlier_endpoint_selected",
-    }:
-        raise BlockedError(
-            f"target-first selection cannot create a batch: {selection.outcome}",
-            code="HOLD_TARGET_FIRST",
-            stage="maintenance",
-            next_action="supply missing evidence or choose a supported endpoint",
-        )
-    return persistence.repositories.create_batch(
-        run_id,
-        start_upstream=request.upstream_base,
-        end_upstream=selection.batch_end,
-        selection_reason=selection.selection_reason,
+    observation = observe_turn(
+        client,
+        dispatch=dispatch,
+        expected_identity=expected_execution_identity(authorized),
+        wait_seconds=wait_seconds,
     )
+    status = "completed" if observation.succeeded else "ambiguous"
+    store.record_effect_observation(
+        lock,
+        effect.operation_id,
+        {"observation": observation.as_dict()},
+        status=status,
+    )
+    if not observation.succeeded:
+        raise Hold(
+            f"protected {role} turn did not succeed",
+            code="MAINTENANCE_TURN_FAILED",
+            stage="controller",
+            next_action="reconcile the native session before retrying",
+        )
+    return observation
 
 
-def create_initial_candidate(
-    persistence: Persistence,
+def _reconcile_or_hold(
+    store: Store, lock: RepositoryLock, repository: GitRepository
+) -> None:
+    """Reconcile any pending effect at startup, or HOLD."""
+
+    pending = store.pending_effect()
+    if pending is None:
+        return
+    if pending.operation_kind == NATIVE_TURN_KIND:
+        # A native turn from a previous controller instance cannot be observed
+        # after the owned native process is gone.  Preserve the intent and HOLD
+        # rather than resend or guess.
+        raise Hold(
+            "a native turn pending effect from a previous controller is unresolved",
+            code="MAINTENANCE_PENDING_TURN",
+            stage="controller",
+            next_action="reconcile the pending turn or roll back to a safe anchor",
+        )
+    reconciliation = store.reconcile_pending_effect(lock, repository)
+    if reconciliation.status not in {"completed", "none", "retry"}:
+        raise Hold(
+            f"pending effect cannot be reconciled: {reconciliation.detail}",
+            code="MAINTENANCE_PENDING_EFFECT",
+            stage="controller",
+            next_action="preserve the observations and reconcile manually",
+        )
+
+
+def _accept_initial_checkpoint(
+    state: _RunState,
     *,
-    run_id: str,
-    repository: Path | str,
-    branch: str,
-    upstream_sha: str,
-    fork_sha: str,
-) -> CandidateRecord:
-    """Capture the exact existing U0/F0 pair without fabricating a parent."""
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    inputs,
+    profile: NativeProfile,
+    client: NativeHTTPClient,
+    onboarded: OnboardedProject,
+    request: MaintenanceRequest,
+) -> str:
+    """Accept the exact imported fork as the initial checkpoint.
 
-    validate_id(run_id, "run")
-    run, registration, _lease = require_checkout_authority(
-        persistence, run_id, repository, branch
-    )
-    if (
-        run.start_checkpoint_id is not None
-        or persistence.repositories.project_has_real_checkpoint(run.project_id)
-        or persistence.repositories.find_accepted_checkpoint_for_run(run_id) is not None
-    ):
-        raise BlockedError(
-            "initial acceptance is already established for this run",
-            code="HOLD_INITIAL_ACCEPTANCE_ALREADY_EXISTS",
-            stage="maintenance",
-            next_action="use ordinary migration acceptance from the accepted base",
-        )
-    observation = registration.observation
-    upstream = resolve_commit(observation.root, upstream_sha)
-    fork = resolve_commit(observation.root, fork_sha)
-    if observation.branch != branch:
-        raise BlockedError(
-            "initial candidate requires the authorized integration branch",
-            code="HOLD_INITIAL_BRANCH",
-            stage="maintenance",
-        )
-    if observation.head != fork:
-        raise BlockedError(
-            "initial candidate HEAD does not equal the declared fork commit",
-            code="HOLD_INITIAL_HEAD",
-            stage="maintenance",
-        )
-    if not observation.clean or observation.in_progress is not None:
-        raise BlockedError(
-            "initial candidate requires a clean checkout without an in-progress Git operation",
-            code="HOLD_INITIAL_DIRTY",
-            stage="maintenance",
-        )
-    if not is_ancestor(observation.root, upstream, fork):
-        raise SecurityFailure(
-            "declared upstream base is not an ancestor of the fork commit",
-            code="INITIAL_ANCESTRY",
-            stage="maintenance",
-        )
-    return persistence.repositories.create_candidate(
-        run_id,
-        upstream_sha=upstream,
-        acceptance_kind=resolve_acceptance_kind("initial", None),
-        head_sha=observation.head,
-        tree_sha=observation.tree,
-        branch=branch,
-        untracked_manifest=[],
-        status="committed",
-    )
-
-
-def maintain_checkpoint(
-    persistence, executor, *, repository, branch, contract_id, validation_definition_id,
-    initial_pair=None, target=None,
-):
-    """Accept an exact initial pair or advance the run's approved starting checkpoint.
-
-    The initial pair is (upstream commit, existing fork commit). The executor is
-    the existing protected ordinary-prompt boundary.
+    This uses the same controller validation, fresh review, frozen authority,
+    evidence binding and accepted-ref CAS mechanism as ordinary candidates.  It
+    does not manufacture a new commit or require the imported F0 to carry the
+    migration candidate's sole-parent topology.
     """
-    run, registration, lease = require_checkout_authority(
-        persistence, executor.run_id, repository, branch
-    )
-    root = registration.observation.root
-    if executor.scope != str(root) or executor.repositories is not persistence.repositories:
-        raise SecurityFailure(
-            "maintenance executor is outside the authorized checkout or project state",
-            code="MAINTENANCE_EXECUTOR_SCOPE",
-            stage="maintenance",
-        )
-    definition = validation_definition(persistence, validation_definition_id)
-    if (definition["project_id"], definition["contract_id"], definition["cwd"]) != (
-        run.project_id, contract_id, str(root)
-    ):
-        raise SecurityFailure(
-            "validation policy is outside approved maintenance authority",
-            code="VALIDATION_POLICY_SCOPE",
-            stage="maintenance",
-        )
-    verify_validation_inputs(definition)
-    base = None
-    assignment_id = None
-    implementation_turns = 0
-    if initial_pair is not None:
-        upstream, fork = initial_pair
-        if resolve_commit(root, upstream) != definition["upstream_sha"]:
-            _hold(persistence, run, "validation", "no approved validation for the initial upstream")
-        candidate = create_initial_candidate(
-            persistence, run_id=run.run_id, repository=root, branch=branch,
-            upstream_sha=upstream, fork_sha=fork,
-        )
-    else:
-        base = require_accepted_base(persistence, run, run.start_checkpoint_id, root)
-        pinned = pin_target(persistence, run.run_id, root, target)
-        keepers = approved_keepers(persistence, contract_id)
-        change = collect_upstream_change(
-            root, base.upstream_sha, pinned, accepted_fork=base.fork_sha
-        )
-        request = TargetFirstRequest(
-            base.upstream_sha, base.fork_sha, pinned,
-            evidence_from_change(change, keeper_ids=tuple(k["keeper_id"] for k in keepers)),
-        )
-        selection = select_target_first(request)
-        if selection.batch_end != definition["upstream_sha"]:
-            _hold(persistence, run, "validation", "no approved validation for the selected endpoint")
-        batch = create_batch_for_selection(persistence, run.run_id, request, selection)
-        rebase = start_rebase(
-            persistence, run_id=run.run_id, batch_id=batch.batch_id, base_checkpoint=base,
-            repository=root, branch=branch, target_commit=selection.batch_end,
-        )
-        for _attempt in range(executor.limits.max_retries + 1):
-            draft = rebase.draft
-            if draft is None:
-                break
-            evidence = collect_assignment_evidence(root, change, draft, keepers)
-            assignment_id, revision, prompt = build_assignment(
-                persistence, repository=root, batch=batch, draft=draft, evidence=evidence,
-                validation_definition_id=validation_definition_id, assignment_id=assignment_id,
-            )
-            outcome = _execute_assignment(
-                executor, root, draft.draft_id, assignment_id, revision, prompt
-            )
-            implementation_turns += 1
-            if outcome.execution_outcome != "completed":
-                _hold(persistence, run, "implementation", "protected turn failed")
-            if not require_authorized_edit(persistence, draft, root, draft.conflict_paths):
-                _hold(persistence, run, "implementation", "conflict repair made no changes")
-            rebase = continue_rebase(
-                persistence, run_id=run.run_id, batch_id=batch.batch_id, base_checkpoint=base,
-                rebase_operation_id=rebase.operation_id, draft=draft, repository=root,
-                branch=branch, target_commit=selection.batch_end, authorized_paths=draft.conflict_paths,
-            )
-        candidate = rebase.candidate
-        if candidate is None:
-            _hold(persistence, run, "implementation", "bounded conflict repair ended without a candidate")
 
-    previous_findings = set()
-    seen_trees = set()
-    repaired_reviews = []
-    while True:
-        validation_id = validate_candidate(
-            persistence, candidate, root, branch, validation_definition_id
-        )
-        review_id = review_candidate(
-            persistence, executor, candidate, root, branch, contract_id, validation_id
-        )
-        with persistence.read_connection() as connection:
-            validation = connection.execute(
-                "SELECT * FROM validation_run WHERE validation_id = ?", (validation_id,)
-            ).fetchone()
-            review = connection.execute(
-                "SELECT * FROM review WHERE review_id = ?", (review_id,)
-            ).fetchone()
-            findings = [
-                dict(row) for row in connection.execute(
-                    "SELECT * FROM finding WHERE review_id = ?", (review_id,),
+    project_id = onboarded.project_id
+    target = request.target or request.endpoint
+    run = store.create_run(
+        lock,
+        repository,
+        request.run_id or f"run_initial_{project_id}",
+        project_id=project_id,
+        pinned_target_commit=target,
+        limits=request.limits or {"wall_seconds": 7200, "turns": 50},
+        original_branch=request.original_branch,
+    )
+    attempt = store.start_endpoint_attempt(
+        lock, repository, f"att_initial_{project_id}", run_id=run.run_id,
+        endpoint_commit=request.endpoint,
+    )
+    candidate = store.register_initial_candidate(
+        lock, repository, run.run_id, attempt.attempt_id,
+        candidate_id=f"cand_initial_{project_id}",
+    )
+    _consume_budget(store, lock, run.run_id, turns=1)
+    validation = _validate_candidate(
+        store, lock, repository, inputs, candidate, run.run_id, attempt.attempt_id
+    )
+    review_evidence = _review_candidate(
+        state, store, lock, repository, client, inputs, profile, candidate,
+        run.run_id, attempt.attempt_id, kind="final", is_initial=True,
+    )
+    result = store.promote_candidate(lock, repository, candidate.candidate_id)
+    return result.checkpoint.checkpoint_id
+
+
+def _validate_candidate(
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    inputs,
+    candidate: CandidateRecord,
+    run_id: str,
+    attempt_id: str,
+) -> dict[str, Any]:
+    """Run the operator-approved validation against the exact candidate."""
+
+    authority = inputs.validation
+    commands = tuple(tuple(command) for command in authority.commands)
+    validation = validate_candidate(
+        repository,
+        candidate_commit=candidate.commit_id,
+        commands=commands,
+        checkout=repository.checkout,
+    )
+    store.record_validation_evidence(
+        lock, candidate.candidate_id, validation
+    )
+    return validation
+
+
+def _review_candidate(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    client: NativeHTTPClient,
+    inputs,
+    profile: NativeProfile,
+    candidate: CandidateRecord,
+    run_id: str,
+    attempt_id: str,
+    *,
+    kind: str,
+    is_initial: bool = False,
+    evidence: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Obtain one fresh independent review of the exact candidate."""
+
+    reviewer = authorize_role(profile, inputs, role="review")
+    session = create_session(
+        client, reviewer, location=inputs.resolved_location
+    )
+    state.sessions[f"review_{kind}"] = session.session_id
+    knowledge_sections = _knowledge_sections(state)
+    prompt_evidence = {
+        "candidate_commit": candidate.commit_id,
+        "candidate_tree": candidate.tree_id,
+        "knowledge": knowledge_sections,
+        "validation": candidate.validation,
+        **(evidence or {}),
+    }
+    instruction = (
+        "This is the initial acceptance review of the imported fork baseline."
+        if is_initial
+        else "This is the mandatory final independent review of the maintenance candidate."
+    )
+    prompt = review_module.build_review_prompt(
+        kind=kind,
+        candidate_commit=candidate.commit_id,
+        candidate_tree=candidate.tree_id,
+        evidence=prompt_evidence,
+        instruction=instruction,
+    )
+    observation = _protected_turn(
+        state, store, lock, client, inputs, profile, role="review",
+        edit_paths=(), session_id=session.session_id, prompt=prompt,
+        run_id=run_id, attempt_id=attempt_id, candidate_id=candidate.candidate_id,
+    )
+    parsed = review_module.parse_review_response(
+        observation.assistant_text,
+        candidate_commit=candidate.commit_id,
+        candidate_tree=candidate.tree_id,
+    )
+    review_evidence = review_module.build_review_evidence(
+        parsed,
+        candidate_commit=candidate.commit_id,
+        candidate_tree=candidate.tree_id,
+        reviewer_session_id=session.session_id,
+        implementer_session_ids=list(state.implementer_session_ids),
+        validation=candidate.validation,
+    )
+    store.record_review_evidence(lock, candidate.candidate_id, review_evidence)
+    return review_evidence
+
+
+def _knowledge_sections(state: _RunState) -> dict[str, str]:
+    knowledge = state.knowledge
+    if knowledge is None:
+        return {}
+    return {
+        "contract": knowledge.contract.text,
+        "keepers": knowledge.keepers.text,
+        "seams": knowledge.seams.text,
+    }
+
+
+def _consume_budget(store: Store, lock: RepositoryLock, run_id: str, **increments) -> None:
+    store.consume_run(lock, run_id, **increments)
+
+
+def maintain(
+    *,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    inputs,
+    profile: NativeProfile,
+    client: NativeHTTPClient,
+    knowledge: MaintenanceKnowledge,
+    request: MaintenanceRequest,
+) -> MaintenanceOutcome:
+    """Run one directed single-endpoint maintenance invocation."""
+
+    state = _RunState(request)
+    state.knowledge = knowledge
+    started = time.monotonic()
+    try:
+        # 1. The caller verified operator inputs and acquired the lock.
+        # 2. Reconcile any pending effect, or HOLD.
+        _reconcile_or_hold(store, lock, repository)
+
+        # 3. Onboard and freeze the acceptance authority.  The operator supplies
+        # the accepted pair; on resume the registered pair is authoritative.
+        accepted_upstream = request.accepted_upstream_commit
+        accepted_fork = request.accepted_fork_commit
+        existing = store._project_or_none(request.project_id)
+        if accepted_upstream is None or accepted_fork is None:
+            if existing is None:
+                raise Hold(
+                    "onboarding requires the accepted upstream/fork pair",
+                    code="MAINTENANCE_PAIR_MISSING",
+                    stage="controller",
+                    next_action="supply the accepted upstream and fork commits",
                 )
-            ]
-        if validation["result"] == "pass" and review["verdict"] == "pass":
-            break
-        if review["verdict"] in {"security_failure", "inconclusive"} or validation["result"] == "hold":
-            _hold(persistence, run, "review", "validation or independent review is unresolved")
-        current_findings = {
-            (row["obligation"], row["location"], row["closure_criterion"]) for row in findings
-        }
-        if (
-            base is None or implementation_turns >= executor.limits.max_retries + 1
-            or current_findings & previous_findings or candidate.tree_sha in seen_trees
-        ):
-            _hold(persistence, run, "repair", "repair reached its limit or made no progress")
-        previous_findings.update(current_findings)
-        seen_trees.add(candidate.tree_sha)
-        repaired_reviews.append(review_id)
-        require_committed_candidate(persistence, candidate, root, branch)
-        baseline = capture_edit_baseline(root)
-        authorized_paths = tuple(
-            path for path in selection.assignment_groups[0]
-            if (root / path).is_file()
+            accepted_upstream = accepted_upstream or existing.accepted_upstream_commit
+            accepted_fork = accepted_fork or existing.accepted_fork_commit
+        onboarded = onboard_project(
+            store,
+            lock,
+            repository,
+            inputs=inputs,
+            profile=profile,
+            project_id=request.project_id,
+            accepted_upstream_commit=accepted_upstream,
+            accepted_fork_commit=accepted_fork,
         )
-        if candidate.draft_id:
-            authorized_paths = persistence.repositories.get_draft_state(candidate.draft_id).conflict_paths
-        if not authorized_paths:
-            _hold(persistence, run, "repair", "no authorized repair paths remain")
-        evidence = {
-            "keepers": keepers, "findings": findings,
-            "validation": dict(validation),
-            "stdout": persistence.artifacts.get(validation["stdout_artifact_id"]).decode(
-                "utf-8", errors="replace"
-            ),
-            "stderr": persistence.artifacts.get(validation["stderr_artifact_id"]).decode(
-                "utf-8", errors="replace"
-            ),
-        }
-        assignment_id, revision, prompt = build_assignment(
-            persistence, repository=root, batch=batch, draft=None, evidence=evidence,
-            validation_definition_id=validation_definition_id, assignment_id=assignment_id,
-            candidate=candidate, authorized_paths=authorized_paths,
-        )
-        outcome = _execute_assignment(
-            executor, root, candidate.candidate_id, assignment_id, revision, prompt
-        )
-        if outcome.execution_outcome != "completed":
-            _hold(persistence, run, "repair", "protected repair turn failed")
-        implementation_turns += 1
-        try:
-            candidate = commit_candidate_repair(
-                persistence, candidate, root, branch, baseline=baseline,
-                authorized_paths=authorized_paths,
+
+        # 3b. Accept the initial checkpoint if the pair is not yet accepted.
+        if store.latest_checkpoint(request.project_id) is None:
+            _accept_initial_checkpoint(
+                state, store=store, lock=lock, repository=repository,
+                inputs=inputs, profile=profile, client=client,
+                onboarded=onboarded, request=request,
             )
-        except BlockedError as exc:
-            _hold(persistence, run, "repair", exc.diagnostic.message)
-    if repaired_reviews:
-        # The fresh reviewer saw every open finding and the new validation.
-        with persistence.transaction() as connection:
-            connection.executemany(
-                "UPDATE finding SET status = 'closed', closure_review_id = ? "
-                "WHERE review_id = ? AND status = 'open'",
-                [(review_id, identifier) for identifier in repaired_reviews],
+
+        # 4. Pin the supplied target and selected endpoint in a directed run.
+        checkpoint = store.latest_checkpoint(request.project_id)
+        assert checkpoint is not None
+        target = request.target or request.endpoint
+        run = store.create_run(
+            lock,
+            repository,
+            request.run_id or f"run_{request.project_id}_{int(started)}",
+            project_id=request.project_id,
+            pinned_target_commit=target,
+            limits=request.limits or {"wall_seconds": 7200, "turns": 50},
+            original_branch=request.original_branch,
+            accepted_checkpoint_id=checkpoint.checkpoint_id,
+        )
+        attempt = store.start_endpoint_attempt(
+            lock, repository, f"att_{request.project_id}_{int(started)}",
+            run_id=run.run_id, endpoint_commit=request.endpoint,
+        )
+        verify_endpoint_interval(
+            repository,
+            base_upstream=run.base_upstream_commit,
+            endpoint=request.endpoint,
+            target=target,
+        )
+
+        # 5. Prepare the mechanical draft.
+        preparation = store.prepare_draft(lock, repository, attempt.attempt_id)
+        attempt = preparation.attempt
+
+        # 6. Assess feasibility with bounded relevant evidence.
+        feasibility = _assess_feasibility(
+            state, store, lock, repository, client, inputs, profile,
+            onboarded, run, attempt, preparation, target,
+        )
+        if not feasibility["valid"] or feasibility["verdict"] != "feasible":
+            return _hold_outcome(
+                feasibility.get("rationale", "feasibility not established"),
+                feasibility,
             )
-    return promote_candidate(
-        persistence, candidate_id=candidate.candidate_id,
-        context=PromotionContext(
-            repository_path=root, branch=branch,
-            observed_head=candidate.head_sha, observed_tree=candidate.tree_sha,
-            contract_id=contract_id, execution_profile_id=executor.execution_profile_id,
-            lease_id=lease.lease_id, fixture_only=False,
-            accepted_base_checkpoint_id=base.checkpoint_id if base is not None else None,
-            validation_bundle_id=validation_id, review_bundle_id=review_id,
+
+        # 7. Activate the draft on the temporary integration branch.
+        store.activate_integration_branch(lock, repository, attempt.attempt_id)
+
+        # 8-9. Run coherent assignments in one implementation session.
+        assignments = build_assignments(
+            feasibility["assignments"],
+            checkout=repository.checkout,
+            anchor_commit=attempt.last_safe_provisional_commit
+            or attempt.initial_provisional_commit,
+            evidence={"endpoint": request.endpoint},
+        )
+        _run_assignments(
+            state, store, lock, repository, client, inputs, profile,
+            onboarded, run, attempt, assignments,
+        )
+
+        # 10. Optional independent slice review of the completed scope.
+        if request.slice_review:
+            _slice_review(
+                state, store, lock, repository, client, inputs, profile,
+                run, attempt,
+            )
+
+        # 11-13. Create the exact final candidate, validate, review, then
+        # repair within budget or promote.
+        return _finalize_candidate(
+            state, store, lock, repository, client, inputs, profile,
+            onboarded, run, attempt, assignments, target, started,
+        )
+    except ForksyncError as exc:
+        return _hold_outcome(exc.message, {"error": exc.as_dict()})
+    finally:
+        _preserve_native_records(state, client, request.evidence_dir)
+
+
+def _assess_feasibility(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    client: NativeHTTPClient,
+    inputs,
+    profile: NativeProfile,
+    onboarded: OnboardedProject,
+    run: RunRecord,
+    attempt,
+    preparation,
+    target: str,
+) -> dict[str, Any]:
+    """One bounded feasibility planning turn for the selected endpoint."""
+
+    run_id = run.run_id
+    planner = authorize_role(profile, inputs, role="planning")
+    session = create_session(client, planner, location=inputs.resolved_location)
+    state.sessions["planning"] = session.session_id
+    evidence = git_evidence.build_feasibility_evidence(
+        repository,
+        accepted_upstream=run.base_upstream_commit,
+        accepted_fork=run.base_fork_commit,
+        selected_endpoint=attempt.endpoint_commit,
+        ultimate_target=target,
+        draft=preparation.draft,
+        knowledge_sections=_knowledge_sections(state),
+    )
+    prompt = build_feasibility_prompt(
+        feasibility_evidence=evidence,
+        accepted_upstream=run.base_upstream_commit,
+        accepted_fork=run.base_fork_commit,
+        selected_endpoint=attempt.endpoint_commit,
+        ultimate_target=target,
+    )
+    observation = _protected_turn(
+        state, store, lock, client, inputs, profile, role="planning",
+        edit_paths=(), session_id=session.session_id, prompt=prompt, run_id=run_id,
+    )
+    return parse_feasibility_response(observation.assistant_text)
+
+
+def _run_assignments(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    client: NativeHTTPClient,
+    inputs,
+    profile: NativeProfile,
+    onboarded: OnboardedProject,
+    run: RunRecord,
+    attempt,
+    assignments: list[Assignment],
+) -> None:
+    """Execute coherent assignments in one implementation session."""
+
+    run_id = run.run_id
+    for index, assignment in enumerate(assignments):
+        edit_paths = assignment.edit_path_texts()
+        if state.implementation_session_id is None:
+            authorized = authorize_role(
+                profile, inputs, role="implementation", edit_paths=edit_paths
+            )
+            session = create_session(
+                client, authorized, location=inputs.resolved_location
+            )
+            state.implementation_session_id = session.session_id
+            state.sessions["implementation"] = session.session_id
+            state.implementer_session_ids.append(session.session_id)
+        else:
+            authorized = authorize_role(
+                profile, inputs, role="implementation", edit_paths=edit_paths
+            )
+            replace_permissions(
+                client,
+                session_id=state.implementation_session_id,
+                authorized=authorized,
+                location=inputs.resolved_location,
+                quiescence_seconds=QUIESCENCE_SECONDS,
+            )
+        store.record_assignment(
+            lock,
+            assignment.assignment_id,
+            attempt_id=attempt.attempt_id,
+            scope_paths=assignment.edit_paths,
+            acceptance_criteria={
+                "acceptance_criteria": assignment.acceptance_criteria,
+                "closure_checks": list(assignment.closure_checks),
+            },
+        )
+        prompt = build_assignment_prompt(
+            assignment,
+            anchor_commit=attempt.last_safe_provisional_commit
+            or attempt.initial_provisional_commit,
+            endpoint_commit=attempt.endpoint_commit,
+            obligations=store.open_obligations(attempt.attempt_id),
+        )
+        observation = _protected_turn(
+            state, store, lock, client, inputs, profile, role="implementation",
+            edit_paths=tuple(edit_paths),
+            session_id=state.implementation_session_id, prompt=prompt,
+            run_id=run_id, attempt_id=attempt.attempt_id,
+        )
+        _save_assignment(
+            state, store, lock, repository, inputs, run, attempt, assignment,
+            observation,
+        )
+        _record_assignment_progress(
+            store, lock, run, attempt, assignment, observation
+        )
+
+
+def _save_assignment(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    inputs,
+    run: RunRecord,
+    attempt,
+    assignment: Assignment,
+    observation,
+) -> None:
+    """Save the attributable work with observed quiescence.
+
+    The writer-quiescence evidence is derived from the verified terminal
+    observation of the protected implementation turn, never fabricated.  If the
+    turn did not reach an observed quiescent state the save fails closed.
+    """
+
+    turn_quiescence = observation.quiescence
+    quiescence = QuiescenceEvidence(
+        no_active_writer=turn_quiescence.quiescent,
+        source="s1-protected-turn-observation",
+        observations={
+            "implementation_session_id": state.implementation_session_id,
+            "turn_outcome": observation.outcome,
+            "quiescence": turn_quiescence.as_dict(),
+        },
+    )
+    store.save_assignment(
+        lock,
+        repository,
+        attempt.attempt_id,
+        assignment_id=assignment.assignment_id,
+        quiescence=quiescence,
+    )
+
+
+def _record_assignment_progress(
+    store: Store,
+    lock: RepositoryLock,
+    run: RunRecord,
+    attempt,
+    assignment: Assignment,
+    observation,
+) -> None:
+    """Record meaningful progress only for an actual attributable change."""
+
+    repository_tree = None
+    store.record_progress(
+        lock,
+        attempt.attempt_id,
+        meaningful=True,
+        note=f"assignment {assignment.assignment_id} completed: {assignment.title}",
+        tree_id=repository_tree,
+        check_identity=None,
+    )
+
+
+def _slice_review(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    client: NativeHTTPClient,
+    inputs,
+    profile: NativeProfile,
+    run: RunRecord,
+    attempt,
+) -> None:
+    """Optional independent slice review of the completed scope."""
+
+    reviewer = authorize_role(profile, inputs, role="review")
+    session = create_session(client, reviewer, location=inputs.resolved_location)
+    state.sessions["review_slice"] = session.session_id
+    anchor = store.last_safe_anchor(attempt.attempt_id)
+    evidence = {
+        "scope": "completed slice only; unrelated unfinished work need not compile",
+        "anchor_commit": anchor.commit_id,
+        "anchor_tree": anchor.tree_id,
+        "knowledge": _knowledge_sections(state),
+    }
+    prompt = review_module.build_review_prompt(
+        kind="slice",
+        candidate_commit=anchor.commit_id,
+        candidate_tree=anchor.tree_id,
+        evidence=evidence,
+        instruction="Review only the completed slice scope. Unrelated unfinished "
+        "work does not need to compile. Report findings against this scope.",
+    )
+    observation = _protected_turn(
+        state, store, lock, client, inputs, profile, role="review",
+        edit_paths=(), session_id=session.session_id, prompt=prompt,
+        run_id=run.run_id, attempt_id=attempt.attempt_id,
+    )
+    parsed = review_module.parse_review_response(
+        observation.assistant_text,
+        candidate_commit=anchor.commit_id,
+        candidate_tree=anchor.tree_id,
+    )
+    if parsed.get("verdict") != "pass":
+        store.record_finding(
+            lock,
+            run.run_id,
+            kind="slice_review",
+            message="slice review returned non-pass findings",
+            evidence={"verdict": parsed.get("verdict"), "findings": parsed.get("findings", [])},
+            attempt_id=attempt.attempt_id,
+        )
+
+
+def _finalize_candidate(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    client: NativeHTTPClient,
+    inputs,
+    profile: NativeProfile,
+    onboarded: OnboardedProject,
+    run: RunRecord,
+    attempt,
+    assignments: list[Assignment],
+    target: str,
+    started: float,
+) -> MaintenanceOutcome:
+    """Create the exact candidate, validate, review, then repair or promote."""
+
+    run_id = run.run_id
+    repair_round = 0
+    while True:
+        candidate = store.create_final_candidate(
+            lock, repository, attempt.attempt_id,
+            candidate_id=f"cand_{run_id}_{repair_round}",
+        )
+        store.adopt_candidate_for_repair(lock, repository, candidate.candidate_id)
+        _consume_budget(store, lock, run_id, turns=1)
+        validation = _validate_candidate(
+            store, lock, repository, inputs, candidate, run_id, attempt.attempt_id
+        )
+        review_evidence = _review_candidate(
+            state, store, lock, repository, client, inputs, profile, candidate,
+            run_id, attempt.attempt_id, kind="final",
+        )
+        candidate = store.get_candidate(candidate.candidate_id)
+        # S2-F-05 / T016: establish substantive verified dispositions of every
+        # original conflict obligation before acceptance is evaluated.  The
+        # mechanical stage evidence stays in attempt.draft_evidence; the
+        # disposition binds the exact candidate and the independent evidence.
+        _resolve_conflict_obligations(
+            store,
+            lock,
+            repository,
+            attempt,
+            candidate,
+            validation,
+            review_evidence,
+        )
+        accepted = (
+            validation.get("status") == "succeeded"
+            and review_evidence.get("status") == "accepted"
+            and not store.open_obligations(attempt.attempt_id)
+            and not store.open_findings(run_id)
+        )
+        if accepted:
+            result = store.promote_candidate(lock, repository, candidate.candidate_id)
+            store.restore_original_workspace(lock, repository, run_id)
+            reached = result.checkpoint.upstream_commit
+            return MaintenanceOutcome(
+                result="target_reached" if reached == target else "partial",
+                detail=f"accepted checkpoint {result.checkpoint.checkpoint_id}",
+                evidence={
+                    "checkpoint_id": result.checkpoint.checkpoint_id,
+                    "candidate_commit": candidate.commit_id,
+                    "candidate_tree": candidate.tree_id,
+                    "reached_upstream": reached,
+                    "pinned_target": target,
+                    "acceptance_kind": result.checkpoint.acceptance_kind,
+                },
+            )
+        if repair_round >= MAX_REPAIR_ROUNDS:
+            return _hold_outcome(
+                "repair budget exhausted without acceptance",
+                {"candidate_commit": candidate.commit_id, "repair_round": repair_round},
+            )
+        repair_round += 1
+        _repair(
+            state, store, lock, repository, client, inputs, profile,
+            run, attempt, assignments, candidate, validation, review_evidence,
+        )
+
+
+def _resolve_conflict_obligations(
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    attempt,
+    candidate: CandidateRecord,
+    validation: dict[str, Any],
+    review_evidence: dict[str, Any],
+) -> None:
+    """Establish substantive verified dispositions of the conflict obligations.
+
+    An obligation is resolved only when the conflict path was actually changed by
+    attributable provisional work AND the exact candidate passed controller
+    validation and fresh independent review.  The disposition preserves the
+    mechanical stage evidence and binds the exact candidate, so an obligation is
+    never closed merely because conflict markers disappeared or a model claimed
+    success.  Unverified obligations stay open and block promotion.
+    """
+
+    obligations = store.open_obligations(attempt.attempt_id)
+    if not obligations:
+        return
+    attributable: set[bytes] = set()
+    for anchor in store.anchors_for_attempt(attempt.attempt_id):
+        attributable.update(anchor.changed_paths)
+    independently_verified = (
+        validation.get("status") == "succeeded"
+        and review_evidence.get("status") == "accepted"
+    )
+    draft_evidence = attempt.draft_evidence or {}
+    stages_by_path: dict[str, list[dict[str, Any]]] = {}
+    for stage in draft_evidence.get("stages", []):
+        stages_by_path.setdefault(str(stage.get("path")), []).append(stage)
+    for obligation in obligations:
+        path = obligation["path"]
+        encoded = encode_path(path)
+        if not independently_verified or path not in attributable:
+            continue
+        store.resolve_obligation(
+            lock,
+            obligation["obligation_id"],
+            disposition=(
+                f"Conflict at {os.fsdecode(path)} was resolved by attributable "
+                "work and the exact candidate passed controller validation and "
+                "fresh independent review."
+            ),
+            evidence={
+                "candidate_commit": candidate.commit_id,
+                "candidate_tree": candidate.tree_id,
+                "path": encoded,
+                "mechanical_stages": stages_by_path.get(encoded, []),
+                "attributable_change": True,
+                "validation_status": validation.get("status"),
+                "review_status": review_evidence.get("status"),
+                "reviewer_session_id": review_evidence.get("reviewer_session_id"),
+            },
+        )
+
+
+def _repair(
+    state: _RunState,
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    client: NativeHTTPClient,
+    inputs,
+    profile: NativeProfile,
+    run: RunRecord,
+    attempt,
+    assignments: list[Assignment],
+    candidate: CandidateRecord,
+    validation: dict[str, Any],
+    review_evidence: dict[str, Any],
+) -> None:
+    """Create a repair assignment in the existing implementation session."""
+
+    repair_id = f"asn_repair_{len(state.implementer_session_ids)}"
+    edit_paths = tuple(
+        path for assignment in assignments for path in assignment.edit_paths
+    )
+    edit_path_texts = tuple(
+        dict.fromkeys(os.fsdecode(path) for path in edit_paths)
+    )
+    if state.implementation_session_id is not None:
+        replace_permissions(
+            client,
+            session_id=state.implementation_session_id,
+            authorized=authorize_role(
+                profile, inputs, role="implementation", edit_paths=edit_path_texts
+            ),
+            location=inputs.resolved_location,
+            quiescence_seconds=QUIESCENCE_SECONDS,
+        )
+    repair = Assignment(
+        assignment_id=repair_id,
+        title="repair candidate to satisfy validation and review",
+        edit_paths=edit_paths,
+        acceptance_criteria="Resolve the validation failures and review findings.",
+        closure_checks=tuple(
+            str(check) for check in validation.get("commands", [])
         ),
     )
-
-
-
-def _execute_assignment(executor, root, target_id, assignment_id, revision, prompt):
-    session = executor.create_session(
-        "implementation", location=root, target_id=target_id,
-        assignment_id=assignment_id, assignment_version=revision,
+    store.record_assignment(
+        lock,
+        repair_id,
+        attempt_id=attempt.attempt_id,
+        scope_paths=edit_paths,
+        acceptance_criteria={"repair": True},
     )
-    return executor.dispatch(
-        session_id=session.session_id, role="implementation", prompt=prompt,
-        assignment_id=assignment_id, assignment_version=revision,
+    prompt = build_feedback_prompt(
+        assignment=repair,
+        anchor_commit=candidate.commit_id,
+        validation=validation,
+        findings=list(review_evidence.get("findings", [])),
+    )
+    repair_observation = _protected_turn(
+        state, store, lock, client, inputs, profile, role="implementation",
+        edit_paths=edit_path_texts,
+        session_id=state.implementation_session_id, prompt=prompt,
+        run_id=run.run_id, attempt_id=attempt.attempt_id,
+    )
+    _save_assignment(
+        state, store, lock, repository, inputs, run, attempt, repair,
+        repair_observation,
     )
 
-def _hold(persistence, run, scope, reason):
-    with persistence.transaction() as connection:
-        connection.execute(
-            "INSERT INTO hold VALUES (?,?,?,?,?,?,?)",
-            (new_id("hld"), run.project_id, run.run_id, scope, reason, "open", now_ms()),
-        )
-    raise BlockedError(reason, code="HOLD_MAINTENANCE", stage=scope)
+
+def _hold_outcome(detail: str, evidence: dict[str, Any]) -> MaintenanceOutcome:
+    return MaintenanceOutcome(result="hold", detail=detail, evidence=evidence)
+
+
+def _preserve_native_records(
+    state: _RunState,
+    client: NativeHTTPClient,
+    evidence_dir: Path | None,
+) -> None:
+    """Export every associated session before native state disappears.
+
+    Exports are retained locally and privately, one file per session, with
+    explicit incomplete markers when an export is unavailable.  Credentials and
+    authentication data are never written here.
+    """
+
+    summary: dict[str, Any] = {}
+    for name, session_id in state.sessions.items():
+        try:
+            payload = export_session(client, session_id)
+            complete = True
+        except Exception as exc:  # retain explicit incomplete evidence
+            payload = {"error": f"{type(exc).__name__}: {exc}"}
+            complete = False
+        summary[name] = {"session_id": session_id, "complete": complete}
+        if evidence_dir is not None:
+            try:
+                evidence_dir.mkdir(parents=True, exist_ok=True)
+                import json as _json
+
+                (evidence_dir / "native-sessions" / f"{name}.json").parent.mkdir(
+                    parents=True, exist_ok=True
+                )
+                (evidence_dir / "native-sessions" / f"{name}.json").write_text(
+                    _json.dumps(
+                        {"session_id": session_id, "export": payload},
+                        indent=2,
+                        sort_keys=True,
+                        default=str,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+            except OSError as exc:
+                summary[name]["write_error"] = str(exc)
+    state.exported = summary

@@ -1,1 +1,0 @@
-"""Immutable implementation assignments."""

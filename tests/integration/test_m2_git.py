@@ -224,7 +224,11 @@ class M2GitTests(unittest.TestCase):
         self.assertEqual(result.checkpoint.candidate_commit, replacement.commit_id)
         self.assertEqual(result.checkpoint.candidate_tree, replacement.tree_id)
         self.assertEqual(result.checkpoint.parent_checkpoint_id, None)
-        self.assertEqual(result.checkpoint.acceptance_kind, "initial")
+        # The first migration promotion is a migration, not the initial subject.
+        # Initial acceptance of an imported fork is a distinct S3 path exercised
+        # in tests/integration/test_initial_acceptance.py.  This scenario's CAS,
+        # evidence and checkpoint guarantees are preserved unchanged below.
+        self.assertEqual(result.checkpoint.acceptance_kind, "migration")
         self.assertEqual(
             result.checkpoint.prior_upstream_commit, harness.fixture.base
         )

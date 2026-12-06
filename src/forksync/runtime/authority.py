@@ -638,6 +638,7 @@ def scan_checkout_authority(
     checkout: Path,
     *,
     approved_instruction_hashes: Mapping[str, str] | None = None,
+    project_configuration_inert: bool = False,
 ) -> None:
     """Reject candidate config or instruction sources inside the checkout.
 
@@ -645,12 +646,18 @@ def scan_checkout_authority(
     Scanning before dispatch keeps those sources from entering a protected turn
     unless the operator approved their exact bytes.
 
-    S1 supports exact-hash approval for the file sources ``AGENTS.md``,
-    ``CLAUDE.md``, ``opencode.json`` and ``opencode.jsonc`` through
-    ``ProjectInputs.approved_instruction_hashes``.  Directory-shaped sources
-    (``.opencode``, ``.agents`` and ``.claude``) have no approval path in S1 and
-    are always rejected.  This is a deliberate fail-closed limitation for the
-    disposable S1 checkout; historical repository onboarding belongs to S3.
+    File sources ``AGENTS.md``, ``CLAUDE.md``, ``opencode.json`` and
+    ``opencode.jsonc`` require exact-hash approval through
+    ``ProjectInputs.approved_instruction_hashes``.
+
+    S1-D-01: directory-shaped sources (``.opencode``, ``.agents`` and
+    ``.claude``) are supported when the caller has established that native
+    project configuration is inert (``project_configuration_inert``, set from
+    the accepted ``OPENCODE_CONFIG_PROJECT_DISABLE`` control).  The directory
+    itself is then inert, but any candidate-named file inside it is still
+    subject to the exact-hash instruction checks, so candidate configuration
+    can never be smuggled in or blanket-approved.  Without that inertness
+    establishment the directory-shaped sources remain rejected fail-closed.
     """
 
     root = Path(checkout).expanduser().resolve(strict=True)
@@ -686,6 +693,12 @@ def scan_checkout_authority(
                 if approved.get(str(path.relative_to(root))) == digest:
                     continue
                 found.append(f"{path.relative_to(root)} ({digest})")
+            elif project_configuration_inert:
+                # Directory-shaped source established inert by the native
+                # project-configuration disable.  Allow the directory but keep
+                # descending so any candidate-named file inside is still
+                # subject to the exact-hash instruction checks above.
+                continue
             else:
                 found.append(str(path.relative_to(root)))
     if found:
@@ -812,6 +825,10 @@ def prepare_native_environment(
         scan_checkout_authority(
             checkout,
             approved_instruction_hashes=inputs.approved_instruction_hashes,
+            # This environment sets OPENCODE_CONFIG_PROJECT_DISABLE=1 below, so
+            # directory-shaped project-configuration sources are inert; the scan
+            # still exact-hash-checks any candidate-named file inside them.
+            project_configuration_inert=True,
         )
         return NativeEnvironment(
             root=root,

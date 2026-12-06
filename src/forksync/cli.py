@@ -1,229 +1,522 @@
+"""ForkSync v0.1 operator CLI.
+
+A thin surface over the store and the maintenance controller.  It never
+duplicates controller logic; it loads operator inputs, acquires the canonical
+repository lock, drives the controller, and reports compact JSON outcomes with
+stable exit codes.  Status is actionable without database inspection.
+"""
+
 from __future__ import annotations
 
 import argparse
 import json
 import os
-from collections.abc import Sequence
-from dataclasses import asdict
+import signal
+import sys
 from pathlib import Path
+from typing import Any, Sequence
 
-from .config import load_global_config
-from .errors import (
-    STATUS_BY_EXIT_CODE,
-    ExitCode,
-    ForkSyncError,
-)
-from .state.db import Database
+from .git_engine import GitRepository
+from .maintenance import MaintenanceRequest, maintain
+from .outcomes import ForksyncError, Hold, SecurityViolation
+from .project_inputs import load_project_inputs
+from .runtime.authority import load_native_profile
+from .runtime.native import NativeProcess, observe_process, verify_executable
+from .runtime.authority import prepare_native_environment
+from .store import RepositoryLock, Store
 
-DEFAULT_STATE_PATH = Path("~/.local/state/forksync/state.db")
+# Stable exit codes for the v0.1 CLI.  They distinguish the bounded outcomes
+# the product must report without inspecting the database.
+EXIT_OK = 0
+EXIT_PARTIAL = 1
+EXIT_FAILED = 2
+EXIT_HOLD = 3
+EXIT_INVALID_INPUT = 4
+EXIT_SECURITY = 5
+EXIT_FATAL = 6
+
+DEFAULT_STATE_PATH = "~/.local/state/forksync/forksync.db"
 STATE_ENV_VAR = "FORKSYNC_STATE"
 
 
-def _diagnostic(
-    code: str,
-    stage: str,
-    message: str,
-    *,
-    next_action: str | None = None,
-    obligation: str | None = None,
-) -> dict:
-    payload = {"code": code, "stage": stage, "message": message}
-    if next_action is not None:
-        payload["next_action"] = next_action
-    if obligation is not None:
-        payload["obligation"] = obligation
-    return payload
-
-
-def _error_diagnostic(error: ForkSyncError) -> dict:
-    return error.diagnostic.to_dict()
-
-
-def _outcome(codes: list[int]) -> tuple[str, int]:
-    if int(ExitCode.SECURITY) in codes:
-        exit_code = int(ExitCode.SECURITY)
-    elif int(ExitCode.FATAL) in codes:
-        exit_code = int(ExitCode.FATAL)
-    elif int(ExitCode.INVALID) in codes:
-        exit_code = int(ExitCode.INVALID)
-    elif int(ExitCode.RECOVERABLE) in codes:
-        exit_code = int(ExitCode.RECOVERABLE)
-    elif int(ExitCode.INTERRUPTED) in codes:
-        exit_code = int(ExitCode.INTERRUPTED)
-    else:
-        exit_code = int(ExitCode.BLOCKED)
-    return STATUS_BY_EXIT_CODE[exit_code], exit_code
-
-
-def _state_path(state_path: str | Path | None) -> Path:
-    if state_path is not None:
-        return Path(state_path).expanduser()
+def _state_path(value: str | None) -> Path:
+    if value is not None:
+        return Path(value).expanduser()
     configured = os.environ.get(STATE_ENV_VAR)
-    return Path(configured).expanduser() if configured else DEFAULT_STATE_PATH.expanduser()
+    if configured:
+        return Path(configured).expanduser()
+    return Path(DEFAULT_STATE_PATH).expanduser()
 
 
-def doctor_result(
-    *,
-    state_path: str | Path | None = None,
-    config_path: str | Path | None = None,
-) -> dict:
-    diagnostics: list[dict] = []
-    codes: list[int] = []
-    data: dict = {"scope": "foundation"}
-
-    state = _state_path(state_path)
-    data["state_path"] = str(state)
-    data["config_path"] = str(
-        Path(config_path).expanduser()
-        if config_path is not None
-        else Path(os.environ.get("FORKSYNC_CONFIG", "~/.config/forksync/config.toml")).expanduser()
-    )
-
-    try:
-        config = load_global_config(config_path, missing_ok=True)
-    except ForkSyncError as error:
-        diagnostics.append(_error_diagnostic(error))
-        codes.append(int(error.exit_code))
-        data["config"] = {"status": "invalid", "path": data["config_path"]}
+def _emit(payload: dict[str, Any], *, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(payload, sort_keys=True, default=str))
     else:
-        if config is None:
-            diagnostics.append(
-                _diagnostic(
-                    "HOLD_CONFIG_MISSING",
-                    "configuration",
-                    "Global operator configuration is not present.",
-                    next_action="Provide the operator-owned global configuration.",
-                )
-            )
-            codes.append(int(ExitCode.BLOCKED))
-            data["config"] = {"status": "missing", "path": data["config_path"]}
-        else:
-            data["config"] = {
-                "status": "ok",
-                "path": str(config.source_path),
-                "content_hash": config.content_hash,
-                "profiles": sorted(config.profiles),
-                "limits": asdict(config.limits),
-                "security": asdict(config.security),
-                "calibration": asdict(config.calibration),
-            }
+        print(f"ForkSync: {payload.get('status')} — {payload.get('detail', '')}")
+    return int(payload.get("exit_code", EXIT_FATAL))
 
-    if not state.exists():
-        diagnostics.append(
-            _diagnostic(
-                "HOLD_STATE_NOT_INITIALIZED",
-                "state",
-                "Controller state database has not been initialized.",
-                next_action=(
-                    "Initialize the state database through the controller "
-                    "initialization owner."
-                ),
-            )
-        )
-        codes.append(int(ExitCode.BLOCKED))
-        data["state"] = {"status": "missing", "path": str(state)}
-    else:
-        try:
-            observation = Database(state).observe()
-        except ForkSyncError as error:
-            diagnostics.append(_error_diagnostic(error))
-            codes.append(int(error.exit_code))
-            data["state"] = {
-                "status": "incompatible",
-                "path": str(state),
-                "code": error.code,
-            }
-        except Exception as error:  # Doctor must not emit a traceback on stdout.
-            diagnostics.append(
-                _diagnostic(
-                    "STATE_OBSERVATION_FAILED",
-                    "state",
-                    f"State database could not be observed: {error}",
-                    next_action="Inspect state storage without mutating it.",
-                )
-            )
-            codes.append(int(ExitCode.FATAL))
-            data["state"] = {"status": "unreadable", "path": str(state)}
-        else:
-            data["state"] = observation
 
-    diagnostics.append(
-        _diagnostic(
-            "HOLD_RUNTIME_NOT_IMPLEMENTED",
-            "runtime",
-            "Protected runtime readiness has not been established.",
-            obligation="SC-007",
-            next_action="Complete and validate the runtime adapter.",
-        )
-    )
-    codes.append(int(ExitCode.BLOCKED))
+def _owner_identity() -> dict[str, Any]:
+    """Verifiable active-controller identity recorded at lock ownership."""
 
-    status, exit_code = _outcome(codes)
+    observation = observe_process(os.getpid())
     return {
-        "schema_version": "1.0",
-        "command": "doctor",
-        "status": status,
-        "project_id": None,
-        "run_id": None,
-        "exit_code": exit_code,
-        "data": data,
-        "diagnostics": diagnostics,
-        "evidence_refs": [],
-        "unproven": [
-            "Protected runtime readiness",
-            "Autonomous maintenance",
-            "SC-019 historical replay",
-            "Operational rebase",
-            "Complete project onboarding",
-        ],
+        "owner_uid": observation.owner_uid,
+        "process_start": observation.process_start,
+        "executable_realpath": str(observation.executable_realpath),
     }
 
 
+def _error_payload(command: str, exc: ForksyncError) -> dict[str, Any]:
+    if isinstance(exc, SecurityViolation):
+        exit_code = EXIT_SECURITY
+        status = "security_failure"
+    elif isinstance(exc, Hold):
+        exit_code = EXIT_HOLD
+        status = "hold"
+    else:
+        exit_code = EXIT_FAILED
+        status = "failed"
+    return {
+        "command": command,
+        "status": status,
+        "exit_code": exit_code,
+        "detail": exc.message,
+        "diagnostics": [exc.as_dict()],
+    }
+
+
+def _load_runtime(inputs_path: str, profile_path: str):
+    inputs = load_project_inputs(inputs_path)
+    profile = load_native_profile(profile_path)
+    return inputs, profile
+
+
+# --- onboard ----------------------------------------------------------------
+
+def cmd_onboard(args: argparse.Namespace) -> int:
+    inputs, profile = _load_runtime(args.inputs, args.profile)
+    store = Store(_state_path(args.state))
+    try:
+        lock = RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity())
+        try:
+            repository = GitRepository.open(lock.layout.checkout)
+            from .projects import onboard_project
+
+            onboarded = onboard_project(
+                store,
+                lock,
+                repository,
+                inputs=inputs,
+                profile=profile,
+                project_id=args.project_id,
+                accepted_upstream_commit=args.upstream,
+                accepted_fork_commit=args.fork,
+            )
+            return _emit(
+                {
+                    "command": "onboard",
+                    "status": "onboarded",
+                    "exit_code": EXIT_OK,
+                    "detail": f"project {onboarded.project_id} registered",
+                    "evidence": {
+                        "project_id": onboarded.project_id,
+                        "accepted_upstream": onboarded.project.accepted_upstream_commit,
+                        "accepted_fork": onboarded.project.accepted_fork_commit,
+                        "initial_checkpoint": None,
+                    },
+                },
+                as_json=args.json,
+            )
+        finally:
+            lock.release()
+    finally:
+        store.close()
+
+
+# --- run --------------------------------------------------------------------
+
+def _start_native_runtime(inputs, profile) -> tuple[Any, Any]:
+    identity = verify_executable(
+        inputs.executable.path,
+        expected_sha256=inputs.executable.sha256,
+        expected_version=inputs.executable.version,
+    )
+    environment = prepare_native_environment(profile, inputs)
+    process = NativeProcess.start(
+        identity,
+        environment=environment.child_environment(),
+        work_directory=environment.work_directory,
+        log_directory=environment.log_directory / "run",
+        limits=inputs.limits,
+    )
+    return environment, process
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    inputs, profile = _load_runtime(args.inputs, args.profile)
+    store = Store(_state_path(args.state))
+    process = None
+    try:
+        lock = RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity())
+        try:
+            repository = GitRepository.open(lock.layout.checkout)
+            environment, process = _start_native_runtime(inputs, profile)
+            process.client.wait_for_model(
+                inputs.resolved_location,
+                provider_id=profile.provider_id,
+                model_id=profile.model_id,
+                variant=profile.variant,
+                deadline_seconds=inputs.limits.wait_seconds,
+            )
+            evidence_dir = Path(args.evidence_dir).expanduser() if args.evidence_dir else None
+            request = MaintenanceRequest(
+                project_id=args.project_id,
+                endpoint=args.endpoint,
+                target=args.target,
+                original_branch=args.branch,
+                limits=json.loads(args.limits) if args.limits else {},
+                slice_review=args.slice_review,
+                accepted_upstream_commit=args.upstream,
+                accepted_fork_commit=args.fork,
+                evidence_dir=evidence_dir,
+            )
+            outcome = maintain(
+                store=store,
+                lock=lock,
+                repository=repository,
+                inputs=inputs,
+                profile=profile,
+                client=process.client,
+                knowledge=_load_knowledge(inputs),
+                request=request,
+            )
+            return _emit(
+                {
+                    "command": "run",
+                    "status": outcome.result,
+                    "exit_code": _exit_code_for_result(outcome.result),
+                    "result": outcome.result,
+                    "detail": outcome.detail,
+                    "evidence": outcome.evidence,
+                },
+                as_json=args.json,
+            )
+        finally:
+            lock.release()
+    except ForksyncError as exc:
+        return _emit(_error_payload("run", exc), as_json=args.json)
+    finally:
+        if process is not None:
+            try:
+                process.close_stdin_and_wait()
+            except ForksyncError:
+                pass
+        store.close()
+
+
+def _load_knowledge(inputs):
+    from .knowledge import load_maintenance_knowledge
+
+    return load_maintenance_knowledge(
+        inputs.knowledge_manifest, authorized_root=inputs.resolved_location
+    )
+
+
+def _exit_code_for_result(result: str) -> int:
+    return {
+        "target_reached": EXIT_OK,
+        "partial": EXIT_PARTIAL,
+        "failed": EXIT_FAILED,
+        "hold": EXIT_HOLD,
+    }.get(result, EXIT_FAILED)
+
+
+# --- status -----------------------------------------------------------------
+
+def cmd_status(args: argparse.Namespace) -> int:
+    store = Store(_state_path(args.state))
+    try:
+        project = store.get_project(args.project_id)
+        checkpoint = store.latest_checkpoint(args.project_id)
+        evidence: dict[str, Any] = {
+            "project_id": project.project_id,
+            "checkout": project.checkout_path,
+            "accepted_upstream": project.accepted_upstream_commit,
+            "accepted_fork": project.accepted_fork_commit,
+            "accepted_checkpoint": None,
+            "pending_effect": None,
+            "runs": [],
+        }
+        if checkpoint is not None:
+            evidence["accepted_checkpoint"] = {
+                "checkpoint_id": checkpoint.checkpoint_id,
+                "acceptance_kind": checkpoint.acceptance_kind,
+                "upstream_commit": checkpoint.upstream_commit,
+                "fork_commit": checkpoint.fork_commit,
+                "candidate_commit": checkpoint.candidate_commit,
+            }
+        pending = store.pending_effect(project_id=args.project_id)
+        if pending is not None:
+            evidence["pending_effect"] = {
+                "operation_id": pending.operation_id,
+                "kind": pending.operation_kind,
+                "status": pending.status,
+            }
+        evidence["next_action"] = _next_action(evidence)
+        # Report the most recent runs and their attempts/obligations/findings.
+        for run in store.runs_for_project(args.project_id)[: args.limit]:
+            run_id = run.run_id
+            attempts = store.attempts_for_run(run_id)
+            run_evidence: dict[str, Any] = {
+                "run_id": run.run_id,
+                "status": run.status,
+                "pinned_target": run.pinned_target_commit,
+                "limits": run.limits,
+                "consumption": run.consumption,
+                "attempts": [],
+            }
+            for attempt in attempts:
+                run_evidence["attempts"].append(
+                    {
+                        "attempt_id": attempt.attempt_id,
+                        "status": attempt.status,
+                        "endpoint": attempt.endpoint_commit,
+                        "draft_tree": attempt.draft_tree,
+                        "last_safe_anchor": attempt.last_safe_provisional_commit,
+                        "open_obligations": len(
+                            store.open_obligations(attempt.attempt_id)
+                        ),
+                    }
+                )
+            run_evidence["open_findings"] = len(store.open_findings(run_id))
+            evidence["runs"].append(run_evidence)
+        evidence["next_action"] = _next_action(evidence)
+        return _emit(
+            {
+                "command": "status",
+                "status": "ok",
+                "exit_code": EXIT_OK,
+                "detail": f"project {args.project_id} state reported",
+                "evidence": evidence,
+            },
+            as_json=args.json,
+        )
+    except ForksyncError as exc:
+        return _emit(_error_payload("status", exc), as_json=args.json)
+    finally:
+        store.close()
+
+
+def _next_action(evidence: dict[str, Any]) -> str:
+    pending = evidence.get("pending_effect")
+    if pending is not None:
+        return f"reconcile pending effect {pending['operation_id']} ({pending['kind']})"
+    if evidence.get("accepted_checkpoint") is None:
+        return "run onboarding acceptance to accept the imported pair"
+    return "no action required; inspect runs for partial or held state"
+
+
+# --- interrupt --------------------------------------------------------------
+
+def cmd_interrupt(args: argparse.Namespace) -> int:
+    """Signal only the verified active controller; never become a writer."""
+
+    owner = RepositoryLock.read_owner_without_lock(args.checkout)
+    if owner is None:
+        return _emit(
+            {
+                "command": "interrupt",
+                "status": "hold",
+                "exit_code": EXIT_HOLD,
+                "detail": "no active controller lock owner is recorded",
+            },
+            as_json=args.json,
+        )
+    pid = owner.get("pid")
+    identity = owner.get("owner_identity") or {}
+    try:
+        observed = observe_process(int(pid))
+    except ForksyncError as exc:
+        return _emit(_error_payload("interrupt", exc), as_json=args.json)
+    if (
+        observed.process_start != identity.get("process_start")
+        or observed.owner_uid != identity.get("owner_uid")
+    ):
+        return _emit(
+            {
+                "command": "interrupt",
+                "status": "security_failure",
+                "exit_code": EXIT_SECURITY,
+                "detail": "lock owner process identity does not match the recorded owner",
+            },
+            as_json=args.json,
+        )
+    try:
+        os.kill(int(pid), signal.SIGUSR1)
+    except OSError as exc:
+        return _emit(
+            {
+                "command": "interrupt",
+                "status": "failed",
+                "exit_code": EXIT_FAILED,
+                "detail": f"could not signal the active controller: {exc}",
+            },
+            as_json=args.json,
+        )
+    return _emit(
+        {
+            "command": "interrupt",
+            "status": "signalled",
+            "exit_code": EXIT_OK,
+            "detail": f"SIGUSR1 sent to verified active controller pid {pid}",
+            "evidence": {"pid": pid, "process_start": observed.process_start},
+        },
+        as_json=args.json,
+    )
+
+
+# --- resume / recover -------------------------------------------------------
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    return cmd_run(args)
+
+
+def cmd_recover(args: argparse.Namespace) -> int:
+    """Reconcile a pending effect or roll back to the last safe anchor."""
+
+    store = Store(_state_path(args.state))
+    try:
+        lock = RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity())
+        try:
+            repository = GitRepository.open(lock.layout.checkout)
+            reconciliation = store.reconcile_pending_effect(lock, repository)
+            return _emit(
+                {
+                    "command": "recover",
+                    "status": "reconciled" if reconciliation.status != "none" else "clean",
+                    "exit_code": EXIT_OK,
+                    "detail": reconciliation.detail,
+                    "evidence": {"reconciliation": reconciliation.status},
+                },
+                as_json=args.json,
+            )
+        finally:
+            lock.release()
+    except ForksyncError as exc:
+        return _emit(_error_payload("recover", exc), as_json=args.json)
+    finally:
+        store.close()
+
+
+# --- parser -----------------------------------------------------------------
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="forksync")
-    commands = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
 
-    doctor = commands.add_parser(
-        "doctor",
-        help="Inspect controller readiness without mutation",
-    )
-    doctor.add_argument(
-        "--json",
-        action="store_true",
-        dest="json_output",
-    )
-    doctor.add_argument(
-        "--state",
-        dest="state_path",
-        metavar="PATH",
-        help="state database path (default: FORKSYNC_STATE or user state directory)",
-    )
-    doctor.add_argument(
-        "--config",
-        dest="config_path",
-        metavar="PATH",
-        help="global configuration path (default: FORKSYNC_CONFIG or user config directory)",
-    )
+    def add_json(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--json", action="store_true", dest="json_output",
+                       help="emit a compact JSON outcome")
+
+    def add_state(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--state", dest="state", default=None,
+                       help="operational store path (default: FORKSYNC_STATE or user state)")
+
+    def add_checkout(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--checkout", required=True, help="authorized checkout path")
+
+    def add_pair(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--inputs", required=True, help="project inputs JSON path")
+        p.add_argument("--profile", required=True, help="native profile JSON path")
+        p.add_argument("--project-id", required=True)
+        p.add_argument("--upstream", required=True, help="accepted upstream commit")
+        p.add_argument("--fork", required=True, help="accepted fork commit")
+        p.add_argument("--branch", default="main", help="original fork branch")
+
+    onboard = sub.add_parser("onboard", help="register a project with frozen authority")
+    add_json(onboard)
+    add_state(onboard)
+    add_checkout(onboard)
+    add_pair(onboard)
+
+    run = sub.add_parser("run", help="run directed single-endpoint maintenance")
+    add_json(run)
+    add_state(run)
+    add_checkout(run)
+    add_pair(run)
+    run.add_argument("--endpoint", required=True, help="selected endpoint commit")
+    run.add_argument("--target", default=None, help="optional later ultimate target")
+    run.add_argument("--slice-review", action="store_true",
+                     help="enable the optional independent slice review")
+    run.add_argument("--limits", default=None, help="run limits as a JSON object")
+    run.add_argument("--evidence-dir", default=None,
+                     help="private directory for native session exports")
+
+    status = sub.add_parser("status", help="report actionable run state")
+    add_json(status)
+    add_state(status)
+    status.add_argument("--project-id", required=True)
+    status.add_argument("--limit", type=int, default=5, help="max runs to report")
+
+    interrupt = sub.add_parser("interrupt",
+                               help="signal the verified active controller")
+    add_json(interrupt)
+    add_checkout(interrupt)
+
+    resume = sub.add_parser("resume", help="resume a directed run")
+    add_json(resume)
+    add_state(resume)
+    add_checkout(resume)
+    add_pair(resume)
+    resume.add_argument("--endpoint", required=True)
+    resume.add_argument("--target", default=None)
+    resume.add_argument("--slice-review", action="store_true")
+    resume.add_argument("--limits", default=None)
+    resume.add_argument("--evidence-dir", default=None)
+
+    recover = sub.add_parser("recover", help="reconcile a pending effect")
+    add_json(recover)
+    add_state(recover)
+    add_checkout(recover)
 
     return parser
 
 
+_COMMANDS = {
+    "onboard": cmd_onboard,
+    "run": cmd_run,
+    "status": cmd_status,
+    "interrupt": cmd_interrupt,
+    "resume": cmd_resume,
+    "recover": cmd_recover,
+}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-
-    if args.command == "doctor":
-        result = doctor_result(
-            state_path=args.state_path,
-            config_path=args.config_path,
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    # Each subcommand defines --json; normalise it for the handlers.
+    args.json = getattr(args, "json_output", False)
+    handler = _COMMANDS.get(args.command)
+    if handler is None:
+        print(f"unknown command: {args.command}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    try:
+        return handler(args)
+    except ForksyncError as exc:
+        return _emit(_error_payload(args.command, exc), as_json=args.json)
+    except Exception as exc:  # noqa: BLE001 - the CLI must not emit a traceback
+        return _emit(
+            {
+                "command": args.command,
+                "status": "fatal",
+                "exit_code": EXIT_FATAL,
+                "detail": f"{type(exc).__name__}: {exc}",
+            },
+            as_json=args.json,
         )
-        if args.json_output:
-            print(json.dumps(result, sort_keys=True))
-        else:
-            print(f"ForkSync: {result['status']}")
-            for diagnostic in result["diagnostics"]:
-                print(f"[{diagnostic['code']}] {diagnostic['message']}")
-                if diagnostic.get("next_action"):
-                    print(f"  Next: {diagnostic['next_action']}")
-        return result["exit_code"]
 
-    raise AssertionError("Unhandled command")
+
+if __name__ == "__main__":
+    raise SystemExit(main())

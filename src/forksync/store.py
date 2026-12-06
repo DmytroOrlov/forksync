@@ -48,6 +48,12 @@ CANDIDATE_KIND = "final_candidate"
 CANDIDATE_ADOPTION_KIND = "candidate_adoption"
 ORIGINAL_RESTORE_KIND = "original_branch_restore"
 ROLLBACK_KIND = "rollback"
+# S3 owns the actual model-turn and validation effects.  A native turn is the
+# one outstanding protected prompt intent; a validation run is the one
+# outstanding controller-run check.  Both reuse the single pending-effect slot
+# so an interrupted turn or check can never be blindly replayed.
+NATIVE_TURN_KIND = "native_turn"
+VALIDATION_RUN_KIND = "validation_run"
 ACCEPTED_REF_PREFIX = "refs/forksync/accepted/"
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -274,7 +280,20 @@ class RepositoryLock:
     _held: bool = True
 
     @classmethod
-    def acquire(cls, checkout: Path | str) -> "RepositoryLock":
+    def acquire(
+        cls,
+        checkout: Path | str,
+        *,
+        owner_identity: Mapping[str, Any] | None = None,
+    ) -> "RepositoryLock":
+        """Acquire the canonical lock, optionally binding the controller identity.
+
+        ``owner_identity`` carries the controller's observable process identity
+        (owner UID, process start and executable realpath) so a later interrupt
+        can verify the active owner without waiting for the held lock.  It is
+        recorded verbatim in the lock metadata; the caller owns verification.
+        """
+
         layout = inspect_repository_layout(checkout)
         lock_directory = layout.common_dir / LOCK_DIRECTORY
         try:
@@ -332,6 +351,10 @@ class RepositoryLock:
                 "common_dir": str(layout.common_dir),
                 "acquired_at": _now(),
             }
+            if owner_identity is not None:
+                # The interrupt path verifies the owner by process start, not by
+                # PID alone; a recycled PID must not be signalled.
+                metadata["owner_identity"] = dict(owner_identity)
             payload = _canonical_json(metadata).encode("utf-8")
             os.lseek(descriptor, 0, os.SEEK_SET)
             os.ftruncate(descriptor, 0)
@@ -2175,6 +2198,128 @@ class Store:
             )
         return self._anchor_by_commit(attempt.attempt_id, prepared.commit)
 
+    def _is_initial_subject(
+        self, run: RunRecord, candidate: CandidateRecord
+    ) -> bool:
+        """True when the candidate is the imported fork accepted in place.
+
+        An ordinary migration candidate is a newly created commit whose sole
+        parent is the selected endpoint.  The initial subject is instead the
+        exact registered accepted-fork commit of a run that has no accepted
+        checkpoint, so its applicable topology is its own Git history rather
+        than the endpoint-parent shape.  The distinction is the subject and its
+        topology, not a second acceptance subsystem.
+        """
+
+        return (
+            run.accepted_checkpoint_id is None
+            and candidate.commit_id == run.base_fork_commit
+            and candidate.fork_commit == run.base_fork_commit
+            and candidate.upstream_commit == run.base_upstream_commit
+        )
+
+    def register_initial_candidate(
+        self,
+        lock: RepositoryLock,
+        repository: GitRepository,
+        run_id: str,
+        attempt_id: str,
+        *,
+        candidate_id: str,
+    ) -> CandidateRecord:
+        """Register the exact imported fork commit as the initial subject.
+
+        No new commit is manufactured and nothing is merged: the candidate is
+        the registered accepted-fork commit observed in a clean checkout at the
+        original branch.  This binds the same candidate record, frozen authority
+        and evidence columns that the ordinary promotion machinery consumes, so
+        initial acceptance reuses validation, review, evidence binding and the
+        accepted-ref CAS instead of a separate subsystem.
+        """
+
+        run = self.get_run(run_id)
+        project = self.get_project(run.project_id)
+        self._require_lock(lock, project_id=run.project_id)
+        _require_repository_identity(repository, project)
+        self._require_run_active(run)
+        attempt = self.get_attempt(attempt_id)
+        if attempt.run_id != run.run_id:
+            _security(
+                "initial candidate attempt belongs to a different run",
+                "STORE_EFFECT_AUTHORITY_MISMATCH",
+            )
+        if (
+            run.accepted_checkpoint_id is not None
+            or self.latest_checkpoint(run.project_id) is not None
+        ):
+            raise Hold(
+                "initial acceptance requires a project without an accepted checkpoint",
+                code="STORE_INITIAL_ALREADY_ACCEPTED",
+                stage="store",
+                next_action="use ordinary migration acceptance from the accepted checkpoint",
+            )
+        fork = run.base_fork_commit
+        observation = repository.observe()
+        if (
+            observation.branch != run.original_branch
+            or observation.head != fork
+            or not observation.clean
+            or observation.in_progress
+        ):
+            raise Hold(
+                "initial acceptance requires a clean checkout at the exact accepted fork",
+                code="STORE_INITIAL_WORKSPACE_UNVERIFIED",
+                stage="store",
+                next_action="restore the authorized checkout to the accepted fork before retrying",
+            )
+        details = repository.commit_details(fork)
+        identifier = _require_identifier(candidate_id, label="candidate id")
+        # A root imported fork has no Git parent; the zero object id is the
+        # explicit "no parent" sentinel for the initial subject's topology.
+        parent_commit = (
+            details.parents[0] if details.parents else repository.layout.zero_object_id
+        )
+        created = _now()
+        with self._transaction() as connection:
+            existing = connection.execute(
+                "SELECT * FROM candidate WHERE candidate_id = ?", (identifier,)
+            ).fetchone()
+            if existing is not None:
+                if (
+                    str(existing["run_id"]) != run.run_id
+                    or str(existing["attempt_id"]) != attempt.attempt_id
+                    or str(existing["commit_id"]) != fork
+                    or str(existing["tree_id"]) != details.tree
+                ):
+                    _hold(
+                        "candidate identity conflicts with durable candidate state",
+                        "STORE_CANDIDATE_CONFLICT",
+                    )
+                return self.get_candidate(identifier)
+            connection.execute(
+                "INSERT INTO candidate(candidate_id, run_id, attempt_id, commit_id, "
+                "tree_id, parent_commit, upstream_commit, fork_commit, endpoint_commit, "
+                "authority_json, status, validation_json, review_json, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    identifier,
+                    run.run_id,
+                    attempt.attempt_id,
+                    fork,
+                    details.tree,
+                    parent_commit,
+                    run.base_upstream_commit,
+                    fork,
+                    attempt.endpoint_commit,
+                    _canonical_json(run.frozen_authority),
+                    "final",
+                    "{}",
+                    "{}",
+                    created,
+                ),
+            )
+        return self.get_candidate(identifier)
+
     def create_final_candidate(
         self,
         lock: RepositoryLock,
@@ -2744,7 +2889,12 @@ class Store:
         self._require_lock(lock, project_id=run.project_id)
         _require_repository_identity(repository, project)
         self._require_run_active(run)
-        self._require_attempt_mutable(attempt, {"candidate"})
+        if self._is_initial_subject(run, candidate):
+            # The initial subject is accepted in place; its attempt never ran a
+            # migration draft, so it remains in the selected state.
+            self._require_attempt_mutable(attempt, {"selected"})
+        else:
+            self._require_attempt_mutable(attempt, {"candidate"})
         self._require_candidate_editable(candidate)
         accepted_ref = accepted_ref_for(project.project_id)
         existing = self._unresolved_effect()
@@ -3158,6 +3308,16 @@ class Store:
             checkpoint_id = f"chk_{uuid.uuid4().hex}"
             frozen = FrozenAuthority.from_mapping(run.frozen_authority)
             parent = run.accepted_checkpoint_id
+            initial = self._is_initial_subject(run, candidate)
+            # The initial subject keeps the registered accepted upstream; an
+            # ordinary migration advances the accepted upstream to the selected
+            # endpoint.  The initial subject is its own endpoint anchor.
+            accepted_upstream = (
+                run.base_upstream_commit if initial else attempt.endpoint_commit
+            )
+            selected_endpoint = (
+                candidate.commit_id if initial else attempt.endpoint_commit
+            )
             with self._transaction() as connection:
                 connection.execute(
                     "INSERT INTO checkpoint(checkpoint_id, project_id, run_id, "
@@ -3174,12 +3334,12 @@ class Store:
                         run.run_id,
                         parent,
                         effect.operation_id,
-                        "initial" if parent is None else "migration",
+                        "initial" if initial else "migration",
                         run.base_upstream_commit,
                         run.base_fork_commit,
-                        attempt.endpoint_commit,
+                        accepted_upstream,
                         candidate.commit_id,
-                        attempt.endpoint_commit,
+                        selected_endpoint,
                         candidate.commit_id,
                         candidate.tree_id,
                         _canonical_json(frozen.as_dict()),
@@ -3246,18 +3406,26 @@ class Store:
         current_operation_id: str | None = None,
         completion: bool = False,
     ) -> list[str]:
+        initial = self._is_initial_subject(run, candidate)
         blockers: list[str] = []
         if run.status != "active":
             blockers.append("run_not_active")
-        if attempt.status != "candidate":
-            blockers.append(f"attempt_not_candidate:{attempt.status}")
-        if attempt.last_safe_provisional_commit != candidate.commit_id:
-            blockers.append("candidate_not_adopted")
+        if initial:
+            # The initial subject is accepted in place.  Its attempt has not run
+            # a migration draft, so the migration attempt/anchor/parent topology
+            # obligations do not apply; the subject is the imported fork itself.
+            if attempt.status != "selected":
+                blockers.append(f"initial_attempt_not_selected:{attempt.status}")
+        else:
+            if attempt.status != "candidate":
+                blockers.append(f"attempt_not_candidate:{attempt.status}")
+            if attempt.last_safe_provisional_commit != candidate.commit_id:
+                blockers.append("candidate_not_adopted")
         if candidate.status != "final":
             blockers.append("candidate_not_final")
         if candidate.attempt_id != attempt.attempt_id:
             blockers.append("candidate_attempt_mismatch")
-        if candidate.parent_commit != attempt.endpoint_commit:
+        if not initial and candidate.parent_commit != attempt.endpoint_commit:
             blockers.append("candidate_parent_not_endpoint")
         if candidate.endpoint_commit != attempt.endpoint_commit:
             blockers.append("candidate_endpoint_mismatch")
@@ -3301,7 +3469,7 @@ class Store:
         else:
             if details.tree != candidate.tree_id:
                 blockers.append("candidate_tree_changed")
-            if details.parents != (attempt.endpoint_commit,):
+            if not initial and details.parents != (attempt.endpoint_commit,):
                 blockers.append("candidate_not_single_endpoint_parent")
         open_obligations = self._connection.execute(
             "SELECT COUNT(*) FROM obligation WHERE attempt_id = ? AND status = 'open'",
@@ -3884,6 +4052,150 @@ class Store:
                 "path": bytes(row["path"]),
                 "kind": str(row["kind"]),
                 "evidence": _parse_json(str(row["evidence_json"]), label="obligation"),
+            }
+            for row in rows
+        )
+
+    # --- Scoped reads for the S3 controller and status surface.  These return
+    # existing records for their real callers; they add no read-model layer. ---
+
+    def attempts_for_run(self, run_id: str) -> tuple[AttemptRecord, ...]:
+        self.get_run(run_id)
+        rows = self._connection.execute(
+            "SELECT * FROM endpoint_attempt WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        ).fetchall()
+        return tuple(_attempt_record(row) for row in rows)
+
+    def runs_for_project(self, project_id: str) -> tuple[RunRecord, ...]:
+        self.get_project(project_id)
+        rows = self._connection.execute(
+            "SELECT * FROM run WHERE project_id = ? ORDER BY created_at DESC",
+            (project_id,),
+        ).fetchall()
+        return tuple(_run_record(row) for row in rows)
+
+    def anchors_for_attempt(self, attempt_id: str) -> tuple[AnchorRecord, ...]:
+        self.get_attempt(attempt_id)
+        rows = self._connection.execute(
+            "SELECT * FROM provisional_anchor WHERE attempt_id = ? ORDER BY sequence",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(_anchor_record(row) for row in rows)
+
+    def candidates_for_run(self, run_id: str) -> tuple[CandidateRecord, ...]:
+        self.get_run(run_id)
+        rows = self._connection.execute(
+            "SELECT * FROM candidate WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        ).fetchall()
+        return tuple(_candidate_record(row) for row in rows)
+
+    def obligations(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        """All obligations for an attempt, open or resolved, with disposition."""
+
+        self.get_attempt(attempt_id)
+        rows = self._connection.execute(
+            "SELECT * FROM obligation WHERE attempt_id = ? ORDER BY path",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "obligation_id": str(row["obligation_id"]),
+                "path": bytes(row["path"]),
+                "kind": str(row["kind"]),
+                "status": str(row["status"]),
+                "disposition": (
+                    None if row["disposition"] is None else str(row["disposition"])
+                ),
+                "evidence": _parse_json(str(row["evidence_json"]), label="obligation"),
+            }
+            for row in rows
+        )
+
+    def findings_for_run(self, run_id: str) -> tuple[dict[str, Any], ...]:
+        self.get_run(run_id)
+        rows = self._connection.execute(
+            "SELECT * FROM finding WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "finding_id": str(row["finding_id"]),
+                "attempt_id": (
+                    None if row["attempt_id"] is None else str(row["attempt_id"])
+                ),
+                "candidate_id": (
+                    None if row["candidate_id"] is None else str(row["candidate_id"])
+                ),
+                "kind": str(row["kind"]),
+                "status": str(row["status"]),
+                "message": str(row["message"]),
+                "evidence": _parse_json(str(row["evidence_json"]), label="finding"),
+            }
+            for row in rows
+        )
+
+    def open_findings(self, run_id: str) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            item for item in self.findings_for_run(run_id) if item["status"] == "open"
+        )
+
+    def progress_for_attempt(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        self.get_attempt(attempt_id)
+        rows = self._connection.execute(
+            "SELECT * FROM progress WHERE attempt_id = ? ORDER BY created_at",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "progress_id": str(row["progress_id"]),
+                "tree_id": None if row["tree_id"] is None else str(row["tree_id"]),
+                "check_identity": (
+                    None if row["check_identity"] is None else str(row["check_identity"])
+                ),
+                "meaningful": bool(row["meaningful"]),
+                "note": str(row["note"]),
+                "created_at": str(row["created_at"]),
+            }
+            for row in rows
+        )
+
+    def assignments_for_attempt(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        self.get_attempt(attempt_id)
+        rows = self._connection.execute(
+            "SELECT * FROM assignment WHERE attempt_id = ? ORDER BY created_at",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "assignment_id": str(row["assignment_id"]),
+                "status": str(row["status"]),
+                "scope": _parse_json(str(row["scope_json"]), label="assignment scope"),
+            }
+            for row in rows
+        )
+
+    def native_turns_for_assignment(
+        self, assignment_id: str
+    ) -> tuple[dict[str, Any], ...]:
+        rows = self._connection.execute(
+            "SELECT * FROM native_turn WHERE assignment_id = ? ORDER BY created_at",
+            (assignment_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "turn_id": str(row["turn_id"]),
+                "operation_id": (
+                    None if row["operation_id"] is None else str(row["operation_id"])
+                ),
+                "session_id": str(row["session_id"]),
+                "prompt_message_id": str(row["prompt_message_id"]),
+                "request_hash": str(row["request_hash"]),
+                "status": str(row["status"]),
+                "observations": _parse_json(
+                    str(row["observations_json"]), label="native turn observations"
+                ),
             }
             for row in rows
         )

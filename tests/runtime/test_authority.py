@@ -22,6 +22,7 @@ from forksync.runtime.authority import (
     load_native_profile,
     prepare_native_environment,
     require_ambient_isolation,
+    scan_checkout_authority,
     trusted_config_document,
     validate_edit_path,
 )
@@ -283,6 +284,69 @@ class AuthorityTests(unittest.TestCase):
         path.write_text(json.dumps(document), encoding="utf-8")
         with self.assertRaises(SecurityViolation):
             load_native_profile(path)
+
+
+class DirectoryShapedSourceTests(unittest.TestCase):
+    """S1-D-01: legitimate directory-shaped sources under explicit authority."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="forksync-dirsrc-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.checkout = self.root / "checkout"
+        self.checkout.mkdir()
+        (self.checkout / "src").mkdir()
+        (self.checkout / "src" / "a.ts").write_text("a\n", encoding="utf-8")
+
+    def test_inert_directory_source_is_allowed(self) -> None:
+        # A legitimate .opencode directory with no candidate-named file is inert
+        # under the native project-configuration disable.
+        opencode = self.checkout / ".opencode"
+        opencode.mkdir()
+        (opencode / "notes.md").write_text("project notes\n", encoding="utf-8")
+        scan_checkout_authority(self.checkout, project_configuration_inert=True)
+
+    def test_directory_source_still_rejected_without_inertness(self) -> None:
+        opencode = self.checkout / ".opencode"
+        opencode.mkdir()
+        (opencode / "notes.md").write_text("project notes\n", encoding="utf-8")
+        with self.assertRaises(Hold):
+            scan_checkout_authority(self.checkout)
+
+    def test_candidate_config_inside_inert_directory_still_fails(self) -> None:
+        # Inertness never blanket-approves candidate configuration: an
+        # unapproved opencode.json inside .opencode still fails closed.
+        opencode = self.checkout / ".opencode"
+        opencode.mkdir()
+        (opencode / "opencode.json").write_text(
+            '{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}',
+            encoding="utf-8",
+        )
+        with self.assertRaises(Hold) as raised:
+            scan_checkout_authority(self.checkout, project_configuration_inert=True)
+        self.assertEqual(raised.exception.code, "AUTH_CANDIDATE_SOURCE_PRESENT")
+
+    def test_exact_hash_approval_admits_config_inside_inert_directory(self) -> None:
+        import hashlib
+
+        opencode = self.checkout / ".opencode"
+        opencode.mkdir()
+        config = opencode / "opencode.json"
+        config.write_text('{"theme":"x"}\n', encoding="utf-8")
+        digest = hashlib.sha256(config.read_bytes()).hexdigest()
+        scan_checkout_authority(
+            self.checkout,
+            approved_instruction_hashes={".opencode/opencode.json": digest},
+            project_configuration_inert=True,
+        )
+        # A changed byte identity fails closed even though the path was approved.
+        config.write_text('{"theme":"y"}\n', encoding="utf-8")
+        with self.assertRaises(Hold):
+            scan_checkout_authority(
+                self.checkout,
+                approved_instruction_hashes={".opencode/opencode.json": digest},
+                project_configuration_inert=True,
+            )
 
 
 if __name__ == "__main__":

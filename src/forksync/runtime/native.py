@@ -1502,7 +1502,14 @@ class NativeProcess:
         return returncode
 
     def terminate(self) -> dict[str, Any]:
-        """Best-effort cleanup for a failed test or an unreconciled boundary."""
+        """Best-effort cleanup for a failed test or an unreconciled boundary.
+
+        S1-F-04: the controller-visible result never carries the raw stdout or
+        stderr tails.  Credential and authentication material must not enter
+        ordinary results, diagnostic envelopes or review prompts, so only the
+        PID, return code and the protected private log references are returned.
+        The bounded tail buffers remain available internally for diagnosis.
+        """
 
         if self.popen.poll() is None:
             _terminate_group(self.popen, TERMINATION_GRACE_SECONDS)
@@ -1512,8 +1519,8 @@ class NativeProcess:
         return {
             "pid": self.pid,
             "returncode": self.popen.returncode,
-            "stdout_tail": self.stdout_tail.text(),
-            "stderr_tail": self.stderr_tail.text(),
+            "stdout_log": str(self.stdout_path),
+            "stderr_log": str(self.stderr_path),
         }
 
     def _close_streams(self) -> None:
