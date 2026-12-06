@@ -224,7 +224,11 @@ class M2GitTests(unittest.TestCase):
         self.assertEqual(result.checkpoint.candidate_commit, replacement.commit_id)
         self.assertEqual(result.checkpoint.candidate_tree, replacement.tree_id)
         self.assertEqual(result.checkpoint.parent_checkpoint_id, None)
-        self.assertEqual(result.checkpoint.acceptance_kind, "initial")
+        # This candidate is an ordinary net-delta migration over the imported
+        # pair, not initial checkpoint acceptance: acceptance kind is derived
+        # from the promoted commit, so "initial" is reserved for the exact
+        # supplied fork commit (see the initial-acceptance scenarios).
+        self.assertEqual(result.checkpoint.acceptance_kind, "migration")
         self.assertEqual(
             result.checkpoint.prior_upstream_commit, harness.fixture.base
         )

@@ -1497,7 +1497,7 @@ class NativeProcess:
                 f"native server exited with status {returncode} after stdin close",
                 code="RUNTIME_SHUTDOWN_FAILED",
                 stage="runtime",
-                next_action="inspect the bounded native stdout/stderr tails",
+                next_action="inspect the retained native stdout/stderr log files",
             )
         return returncode
 
@@ -1509,11 +1509,14 @@ class NativeProcess:
         for thread in self._threads:
             thread.join(timeout=2.0)
         self._close_streams()
+        # S1-F-04: raw stdout/stderr tails are never handed to the controller.
+        # The retained bounded log paths are the inspectable evidence; the
+        # in-memory tails stay internal to the launch mechanics.
         return {
             "pid": self.pid,
             "returncode": self.popen.returncode,
-            "stdout_tail": self.stdout_tail.text(),
-            "stderr_tail": self.stderr_tail.text(),
+            "stdout_log": str(self.stdout_path),
+            "stderr_log": str(self.stderr_path),
         }
 
     def _close_streams(self) -> None:
@@ -1522,7 +1525,7 @@ class NativeProcess:
                 stream.close()
             except OSError:
                 pass
-        for stream in (self.popen.stdout, self.popen.stderr):
+        for stream in (self.popen.stdout, self.popen.stderr, self.popen.stdin):
             if stream is not None:
                 try:
                     stream.close()

@@ -7,6 +7,8 @@ environment are isolated per fixture.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -19,6 +21,41 @@ SYSTEM_TEMP_ROOT = Path(tempfile.gettempdir()).resolve()
 WEIRD_PATH = b"path with\ttab\nand space.txt"
 PATHSPEC_PATH = b"literal[abc]*?.txt"
 PATHSPEC_DECOY = b"literalaZZ.txt"
+
+# The three maintained documents a ForkSync project must approve, in the exact
+# content the fixtures commit.  The manifest binds each path to its digest, so a
+# candidate that edits one of these documents cannot move the contract its own
+# acceptance evidence was judged against.
+KNOWLEDGE_MANIFEST = "knowledge.json"
+KNOWLEDGE_DOCUMENTS: dict[str, bytes] = {
+    "contract": (
+        b"# contract\nAdopt upstream behavior while preserving the fork's own rules."
+        b"\n"
+    ),
+    "keepers": (
+        b"# keepers\nkeeper.sh and policy.md must keep the fork-only rule.\n"
+    ),
+    "seams": b"# seams\npolicy.md is the shared seam between upstream and the fork.\n",
+}
+
+
+def knowledge_manifest_bytes(documents: dict[str, bytes]) -> bytes:
+    """Manifest entries for the fixture's maintained documents, with digests."""
+
+    return json.dumps(
+        {
+            "documents": [
+                {
+                    "kind": kind,
+                    "path": f"{kind}.md",
+                    "sha256": hashlib.sha256(text).hexdigest(),
+                }
+                for kind, text in documents.items()
+            ]
+        },
+        indent=2,
+    ).encode("utf-8")
+
 
 
 class FixtureContainmentError(ValueError):
@@ -143,7 +180,9 @@ class DisposableRepository:
         return self.text("rev-parse", revision)
 
     def ref_value(self, ref: str) -> str | None:
-        completed = self.git("show-ref", "--verify", "--hash", ref, check=False)
+        completed = self.git(
+            "show-ref", "--hash", ref, check=False
+        )
         if completed.returncode == 0:
             return completed.stdout.decode("ascii").strip()
         if completed.returncode == 1:
@@ -251,4 +290,109 @@ def build_merge_fixture() -> MergeFixture:
         endpoint_mid=endpoint_mid,
         target=target,
         fork=fork,
+    )
+
+
+@dataclass(frozen=True)
+class ImportedPairFixture:
+    """A repository whose fork already imported an upstream line by merge.
+
+    ``imported_fork`` is the merge commit the operator supplies as the accepted
+    fork commit; its upstream-side parent ``imported_upstream`` is the endpoint
+    initial acceptance must claim is already maintained.  ``target`` is an
+    upstream commit beyond the import, which a later ordinary run must migrate.
+    """
+
+    repository: DisposableRepository
+    upstream_base: str
+    fork_line: str
+    imported_upstream: str
+    imported_fork: str
+    target: str
+
+    @property
+    def original_branch(self) -> str:
+        return "main"
+
+
+def build_imported_pair_fixture() -> ImportedPairFixture:
+    """Build an imported pair: a merge-tip fork commit plus upstream beyond it.
+
+    The import resolves one real conflict by hand, so the supplied fork commit
+    already carries a resolution that an ordinary net-delta draft would have
+    to redo - which is why initial acceptance must not prepare a draft.  Upstream
+    then moves forward again with a keeper path deleted, so a later run has
+    genuine preservation work to do instead of a trivial fast-forward.
+
+    The maintained knowledge documents are committed at the base and carried
+    through the import, because the loader binds them to the authorized checkout:
+    a candidate that edits one must fail closed rather than move the contract
+    its acceptance evidence was produced against.
+    """
+
+    repository = DisposableRepository()
+    repository.write("guide.md", b"upstream guide v1\n")
+    repository.write("policy.md", b"shared policy v1\n")
+    repository.write("keeper.sh", b"#!/bin/sh\nfork keeper v1\n")
+    for kind, text in KNOWLEDGE_DOCUMENTS.items():
+        document = repository.path / f"{kind}.md"
+        document.write_bytes(text)
+    (repository.path / KNOWLEDGE_MANIFEST).write_bytes(
+        knowledge_manifest_bytes(KNOWLEDGE_DOCUMENTS)
+    )
+    upstream_base = repository.commit("upstream base")
+
+    repository.switch("fork-line", create_from=upstream_base)
+    repository.write("policy.md", b"shared policy v1 plus fork rule\n")
+    repository.write("keeper.sh", b"#!/bin/sh\nfork keeper v2\n")
+    repository.write("fork-only.md", b"fork behavior that must survive\n")
+    fork_line = repository.commit("fork line")
+    repository.switch("main", create_from=fork_line)
+
+    repository.switch("upstream-import", create_from=upstream_base)
+    repository.write("policy.md", b"upstream policy v2\n")
+    repository.write("upstream-import.md", b"imported upstream behavior\n")
+    imported_upstream = repository.commit("imported upstream tip")
+
+    repository.switch("main")
+    merge = repository.git(
+        "merge",
+        "--no-ff",
+        "-m",
+        "import upstream line",
+        imported_upstream,
+        check=False,
+    )
+    if merge.returncode == 0:
+        raise AssertionError("fixture import merge resolved without a conflict")
+    repository.write("policy.md", b"upstream policy v2 plus fork rule\n")
+    imported_fork = repository.commit("import upstream line")
+    parents = repository.text(
+        "rev-parse", f"{imported_fork}^1", f"{imported_fork}^2"
+    ).split()
+    if tuple(parents) != (fork_line, imported_upstream):
+        raise AssertionError(
+            "fixture import merge does not join the fork line and the imported tip: "
+            f"{parents!r}"
+        )
+
+    repository.switch("upstream-after", create_from=imported_upstream)
+    repository.write("guide.md", b"upstream guide v3\n")
+    repository.write("policy.md", b"upstream policy v3\n")
+    repository.remove("keeper.sh")
+    repository.write("target-only.md", b"new upstream behavior to migrate\n")
+    target = repository.commit("upstream target beyond the import")
+
+    repository.switch("main")
+    if repository.rev_parse("HEAD") != imported_fork:
+        raise AssertionError(
+            "fixture checkout does not end on the imported fork commit"
+        )
+    return ImportedPairFixture(
+        repository=repository,
+        upstream_base=upstream_base,
+        fork_line=fork_line,
+        imported_upstream=imported_upstream,
+        imported_fork=imported_fork,
+        target=target,
     )

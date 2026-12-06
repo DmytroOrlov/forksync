@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 import unittest
@@ -159,6 +160,59 @@ class NativeBoundaryTests(unittest.TestCase):
         finally:
             returncode = process.close_stdin_and_wait()
         self.assertEqual(returncode, 0)
+
+    def test_terminate_exposes_retained_logs_without_raw_tails(self) -> None:
+        """S1-F-04: termination evidence points at retained logs, never raw tails."""
+
+        with tempfile.TemporaryDirectory(prefix="forksync-terminate-") as name:
+            root = Path(name)
+            checkout = root / "checkout"
+            checkout.mkdir()
+            manifest = checkout / "knowledge.json"
+            manifest.write_text('{"documents":[]}', encoding="utf-8")
+            profile = fixture_profile()
+            inputs = ProjectInputs(
+                location=checkout,
+                executable=ExecutableInput(
+                    path=OPENCODE,
+                    sha256=OPENCODE_SHA256,
+                    version=OPENCODE_VERSION,
+                ),
+                profile=NativeProfileInput(
+                    name="fixture",
+                    root=root / "native",
+                    provider_id="scripted",
+                    model_id="script-model",
+                    variant="xhigh",
+                    route="http://127.0.0.1:8100/v1",
+                    roles=dict(profile.roles),
+                ),
+                limits=Limits(startup_seconds=20, request_seconds=10, shutdown_seconds=10),
+                knowledge_manifest=manifest,
+            )
+            environment = prepare_native_environment(profile, inputs)
+            process = NativeProcess.start(
+                self.identity,
+                environment=environment.child_environment(),
+                work_directory=environment.work_directory,
+                log_directory=environment.log_directory / "run",
+                limits=inputs.limits,
+            )
+            cleanup = process.terminate()
+            self.assertEqual(
+                set(cleanup),
+                {"pid", "returncode", "stdout_log", "stderr_log"},
+            )
+            self.assertEqual(cleanup["pid"], process.pid)
+            self.assertEqual(Path(cleanup["stdout_log"]), process.stdout_path)
+            self.assertEqual(Path(cleanup["stderr_log"]), process.stderr_path)
+            self.assertTrue(Path(cleanup["stdout_log"]).is_file())
+            self.assertNotIn("stdout_tail", cleanup)
+            self.assertNotIn("stderr_tail", cleanup)
+            self.assertNotIn(
+                process.endpoint.url,
+                json.dumps(cleanup, sort_keys=True),
+            )
 
     def test_wrong_owner_is_rejected(self) -> None:
         child = subprocess.Popen(["/bin/sleep", "5"])

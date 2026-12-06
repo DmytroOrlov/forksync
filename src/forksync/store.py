@@ -37,7 +37,7 @@ from .git_engine import (
 from .outcomes import ForksyncError, Hold, SecurityViolation
 
 SCHEMA_COMPONENT = "forksync-store"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 LOCK_DIRECTORY = "forksync"
 LOCK_FILE_NAME = "controller.lock"
 PROMOTION_KIND = "accepted_ref_cas"
@@ -46,6 +46,8 @@ PROVISIONAL_KIND = "provisional_commit"
 DRAFT_KIND = "draft_preparation"
 CANDIDATE_KIND = "final_candidate"
 CANDIDATE_ADOPTION_KIND = "candidate_adoption"
+INITIAL_CANDIDATE_KIND = "initial_candidate"
+TURN_KIND = "model_turn"
 ORIGINAL_RESTORE_KIND = "original_branch_restore"
 ROLLBACK_KIND = "rollback"
 ACCEPTED_REF_PREFIX = "refs/forksync/accepted/"
@@ -70,14 +72,14 @@ def _schema_objects(script: str) -> dict[tuple[str, str], str]:
 
 _SCHEMA_SQL = """
 CREATE TABLE store_schema (component TEXT PRIMARY KEY, version INTEGER NOT NULL);
-INSERT INTO store_schema(component, version) VALUES ('forksync-store', 1);
+INSERT INTO store_schema(component, version) VALUES ('forksync-store', 2);
 CREATE TABLE project (project_id TEXT PRIMARY KEY, checkout_path TEXT NOT NULL UNIQUE, git_dir TEXT NOT NULL, common_dir TEXT NOT NULL, common_dev INTEGER NOT NULL, common_ino INTEGER NOT NULL, object_format TEXT NOT NULL, accepted_upstream_commit TEXT NOT NULL, accepted_fork_commit TEXT NOT NULL, authority_json TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE run (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(project_id), accepted_checkpoint_id TEXT REFERENCES checkpoint(checkpoint_id), base_upstream_commit TEXT NOT NULL, base_fork_commit TEXT NOT NULL, pinned_target_commit TEXT NOT NULL, original_branch TEXT NOT NULL, original_head_commit TEXT NOT NULL, frozen_authority_json TEXT NOT NULL, status TEXT NOT NULL, limits_json TEXT NOT NULL, consumption_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE checkpoint (checkpoint_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(project_id), run_id TEXT NOT NULL, parent_checkpoint_id TEXT REFERENCES checkpoint(checkpoint_id), operation_id TEXT UNIQUE, acceptance_kind TEXT NOT NULL, prior_upstream_commit TEXT NOT NULL, prior_fork_commit TEXT NOT NULL, upstream_commit TEXT NOT NULL, fork_commit TEXT NOT NULL, selected_endpoint_commit TEXT NOT NULL, candidate_commit TEXT NOT NULL, candidate_tree TEXT NOT NULL, authority_json TEXT NOT NULL, contract_sha256 TEXT NOT NULL, keepers_sha256 TEXT NOT NULL, seams_sha256 TEXT NOT NULL, profile_identity_json TEXT NOT NULL, constitution_version TEXT NOT NULL, validation_json TEXT NOT NULL, review_json TEXT NOT NULL, accepted_ref TEXT NOT NULL, accepted_at TEXT NOT NULL);
 CREATE TABLE endpoint_attempt (attempt_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES run(run_id), endpoint_commit TEXT NOT NULL, ultimate_target_commit TEXT NOT NULL, status TEXT NOT NULL, draft_tree TEXT, draft_evidence_json TEXT, initial_provisional_commit TEXT, last_safe_provisional_commit TEXT, integration_branch TEXT, retention_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE provisional_anchor (anchor_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES endpoint_attempt(attempt_id), sequence INTEGER NOT NULL, commit_id TEXT NOT NULL, tree_id TEXT NOT NULL, parent_commit TEXT NOT NULL, assignment_id TEXT, changed_paths_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(attempt_id, sequence), UNIQUE(attempt_id, commit_id));
 CREATE TABLE assignment (assignment_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES run(run_id), attempt_id TEXT NOT NULL REFERENCES endpoint_attempt(attempt_id), scope_json TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE TABLE native_turn (turn_id TEXT PRIMARY KEY, assignment_id TEXT NOT NULL REFERENCES assignment(assignment_id), operation_id TEXT REFERENCES pending_effect(operation_id), session_id TEXT NOT NULL, prompt_message_id TEXT NOT NULL, request_hash TEXT NOT NULL, status TEXT NOT NULL, observations_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE native_turn (turn_id TEXT PRIMARY KEY, owner_kind TEXT NOT NULL CHECK(owner_kind IN ('assignment','planning','review')), owner_id TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('planning','implementation','review')), assignment_id TEXT REFERENCES assignment(assignment_id), attempt_id TEXT REFERENCES endpoint_attempt(attempt_id), operation_id TEXT REFERENCES pending_effect(operation_id), session_id TEXT NOT NULL, prompt_message_id TEXT NOT NULL, request_hash TEXT NOT NULL, status TEXT NOT NULL, observations_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE obligation (obligation_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES endpoint_attempt(attempt_id), path BLOB NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, disposition TEXT, evidence_json TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT, UNIQUE(attempt_id, path, kind));
 CREATE TABLE finding (finding_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES run(run_id), attempt_id TEXT REFERENCES endpoint_attempt(attempt_id), candidate_id TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, evidence_json TEXT NOT NULL, created_at TEXT NOT NULL, closed_at TEXT);
 CREATE TABLE progress (progress_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES endpoint_attempt(attempt_id), tree_id TEXT, check_identity TEXT, meaningful INTEGER NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -673,16 +675,18 @@ class Store:
             ).fetchall()
         except sqlite3.DatabaseError as exc:
             _hold("operational store schema version cannot be read", "STORE_SCHEMA_UNKNOWN", cause=exc)
-        if len(schema_rows) != 1 or (
-            str(schema_rows[0]["component"]) != SCHEMA_COMPONENT
-            or int(schema_rows[0]["version"]) != SCHEMA_VERSION
-        ):
+        if len(schema_rows) != 1 or str(schema_rows[0]["component"]) != SCHEMA_COMPONENT:
             raise Hold(
-                "operational store schema component or version is unsupported",
+                "operational store schema component is unsupported",
                 code="STORE_SCHEMA_UNSUPPORTED",
                 stage="store",
                 next_action="preserve the database; do not rewrite or reset it",
             )
+        version = int(schema_rows[0]["version"])
+        if version > SCHEMA_VERSION:
+            _hold("operational store user_version is newer than this controller", "STORE_SCHEMA_UNSUPPORTED")
+        if version < SCHEMA_VERSION:
+            self._migrate_schema(version)
         actual_objects = {
             (str(row["type"]), str(row["name"])): " ".join(str(row["sql"]).split())
             for row in self._connection.execute(
@@ -705,6 +709,48 @@ class Store:
         self._enable_wal()
         if user_version != SCHEMA_VERSION:
             self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _migrate_schema(self, version: int) -> None:
+        """Advance the compact S2 store to the S3 native-owner records."""
+
+        if version != 1:
+            _hold("operational store schema migration is unsupported", "STORE_SCHEMA_UNSUPPORTED")
+        with self._transaction() as connection:
+            connection.execute("ALTER TABLE native_turn RENAME TO native_turn_v1")
+            connection.execute(
+                "CREATE TABLE native_turn ("
+                "turn_id TEXT PRIMARY KEY, "
+                "owner_kind TEXT NOT NULL CHECK(owner_kind IN ('assignment','planning','review')), "
+                "owner_id TEXT NOT NULL, "
+                "role TEXT NOT NULL CHECK(role IN ('planning','implementation','review')), "
+                "assignment_id TEXT REFERENCES assignment(assignment_id), "
+                "attempt_id TEXT REFERENCES endpoint_attempt(attempt_id), "
+                "operation_id TEXT REFERENCES pending_effect(operation_id), "
+                "session_id TEXT NOT NULL, "
+                "prompt_message_id TEXT NOT NULL, "
+                "request_hash TEXT NOT NULL, "
+                "status TEXT NOT NULL, "
+                "observations_json TEXT NOT NULL, "
+                "created_at TEXT NOT NULL, "
+                "updated_at TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO native_turn(turn_id, owner_kind, owner_id, role, "
+                "assignment_id, attempt_id, operation_id, session_id, "
+                "prompt_message_id, request_hash, status, observations_json, "
+                "created_at, updated_at) "
+                "SELECT turn_id, 'assignment', assignment_id, 'implementation', "
+                "assignment_id, (SELECT a.attempt_id FROM assignment a "
+                "WHERE a.assignment_id = native_turn_v1.assignment_id), "
+                "operation_id, session_id, prompt_message_id, request_hash, "
+                "status, observations_json, created_at, updated_at "
+                "FROM native_turn_v1"
+            )
+            connection.execute("DROP TABLE native_turn_v1")
+            connection.execute(
+                "UPDATE store_schema SET version = 2 "
+                "WHERE component = 'forksync-store'"
+            )
 
     def _initialize_schema(self) -> None:
         self._enable_wal()
@@ -1379,42 +1425,190 @@ class Store:
             _decode_paths(scope.get("prefixes", [])),
         )
 
-    def record_prompt_intent(
-        self,
-        lock: RepositoryLock,
-        assignment_id: str,
-        intent: Any,
-        *,
-        operation_id: str | None = None,
-    ) -> dict[str, str]:
-        fields = _prompt_intent_fields(intent)
+    def assignment_record(self, assignment_id: str) -> dict[str, Any]:
         row = self._connection.execute(
-            "SELECT a.run_id, a.attempt_id, r.project_id FROM assignment a "
-            "JOIN run r ON r.run_id = a.run_id WHERE a.assignment_id = ?",
-            (assignment_id,),
+            "SELECT * FROM assignment WHERE assignment_id = ?", (assignment_id,)
         ).fetchone()
         if row is None:
             _hold(f"unknown assignment: {assignment_id}", "STORE_ASSIGNMENT_UNKNOWN")
-        self._require_lock(lock, project_id=str(row["project_id"]))
+        scope = _parse_json(str(row["scope_json"]), label="assignment scope")
+        return {
+            "assignment_id": str(row["assignment_id"]),
+            "run_id": str(row["run_id"]),
+            "attempt_id": str(row["attempt_id"]),
+            "status": str(row["status"]),
+            "scope": {
+                "paths": _decode_paths(scope.get("paths", [])),
+                "prefixes": _decode_paths(scope.get("prefixes", [])),
+            },
+            "acceptance_criteria": dict(scope.get("acceptance_criteria", {})),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def list_attempts(self, run_id: str) -> tuple[AttemptRecord, ...]:
+        self.get_run(run_id)
+        rows = self._connection.execute(
+            "SELECT * FROM endpoint_attempt WHERE run_id = ? "
+            "ORDER BY created_at, attempt_id",
+            (run_id,),
+        ).fetchall()
+        return tuple(_attempt_record(row) for row in rows)
+
+    def list_assignments(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        self.get_attempt(attempt_id)
+        rows = self._connection.execute(
+            "SELECT * FROM assignment WHERE attempt_id = ? "
+            "ORDER BY created_at, assignment_id",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(self.assignment_record(str(row["assignment_id"])) for row in rows)
+
+    def list_candidates(self, attempt_id: str) -> tuple[CandidateRecord, ...]:
+        self.get_attempt(attempt_id)
+        rows = self._connection.execute(
+            "SELECT * FROM candidate WHERE attempt_id = ? "
+            "ORDER BY created_at, candidate_id",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(_candidate_record(row) for row in rows)
+
+    def list_effects(self, project_id: str, *, status: str | None = None) -> tuple[PendingEffectRecord, ...]:
+        self.get_project(project_id)
+        query = "SELECT * FROM pending_effect WHERE project_id = ?"
+        parameters: list[Any] = [project_id]
+        if status is not None:
+            query += " AND status = ?"
+            parameters.append(status)
+        query += " ORDER BY created_at, operation_id"
+        rows = self._connection.execute(query, parameters).fetchall()
+        return tuple(_effect_record(row) for row in rows)
+
+    def latest_run(self, project_id: str) -> RunRecord | None:
+        """Most recently created directed run for one project.
+
+        Status and recovery reporting need the budget a run consumed, and the
+        run is chosen by creation order rather than by status: an interrupted
+        run is still the run whose consumption matters.
+        """
+
+        row = self._connection.execute(
+            "SELECT * FROM run WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+            (project_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _run_record(row)
+
+    def saved_assignment_scopes(
+        self, *, run_id: str, attempt_id: str
+    ) -> tuple[tuple[str, tuple[bytes, ...]], ...]:
+        """Assignment scopes already saved as durable provisional anchors.
+
+        Resume must continue rather than repeat: a saved assignment already has
+        an anchor commit, so re-running its slice would duplicate provisional
+        work or overwrite durable evidence.  This read is what lets the controller
+        tell which planned slices already landed on this attempt.
+        """
+
+        rows = self._connection.execute(
+            "SELECT assignment_id, scope_json FROM assignment "
+            "WHERE run_id = ? AND attempt_id = ? AND status = 'saved' "
+            "ORDER BY created_at",
+            (run_id, attempt_id),
+        ).fetchall()
+        return tuple(
+            (
+                str(row["assignment_id"]),
+                _decode_paths(
+                    _parse_json(
+                        str(row["scope_json"]), label="assignment scope"
+                    ).get("paths", [])
+                ),
+            )
+            for row in rows
+        )
+
+    def _turn_owner(self, connection: sqlite3.Connection, turn_id: str) -> tuple[str, str, str | None]:
+        row = connection.execute(
+            "SELECT owner_kind, owner_id, assignment_id, attempt_id FROM native_turn WHERE turn_id = ?",
+            (turn_id,),
+        ).fetchone()
+        if row is None:
+            _hold(f"unknown native turn identity: {turn_id}", "STORE_NATIVE_TURN_UNKNOWN")
+        owner_kind = str(row["owner_kind"])
+        owner_id = str(row["owner_id"])
+        assignment_id = None if row["assignment_id"] is None else str(row["assignment_id"])
+        attempt_id = None if row["attempt_id"] is None else str(row["attempt_id"])
+        if owner_kind == "assignment":
+            if assignment_id != owner_id:
+                _hold("native turn assignment ownership is inconsistent", "STORE_NATIVE_TURN_OWNERSHIP_MISMATCH")
+            run_row = connection.execute(
+                "SELECT a.run_id, r.project_id FROM assignment a "
+                "JOIN run r ON r.run_id = a.run_id WHERE a.assignment_id = ?",
+                (owner_id,),
+            ).fetchone()
+            if run_row is None:
+                _hold("unknown native turn assignment", "STORE_ASSIGNMENT_UNKNOWN")
+            return str(run_row["project_id"]), str(run_row["run_id"]), attempt_id
+        if owner_kind == "review":
+            run_row = connection.execute(
+                "SELECT c.run_id, r.project_id FROM candidate c "
+                "JOIN run r ON r.run_id = c.run_id WHERE c.candidate_id = ?",
+                (owner_id,),
+            ).fetchone()
+            if run_row is None:
+                _hold("unknown native turn candidate", "STORE_CANDIDATE_UNKNOWN")
+            return str(run_row["project_id"]), str(run_row["run_id"]), attempt_id
+        run_row = connection.execute(
+            "SELECT project_id, run_id FROM run WHERE run_id = ?", (owner_id,)
+        ).fetchone()
+        if run_row is None:
+            _hold("unknown native turn run", "STORE_RUN_UNKNOWN")
+        return str(run_row["project_id"]), str(run_row["run_id"]), attempt_id
+
+    def _record_turn_intent(
+        self,
+        lock: RepositoryLock,
+        *,
+        owner_kind: str,
+        owner_id: str,
+        role: str,
+        intent: Any,
+        operation_id: str | None,
+        assignment_id: str | None = None,
+        attempt_id: str | None = None,
+        candidate_id: str | None = None,
+        expected_owner: str | None = None,
+    ) -> dict[str, str]:
+        fields = _prompt_intent_fields(intent)
+        turn_id = fields["attempt_id"]
         if operation_id is not None:
             effect = self.get_effect(operation_id)
-            if (
-                effect.project_id != str(row["project_id"])
-                or effect.run_id != str(row["run_id"])
-                or effect.attempt_id != str(row["attempt_id"])
+            expected = {
+                "assignment": assignment_id,
+                "candidate": candidate_id,
+                "attempt": attempt_id,
+            }
+            if any(
+                effect.authority.get(key) != value
+                for key, value in expected.items()
+                if value is not None
             ):
                 _security("native prompt intent links a different pending effect", "STORE_NATIVE_TURN_OWNERSHIP_MISMATCH")
+        self._require_lock(lock, project_id=self._project_id_for_turn_owner(owner_kind, owner_id))
         created = _now()
         with self._transaction() as connection:
             existing = connection.execute(
-                "SELECT * FROM native_turn WHERE turn_id = ?", (fields["attempt_id"],)
+                "SELECT * FROM native_turn WHERE turn_id = ?", (turn_id,)
             ).fetchone()
             if existing is not None:
                 if (
                     str(existing["session_id"]) != fields["session_id"]
                     or str(existing["prompt_message_id"]) != fields["prompt_message_id"]
                     or str(existing["request_hash"]) != fields["request_hash"]
-                    or str(existing["assignment_id"]) != assignment_id
+                    or str(existing["owner_kind"]) != owner_kind
+                    or str(existing["owner_id"]) != owner_id
                     or (
                         existing["operation_id"] is not None
                         and str(existing["operation_id"]) != operation_id
@@ -1423,13 +1617,17 @@ class Store:
                     _hold("native prompt intent already exists with different identity", "STORE_NATIVE_TURN_CONFLICT")
                 return fields
             connection.execute(
-                "INSERT INTO native_turn(turn_id, assignment_id, operation_id, "
-                "session_id, prompt_message_id, request_hash, status, "
-                "observations_json, created_at, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO native_turn(turn_id, owner_kind, owner_id, role, "
+                "assignment_id, attempt_id, operation_id, session_id, "
+                "prompt_message_id, request_hash, status, observations_json, "
+                "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    fields["attempt_id"],
+                    turn_id,
+                    owner_kind,
+                    owner_id,
+                    role,
                     assignment_id,
+                    attempt_id,
                     operation_id,
                     fields["session_id"],
                     fields["prompt_message_id"],
@@ -1441,6 +1639,125 @@ class Store:
                 ),
             )
         return fields
+
+    def _project_id_for_turn_owner(self, owner_kind: str, owner_id: str) -> str:
+        if owner_kind == "assignment":
+            row = self._connection.execute(
+                "SELECT r.project_id FROM assignment a JOIN run r ON r.run_id = a.run_id "
+                "WHERE a.assignment_id = ?",
+                (owner_id,),
+            ).fetchone()
+        elif owner_kind == "review":
+            row = self._connection.execute(
+                "SELECT r.project_id FROM candidate c JOIN run r ON r.run_id = c.run_id "
+                "WHERE c.candidate_id = ?",
+                (owner_id,),
+            ).fetchone()
+        else:
+            row = self._connection.execute(
+                "SELECT project_id FROM run WHERE run_id = ?", (owner_id,)
+            ).fetchone()
+        if row is None or row["project_id"] is None:
+            _hold("unknown native turn owner", "STORE_NATIVE_TURN_UNKNOWN")
+        return str(row["project_id"])
+
+    def record_prompt_intent(
+        self,
+        lock: RepositoryLock,
+        assignment_id: str,
+        intent: Any,
+        *,
+        operation_id: str | None = None,
+    ) -> dict[str, str]:
+        assignment_id = _require_identifier(assignment_id, label="assignment id")
+        row = self._connection.execute(
+            "SELECT a.attempt_id, r.project_id, r.run_id FROM assignment a "
+            "JOIN run r ON r.run_id = a.run_id WHERE a.assignment_id = ?",
+            (assignment_id,),
+        ).fetchone()
+        if row is None:
+            _hold(f"unknown assignment: {assignment_id}", "STORE_ASSIGNMENT_UNKNOWN")
+        if operation_id is not None:
+            effect = self.get_effect(operation_id)
+            if (
+                effect.project_id != str(row["project_id"])
+                or effect.run_id != str(row["run_id"])
+                or effect.attempt_id != str(row["attempt_id"])
+                or effect.authority.get("assignment") != assignment_id
+            ):
+                _security("native prompt intent links a different pending effect", "STORE_NATIVE_TURN_OWNERSHIP_MISMATCH")
+        return self._record_turn_intent(
+            lock,
+            owner_kind="assignment",
+            owner_id=assignment_id,
+            role="implementation",
+            intent=intent,
+            operation_id=operation_id,
+            assignment_id=assignment_id,
+            attempt_id=str(row["attempt_id"]),
+        )
+
+    def record_planning_intent(
+        self,
+        lock: RepositoryLock,
+        run_id: str,
+        intent: Any,
+        *,
+        operation_id: str | None = None,
+    ) -> dict[str, str]:
+        run = self.get_run(run_id)
+        if operation_id is not None:
+            effect = self.get_effect(operation_id)
+            if (
+                effect.project_id != run.project_id
+                or effect.run_id != run.run_id
+                or effect.attempt_id is not None
+                or effect.authority.get("assignment") is not None
+                or effect.authority.get("candidate") is not None
+                or effect.authority.get("owner_assignment") != assignment_id
+                or effect.authority.get("owner_candidate") is not None
+            ):
+                _security("native prompt intent links a different pending effect", "STORE_NATIVE_TURN_OWNERSHIP_MISMATCH")
+        return self._record_turn_intent(
+            lock,
+            owner_kind="planning",
+            owner_id=run.run_id,
+            role="planning",
+            intent=intent,
+            operation_id=operation_id,
+        )
+
+    def record_review_intent(
+        self,
+        lock: RepositoryLock,
+        candidate_id: str,
+        intent: Any,
+        *,
+        operation_id: str | None = None,
+    ) -> dict[str, str]:
+        candidate = self.get_candidate(candidate_id)
+        run = self.get_run(candidate.run_id)
+        if operation_id is not None:
+            effect = self.get_effect(operation_id)
+            if (
+                effect.project_id != run.project_id
+                or effect.run_id != run.run_id
+                or effect.candidate_id != candidate.candidate_id
+                or effect.authority.get("candidate") != candidate.candidate_id
+                or effect.authority.get("assignment") is not None
+            ):
+                _security("native prompt intent links a different pending effect", "STORE_NATIVE_TURN_OWNERSHIP_MISMATCH")
+        return self._record_turn_intent(
+            lock,
+            owner_kind="review",
+            owner_id=candidate.candidate_id,
+            role="review",
+            intent=intent,
+            operation_id=operation_id,
+            assignment_id=None,
+            attempt_id=candidate.attempt_id,
+            candidate_id=candidate.candidate_id,
+        )
 
     def record_turn_dispatch(
         self, lock: RepositoryLock, turn_id: str, evidence: Mapping[str, Any]
@@ -1467,15 +1784,13 @@ class Store:
         *,
         status: str,
     ) -> None:
+        project_id, _run_id, _attempt_id = self._turn_owner(
+            self._connection, turn_id
+        )
+        self._require_lock(lock, project_id=project_id)
         row = self._connection.execute(
-            "SELECT n.*, a.run_id, r.project_id FROM native_turn n "
-            "JOIN assignment a ON a.assignment_id = n.assignment_id "
-            "JOIN run r ON r.run_id = a.run_id WHERE n.turn_id = ?",
-            (turn_id,),
+            "SELECT observations_json FROM native_turn WHERE turn_id = ?", (turn_id,)
         ).fetchone()
-        if row is None:
-            _hold(f"unknown native turn identity: {turn_id}", "STORE_NATIVE_TURN_UNKNOWN")
-        self._require_lock(lock, project_id=str(row["project_id"]))
         observations = _parse_json(
             str(row["observations_json"]), label="native turn observations"
         )
@@ -1495,7 +1810,11 @@ class Store:
             _hold(f"unknown native turn identity: {turn_id}", "STORE_NATIVE_TURN_UNKNOWN")
         return {
             "turn_id": str(row["turn_id"]),
-            "assignment_id": str(row["assignment_id"]),
+            "owner_kind": str(row["owner_kind"]),
+            "owner_id": str(row["owner_id"]),
+            "role": str(row["role"]),
+            "assignment_id": None if row["assignment_id"] is None else str(row["assignment_id"]),
+            "attempt_id": None if row["attempt_id"] is None else str(row["attempt_id"]),
             "operation_id": (
                 None if row["operation_id"] is None else str(row["operation_id"])
             ),
@@ -1507,6 +1826,18 @@ class Store:
                 str(row["observations_json"]), label="native turn observations"
             ),
         }
+
+    def list_native_turns(self, owner_kind: str, owner_id: str) -> tuple[dict[str, Any], ...]:
+        rows = self._connection.execute(
+            "SELECT * FROM native_turn WHERE owner_kind = ? AND owner_id = ? "
+            "ORDER BY created_at, turn_id",
+            (owner_kind, owner_id),
+        ).fetchall()
+        result = []
+        for row in rows:
+            item = self.get_native_turn(str(row["turn_id"]))
+            result.append(item)
+        return tuple(result)
 
     def prepare_branch_activation(
         self, lock: RepositoryLock, attempt_id: str
@@ -2298,18 +2629,309 @@ class Store:
         )
         return candidate
 
+    def create_initial_candidate(
+        self,
+        lock: RepositoryLock,
+        repository: GitRepository,
+        attempt_id: str,
+        *,
+        candidate_id: str,
+    ) -> CandidateRecord:
+        """Bind the supplied imported pair's fork commit as the exact candidate.
+
+        Initial checkpoint acceptance has no draft, no integration branch and no
+        synthesized commit: the subject under acceptance is the operator-supplied
+        accepted fork commit itself, so the accepted-ref CAS may only move that
+        exact commit.  An endpoint attempt is still required because the claim
+        under test is "this fork commit already maintains this upstream endpoint";
+        that endpoint must be one of the commit's actual parents, which is the
+        topology a merge-based import produces rather than the sole-parent
+        net-delta topology an ordinary candidate has.  Everything after this
+        binding - validation, review, frozen authority, promotion CAS and
+        checkpoint - is the ordinary acceptance mechanism.
+        """
+
+        attempt = self.get_attempt(attempt_id)
+        run = self.get_run(attempt.run_id)
+        project = self.get_project(run.project_id)
+        self._require_lock(lock, project_id=run.project_id)
+        _require_repository_identity(repository, project)
+        self._require_run_active(run)
+        self._require_attempt_mutable(attempt, {"selected"})
+        self._require_current_run_baseline(run, repository)
+        identifier = _require_identifier(candidate_id, label="candidate id")
+        if self.latest_checkpoint(project.project_id) is not None:
+            raise Hold(
+                "the project already has an accepted checkpoint; initial "
+                "acceptance applies only to a supplied imported pair",
+                code="STORE_INITIAL_ACCEPTANCE_CONFLICT",
+                stage="store",
+                next_action="advance the accepted checkpoint with an ordinary candidate",
+            )
+        if attempt.draft_tree is not None or attempt.initial_provisional_commit:
+            _hold(
+                "a draft was prepared for this attempt, so it is no longer the "
+                "unadvanced imported pair",
+                "STORE_INITIAL_ACCEPTANCE_CONFLICT",
+            )
+        if run.base_fork_commit != project.accepted_fork_commit:
+            _hold("run fork baseline differs from the supplied fork commit", "STORE_RUN_BASELINE_STALE")
+        fork = project.accepted_fork_commit
+        authority = self._authority(
+            project,
+            run,
+            attempt,
+            expected_branch=run.original_branch,
+            expected_head=run.original_head_commit,
+        )
+        effect = self._unresolved_effect()
+        if effect is not None:
+            if (
+                effect.operation_kind != INITIAL_CANDIDATE_KIND
+                or effect.attempt_id != attempt_id
+                or effect.authority.get("candidate_id") != identifier
+            ):
+                _hold("a different external effect is pending", "STORE_EFFECT_PENDING")
+            reconciliation = self.reconcile_pending_effect(lock, repository)
+            if reconciliation.status == "completed":
+                return self.get_candidate(identifier)
+            if reconciliation.status != "retry":
+                _hold(
+                    "initial candidate binding cannot be resumed safely",
+                    "STORE_EFFECT_AMBIGUOUS",
+                )
+            effect = reconciliation.effect
+        else:
+            admission = repository.verify_admission(lock, authority, require_clean=True)
+            details = repository.commit_details(fork)
+            if admission.head != fork or admission.tree != details.tree:
+                raise Hold(
+                    "the checkout does not present the exact supplied fork commit",
+                    code="GIT_INITIAL_SUBJECT_MOVED",
+                    stage="store",
+                    next_action="restore the supplied fork commit before acceptance",
+                )
+            if attempt.endpoint_commit not in details.parents:
+                raise Hold(
+                    "the selected endpoint is not an upstream parent of the supplied "
+                    "fork commit",
+                    code="GIT_INITIAL_ENDPOINT_NOT_PARENT",
+                    stage="store",
+                    next_action=(
+                        "select the upstream commit the fork actually merged, or "
+                        "import the endpoint into the fork line first"
+                    ),
+                )
+            effect = self.begin_effect(
+                lock,
+                project_id=run.project_id,
+                run_id=run.run_id,
+                attempt_id=attempt_id,
+                candidate_id=None,
+                operation_kind=INITIAL_CANDIDATE_KIND,
+                authority={
+                    "candidate_id": identifier,
+                    "attempt": attempt_id,
+                    "endpoint": attempt.endpoint_commit,
+                    "accepted_fork": fork,
+                },
+                expected_before=admission.snapshot(),
+                expected_after={
+                    "commit": fork,
+                    "tree": details.tree,
+                    "acceptance": "initial",
+                },
+                recovery={
+                    "action": (
+                        "observe the supplied fork commit; initial acceptance "
+                        "never synthesizes a commit"
+                    )
+                },
+            )
+            self.start_effect(lock, effect.operation_id)
+            self.record_effect_observation(
+                lock,
+                effect.operation_id,
+                {
+                    "commit": fork,
+                    "tree": details.tree,
+                    "parent": details.parents[0] if details.parents else "",
+                },
+            )
+            effect = self.get_effect(effect.operation_id)
+        prepared = self._commit_from_effect(effect)
+        if prepared is None:
+            _hold(
+                "initial candidate effect has no observed commit",
+                "STORE_EFFECT_AMBIGUOUS",
+            )
+        assert prepared is not None
+        repository.retain_candidate(lock, authority, identifier, prepared.commit)
+        with self._transaction() as connection:
+            current = connection.execute(
+                "SELECT * FROM endpoint_attempt WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            if current["draft_tree"] is not None:
+                _hold("endpoint attempt already has draft evidence", "STORE_DRAFT_CONFLICT")
+            sequence = self._next_anchor_sequence(attempt_id)
+            if connection.execute(
+                "SELECT 1 FROM provisional_anchor WHERE attempt_id = ? AND commit_id = ?",
+                (attempt_id, prepared.commit),
+            ).fetchone() is None:
+                connection.execute(
+                    "INSERT INTO provisional_anchor(anchor_id, attempt_id, sequence, "
+                    "commit_id, tree_id, parent_commit, assignment_id, "
+                    "changed_paths_json, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        f"anc_{uuid.uuid4().hex}",
+                        attempt_id,
+                        sequence,
+                        prepared.commit,
+                        prepared.tree,
+                        prepared.parents[0] if prepared.parents else "",
+                        None,
+                        "[]",
+                        _now(),
+                    ),
+                )
+            connection.execute(
+                "UPDATE endpoint_attempt SET status = 'candidate', "
+                "last_safe_provisional_commit = ?, updated_at = ? WHERE attempt_id = ?",
+                (prepared.commit, _now(), attempt_id),
+            )
+            existing = connection.execute(
+                "SELECT * FROM candidate WHERE candidate_id = ?", (identifier,)
+            ).fetchone()
+            if existing is None:
+                connection.execute(
+                    "INSERT INTO candidate(candidate_id, run_id, attempt_id, commit_id, "
+                    "tree_id, parent_commit, upstream_commit, fork_commit, endpoint_commit, "
+                    "authority_json, status, validation_json, review_json, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        run.run_id,
+                        attempt_id,
+                        prepared.commit,
+                        prepared.tree,
+                        prepared.parents[0] if prepared.parents else "",
+                        run.base_upstream_commit,
+                        run.base_fork_commit,
+                        attempt.endpoint_commit,
+                        _canonical_json(run.frozen_authority),
+                        "final",
+                        "{}",
+                        "{}",
+                        _now(),
+                    ),
+                )
+            elif (
+                str(existing["commit_id"]) != prepared.commit
+                or str(existing["tree_id"]) != prepared.tree
+            ):
+                _hold(
+                    "candidate identity conflicts with durable candidate state",
+                    "STORE_CANDIDATE_CONFLICT",
+                )
+            self._append_effect_observation(
+                connection,
+                effect.operation_id,
+                {
+                    "completed": True,
+                    "candidate_id": identifier,
+                    "commit": prepared.commit,
+                },
+                status="completed",
+            )
+        return self.get_candidate(identifier)
+
+    def _reconcile_initial_candidate_effect(
+        self,
+        lock: RepositoryLock,
+        repository: GitRepository,
+        effect: PendingEffectRecord,
+    ) -> EffectReconciliation:
+        """Decide whether the exact supplied fork commit was already bound.
+
+        Initial acceptance writes no new commit, so recovery is observational:
+        the candidate row either already exists for this effect, or the
+        workspace still sits at the expected subject and the binding can be
+        retried without synthesizing anything.
+        """
+
+        observation = repository.observe()
+        prepared = self._commit_from_effect(effect)
+        if (
+            prepared is not None
+            and prepared.commit == effect.expected_after.get("commit")
+            and prepared.tree == effect.expected_after.get("tree")
+        ):
+            row = self._connection.execute(
+                "SELECT * FROM candidate WHERE candidate_id = ?",
+                (str(effect.authority["candidate_id"]),),
+            ).fetchone()
+            if row is not None:
+                self.record_effect_observation(
+                    lock,
+                    effect.operation_id,
+                    {
+                        "observation": {"candidate": str(row["candidate_id"])},
+                        "reason": "initial_candidate_already_bound",
+                    },
+                )
+                return EffectReconciliation(
+                    status="completed",
+                    effect=self.get_effect(effect.operation_id),
+                    detail="the exact supplied fork commit is already bound",
+                )
+        if observation.snapshot() == effect.expected_before:
+            self.record_effect_observation(
+                lock,
+                effect.operation_id,
+                {
+                    "observation": {
+                        "branch": observation.branch,
+                        "head": observation.head,
+                    },
+                    "reason": "initial_candidate_not_applied",
+                },
+            )
+            return EffectReconciliation(
+                status="retry",
+                effect=self.get_effect(effect.operation_id),
+                detail="initial candidate binding can be retried safely",
+            )
+        self.record_effect_observation(
+            lock,
+            effect.operation_id,
+            {
+                "observation": {
+                    "branch": observation.branch,
+                    "head": observation.head,
+                    "clean": observation.clean,
+                },
+                "reason": "contradictory_initial_candidate_subject",
+            },
+            status="ambiguous",
+        )
+        _hold(
+            "the supplied fork commit subject contradicts the recorded effect",
+            "STORE_EFFECT_CONTRADICTION",
+        )
+
     def _commit_from_effect(
         self, effect: PendingEffectRecord
     ) -> CommitObservation | None:
         for observation in reversed(effect.observations):
             if not isinstance(observation, dict):
                 continue
-            if not all(observation.get(key) for key in ("commit", "tree", "parent")):
+            if not all(observation.get(key) is not None for key in ("commit", "tree", "parent")):
                 continue
+            parent = str(observation["parent"])
             return CommitObservation(
                 commit=str(observation["commit"]),
                 tree=str(observation["tree"]),
-                parents=(str(observation["parent"]),),
+                parents=(parent,) if parent else (),
             )
         return None
 
@@ -3028,6 +3650,10 @@ class Store:
             return self._reconcile_provisional_effect(lock, repository, effect)
         if effect.operation_kind == CANDIDATE_KIND:
             return self._reconcile_candidate_effect(lock, repository, effect)
+        if effect.operation_kind == INITIAL_CANDIDATE_KIND:
+            return self._reconcile_initial_candidate_effect(
+                lock, repository, effect
+            )
         if effect.operation_kind == PROMOTION_KIND:
             return self._reconcile_promotion_effect(lock, repository, effect)
         updated = self.record_effect_observation(
@@ -3158,6 +3784,12 @@ class Store:
             checkpoint_id = f"chk_{uuid.uuid4().hex}"
             frozen = FrozenAuthority.from_mapping(run.frozen_authority)
             parent = run.accepted_checkpoint_id
+            # Acceptance kind is data-derived: the supplied fork commit itself
+            # being promoted is initial checkpoint acceptance; any other candidate
+            # is an ordinary net-delta migration, even on a project's first run.
+            acceptance_kind = (
+                "initial" if candidate.commit_id == run.base_fork_commit else "migration"
+            )
             with self._transaction() as connection:
                 connection.execute(
                     "INSERT INTO checkpoint(checkpoint_id, project_id, run_id, "
@@ -3174,7 +3806,7 @@ class Store:
                         run.run_id,
                         parent,
                         effect.operation_id,
-                        "initial" if parent is None else "migration",
+                        acceptance_kind,
                         run.base_upstream_commit,
                         run.base_fork_commit,
                         attempt.endpoint_commit,
@@ -3257,7 +3889,13 @@ class Store:
             blockers.append("candidate_not_final")
         if candidate.attempt_id != attempt.attempt_id:
             blockers.append("candidate_attempt_mismatch")
-        if candidate.parent_commit != attempt.endpoint_commit:
+        if candidate.commit_id == run.base_fork_commit and run.accepted_checkpoint_id is None:
+            # The initial subject is an existing import.  Its endpoint is one of
+            # its actual parents; it is not required to have a synthesized
+            # sole-parent net-delta topology.
+            if attempt.endpoint_commit not in repository.commit_details(candidate.commit_id).parents:
+                blockers.append("initial_candidate_endpoint_not_parent")
+        elif candidate.parent_commit != attempt.endpoint_commit:
             blockers.append("candidate_parent_not_endpoint")
         if candidate.endpoint_commit != attempt.endpoint_commit:
             blockers.append("candidate_endpoint_mismatch")
@@ -3301,7 +3939,16 @@ class Store:
         else:
             if details.tree != candidate.tree_id:
                 blockers.append("candidate_tree_changed")
-            if details.parents != (attempt.endpoint_commit,):
+            if (
+                candidate.commit_id == run.base_fork_commit
+                and run.accepted_checkpoint_id is None
+            ):
+                # Initial acceptance binds the supplied imported fork commit itself.
+                # Its upstream side is one of several parents, so the sole-parent
+                # net-delta shape is not expected here.
+                if attempt.endpoint_commit not in details.parents:
+                    blockers.append("initial_candidate_endpoint_not_parent")
+            elif details.parents != (attempt.endpoint_commit,):
                 blockers.append("candidate_not_single_endpoint_parent")
         open_obligations = self._connection.execute(
             "SELECT COUNT(*) FROM obligation WHERE attempt_id = ? AND status = 'open'",
@@ -3692,6 +4339,74 @@ class Store:
             effect=self.get_effect(effect.operation_id),
             anchor=anchor,
             finding_id=finding_id,
+        )
+
+    def list_obligations(self, attempt_id: str, *, status: str | None = None) -> tuple[dict[str, Any], ...]:
+        self.get_attempt(attempt_id)
+        query = "SELECT * FROM obligation WHERE attempt_id = ?"
+        parameters: list[Any] = [attempt_id]
+        if status is not None:
+            query += " AND status = ?"
+            parameters.append(status)
+        query += " ORDER BY path, kind"
+        rows = self._connection.execute(query, parameters).fetchall()
+        return tuple(
+            {
+                "obligation_id": str(row["obligation_id"]),
+                "attempt_id": str(row["attempt_id"]),
+                "path": bytes(row["path"]),
+                "kind": str(row["kind"]),
+                "status": str(row["status"]),
+                "disposition": None if row["disposition"] is None else str(row["disposition"]),
+                "evidence": _parse_json(str(row["evidence_json"]), label="obligation evidence"),
+                "created_at": str(row["created_at"]),
+                "resolved_at": None if row["resolved_at"] is None else str(row["resolved_at"]),
+            }
+            for row in rows
+        )
+
+    def list_findings(self, run_id: str, *, status: str | None = None) -> tuple[dict[str, Any], ...]:
+        self.get_run(run_id)
+        query = "SELECT * FROM finding WHERE run_id = ?"
+        parameters: list[Any] = [run_id]
+        if status is not None:
+            query += " AND status = ?"
+            parameters.append(status)
+        query += " ORDER BY created_at, finding_id"
+        rows = self._connection.execute(query, parameters).fetchall()
+        return tuple(
+            {
+                "finding_id": str(row["finding_id"]),
+                "run_id": str(row["run_id"]),
+                "attempt_id": None if row["attempt_id"] is None else str(row["attempt_id"]),
+                "candidate_id": None if row["candidate_id"] is None else str(row["candidate_id"]),
+                "kind": str(row["kind"]),
+                "status": str(row["status"]),
+                "message": str(row["message"]),
+                "evidence": _parse_json(str(row["evidence_json"]), label="finding evidence"),
+                "created_at": str(row["created_at"]),
+                "closed_at": None if row["closed_at"] is None else str(row["closed_at"]),
+            }
+            for row in rows
+        )
+
+    def list_progress(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        self.get_attempt(attempt_id)
+        rows = self._connection.execute(
+            "SELECT * FROM progress WHERE attempt_id = ? ORDER BY created_at, progress_id",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "progress_id": str(row["progress_id"]),
+                "attempt_id": str(row["attempt_id"]),
+                "tree_id": None if row["tree_id"] is None else str(row["tree_id"]),
+                "check_identity": None if row["check_identity"] is None else str(row["check_identity"]),
+                "meaningful": bool(row["meaningful"]),
+                "note": str(row["note"]),
+                "created_at": str(row["created_at"]),
+            }
+            for row in rows
         )
 
     def get_finding(self, finding_id: str) -> dict[str, Any]:
