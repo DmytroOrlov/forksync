@@ -1200,6 +1200,15 @@ class NativeHTTPClient:
             time.sleep(min(0.2, max(0.0, remaining)))
 
 
+def _existing_log_size(path: Path) -> int | None:
+    """Report how much bounded native log exists without disclosing its bytes."""
+
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
 class _TailBuffer:
     def __init__(self, limit: int) -> None:
         self._limit = limit
@@ -1497,12 +1506,22 @@ class NativeProcess:
                 f"native server exited with status {returncode} after stdin close",
                 code="RUNTIME_SHUTDOWN_FAILED",
                 stage="runtime",
-                next_action="inspect the bounded native stdout/stderr tails",
+                next_action=(
+                    f"inspect {self.stdout_path} and {self.stderr_path}; native log "
+                    "bytes are not reported in the failure itself"
+                ),
             )
         return returncode
 
     def terminate(self) -> dict[str, Any]:
-        """Best-effort cleanup for a failed test or an unreconciled boundary."""
+        """Best-effort cleanup for a failed test or an unreconciled boundary.
+
+        Raw stdout/stderr tails are never returned: they can carry provider
+        credentials or conversation content, and handing them to a caller turns
+        cleanup into an unbounded disclosure channel.  The bounded logs remain
+        on disk at the private native log paths, so this reports where the
+        evidence is and how large it is, not what it says.
+        """
 
         if self.popen.poll() is None:
             _terminate_group(self.popen, TERMINATION_GRACE_SECONDS)
@@ -1512,8 +1531,10 @@ class NativeProcess:
         return {
             "pid": self.pid,
             "returncode": self.popen.returncode,
-            "stdout_tail": self.stdout_tail.text(),
-            "stderr_tail": self.stderr_tail.text(),
+            "stdout_log": str(self.stdout_path),
+            "stderr_log": str(self.stderr_path),
+            "stdout_bytes": _existing_log_size(self.stdout_path),
+            "stderr_bytes": _existing_log_size(self.stderr_path),
         }
 
     def _close_streams(self) -> None:

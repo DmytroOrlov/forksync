@@ -1,293 +1,290 @@
-"""Project registration, repository identity, target pinning, and lease binding."""
+"""Onboarding identity and frozen acceptance authority for one project.
+
+Onboarding proves that what the operator *supplied* is what Git, the filesystem
+and the durable store actually hold: the accepted upstream/fork pair, the
+approved Contract/Keepers/Seams bytes, the selected executable, the approved
+native profile and the checkout's instruction sources.  It then freezes those
+identities in the store so no later candidate can weaken them.
+
+Initial checkpoint acceptance is deliberately absent here: the ordinary
+acceptance mechanism in ``candidate_validation``/``review`` performs it once
+evidence exists.  There is no separate onboarding acceptance path.
+"""
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Mapping
 
-from .errors import BlockedError, InvalidInputError, SecurityFailure
-from .gitops.checkpoint import observe_checkpoint_ref
-from .gitops.topology import GitRepositoryObservation, observation_of, resolve_commit
-from .ids import content_sha256, validate_id
-from .runtime.launch import observe_process
-from .state.locks import LeaseRecord
-from .state.persistence import Persistence
-from .state.repositories import ProjectPathRecord, RepositoryIdentityRecord
+from . import git_evidence
+from .git_engine import GitRepository
+from .knowledge import load_maintenance_knowledge
+from .outcomes import Hold, SecurityViolation
+from .project_inputs import ProjectInputs
+from .runtime.authority import (
+    authorize_profile,
+    checkout_authority_inventory,
+    load_native_profile,
+    scan_checkout_authority,
+)
+from .runtime.native import verify_executable
+from .store import FrozenAuthority, ProjectRecord, RepositoryLock, Store
 
 
 @dataclass(frozen=True)
-class RegisteredRepository:
+class OnboardingEvidence:
+    """What onboarding actually observed, in evidence-safe form."""
+
     project_id: str
-    identity: RepositoryIdentityRecord
-    project_path: ProjectPathRecord
-    observation: GitRepositoryObservation
+    checkout: str
+    accepted_upstream_commit: str
+    accepted_fork_commit: str
+    fork_delta_paths: int
+    fork_delta: tuple[dict[str, Any], ...]
+    knowledge: dict[str, str]
+    validation_commands: tuple[tuple[str, ...], ...]
+    executable: dict[str, str]
+    profile: dict[str, str]
+    prior_checkpoint_id: str | None
+    prior_accepted_ref: str | None
+    pending_effect: dict[str, Any] | None
 
-    @property
-    def fingerprint(self) -> str:
-        return content_sha256(self.identity.fingerprint_json.encode("utf-8"))
-
-
-def canonical_path(path: Path | str) -> str:
-    supplied = Path(path).expanduser()
-    try:
-        return os.path.realpath(supplied)
-    except OSError as exc:
-        raise InvalidInputError(
-            f"repository path cannot be resolved: {supplied}",
-            code="PROJECT_PATH",
-            stage="project",
-        ) from exc
-
-
-def register_repository(
-    persistence: Persistence,
-    project_id: str,
-    path: Path | str,
-    *,
-    is_primary: bool = True,
-    integration_branch: str | None = None,
-) -> RegisteredRepository:
-    """Register one verified repository identity and its checkout path."""
-
-    validate_id(project_id, "prj")
-    observation = observation_of(path)
-    canonical = canonical_path(observation.root)
-    approved_branch = integration_branch or observation.branch
-    if not approved_branch or approved_branch != observation.branch:
-        raise InvalidInputError(
-            "registration requires checkout of the operator-approved branch",
-            code="PROJECT_BRANCH_REQUIRED",
-            stage="project",
-        )
-    identity = persistence.repositories.create_repository_identity(
-        project_id,
-        root_commit=observation.root_commits[0],
-        remote_fingerprint=observation.remote_fingerprint,
-        object_format=observation.object_format,
-        fingerprint_json=observation.fingerprint_json,
-        first_seen_path=canonical,
-        current_path=canonical,
-    )
-    project_path = persistence.repositories.record_project_path(
-        project_id,
-        path=str(Path(path).expanduser()),
-        canonical_path=canonical,
-        is_primary=is_primary,
-        integration_branch=approved_branch,
-    )
-    return RegisteredRepository(
-        project_id=project_id,
-        identity=identity,
-        project_path=project_path,
-        observation=observation,
-    )
-
-
-def verify_repository(
-    persistence: Persistence,
-    project_id: str,
-    path: Path | str,
-) -> RegisteredRepository:
-    """Resolve an alias-safe checkout and reject a different repository."""
-
-    validate_id(project_id, "prj")
-    canonical = canonical_path(path)
-    project_path = next(
-        (
-            item
-            for item in persistence.repositories.list_project_paths(project_id)
-            if item.canonical_path == canonical
-        ),
-        None,
-    )
-    if project_path is None or project_path.status != "active":
-        raise SecurityFailure(
-            "checkout is not registered for this project",
-            code="PROJECT_PATH_UNKNOWN",
-            stage="project",
-        )
-    identity = persistence.repositories.get_repository_identity(project_id)
-    observation = observation_of(canonical)
-    if (
-        observation.fingerprint_json != identity.fingerprint_json
-        or observation.root_commits[0] != identity.root_commit
-    ):
-        raise SecurityFailure(
-            "checkout does not match the registered repository identity",
-            code="PROJECT_REPOSITORY_MISMATCH",
-            stage="project",
-        )
-    return RegisteredRepository(
-        project_id=project_id,
-        identity=identity,
-        project_path=project_path,
-        observation=observation,
-    )
-
-
-def pin_target(
-    persistence: Persistence,
-    run_id: str,
-    repository: Path | str,
-    target: str,
-) -> str:
-    """Resolve and durably pin the immutable target commit."""
-
-    validate_id(run_id, "run")
-    run = persistence.repositories.get_run(run_id)
-    registration = verify_repository(persistence, run.project_id, repository)
-    target_commit = resolve_commit(registration.observation.root, target)
-    run = persistence.repositories.set_target_pin(run_id, target_commit)
-    if run.target_pin != target_commit:
-        raise InvalidInputError(
-            "target pin does not match the resolved commit",
-            code="RUN_TARGET_PIN",
-            stage="project",
-        )
-    return target_commit
-
-
-def acquire_repository_lease(
-    persistence: Persistence,
-    project_id: str,
-    run_id: str,
-    path: Path | str,
-    *,
-    owner_pid: int,
-    owner_start: str,
-    ttl_ms: int | None = None,
-) -> LeaseRecord:
-    kwargs = {}
-    if ttl_ms is not None:
-        kwargs["ttl_ms"] = ttl_ms
-    return persistence.leases.acquire(
-        path,
-        project_id,
-        run_id=run_id,
-        owner_pid=owner_pid,
-        owner_start=owner_start,
-        **kwargs,
-    )
-
-
-def require_owned_lease(
-    persistence: Persistence,
-    lease_id: str,
-    *,
-    project_id: str,
-    run_id: str,
-    path: Path | str,
-) -> LeaseRecord:
-    lease = persistence.leases.get(lease_id)
-    if lease.status != "active":
-        raise BlockedError(
-            f"repository lease is not active: {lease.status}",
-            code="HOLD_GIT_LEASE_REQUIRED",
-            stage="project",
-        )
-    if lease.project_id != project_id or lease.run_id != run_id:
-        raise SecurityFailure(
-            "repository lease belongs to a different project or run",
-            code="LEASE_OWNER_MISMATCH",
-            stage="project",
-        )
-    if persistence.leases.get_for_resource(path) != lease:
-        raise SecurityFailure(
-            "repository lease does not cover this checkout alias",
-            code="LEASE_RESOURCE_MISMATCH",
-            stage="project",
-        )
-    controller = observe_process(os.getpid())
-    if (lease.owner_pid, lease.owner_start) != (
-        controller.pid, controller.process_start
-    ):
-        raise SecurityFailure(
-            "repository lease is held by another controller process",
-            code="LEASE_PROCESS_MISMATCH",
-            stage="project",
-        )
-    return lease
-
-
-def require_integration_branch(registration: RegisteredRepository, branch: str) -> None:
-    if registration.project_path.integration_branch != branch:
-        raise SecurityFailure(
-            "integration branch is not authorized for this checkout",
-            code="PROJECT_BRANCH_UNAUTHORIZED",
-            stage="project",
-        )
-
-
-def require_checkout_authority(persistence, run_id, repository, branch, *, lease_id=None):
-    run = persistence.repositories.get_run(run_id)
-    registration = verify_repository(persistence, run.project_id, repository)
-    require_integration_branch(registration, branch)
-    root = registration.observation.root
-    lease = persistence.leases.get_for_resource(root)
-    if lease is None or (lease_id is not None and lease.lease_id != lease_id):
-        raise BlockedError(
-            "checkout requires the run's active lease",
-            code="HOLD_GIT_LEASE_REQUIRED",
-            stage="project",
-        )
-    require_owned_lease(
-        persistence, lease.lease_id, project_id=run.project_id, run_id=run_id, path=root
-    )
-    return run, registration, lease
-
-
-def require_accepted_base(
-    persistence, run, checkpoint_id, repository, *, bound=True, promotion_candidate_id=None,
-):
-    base = persistence.repositories.get_checkpoint(checkpoint_id)
-    with persistence.read_connection() as connection:
-        accepted = connection.execute(
-            "SELECT 1 FROM checkpoint_promotion WHERE checkpoint_id = ? "
-            "AND state = 'accepted'",
-            (checkpoint_id,),
-        ).fetchone()
-        successor = connection.execute(
-            "SELECT 1 FROM checkpoint c JOIN checkpoint_promotion p "
-            "ON p.checkpoint_id = c.checkpoint_id "
-            "WHERE c.parent_checkpoint_id = ? AND p.state IN ('committed','accepted') "
-            "AND p.candidate_id != COALESCE(?, '') LIMIT 1",
-            (checkpoint_id, promotion_candidate_id),
-        ).fetchone()
-    same_run = base.run_id == run.run_id
-    fixture = base.ref_name.startswith("refs/forksync/fixture-checkpoints/")
-    if (
-        base.project_id != run.project_id
-        or accepted is None
-        or (successor is not None and not fixture)
-        or (fixture and not same_run)
-        or (bound and not same_run and run.start_checkpoint_id != checkpoint_id)
-        or observe_checkpoint_ref(repository, base.ref_name) != {
-            "ref_name": base.ref_name, "commit": base.fork_sha, "tree": base.tree_sha,
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "project_id": self.project_id,
+            "checkout": self.checkout,
+            "accepted_upstream_commit": self.accepted_upstream_commit,
+            "accepted_fork_commit": self.accepted_fork_commit,
+            "fork_delta_paths": self.fork_delta_paths,
+            "fork_delta": list(self.fork_delta),
+            "knowledge": dict(self.knowledge),
+            "validation_commands": [list(command) for command in self.validation_commands],
+            "executable": dict(self.executable),
+            "profile": dict(self.profile),
+            "prior_checkpoint_id": self.prior_checkpoint_id,
+            "prior_accepted_ref": self.prior_accepted_ref,
+            "pending_effect": self.pending_effect,
         }
-    ):
-        raise SecurityFailure(
-            "checkpoint is outside the authorized accepted base for this run",
-            code="GIT_BASE_CHECKPOINT_MISMATCH",
-            stage="git",
-        )
-    return base
 
 
-def bind_run_start(persistence, run_id, repository, branch, checkpoint_id):
-    run, registration, _lease = require_checkout_authority(
-        persistence, run_id, repository, branch
-    )
-    observation = registration.observation
-    base = require_accepted_base(
-        persistence, run, checkpoint_id, observation.root, bound=False
-    )
-    if (observation.head, observation.tree, observation.branch) != (
-        base.fork_sha, base.tree_sha, branch
-    ) or not observation.clean or observation.in_progress is not None:
-        raise BlockedError(
-            "checkout must be clean at the selected starting checkpoint",
-            code="HOLD_START_CHECKPOINT_CHANGED",
-            stage="project",
+def freeze_acceptance_authority(
+    inputs: ProjectInputs, knowledge: Mapping[str, str]
+) -> FrozenAuthority:
+    """Freeze the identities a candidate must never be able to weaken."""
+
+    if not inputs.validation.commands:
+        raise Hold(
+            "no approved validation entry point was supplied for this project",
+            code="ONBOARDING_VALIDATION_AUTHORITY_MISSING",
+            stage="onboarding",
+            next_action="approve the validation commands in project inputs",
         )
-    return persistence.repositories.bind_start_checkpoint(run_id, checkpoint_id)
+    profile_identity = {
+        "name": inputs.profile.name,
+        "provider": inputs.profile.provider_id,
+        "model": inputs.profile.model_id,
+        "variant": inputs.profile.variant,
+    }
+    for role, agent in inputs.profile.roles.items():
+        profile_identity[f"role_{role}"] = agent
+    return FrozenAuthority(
+        contract_sha256=knowledge["contract"],
+        keepers_sha256=knowledge["keepers"],
+        seams_sha256=knowledge["seams"],
+        profile_identity=profile_identity,
+        constitution_version="2.0.0",
+        validation_authority={
+            "commands": [list(command) for command in inputs.validation.commands],
+            "documents": dict(inputs.validation.documents),
+        },
+    )
+
+
+def verify_accepted_pair(
+    repository: GitRepository,
+    *,
+    accepted_upstream_commit: str,
+    accepted_fork_commit: str,
+) -> dict[str, Any]:
+    """Prove the accepted pair by ancestry and net delta, not by assertion.
+
+    A supplied hash that merely *exists* is not authority: the fork must be a
+    strict descendant of the accepted upstream and must contribute actual
+    content, otherwise every later endpoint delta is measured against a
+    baseline that carries no fork work at all.
+    """
+
+    upstream = repository.resolve_commit(accepted_upstream_commit)
+    fork = repository.resolve_commit(accepted_fork_commit)
+    if upstream == fork:
+        raise SecurityViolation(
+            "accepted upstream and accepted fork name the same commit",
+            code="ONBOARDING_ACCEPTED_PAIR_INVALID",
+            stage="onboarding",
+        )
+    if not repository.is_ancestor(upstream, fork):
+        raise SecurityViolation(
+            "accepted fork is not a descendant of the accepted upstream",
+            code="ONBOARDING_ACCEPTED_PAIR_INVALID",
+            stage="onboarding",
+        )
+    delta = git_evidence.delta_inventory(repository, upstream, fork)
+    if not delta:
+        raise Hold(
+            "accepted fork contributes no net delta over the accepted upstream",
+            code="ONBOARDING_ACCEPTED_PAIR_EMPTY",
+            stage="onboarding",
+            next_action="supply the accepted fork commit that carries the fork work",
+        )
+    return {
+        "accepted_upstream_commit": upstream,
+        "accepted_fork_commit": fork,
+        "fork_delta": delta,
+    }
+
+
+def verify_checkout_instruction_sources(
+    inputs: ProjectInputs,
+) -> None:
+    """Reject unapproved instruction or config sources inside the checkout.
+
+    Directory-shaped sources (``.opencode``, ``.agents``, ``.claude``) are
+    approved only by their exact inventory identity, so the operator is shown
+    the identity that would have to be approved and nothing is inferred.
+    """
+
+    try:
+        scan_checkout_authority(
+            inputs.resolved_location,
+            approved_instruction_hashes=inputs.approved_instruction_hashes,
+            approved_directories=inputs.approved_instruction_directories,
+        )
+    except Hold as rejected:
+        inventory = checkout_authority_inventory(inputs.resolved_location)
+        raise Hold(
+            f"{rejected.message}; approve exactly one of: "
+            + ", ".join(f"{name}={value}" for name, value in sorted(inventory.items())),
+            code=rejected.code,
+            stage="onboarding",
+            next_action=(
+                "approve the reported file hash or directory inventory identity, "
+                "or remove the source from the checkout"
+            ),
+        ) from rejected
+
+
+def load_approved_knowledge(inputs: ProjectInputs) -> dict[str, str]:
+    """Re-hash the approved Contract, Keepers and Seams documents."""
+
+    knowledge = load_maintenance_knowledge(
+        inputs.knowledge_manifest, authorized_root=inputs.resolved_location
+    )
+    return {document.kind: document.sha256 for document in knowledge.documents()}
+
+
+def verify_selected_executable(inputs: ProjectInputs) -> dict[str, str]:
+    """Hash and version the selected executable before any inference happens."""
+
+    identity = verify_executable(
+        inputs.executable.path,
+        expected_sha256=inputs.executable.sha256,
+        expected_version=inputs.executable.version,
+        maintained_roots=(inputs.resolved_location,),
+    )
+    return {
+        "path": str(inputs.executable.path),
+        "sha256": identity.sha256,
+        "version": identity.version,
+    }
+
+
+def verify_approved_profile(
+    inputs: ProjectInputs, profile_path: Path | str
+) -> dict[str, str]:
+    """Require the selected profile to be the approved one, not a substitute.
+
+    The profile document is loaded from its own private path and then matched
+    field by field against the approved project inputs, so naming a model that
+    exists somewhere else does not authorize a turn.
+    """
+
+    profile = load_native_profile(profile_path)
+    authorize_profile(profile, inputs)
+    return {
+        "name": profile.name,
+        "provider": profile.provider_id,
+        "model": profile.model_id,
+        "variant": profile.variant,
+        "route": profile.route,
+    }
+
+
+def onboard(
+    store: Store,
+    lock: RepositoryLock,
+    repository: GitRepository,
+    *,
+    project_id: str,
+    inputs: ProjectInputs,
+    profile_path: Path | str,
+    accepted_upstream_commit: str,
+    accepted_fork_commit: str,
+) -> tuple[ProjectRecord, OnboardingEvidence]:
+    """Verify identity, freeze authority and record the project durably."""
+
+    pair = verify_accepted_pair(
+        repository,
+        accepted_upstream_commit=accepted_upstream_commit,
+        accepted_fork_commit=accepted_fork_commit,
+    )
+    knowledge = load_approved_knowledge(inputs)
+    executable = verify_selected_executable(inputs)
+    profile_identity = verify_approved_profile(inputs, profile_path)
+    verify_checkout_instruction_sources(inputs)
+    authority = freeze_acceptance_authority(inputs, knowledge)
+    project = store.register_project(
+        lock,
+        project_id,
+        accepted_upstream_commit=pair["accepted_upstream_commit"],
+        accepted_fork_commit=pair["accepted_fork_commit"],
+        authority=authority,
+    )
+    if store.get_project(project_id).authority != authority.as_dict():
+        raise SecurityViolation(
+            "durable project authority differs from the identities onboarding froze",
+            code="ONBOARDING_AUTHORITY_NOT_FROZEN",
+            stage="onboarding",
+        )
+    checkpoint = store.latest_checkpoint(project_id)
+    pending = store.pending_effect(project_id=project_id)
+    evidence = OnboardingEvidence(
+        project_id=project.project_id,
+        checkout=str(project.layout().checkout),
+        accepted_upstream_commit=pair["accepted_upstream_commit"],
+        accepted_fork_commit=pair["accepted_fork_commit"],
+        fork_delta_paths=len(pair["fork_delta"]),
+        fork_delta=pair["fork_delta"],
+        knowledge=knowledge,
+        validation_commands=tuple(
+            tuple(command) for command in inputs.validation.commands
+        ),
+        executable=executable,
+        profile=profile_identity,
+        prior_checkpoint_id=(
+            None if checkpoint is None else checkpoint.checkpoint_id
+        ),
+        prior_accepted_ref=(
+            None if checkpoint is None else checkpoint.accepted_ref
+        ),
+        pending_effect=(
+            None
+            if pending is None
+            else {
+                "operation_id": pending.operation_id,
+                "operation_kind": pending.operation_kind,
+                "status": pending.status,
+            }
+        ),
+    )
+    return project, evidence

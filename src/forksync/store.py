@@ -48,6 +48,7 @@ CANDIDATE_KIND = "final_candidate"
 CANDIDATE_ADOPTION_KIND = "candidate_adoption"
 ORIGINAL_RESTORE_KIND = "original_branch_restore"
 ROLLBACK_KIND = "rollback"
+NATIVE_TURN_KIND = "native_model_turn"
 ACCEPTED_REF_PREFIX = "refs/forksync/accepted/"
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -3860,13 +3861,23 @@ class Store:
         if row is None:
             _hold(f"unknown obligation: {obligation_id}", "STORE_OBLIGATION_UNKNOWN")
         self._require_lock(lock, project_id=str(row["project_id"]))
+        resolution_text = _require_text(disposition, label="obligation disposition")
+        payload = dict(evidence)
+        if not payload:
+            # A conflict is closed only by evidence the store can show later.
+            # An empty payload would let a bare assertion satisfy promotion,
+            # so the obligation must be resolved with observable content.
+            _security(
+                "obligation resolution requires non-empty conflict disposition evidence",
+                "STORE_OBLIGATION_EVIDENCE_MISSING",
+            )
         with self._transaction() as connection:
             connection.execute(
                 "UPDATE obligation SET status = 'resolved', disposition = ?, "
                 "evidence_json = ?, resolved_at = ? WHERE obligation_id = ?",
                 (
-                    _require_text(disposition, label="obligation disposition"),
-                    _canonical_json(dict(evidence)),
+                    resolution_text,
+                    _canonical_json(payload),
                     _now(),
                     obligation_id,
                 ),
@@ -3887,6 +3898,158 @@ class Store:
             }
             for row in rows
         )
+
+    def resolved_obligations(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        """Read closed obligations so recovery and status can show the disposition."""
+
+        rows = self._connection.execute(
+            "SELECT * FROM obligation WHERE attempt_id = ? AND status = 'resolved' "
+            "ORDER BY path",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "obligation_id": str(row["obligation_id"]),
+                "path": bytes(row["path"]),
+                "kind": str(row["kind"]),
+                "disposition": (
+                    None if row["disposition"] is None else str(row["disposition"])
+                ),
+                "evidence": _parse_json(
+                    str(row["evidence_json"]), label="obligation resolution"
+                ),
+            }
+            for row in rows
+        )
+
+    def run_attempts(self, run_id: str) -> tuple[AttemptRecord, ...]:
+        """List the endpoint attempts of one run, oldest first."""
+
+        rows = self._connection.execute(
+            "SELECT * FROM endpoint_attempt WHERE run_id = ? ORDER BY created_at",
+            (run_id,),
+        ).fetchall()
+        return tuple(_attempt_record(row) for row in rows)
+
+    def active_run(self, project_id: str) -> RunRecord | None:
+        """Return the one run that may still advance this project."""
+
+        row = self._connection.execute(
+            "SELECT * FROM run WHERE project_id = ? AND status = 'active' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (project_id,),
+        ).fetchone()
+        return None if row is None else _run_record(row)
+
+    def attempt_assignments(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        """List assignments of one attempt with scope and durable status."""
+
+        rows = self._connection.execute(
+            "SELECT * FROM assignment WHERE attempt_id = ? ORDER BY created_at",
+            (attempt_id,),
+        ).fetchall()
+        results = []
+        for row in rows:
+            scope = _parse_json(str(row["scope_json"]), label="assignment scope")
+            results.append(
+                {
+                    "assignment_id": str(row["assignment_id"]),
+                    "status": str(row["status"]),
+                    "scope_paths": _decode_paths(scope.get("paths", [])),
+                    "scope_prefixes": _decode_paths(scope.get("prefixes", [])),
+                    "acceptance_criteria": scope.get("acceptance_criteria", {}),
+                }
+            )
+        return tuple(results)
+
+    def attempt_native_turns(self, attempt_id: str) -> tuple[dict[str, Any], ...]:
+        """List native turns owned by one attempt through their assignments."""
+
+        rows = self._connection.execute(
+            "SELECT n.* FROM native_turn n "
+            "JOIN assignment a ON a.assignment_id = n.assignment_id "
+            "WHERE a.attempt_id = ? ORDER BY n.created_at",
+            (attempt_id,),
+        ).fetchall()
+        return tuple(_native_turn_fields(row) for row in rows)
+
+    def open_findings(self, run_id: str) -> tuple[dict[str, Any], ...]:
+        """List the findings still blocking this run."""
+
+        rows = self._connection.execute(
+            "SELECT * FROM finding WHERE run_id = ? AND status = 'open' "
+            "ORDER BY created_at",
+            (run_id,),
+        ).fetchall()
+        return tuple(
+            {
+                "finding_id": str(row["finding_id"]),
+                "kind": str(row["kind"]),
+                "attempt_id": (
+                    None if row["attempt_id"] is None else str(row["attempt_id"])
+                ),
+                "candidate_id": (
+                    None
+                    if row["candidate_id"] is None
+                    else str(row["candidate_id"])
+                ),
+                "message": str(row["message"]),
+                "evidence": _parse_json(
+                    str(row["evidence_json"]), label="finding evidence"
+                ),
+            }
+            for row in rows
+        )
+
+    def conclude_read_only_assignment(
+        self,
+        lock: RepositoryLock,
+        assignment_id: str,
+        *,
+        status: str,
+    ) -> None:
+        """Close a planning or review assignment that never writes Git content.
+
+        Implementation assignments become ``saved`` through ``save_assignment``.
+        A read-only assignment owns a native turn but produces no provisional
+        anchor, so it concludes as ``planned`` or ``reviewed``.  An assignment
+        that already owns an anchor must not be relabelled here, otherwise the
+        ledger would lose the work attribution.
+        """
+
+        if status not in {"planned", "reviewed"}:
+            _security(
+                f"unsupported read-only assignment conclusion: {status}",
+                "STORE_ASSIGNMENT_STATUS",
+            )
+        row = self._connection.execute(
+            "SELECT a.*, r.project_id FROM assignment a "
+            "JOIN run r ON r.run_id = a.run_id WHERE a.assignment_id = ?",
+            (assignment_id,),
+        ).fetchone()
+        if row is None:
+            _hold(f"unknown assignment: {assignment_id}", "STORE_ASSIGNMENT_UNKNOWN")
+        self._require_lock(lock, project_id=str(row["project_id"]))
+        with self._transaction() as connection:
+            if connection.execute(
+                "SELECT 1 FROM provisional_anchor WHERE attempt_id = ? "
+                "AND assignment_id = ?",
+                (str(row["attempt_id"]), assignment_id),
+            ).fetchone() is not None:
+                _hold(
+                    "an assignment that owns a provisional anchor cannot conclude read-only",
+                    "STORE_ASSIGNMENT_ALREADY_SAVED",
+                )
+            updated = connection.execute(
+                "UPDATE assignment SET status = ?, updated_at = ? "
+                "WHERE assignment_id = ? AND status = 'assigned'",
+                (status, _now(), assignment_id),
+            )
+            if updated.rowcount != 1:
+                _hold(
+                    "assignment has already concluded and cannot be relabelled",
+                    "STORE_ASSIGNMENT_ALREADY_SAVED",
+                )
 
     def _require_run_active(self, run: RunRecord) -> None:
         if run.status != "active":
@@ -4137,6 +4300,25 @@ def _attempt_record(row: sqlite3.Row) -> AttemptRecord:
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )
+
+
+def _native_turn_fields(row: sqlite3.Row) -> dict[str, Any]:
+    """Return one durable native turn without changing its status."""
+
+    return {
+        "turn_id": str(row["turn_id"]),
+        "assignment_id": str(row["assignment_id"]),
+        "operation_id": (
+            None if row["operation_id"] is None else str(row["operation_id"])
+        ),
+        "session_id": str(row["session_id"]),
+        "prompt_message_id": str(row["prompt_message_id"]),
+        "request_hash": str(row["request_hash"]),
+        "status": str(row["status"]),
+        "observations": _parse_json(
+            str(row["observations_json"]), label="native turn observations"
+        ),
+    }
 
 
 def _anchor_record(row: sqlite3.Row) -> AnchorRecord:

@@ -203,6 +203,7 @@ class ProjectInputs:
     knowledge_manifest: Path
     validation: ValidationAuthority = field(default_factory=ValidationAuthority)
     approved_instruction_hashes: Mapping[str, str] = field(default_factory=dict)
+    approved_instruction_directories: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.location, Path) or not self.location.is_absolute():
@@ -242,6 +243,9 @@ class ProjectInputs:
         for path, digest in self.approved_instruction_hashes.items():
             _text(path, label="approved instruction path")
             _sha256(digest, label="approved instruction sha256")
+        for path, digest in self.approved_instruction_directories.items():
+            _text(path, label="approved instruction directory path")
+            _sha256(digest, label="approved instruction directory identity")
 
     @property
     def resolved_location(self) -> Path:
@@ -294,6 +298,7 @@ def load_project_inputs(path: Path | str) -> ProjectInputs:
         "knowledge_manifest",
         "validation",
         "approved_instruction_hashes",
+        "approved_instruction_directories",
     }
     unknown = sorted(set(document) - expected)
     if unknown:
@@ -335,6 +340,9 @@ def load_project_inputs(path: Path | str) -> ProjectInputs:
             ),
             approved_instruction_hashes=dict(
                 document.get("approved_instruction_hashes", {})
+            ),
+            approved_instruction_directories=dict(
+                document.get("approved_instruction_directories", {})
             ),
         )
     except (KeyError, TypeError) as exc:

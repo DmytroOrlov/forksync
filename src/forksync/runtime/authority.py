@@ -24,6 +24,10 @@ LOOPBACK_HOST: Final[str] = "127.0.0.1"
 MINIMAL_PATH: Final[str] = "/usr/bin:/bin:/usr/sbin:/sbin"
 SYSTEM_CONFIG_DIRECTORY: Final[Path] = Path("/Library/Application Support/opencode")
 MANAGED_PREFERENCE_ROOT: Final[Path] = Path("/Library/Managed Preferences")
+DIRECTORY_INVENTORY_BOUND: Final[int] = 2_048
+DIRECTORY_SHAPED_NAMES: Final[frozenset[str]] = frozenset(
+    {".opencode", ".agents", ".claude"}
+)
 CANDIDATE_NAMES: Final[frozenset[str]] = frozenset(
     {
         "opencode.json",
@@ -634,10 +638,59 @@ def require_ambient_isolation(
         )
 
 
+def directory_inventory_identity(
+    path: Path | str, *, entry_bound: int = DIRECTORY_INVENTORY_BOUND
+) -> str:
+    """Hash the exact shape and bytes of one directory-shaped authority source.
+
+    Directory-shaped sources (``.opencode``, ``.agents`` and ``.claude``) carry
+    configuration and instructions as a tree, so a content hash of one file is
+    not an authority identity.  The inventory covers every entry as
+    ``(relative path, kind, mode, content hash or symlink target)`` in sorted
+    order: a rename, added file, mode change or symlink substitution produces a
+    different identity, and the operator must approve that exact identity.
+    """
+
+    root = Path(path).expanduser()
+    if not root.is_dir() or root.is_symlink():
+        raise SecurityViolation(
+            f"directory authority source is not a real directory: {root}",
+            code="AUTH_INVENTORY_UNREADABLE",
+            stage="authorization",
+        )
+    records: list[str] = []
+    entries = 0
+    for directory, names, files in os.walk(root):
+        for name in sorted(names) + sorted(files):
+            entry = Path(directory) / name
+            relative = os.fsdecode(entry.relative_to(root))
+            entries += 1
+            if entries > entry_bound:
+                raise Hold(
+                    f"directory authority inventory exceeds {entry_bound} entries: {root}",
+                    code="AUTH_INVENTORY_BOUND",
+                    stage="authorization",
+                    next_action="reduce the approved directory or report the bounded inventory",
+                )
+            if entry.is_symlink():
+                kind, detail = "symlink", os.fsdecode(os.readlink(entry))
+            elif entry.is_dir():
+                kind, detail = "directory", ""
+            elif entry.is_file():
+                kind, detail = "file", _sha256_file(entry)
+            else:
+                kind, detail = "other", ""
+            mode = "link" if entry.is_symlink() else oct(entry.stat().st_mode & 0o777)
+            records.append(f"{relative}\t{kind}\t{mode}\t{detail}")
+    payload = "\n".join(sorted(records)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def scan_checkout_authority(
     checkout: Path,
     *,
     approved_instruction_hashes: Mapping[str, str] | None = None,
+    approved_directories: Mapping[str, str] | None = None,
 ) -> None:
     """Reject candidate config or instruction sources inside the checkout.
 
@@ -645,16 +698,20 @@ def scan_checkout_authority(
     Scanning before dispatch keeps those sources from entering a protected turn
     unless the operator approved their exact bytes.
 
-    S1 supports exact-hash approval for the file sources ``AGENTS.md``,
-    ``CLAUDE.md``, ``opencode.json`` and ``opencode.jsonc`` through
+    File sources ``AGENTS.md``, ``CLAUDE.md``, ``opencode.json`` and
+    ``opencode.jsonc`` are approved by exact file hash through
     ``ProjectInputs.approved_instruction_hashes``.  Directory-shaped sources
-    (``.opencode``, ``.agents`` and ``.claude``) have no approval path in S1 and
-    are always rejected.  This is a deliberate fail-closed limitation for the
-    disposable S1 checkout; historical repository onboarding belongs to S3.
+    (``.opencode``, ``.agents`` and ``.claude``) are approved by exact
+    inventory identity through
+    ``ProjectInputs.approved_instruction_directories``: the key is the path
+    relative to the checkout and the value is the SHA-256 of
+    ``directory_inventory_identity`` for that directory.  Anything that does
+    not match an approved identity is reported and rejected.
     """
 
     root = Path(checkout).expanduser().resolve(strict=True)
     approved = approved_instruction_hashes or {}
+    approved_directory_identities = approved_directories or {}
     found: list[str] = []
     inspected = 0
     for directory, names, files in os.walk(root):
@@ -674,20 +731,38 @@ def scan_checkout_authority(
             if name not in CANDIDATE_NAMES:
                 continue
             path = Path(directory) / name
+            relative = str(path.relative_to(root))
             if path.is_symlink():
-                found.append(f"{path.relative_to(root)} (symlink)")
+                found.append(f"{relative} (symlink)")
+                continue
+            if name in DIRECTORY_SHAPED_NAMES:
+                if not path.is_dir():
+                    # A file with a directory-shaped name cannot be inventoried
+                    # and is never approved by a directory identity.
+                    found.append(relative)
+                    continue
+                try:
+                    inventory = directory_inventory_identity(path)
+                except Hold as boundary:
+                    raise boundary from None
+                except SecurityViolation as unreadable:
+                    found.append(f"{relative} (unreadable)")
+                    continue
+                if approved_directory_identities.get(relative) == inventory:
+                    continue
+                found.append(f"{relative} ({inventory})")
+                continue
+            try:
+                digest = _sha256_file(path)
+            except OSError:
+                found.append(f"{relative} (unreadable)")
                 continue
             if name in {"opencode.json", "opencode.jsonc", "AGENTS.md", "CLAUDE.md"}:
-                try:
-                    digest = _sha256_file(path)
-                except OSError:
-                    found.append(f"{path.relative_to(root)} (unreadable)")
+                if approved.get(relative) == digest:
                     continue
-                if approved.get(str(path.relative_to(root))) == digest:
-                    continue
-                found.append(f"{path.relative_to(root)} ({digest})")
+                found.append(f"{relative} ({digest})")
             else:
-                found.append(str(path.relative_to(root)))
+                found.append(relative)
     if found:
         raise Hold(
             "checkout contains unapproved configuration or instruction sources: "
@@ -695,7 +770,8 @@ def scan_checkout_authority(
             code="AUTH_CANDIDATE_SOURCE_PRESENT",
             stage="authorization",
             next_action=(
-                "remove the candidate source or approve its exact identity in project inputs"
+                "remove the candidate source or approve its exact file hash or "
+                "directory inventory identity in project inputs"
             ),
         )
 
@@ -731,6 +807,43 @@ class NativeEnvironment:
             "config_sha256": self.config_hash,
             "environment_keys": sorted(self.environment),
         }
+
+
+def checkout_authority_inventory(
+    checkout: Path, *, entry_bound: int = DIRECTORY_INVENTORY_BOUND
+) -> dict[str, str]:
+    """Report every candidate source identity the operator would have to approve.
+
+    Onboarding uses this when the scan rejects the checkout: the HOLD becomes
+    actionable because each file hash or directory inventory identity is exactly
+    what ``ProjectInputs`` accepts, with no approval inferred by the controller.
+    """
+
+    root = Path(checkout).expanduser().resolve(strict=True)
+    inventory: dict[str, str] = {}
+    for directory, names, files in os.walk(root):
+        names[:] = [
+            name
+            for name in names
+            if name not in {".git", "node_modules", "__pycache__"}
+        ]
+        for name in tuple(names) + tuple(files):
+            if name not in CANDIDATE_NAMES:
+                continue
+            path = Path(directory) / name
+            relative = str(path.relative_to(root))
+            if path.is_symlink():
+                inventory[relative] = "symlink"
+            elif path.is_dir():
+                inventory[relative] = directory_inventory_identity(
+                    path, entry_bound=entry_bound
+                )
+            else:
+                try:
+                    inventory[relative] = _sha256_file(path)
+                except OSError:
+                    inventory[relative] = "unreadable"
+    return inventory
 
 
 def _fresh_private_directory(path: Path) -> Path:
@@ -812,6 +925,7 @@ def prepare_native_environment(
         scan_checkout_authority(
             checkout,
             approved_instruction_hashes=inputs.approved_instruction_hashes,
+            approved_directories=inputs.approved_instruction_directories,
         )
         return NativeEnvironment(
             root=root,
