@@ -1,229 +1,185 @@
+"""Command-line surface for one protected ForkSync project (T019).
+
+Four verbs, one shared authorization path.  Every verb re-derives identity from
+the approved inputs and the durable store, so ``status`` can be trusted without
+a running controller and ``recover`` can be run by an operator after a crash.
+
+Exit codes are part of the contract the operator reads:
+
+    0  acceptance advanced, or the requested state was confirmed
+    1  the product held or rejected, with the reason and next action printed
+    2  the run was interrupted, and durable state says how to resume
+    3  nothing can proceed: an approval or an invariant is missing
+"""
+
 from __future__ import annotations
 
 import argparse
 import json
-import os
-from collections.abc import Sequence
-from dataclasses import asdict
+import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Sequence
 
-from .config import load_global_config
-from .errors import (
-    STATUS_BY_EXIT_CODE,
-    ExitCode,
-    ForkSyncError,
+from .maintenance import (
+    RunRequest,
+    run_maintenance,
+    recover_run,
+    status_document,
 )
-from .state.db import Database
+from .outcomes import ForksyncError, Hold, SecurityViolation
+from .project_inputs import ProjectInputs, load_project_inputs
+from .store import Store
 
-DEFAULT_STATE_PATH = Path("~/.local/state/forksync/state.db")
-STATE_ENV_VAR = "FORKSYNC_STATE"
-
-
-def _diagnostic(
-    code: str,
-    stage: str,
-    message: str,
-    *,
-    next_action: str | None = None,
-    obligation: str | None = None,
-) -> dict:
-    payload = {"code": code, "stage": stage, "message": message}
-    if next_action is not None:
-        payload["next_action"] = next_action
-    if obligation is not None:
-        payload["obligation"] = obligation
-    return payload
+DEFAULT_STORE_ROOT = Path.home() / ".forksync"
 
 
-def _error_diagnostic(error: ForkSyncError) -> dict:
-    return error.diagnostic.to_dict()
+@dataclass(frozen=True)
+class ProductPaths:
+    """Where one project's durable product state lives.
 
+    The database and evidence live outside the maintained repository, so a run
+    cannot leave product artifacts inside the checkout it protects.
+    """
 
-def _outcome(codes: list[int]) -> tuple[str, int]:
-    if int(ExitCode.SECURITY) in codes:
-        exit_code = int(ExitCode.SECURITY)
-    elif int(ExitCode.FATAL) in codes:
-        exit_code = int(ExitCode.FATAL)
-    elif int(ExitCode.INVALID) in codes:
-        exit_code = int(ExitCode.INVALID)
-    elif int(ExitCode.RECOVERABLE) in codes:
-        exit_code = int(ExitCode.RECOVERABLE)
-    elif int(ExitCode.INTERRUPTED) in codes:
-        exit_code = int(ExitCode.INTERRUPTED)
-    else:
-        exit_code = int(ExitCode.BLOCKED)
-    return STATUS_BY_EXIT_CODE[exit_code], exit_code
+    project_id: str
+    store_root: Path
 
-
-def _state_path(state_path: str | Path | None) -> Path:
-    if state_path is not None:
-        return Path(state_path).expanduser()
-    configured = os.environ.get(STATE_ENV_VAR)
-    return Path(configured).expanduser() if configured else DEFAULT_STATE_PATH.expanduser()
-
-
-def doctor_result(
-    *,
-    state_path: str | Path | None = None,
-    config_path: str | Path | None = None,
-) -> dict:
-    diagnostics: list[dict] = []
-    codes: list[int] = []
-    data: dict = {"scope": "foundation"}
-
-    state = _state_path(state_path)
-    data["state_path"] = str(state)
-    data["config_path"] = str(
-        Path(config_path).expanduser()
-        if config_path is not None
-        else Path(os.environ.get("FORKSYNC_CONFIG", "~/.config/forksync/config.toml")).expanduser()
-    )
-
-    try:
-        config = load_global_config(config_path, missing_ok=True)
-    except ForkSyncError as error:
-        diagnostics.append(_error_diagnostic(error))
-        codes.append(int(error.exit_code))
-        data["config"] = {"status": "invalid", "path": data["config_path"]}
-    else:
-        if config is None:
-            diagnostics.append(
-                _diagnostic(
-                    "HOLD_CONFIG_MISSING",
-                    "configuration",
-                    "Global operator configuration is not present.",
-                    next_action="Provide the operator-owned global configuration.",
-                )
-            )
-            codes.append(int(ExitCode.BLOCKED))
-            data["config"] = {"status": "missing", "path": data["config_path"]}
-        else:
-            data["config"] = {
-                "status": "ok",
-                "path": str(config.source_path),
-                "content_hash": config.content_hash,
-                "profiles": sorted(config.profiles),
-                "limits": asdict(config.limits),
-                "security": asdict(config.security),
-                "calibration": asdict(config.calibration),
-            }
-
-    if not state.exists():
-        diagnostics.append(
-            _diagnostic(
-                "HOLD_STATE_NOT_INITIALIZED",
-                "state",
-                "Controller state database has not been initialized.",
-                next_action=(
-                    "Initialize the state database through the controller "
-                    "initialization owner."
-                ),
-            )
-        )
-        codes.append(int(ExitCode.BLOCKED))
-        data["state"] = {"status": "missing", "path": str(state)}
-    else:
-        try:
-            observation = Database(state).observe()
-        except ForkSyncError as error:
-            diagnostics.append(_error_diagnostic(error))
-            codes.append(int(error.exit_code))
-            data["state"] = {
-                "status": "incompatible",
-                "path": str(state),
-                "code": error.code,
-            }
-        except Exception as error:  # Doctor must not emit a traceback on stdout.
-            diagnostics.append(
-                _diagnostic(
-                    "STATE_OBSERVATION_FAILED",
-                    "state",
-                    f"State database could not be observed: {error}",
-                    next_action="Inspect state storage without mutating it.",
-                )
-            )
-            codes.append(int(ExitCode.FATAL))
-            data["state"] = {"status": "unreadable", "path": str(state)}
-        else:
-            data["state"] = observation
-
-    diagnostics.append(
-        _diagnostic(
-            "HOLD_RUNTIME_NOT_IMPLEMENTED",
-            "runtime",
-            "Protected runtime readiness has not been established.",
-            obligation="SC-007",
-            next_action="Complete and validate the runtime adapter.",
-        )
-    )
-    codes.append(int(ExitCode.BLOCKED))
-
-    status, exit_code = _outcome(codes)
-    return {
-        "schema_version": "1.0",
-        "command": "doctor",
-        "status": status,
-        "project_id": None,
-        "run_id": None,
-        "exit_code": exit_code,
-        "data": data,
-        "diagnostics": diagnostics,
-        "evidence_refs": [],
-        "unproven": [
-            "Protected runtime readiness",
-            "Autonomous maintenance",
-            "SC-019 historical replay",
-            "Operational rebase",
-            "Complete project onboarding",
-        ],
-    }
+    def store_path(self) -> Path:
+        return self.store_root / f"{self.project_id}.db"
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="forksync")
-    commands = parser.add_subparsers(dest="command", required=True)
-
-    doctor = commands.add_parser(
-        "doctor",
-        help="Inspect controller readiness without mutation",
+    parser = argparse.ArgumentParser(
+        prog="forksync",
+        description="directed maintenance of one fork against one upstream endpoint",
     )
-    doctor.add_argument(
-        "--json",
-        action="store_true",
-        dest="json_output",
-    )
-    doctor.add_argument(
-        "--state",
-        dest="state_path",
-        metavar="PATH",
-        help="state database path (default: FORKSYNC_STATE or user state directory)",
-    )
-    doctor.add_argument(
-        "--config",
-        dest="config_path",
-        metavar="PATH",
-        help="global configuration path (default: FORKSYNC_CONFIG or user config directory)",
-    )
-
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    for name, help_text in (
+        ("run", "maintain one endpoint, accepting a supplied pair when asked"),
+        ("resume", "continue an interrupted attempt from durable state"),
+        ("status", "report durable state, budget use and the acceptance gate"),
+        ("recover", "reconcile an unresolved durable effect without spending a turn"),
+    ):
+        sub = subparsers.add_parser(name, help=help_text)
+        sub.add_argument("--project", required=True, help="durable project identity")
+        sub.add_argument(
+            "--inputs",
+            required=True,
+            help="approved ProjectInputs document (authority for this project)",
+        )
+        sub.add_argument(
+            "--store-root",
+            type=Path,
+            default=DEFAULT_STORE_ROOT,
+            help="product-owned directory for the durable store",
+        )
+        if name in {"run", "resume"}:
+            sub.add_argument(
+                "--branch",
+                required=True,
+                help="the original fork branch the checkout is on",
+            )
+            sub.add_argument(
+                "--upstream",
+                help="accepted upstream commit of a supplied imported pair",
+            )
+            sub.add_argument(
+                "--fork",
+                help="accepted fork commit of a supplied imported pair",
+            )
+            sub.add_argument("--target", help="pinned ultimate upstream target")
+            sub.add_argument("--endpoint", help="pinned intermediate upstream endpoint")
+            sub.add_argument(
+                "--initial-endpoint",
+                help="upstream parent to accept when the import is ambiguous",
+            )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-
-    if args.command == "doctor":
-        result = doctor_result(
-            state_path=args.state_path,
-            config_path=args.config_path,
+    arguments = build_parser().parse_args(list(argv) if argv is not None else None)
+    inputs = load_project_inputs(Path(arguments.inputs))
+    paths = ProductPaths(
+        project_id=arguments.project,
+        store_root=arguments.store_root.expanduser(),
+    )
+    try:
+        if arguments.command == "status":
+            document = status_document(
+                inputs=inputs,
+                project_id=arguments.project,
+                store_path=paths.store_path(),
+            )
+            return _emit(document, accepted=False)
+        if arguments.command == "recover":
+            result = recover_run(
+                inputs=inputs,
+                project_id=arguments.project,
+                store_path=paths.store_path(),
+            )
+            return _emit(result.as_document(), accepted=result.status == "recovered")
+        request = RunRequest(
+            project_id=arguments.project,
+            original_branch=arguments.branch,
+            accepted_upstream=getattr(arguments, "upstream", None),
+            accepted_fork=getattr(arguments, "fork", None),
+            pinned_target=getattr(arguments, "target", None),
+            endpoint=getattr(arguments, "endpoint", None),
+            initial_endpoint=getattr(arguments, "initial_endpoint", None),
         )
-        if args.json_output:
-            print(json.dumps(result, sort_keys=True))
-        else:
-            print(f"ForkSync: {result['status']}")
-            for diagnostic in result["diagnostics"]:
-                print(f"[{diagnostic['code']}] {diagnostic['message']}")
-                if diagnostic.get("next_action"):
-                    print(f"  Next: {diagnostic['next_action']}")
-        return result["exit_code"]
+        result = run_maintenance(
+            inputs=inputs,
+            request=request,
+            store_path=paths.store_path(),
+        )
+    except ForksyncError as failure:
+        return _emit(
+            {
+                "status": "blocked",
+                "reason": f"{failure.code}: {failure.message}",
+                "next_action": getattr(failure, "next_action", None),
+            },
+            accepted=False,
+            exit_code=3,
+        )
+    except KeyboardInterrupt:
+        return _emit(
+            {
+                "status": "interrupted",
+                "reason": "interrupted outside a protected turn",
+                "next_action": "run recover, then resume the attempt",
+            },
+            accepted=False,
+            exit_code=2,
+        )
+    return _emit(
+        result.as_document(),
+        accepted=result.status == "accepted",
+        exit_code=(
+            0
+            if result.status == "accepted"
+            else 2
+            if result.status == "interrupted"
+            else 1
+        ),
+    )
 
-    raise AssertionError("Unhandled command")
+
+def _emit(document: dict[str, Any], *, accepted: bool, exit_code: int | None = None) -> int:
+    """Print one machine-readable document and choose the exit code.
+
+    The document is the whole report: an operator piping this into a script
+    must not have to parse prose to learn what happened, and the reason and
+    next action are always present when the answer is not "accepted".
+    """
+
+    json.dump(document, sys.stdout, sort_keys=True, indent=2)
+    sys.stdout.write("\n")
+    if exit_code is None:
+        return 0 if accepted else 1
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

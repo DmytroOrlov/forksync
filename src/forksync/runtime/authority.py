@@ -35,6 +35,11 @@ CANDIDATE_NAMES: Final[frozenset[str]] = frozenset(
         ".claude",
     }
 )
+# Directory-shaped candidate sources carry their own configuration and instruction
+# files, so they are approved or rejected as one unit by ``directory_source_identity``.
+DIRECTORY_CANDIDATE_NAMES: Final[frozenset[str]] = frozenset(
+    {".opencode", ".agents", ".claude"}
+)
 READ_DENY_RESOURCES: Final[tuple[str, ...]] = (
     "..",
     "../**",
@@ -107,6 +112,49 @@ def _sha256_file(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def directory_source_identity(root: Path) -> str | None:
+    """Return the SHA-256 of a directory source's exact content inventory.
+
+    The identity binds every contained file's checkout-relative path and bytes
+    so approving ``.opencode`` approves the configuration the operator inspected.
+    A symlink, nested repository, unreadable file or unexpected object type makes
+    the identity unavailable (``None``) instead of approvable: the source then
+    stays unapproved and fails closed.  The entry bound keeps a generated tree
+    (for example an installed ``node_modules``) from turning approval into a scan
+    that never ends; it HOLDs rather than silently agreeing to an unknown set.
+    """
+
+    entries: list[tuple[str, str]] = []
+    inspected = 0
+    for directory, names, files in os.walk(root):
+        if ".git" in names:
+            # A nested repository inside a configuration source is never approved.
+            return None
+        inspected += len(names) + len(files)
+        if inspected > 5_000:
+            raise Hold(
+                f"directory source {root} exceeds the bounded {5_000} entry identity",
+                code="AUTH_CHECKOUT_SCAN_BOUND",
+                stage="authorization",
+                next_action="approve a repository whose configuration source is bounded",
+            )
+        for name in files:
+            path = Path(directory) / name
+            if path.is_symlink() or not path.is_file():
+                return None
+            try:
+                digest = _sha256_file(path)
+            except OSError:
+                return None
+            entries.append((str(path.relative_to(root)), digest))
+    if not entries:
+        return None
+    payload = [{"path": path, "sha256": digest} for path, digest in sorted(entries)]
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def require_loopback_route(route: str, *, label: str = "provider route") -> str:
@@ -645,12 +693,23 @@ def scan_checkout_authority(
     Scanning before dispatch keeps those sources from entering a protected turn
     unless the operator approved their exact bytes.
 
-    S1 supports exact-hash approval for the file sources ``AGENTS.md``,
-    ``CLAUDE.md``, ``opencode.json`` and ``opencode.jsonc`` through
-    ``ProjectInputs.approved_instruction_hashes``.  Directory-shaped sources
-    (``.opencode``, ``.agents`` and ``.claude``) have no approval path in S1 and
-    are always rejected.  This is a deliberate fail-closed limitation for the
-    disposable S1 checkout; historical repository onboarding belongs to S3.
+    Both shapes of a candidate source are approved by exact identity in
+    ``ProjectInputs.approved_instruction_hashes``:
+
+    * a file source (``AGENTS.md``, ``CLAUDE.md``, ``opencode.json``,
+      ``opencode.jsonc``) is approved by the SHA-256 of its bytes;
+    * a directory-shaped source (``.opencode``, ``.agents``, ``.claude``) is
+      approved by the SHA-256 of its sorted ``(relative path, file digest)``
+      inventory, computed by ``directory_source_identity``.
+
+    A maintained repository legitimately carries its own project configuration
+    (a real OpenCode fork keeps ``.opencode/``), so a directory source must not be
+    rejected unconditionally: onboarding approves the exact directory identity the
+    operator inspected.  Any symlink, unreadable file or unexpected object type
+    inside the directory makes its identity unavailable, so the source stays
+    unapproved and fails closed.  A directory source is judged as one unit: descent
+    is pruned once the directory is approved or reported, so its inner files are
+    not separately demanded.
     """
 
     root = Path(checkout).expanduser().resolve(strict=True)
@@ -674,20 +733,29 @@ def scan_checkout_authority(
             if name not in CANDIDATE_NAMES:
                 continue
             path = Path(directory) / name
-            if path.is_symlink():
-                found.append(f"{path.relative_to(root)} (symlink)")
+            relative = str(path.relative_to(root))
+            if name in DIRECTORY_CANDIDATE_NAMES and name in names:
+                # One decision for the whole directory; never descend into it.
+                names.remove(name)
+                digest = directory_source_identity(path)
+                if digest is None:
+                    found.append(f"{relative} (unapprovable content)")
+                    continue
+                if approved.get(relative) == digest:
+                    continue
+                found.append(f"{relative} ({digest})")
                 continue
-            if name in {"opencode.json", "opencode.jsonc", "AGENTS.md", "CLAUDE.md"}:
-                try:
-                    digest = _sha256_file(path)
-                except OSError:
-                    found.append(f"{path.relative_to(root)} (unreadable)")
-                    continue
-                if approved.get(str(path.relative_to(root))) == digest:
-                    continue
-                found.append(f"{path.relative_to(root)} ({digest})")
-            else:
-                found.append(str(path.relative_to(root)))
+            if path.is_symlink():
+                found.append(f"{relative} (symlink)")
+                continue
+            try:
+                digest = _sha256_file(path)
+            except OSError:
+                found.append(f"{relative} (unreadable)")
+                continue
+            if approved.get(relative) == digest:
+                continue
+            found.append(f"{relative} ({digest})")
     if found:
         raise Hold(
             "checkout contains unapproved configuration or instruction sources: "

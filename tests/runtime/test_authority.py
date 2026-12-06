@@ -19,9 +19,11 @@ from forksync.runtime.authority import (
     authorize_profile,
     authorize_role,
     canonical_permissions,
+    directory_source_identity,
     load_native_profile,
     prepare_native_environment,
     require_ambient_isolation,
+    scan_checkout_authority,
     trusted_config_document,
     validate_edit_path,
 )
@@ -228,6 +230,93 @@ class AuthorityTests(unittest.TestCase):
         )
         with self.assertRaises(Hold):
             prepare_native_environment(self.profile, self.inputs)
+
+    def test_directory_source_approved_by_exact_content_identity(self) -> None:
+        """S1-D-01: a maintained repository's own ``.opencode`` can be approved.
+
+        A directory-shaped source is one unit: it is approved by the identity of
+        its exact content, its inner files are not separately demanded, and the
+        approval cannot cover mutated bytes.
+        """
+
+        source = self.checkout / ".opencode"
+        (source / "command").mkdir(parents=True)
+        (source / "opencode.jsonc").write_text("// project config\n", encoding="utf-8")
+        (source / "command" / "learn.md").write_text("# learn\n", encoding="utf-8")
+        approved = directory_source_identity(source)
+        self.assertIsNotNone(approved)
+        with self.assertRaises(Hold) as blocked:
+            scan_checkout_authority(self.checkout)
+        message = str(blocked.exception.message)
+        self.assertIn(f".opencode ({approved})", message)
+        self.assertNotIn(".opencode/opencode.jsonc", message)
+        self.assertNotIn(".opencode/command/learn.md", message)
+        scan_checkout_authority(
+            self.checkout, approved_instruction_hashes={".opencode": approved}
+        )
+        (source / "opencode.jsonc").write_text("// escalated config\n", encoding="utf-8")
+        self.assertNotEqual(directory_source_identity(source), approved)
+        with self.assertRaises(Hold) as mutated:
+            scan_checkout_authority(
+                self.checkout, approved_instruction_hashes={".opencode": approved}
+            )
+        self.assertEqual(mutated.exception.code, "AUTH_CANDIDATE_SOURCE_PRESENT")
+
+    def test_directory_source_with_link_or_nested_repo_stays_unapproved(self) -> None:
+        source = self.checkout / ".agents"
+        source.mkdir()
+        (source / "instructions.md").write_text("instructions\n", encoding="utf-8")
+        outside = self.root / "outside.md"
+        outside.write_text("outside\n", encoding="utf-8")
+        (source / "link.md").symlink_to(outside)
+        self.assertIsNone(directory_source_identity(source))
+        with self.assertRaises(Hold) as linked:
+            scan_checkout_authority(
+                self.checkout, approved_instruction_hashes={".agents": "a" * 64}
+            )
+        self.assertIn(".agents (unapprovable content)", str(linked.exception.message))
+        (source / "link.md").unlink()
+        (source / ".git").mkdir()
+        self.assertIsNone(directory_source_identity(source))
+        with self.assertRaises(Hold):
+            scan_checkout_authority(
+                self.checkout,
+                approved_instruction_hashes={
+                    ".agents": directory_source_identity(source) or "a" * 64
+                },
+            )
+
+    def test_nested_directory_source_is_still_detected(self) -> None:
+        inner = self.checkout / "packages" / "app" / ".claude"
+        inner.mkdir(parents=True)
+        (inner / "settings.json").write_text("{}\n", encoding="utf-8")
+        with self.assertRaises(Hold) as blocked:
+            scan_checkout_authority(self.checkout)
+        self.assertIn(
+            f"packages/app/.claude ({directory_source_identity(inner)})",
+            str(blocked.exception.message),
+        )
+
+    def test_real_repository_checkout_is_approvable(self) -> None:
+        """The decisive onboarding case: the real OpenCode checkout carries ``.opencode``."""
+
+        real = Path("/Users/do/git/opencode")
+        if not (real / ".opencode").is_dir():
+            self.skipTest("the real OpenCode checkout is unavailable")
+        with self.assertRaises(Hold) as blocked:
+            scan_checkout_authority(real)
+        message = str(blocked.exception.message)
+        self.assertIn(".opencode (", message)
+        self.assertNotIn(".opencode/opencode.jsonc", message)
+        approved = directory_source_identity(real / ".opencode")
+        self.assertIsNotNone(approved)
+        with self.assertRaises(Hold) as partial:
+            scan_checkout_authority(
+                real, approved_instruction_hashes={".opencode": approved}
+            )
+        # The approved directory no longer blocks; only unrelated file sources
+        # such as the repository's nested AGENTS.md remain individually approvable.
+        self.assertNotIn(".opencode (", str(partial.exception.message))
 
     def test_unauthorized_profile_or_route_fails(self) -> None:
         with self.assertRaises(SecurityViolation):

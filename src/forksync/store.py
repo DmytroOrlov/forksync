@@ -46,6 +46,8 @@ PROVISIONAL_KIND = "provisional_commit"
 DRAFT_KIND = "draft_preparation"
 CANDIDATE_KIND = "final_candidate"
 CANDIDATE_ADOPTION_KIND = "candidate_adoption"
+INITIAL_CANDIDATE_KIND = "initial_candidate"
+TURN_KIND = "model_turn"
 ORIGINAL_RESTORE_KIND = "original_branch_restore"
 ROLLBACK_KIND = "rollback"
 ACCEPTED_REF_PREFIX = "refs/forksync/accepted/"
@@ -1379,6 +1381,51 @@ class Store:
             _decode_paths(scope.get("prefixes", [])),
         )
 
+    def latest_run(self, project_id: str) -> RunRecord | None:
+        """Most recently created directed run for one project.
+
+        Status and recovery reporting need the budget a run consumed, and the
+        run is chosen by creation order rather than by status: an interrupted
+        run is still the run whose consumption matters.
+        """
+
+        row = self._connection.execute(
+            "SELECT * FROM run WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+            (project_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _run_record(row)
+
+    def saved_assignment_scopes(
+        self, *, run_id: str, attempt_id: str
+    ) -> tuple[tuple[str, tuple[bytes, ...]], ...]:
+        """Assignment scopes already saved as durable provisional anchors.
+
+        Resume must continue rather than repeat: a saved assignment already has
+        an anchor commit, so re-running its slice would duplicate provisional
+        work or overwrite durable evidence.  This read is what lets the controller
+        tell which planned slices already landed on this attempt.
+        """
+
+        rows = self._connection.execute(
+            "SELECT assignment_id, scope_json FROM assignment "
+            "WHERE run_id = ? AND attempt_id = ? AND status = 'saved' "
+            "ORDER BY created_at",
+            (run_id, attempt_id),
+        ).fetchall()
+        return tuple(
+            (
+                str(row["assignment_id"]),
+                _decode_paths(
+                    _parse_json(
+                        str(row["scope_json"]), label="assignment scope"
+                    ).get("paths", [])
+                ),
+            )
+            for row in rows
+        )
+
     def record_prompt_intent(
         self,
         lock: RepositoryLock,
@@ -2298,6 +2345,295 @@ class Store:
         )
         return candidate
 
+    def create_initial_candidate(
+        self,
+        lock: RepositoryLock,
+        repository: GitRepository,
+        attempt_id: str,
+        *,
+        candidate_id: str,
+    ) -> CandidateRecord:
+        """Bind the supplied imported pair's fork commit as the exact candidate.
+
+        Initial checkpoint acceptance has no draft, no integration branch and no
+        synthesized commit: the subject under acceptance is the operator-supplied
+        accepted fork commit itself, so the accepted-ref CAS may only move that
+        exact commit.  An endpoint attempt is still required because the claim
+        under test is "this fork commit already maintains this upstream endpoint";
+        that endpoint must be one of the commit's actual parents, which is the
+        topology a merge-based import produces rather than the sole-parent
+        net-delta topology an ordinary candidate has.  Everything after this
+        binding - validation, review, frozen authority, promotion CAS and
+        checkpoint - is the ordinary acceptance mechanism.
+        """
+
+        attempt = self.get_attempt(attempt_id)
+        run = self.get_run(attempt.run_id)
+        project = self.get_project(run.project_id)
+        self._require_lock(lock, project_id=run.project_id)
+        _require_repository_identity(repository, project)
+        self._require_run_active(run)
+        self._require_attempt_mutable(attempt, {"selected"})
+        self._require_current_run_baseline(run, repository)
+        identifier = _require_identifier(candidate_id, label="candidate id")
+        if self.latest_checkpoint(project.project_id) is not None:
+            raise Hold(
+                "the project already has an accepted checkpoint; initial "
+                "acceptance applies only to a supplied imported pair",
+                code="STORE_INITIAL_ACCEPTANCE_CONFLICT",
+                stage="store",
+                next_action="advance the accepted checkpoint with an ordinary candidate",
+            )
+        if attempt.draft_tree is not None or attempt.initial_provisional_commit:
+            _hold(
+                "a draft was prepared for this attempt, so it is no longer the "
+                "unadvanced imported pair",
+                "STORE_INITIAL_ACCEPTANCE_CONFLICT",
+            )
+        if run.base_fork_commit != project.accepted_fork_commit:
+            _hold("run fork baseline differs from the supplied fork commit", "STORE_RUN_BASELINE_STALE")
+        fork = project.accepted_fork_commit
+        authority = self._authority(
+            project,
+            run,
+            attempt,
+            expected_branch=run.original_branch,
+            expected_head=run.original_head_commit,
+        )
+        effect = self._unresolved_effect()
+        if effect is not None:
+            if (
+                effect.operation_kind != INITIAL_CANDIDATE_KIND
+                or effect.attempt_id != attempt_id
+                or effect.authority.get("candidate_id") != identifier
+            ):
+                _hold("a different external effect is pending", "STORE_EFFECT_PENDING")
+            reconciliation = self.reconcile_pending_effect(lock, repository)
+            if reconciliation.status == "completed":
+                return self.get_candidate(identifier)
+            if reconciliation.status != "retry":
+                _hold(
+                    "initial candidate binding cannot be resumed safely",
+                    "STORE_EFFECT_AMBIGUOUS",
+                )
+            effect = reconciliation.effect
+        else:
+            admission = repository.verify_admission(lock, authority, require_clean=True)
+            details = repository.commit_details(fork)
+            if admission.head != fork or admission.tree != details.tree:
+                raise Hold(
+                    "the checkout does not present the exact supplied fork commit",
+                    code="GIT_INITIAL_SUBJECT_MOVED",
+                    stage="store",
+                    next_action="restore the supplied fork commit before acceptance",
+                )
+            if attempt.endpoint_commit not in details.parents:
+                raise Hold(
+                    "the selected endpoint is not an upstream parent of the supplied "
+                    "fork commit",
+                    code="GIT_INITIAL_ENDPOINT_NOT_PARENT",
+                    stage="store",
+                    next_action=(
+                        "select the upstream commit the fork actually merged, or "
+                        "import the endpoint into the fork line first"
+                    ),
+                )
+            effect = self.begin_effect(
+                lock,
+                project_id=run.project_id,
+                run_id=run.run_id,
+                attempt_id=attempt_id,
+                candidate_id=None,
+                operation_kind=INITIAL_CANDIDATE_KIND,
+                authority={
+                    "candidate_id": identifier,
+                    "attempt": attempt_id,
+                    "endpoint": attempt.endpoint_commit,
+                    "accepted_fork": fork,
+                },
+                expected_before=admission.snapshot(),
+                expected_after={
+                    "commit": fork,
+                    "tree": details.tree,
+                    "acceptance": "initial",
+                },
+                recovery={
+                    "action": (
+                        "observe the supplied fork commit; initial acceptance "
+                        "never synthesizes a commit"
+                    )
+                },
+            )
+            self.start_effect(lock, effect.operation_id)
+            self.record_effect_observation(
+                lock,
+                effect.operation_id,
+                {
+                    "commit": fork,
+                    "tree": details.tree,
+                    "parent": details.parents[0],
+                },
+            )
+        prepared = self._commit_from_effect(effect)
+        if prepared is None:
+            _hold(
+                "initial candidate effect has no observed commit",
+                "STORE_EFFECT_AMBIGUOUS",
+            )
+        assert prepared is not None
+        repository.retain_candidate(lock, authority, identifier, prepared.commit)
+        with self._transaction() as connection:
+            current = connection.execute(
+                "SELECT * FROM endpoint_attempt WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            if current["draft_tree"] is not None:
+                _hold("endpoint attempt already has draft evidence", "STORE_DRAFT_CONFLICT")
+            sequence = self._next_anchor_sequence(attempt_id)
+            if connection.execute(
+                "SELECT 1 FROM provisional_anchor WHERE attempt_id = ? AND commit_id = ?",
+                (attempt_id, prepared.commit),
+            ).fetchone() is None:
+                connection.execute(
+                    "INSERT INTO provisional_anchor(anchor_id, attempt_id, sequence, "
+                    "commit_id, tree_id, parent_commit, assignment_id, "
+                    "changed_paths_json, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        f"anc_{uuid.uuid4().hex}",
+                        attempt_id,
+                        sequence,
+                        prepared.commit,
+                        prepared.tree,
+                        prepared.parents[0],
+                        None,
+                        "[]",
+                        _now(),
+                    ),
+                )
+            connection.execute(
+                "UPDATE endpoint_attempt SET status = 'candidate', "
+                "last_safe_provisional_commit = ?, updated_at = ? WHERE attempt_id = ?",
+                (prepared.commit, _now(), attempt_id),
+            )
+            existing = connection.execute(
+                "SELECT * FROM candidate WHERE candidate_id = ?", (identifier,)
+            ).fetchone()
+            if existing is None:
+                connection.execute(
+                    "INSERT INTO candidate(candidate_id, run_id, attempt_id, commit_id, "
+                    "tree_id, parent_commit, upstream_commit, fork_commit, endpoint_commit, "
+                    "authority_json, status, validation_json, review_json, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identifier,
+                        run.run_id,
+                        attempt_id,
+                        prepared.commit,
+                        prepared.tree,
+                        attempt.endpoint_commit,
+                        run.base_upstream_commit,
+                        run.base_fork_commit,
+                        attempt.endpoint_commit,
+                        _canonical_json(run.frozen_authority),
+                        "final",
+                        "{}",
+                        "{}",
+                        _now(),
+                    ),
+                )
+            elif (
+                str(existing["commit_id"]) != prepared.commit
+                or str(existing["tree_id"]) != prepared.tree
+            ):
+                _hold(
+                    "candidate identity conflicts with durable candidate state",
+                    "STORE_CANDIDATE_CONFLICT",
+                )
+            self._append_effect_observation(
+                connection,
+                effect.operation_id,
+                {
+                    "completed": True,
+                    "candidate_id": identifier,
+                    "commit": prepared.commit,
+                },
+                status="completed",
+            )
+        return self.get_candidate(identifier)
+
+    def _reconcile_initial_candidate_effect(
+        self,
+        lock: RepositoryLock,
+        repository: GitRepository,
+        effect: PendingEffectRecord,
+    ) -> EffectReconciliation:
+        """Decide whether the exact supplied fork commit was already bound.
+
+        Initial acceptance writes no new commit, so recovery is observational:
+        the candidate row either already exists for this effect, or the
+        workspace still sits at the expected subject and the binding can be
+        retried without synthesizing anything.
+        """
+
+        observation = repository.observe()
+        prepared = self._commit_from_effect(effect)
+        if (
+            prepared is not None
+            and prepared.commit == effect.expected_after.get("commit")
+            and prepared.tree == effect.expected_after.get("tree")
+        ):
+            row = self._connection.execute(
+                "SELECT * FROM candidate WHERE candidate_id = ?",
+                (str(effect.authority["candidate_id"]),),
+            ).fetchone()
+            if row is not None:
+                self.record_effect_observation(
+                    lock,
+                    effect.operation_id,
+                    {
+                        "observation": {"candidate": str(row["candidate_id"])},
+                        "reason": "initial_candidate_already_bound",
+                    },
+                )
+                return EffectReconciliation(
+                    status="completed",
+                    effect=self.get_effect(effect.operation_id),
+                    detail="the exact supplied fork commit is already bound",
+                )
+        if observation.snapshot() == effect.expected_before:
+            self.record_effect_observation(
+                lock,
+                effect.operation_id,
+                {
+                    "observation": {
+                        "branch": observation.branch,
+                        "head": observation.head,
+                    },
+                    "reason": "initial_candidate_not_applied",
+                },
+            )
+            return EffectReconciliation(
+                status="retry",
+                effect=self.get_effect(effect.operation_id),
+                detail="initial candidate binding can be retried safely",
+            )
+        self.record_effect_observation(
+            lock,
+            effect.operation_id,
+            {
+                "observation": {
+                    "branch": observation.branch,
+                    "head": observation.head,
+                    "clean": observation.clean,
+                },
+                "reason": "contradictory_initial_candidate_subject",
+            },
+            status="ambiguous",
+        )
+        _hold(
+            "the supplied fork commit subject contradicts the recorded effect",
+            "STORE_EFFECT_CONTRADICTION",
+        )
+
     def _commit_from_effect(
         self, effect: PendingEffectRecord
     ) -> CommitObservation | None:
@@ -3028,6 +3364,10 @@ class Store:
             return self._reconcile_provisional_effect(lock, repository, effect)
         if effect.operation_kind == CANDIDATE_KIND:
             return self._reconcile_candidate_effect(lock, repository, effect)
+        if effect.operation_kind == INITIAL_CANDIDATE_KIND:
+            return self._reconcile_initial_candidate_effect(
+                lock, repository, effect
+            )
         if effect.operation_kind == PROMOTION_KIND:
             return self._reconcile_promotion_effect(lock, repository, effect)
         updated = self.record_effect_observation(
@@ -3158,6 +3498,12 @@ class Store:
             checkpoint_id = f"chk_{uuid.uuid4().hex}"
             frozen = FrozenAuthority.from_mapping(run.frozen_authority)
             parent = run.accepted_checkpoint_id
+            # Acceptance kind is data-derived: the supplied fork commit itself
+            # being promoted is initial checkpoint acceptance; any other candidate
+            # is an ordinary net-delta migration, even on a project's first run.
+            acceptance_kind = (
+                "initial" if candidate.commit_id == run.base_fork_commit else "migration"
+            )
             with self._transaction() as connection:
                 connection.execute(
                     "INSERT INTO checkpoint(checkpoint_id, project_id, run_id, "
@@ -3174,7 +3520,7 @@ class Store:
                         run.run_id,
                         parent,
                         effect.operation_id,
-                        "initial" if parent is None else "migration",
+                        acceptance_kind,
                         run.base_upstream_commit,
                         run.base_fork_commit,
                         attempt.endpoint_commit,
@@ -3301,7 +3647,16 @@ class Store:
         else:
             if details.tree != candidate.tree_id:
                 blockers.append("candidate_tree_changed")
-            if details.parents != (attempt.endpoint_commit,):
+            if (
+                candidate.commit_id == run.base_fork_commit
+                and run.accepted_checkpoint_id is None
+            ):
+                # Initial acceptance binds the supplied imported fork commit itself.
+                # Its upstream side is one of several parents, so the sole-parent
+                # net-delta shape is not expected here.
+                if attempt.endpoint_commit not in details.parents:
+                    blockers.append("initial_candidate_endpoint_not_parent")
+            elif details.parents != (attempt.endpoint_commit,):
                 blockers.append("candidate_not_single_endpoint_parent")
         open_obligations = self._connection.execute(
             "SELECT COUNT(*) FROM obligation WHERE attempt_id = ? AND status = 'open'",
