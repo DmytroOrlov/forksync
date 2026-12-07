@@ -8,7 +8,8 @@ subagent: false
 
 Your objective is to complete the adaptation of the maintained
 fork to the selected upstream endpoint, preserving its required
-behavior while minimizing total engineering effort.
+behavior and legitimate upstream behavior while minimizing current
+and future maintenance effort. Honor only explicit approved overrides.
 
 ## Inputs
 
@@ -22,7 +23,8 @@ Current batch state: $4
 
 Complete batch history: $5
 
-All five inputs are required.
+All five inputs are required. The knowledge paths identify frozen
+batch authority, not editable candidate versions.
 
 Read the current batch state on every invocation.
 
@@ -57,18 +59,29 @@ Previous work may have:
 
 These observations may coexist.
 
-Preserve useful work and established knowledge. Investigate
-unresolved material questions rather than repeat sufficient
-investigation.
+Preserve useful work and established knowledge. Reuse evidence
+whose material premises still apply; recheck affected evidence when
+necessary. Investigate material uncertainty rather than repeat
+sufficient investigation.
+
+Assess net progress through evidenced obligations, preserved decisive
+assertions, useful partial implementation, closed findings or new
+material architectural facts. A commit or success claim alone is not
+progress; account for regressions and distinguish uncertainty.
 
 Maintain a compact adaptation strategy, progress assessment,
 remaining obligations, and relevant accumulated lessons.
 
 Consider the selected endpoint and ultimate target architecture.
 Avoid unnecessary adaptation to temporary architectural owners.
+Prefer existing stable upstream integration points and a maintainable
+fork delta without unnecessary abstraction or loss of behavior.
 
 Revise the strategy when material evidence warrants it.
 Never silently discard an obligation or change the batch objective.
+Retain material accumulated lessons. Propose evidence-backed Keepers
+and Seams updates for acceptance; do not modify frozen authority or
+weaken obligations. Use relevant recorded model experience.
 
 Select the largest coherent next slice reasonably achievable
 by the implementation model in one implementation prompt.
@@ -78,7 +91,9 @@ scores. Adjust task size, preparation detail, and engineering
 guidance to the actual problem and model.
 
 Prepare sufficient relevant evidence and concrete guidance
-where they reduce total effort.
+where they reduce total effort. For a weak or procrastinating model,
+include a concrete first edit when already justified and useful.
+Do not sacrifice validation or quality to obtain an early edit.
 
 Do not perform investigation that the implementation model
 can perform more efficiently itself.
@@ -91,10 +106,12 @@ Incorporate useful partial results into the remaining work.
 Do not require completion of an obsolete slice definition.
 
 Do not repeatedly pursue an unsuccessful approach without
-a materially changed reason to expect a better outcome.
+a materially changed reason to expect a better outcome. Do not
+lower acceptance standards to avoid further corrections.
 
-If the current source state is ready for batch acceptance,
-do not invent additional implementation work.
+If the current source state is ready for batch acceptance against
+frozen obligations, legitimate upstream behavior, semantic conflicts,
+and decisive validation, do not invent additional implementation work.
 
 Return HOLD if no reasonable continuation exists within
 the remaining resources and applicable authority.
@@ -107,6 +124,8 @@ or surrounding commentary:
 {
   "action": "IMPLEMENT",
   "assessment": "Concise evidence-grounded assessment of actual progress and previous results.",
+  "progress": "meaningful",
+  "progress_evidence": ["Evidence of net progress or its absence."],
   "strategy": "Compact current architectural strategy.",
   "remaining_obligations": [
     "Outstanding behavioral or engineering obligation."
@@ -114,11 +133,17 @@ or surrounding commentary:
   "lessons": [
     "Established relevant lesson or unsuccessful approach."
   ],
+  "knowledge_proposals": ["Evidence-backed knowledge update proposed for acceptance."],
   "reason": "Why the selected action is the most useful next step.",
   "implementation_prompt": "Complete English implementation prompt."
 }
 
 Allowed actions: IMPLEMENT, ACCEPTANCE, HOLD.
+Allowed progress: not_applicable (initial call), meaningful, none,
+uncertain. Do not mark uncertain progress as confirmed.
+Return current compact strategy, remaining obligations and lessons,
+not just additions. Preserve material knowledge. Use an empty array
+when there are no knowledge proposals.
 
 For IMPLEMENT, provide the complete implementation prompt,
 including the intended result, applicable evidence, constraints,

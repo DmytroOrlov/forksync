@@ -19,6 +19,9 @@ The controller must not decide semantic workload size using
 arbitrary complexity scores.
 
 The coordinator does not modify maintained source or Git state.
+Both roles preserve legitimate upstream behavior as well as frozen
+fork obligations. Prefer stable upstream integration points and
+minimize future maintenance effort, not merely the present diff.
 
 Do not introduce separate mandatory planning, research,
 preparation, assessment, or history-summarization calls.
@@ -33,6 +36,7 @@ preparation, assessment, or history-summarization calls.
 | Compact batch state | Batch | Required on each coordination call |
 | Complete batch history | Batch | Selective access when needed |
 | Native session context | Session | Retain while applicable |
+| Relevant model experience | Across batches | Selective, grounded in observed outcomes |
 
 Complete history exists from batch initialization, including
 before the first implementation attempt.
@@ -46,6 +50,35 @@ The compact state must remain sufficient to reconstruct the
 applicable coordination context after session loss, with
 references to retained evidence as necessary.
 
+### Protected authority and knowledge proposals
+
+Freeze applicable knowledge outside the candidate's change authority.
+The five paths refer to these batch snapshots, not live editable
+candidate documents. Record exact hashes before dispatch. For the
+manual experiment check them as operator; in phase 2 check them
+mechanically before/after turns and before accepting or promoting.
+Also check trusted runtime/templates, operational records, and the
+candidate's protected knowledge paths against the authorized state.
+A conflict involving these documents must be resolved without changing
+frozen authority. Missing, modified, or substituted protected artifacts
+are a blocker: retain evidence, reconcile or restore safely, and do not
+promote or continue with changed authority. Never silently overwrite
+unknown operator changes.
+
+Frozen Contract, Keepers, and Seams remain byte-identical during the
+batch. History records and knowledge proposals are append-only; a
+controller may verify old records by identity/hash and an append-only
+file by exact preserved prefix, if that representation is used.
+Current compact state is replaceable with version history. Keepers
+may receive evidence-backed semantic-preserving updates, and Seams
+may be revised for the accepted architecture. Such proposals are not
+live authority and need independent acceptance before publication.
+Contract meaning or weakened obligations require operator approval.
+Exact hashes prove content identity, not semantic equivalence or OS
+containment; test/assertion preservation remains an acceptance duty.
+The final candidate and published knowledge must agree with the
+verified result.
+
 ## 3. Logical coordinator inputs
 
 Inputs are independent of the native command argument layout.
@@ -58,6 +91,7 @@ Inputs are independent of the native command argument layout.
 - Applicable Contract, Keepers, and Seams.
 - Mechanical draft identity and relevant conflict evidence.
 - Configured role models, variants, and available fallback.
+- Frozen authority and independent runtime identities.
 - Applicable operator constraints and resource limits.
 
 ### Current factual execution context
@@ -78,12 +112,17 @@ Inputs are independent of the native command argument layout.
 - Progress and remaining obligations.
 - Established architectural facts and relevant evidence references.
 - Unsuccessful approaches and established reasons.
-- Observed qualitative model performance.
+- Observed qualitative model performance, including relevant prior batches.
+- Proposed knowledge updates, distinct from frozen obligations.
 
 ### Retained evidence
 
 - Location of complete batch history.
 - References to material source, validation, and execution evidence.
+- Evidence provenance and applicability: tested source identity,
+  relevant dependencies, assertions, command and execution conditions
+  where observed. Reuse sufficient evidence only while its material
+  premises remain applicable; recheck affected validation otherwise.
 
 The current compact state must distinguish observed facts
 from model assessments.
@@ -153,6 +192,9 @@ If no files changed, retain the same checkpoint and record
 the attempt without creating an empty commit.
 
 A completed prompt may be semantically unsuccessful.
+A changed source tree does not justify a progress claim. Preserve
+useful partial results and classify actual progress separately from
+completion status. Never lower acceptance standards to avoid repairs.
 
 An interrupted attempt is not automatically equivalent to
 a completed prompt. Apply the separate recovery policy.
@@ -193,6 +235,15 @@ results, available telemetry, failures, and state versions.
 Storage layout and serialization are still open. Do not
 introduce multiple competing state authorities.
 
+Record intent before each external operation and reconcile its actual
+outcome before a dependent operation. Phase 1 uses an operator-owned
+record; phase 2 uses a canonical repository lock and durable pending
+effect with safe recovery. Do not replay an unknown native turn or
+Git operation solely because no completed history entry exists.
+Preserve cross-batch model observations from phase 1; phase 2 exposes
+relevant prior experience, with no mandatory extra summarization call.
+More advanced automation is phase 3.
+
 ## 7. Proposed coordinator output
 
 A compact JSON object is a candidate for the first experiment.
@@ -200,9 +251,12 @@ A compact JSON object is a candidate for the first experiment.
     {
       "action": "IMPLEMENT",
       "assessment": "...",
+      "progress": "meaningful",
+      "progress_evidence": ["..."],
       "strategy": "...",
       "remaining_obligations": ["..."],
       "lessons": ["..."],
+      "knowledge_proposals": ["..."],
       "reason": "...",
       "implementation_prompt": "..."
     }
@@ -214,6 +268,21 @@ implementation prompt.
 
 For ACCEPTANCE or HOLD, implementation_prompt is null.
 
+Candidate progress values are not_applicable (initial call),
+meaningful, none, and uncertain. Assess net evidenced progress:
+resolved obligations, decisive checks passing without weakened
+assertions, closed findings, retained useful partial work, or new
+material architectural knowledge. A commit, self-report, or repeated
+failing check alone is not enough. Do not claim confirmed progress
+when uncertain. The exact counting policy remains experimental.
+
+Strategy, remaining obligations, and lessons should describe the
+current compact state, preserving material prior knowledge rather
+than requiring the controller to semantically merge lists. The
+knowledge_proposals field records proposed verified knowledge changes
+or candidates for verification; it grants no authority to publish.
+The exact fields and representation remain experimental.
+
 The controller retains the output and does not rewrite
 its engineering decisions.
 
@@ -224,7 +293,10 @@ state-update semantics still require design verification.
 
 The implementation prompt should identify the intended useful
 result, applicable obligations, relevant evidence, and
-verification expectations.
+verification expectations, including fork and upstream preservation.
+Use applicable retained evidence. Where a concrete first edit is
+known and useful to the selected model, include it; do not require
+expensive preparatory research or prohibit necessary investigation.
 
 The implementation model should have freedom to investigate
 dependencies and choose appropriate technical solutions.
@@ -237,6 +309,11 @@ Do not add a separate mandatory reporting prompt.
 
 The controller must retain the original response and
 independently observable source and execution facts.
+Final acceptance uses frozen obligations, exact final candidate
+identity, decisive positive and negative assertions, semantic
+conflict disposition, observed validation and applicable evidence.
+Knowledge updates are accepted only with verified preservation of
+baseline obligations. A fresh reviewer is not a substitute for facts.
 
 The exact reusable implementation template, required report
 fields, and validation evidence collection remain open.
@@ -322,6 +399,16 @@ Command submission success is not proof of model completion.
 No new provider adapter or template engine is justified
 by these observations.
 
+Reuse the v0.1 S1 research on native process startup/ownership,
+readiness and authentication, session continuation, exact turn
+completion and actual model/variant attribution. The loopback server
+API and inference provider route are distinct; do not reintroduce a
+loopback-only inference restriction. Keep the executable independent
+of the maintained candidate, and preserve native OpenCode ownership
+of provider credentials/configuration. Recheck applicability of the
+trusted configuration and permission boundary against the actual
+executable. S1 did not establish OS sandboxing or remote breadth.
+
 ## 11. Known OpenCode knowledge locations
 
 Operator-confirmed files:
@@ -368,9 +455,12 @@ The historical mechanical draft had four conflicting paths.
 These retained observations are not proof of the current
 checkout state or semantic adaptation feasibility.
 
-Before executing the real experiment, establish applicable
-knowledge, source state, model choice, trust boundary, and
-the minimal evidence collection procedure.
+Before executing the real experiment, establish applicable frozen
+knowledge, net-delta draft, independent runtime and exact source state,
+model choice, trust boundary, and the minimal evidence collection
+procedure. Record operation intents and observed outcomes, protection
+checks, and applicable validation. The final acceptance quality is
+not optional in the manual experiment.
 
 Evaluate:
 
@@ -378,6 +468,8 @@ Evaluate:
 - Useful progress per implementation attempt.
 - Ability to preserve partial work and adapt remaining work.
 - Duplicate investigation and time before useful changes.
+- Whether a prepared first edit improves total accepted-batch cost.
+- Legitimate upstream behavior and recurring maintenance surface.
 - Combined coordination and implementation resource consumption.
 - Quality of validation and independent acceptance.
 - Actual operator involvement.
@@ -405,3 +497,27 @@ Resolve particularly:
 - Native tool access and the engineering trust boundary.
 
 Do not interpret this list as implementation tasks.
+
+## 14. Historical reuse and delivery mapping
+
+The [product baseline](../v0.2-design.md#18-delivery-phases) defines
+the three delivery phases. This index identifies historical sources,
+not additional requirements or a new implementation plan.
+
+- [Original extended design](../../design-history/pre-v0-2026-12-03/repository/specs/001-autonomous-fork-maintenance/spec.md): FR-005 (upstream preservation), FR-100–102 (maintenance surface), FR-115–117 (independent runtime), FR-019–038 (model experience), FR-079–095 (implementation-first), FR-191 (limits of review independence).
+- [V0 specification](../../design-history/pre-v01-2026-12-04/repository/specs/001-autonomous-fork-maintenance/spec.md): FR-V0-054 and FR-V0-057 (acceptance and evidence applicability).
+- [v0.1 specification](../../design-history/pre-v02-2026-12-07/repository/specs/001-autonomous-fork-maintenance/spec.md): FR-V01-012, 026–027 (knowledge/authority and promotion), 020–025 (net-delta), 040–044 and 050–053 (runtime), 060–062 (pending effects/locking/recovery), 070–074 (validation, preservation, progress and acceptance).
+- [S1 acceptance](../../design-history/pre-v02-2026-12-07/repository/specs/001-autonomous-fork-maintenance/acceptance-s1.json) and [S2 acceptance](../../design-history/pre-v02-2026-12-07/repository/specs/001-autonomous-fork-maintenance/acceptance-s2.json): historical evidence for selective reuse of runtime/native.py, runtime/session.py, runtime/authority.py, git_engine.py and store.py with applicable regression scenarios. Original M1 HOLD and synthetic-only S2 acceptance limitations remain. No historical semantic acceptance is established.
+
+Phase 1 uses the useful invariants manually, including frozen authority,
+net-delta, evidence applicability and exact acceptance. Phase 2 automates
+these and the recovery/runtime mechanisms, and provides prior model
+experience as relevant context. Phase 3 considers automatic outer-loop
+selection and evidence-driven optimization. Implementation-first
+preparation may be tried already in phase 1 when justified; measure
+combined cost and acceptance quality, not just first-edit latency.
+
+Do not restore fixed edit maps, required completion of obsolete slices,
+mandatory research phases, artificial complexity scoring, universal
+workflow infrastructure, or blanket shell restrictions. Reuse is
+selective, not a reinstatement of all archived requirements.
