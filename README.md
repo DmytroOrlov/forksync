@@ -1,36 +1,33 @@
 # ForkSync
 
-ForkSync is a small autonomous fork-maintenance controller.
+ForkSync aims to make maintenance of software forks
+economically practical through adaptive upstream integration
+and model-assisted engineering.
 
-The current v0.1 implementation lives in `src/` and `tests/`.
-The previous V0 proof of concept is historical engineering evidence,
-retained in Git history, not a database migration input.
+## Current design
 
-## Active governance
+[v0.2 product and design baseline](docs/v0.2-design.md)
 
-- [Engineering constitution (2.0.0)](.specify/memory/constitution.md)
-- [Product contract](specs/001-autonomous-fork-maintenance/spec.md)
-- [Architecture and control flow](specs/001-autonomous-fork-maintenance/plan.md)
-- [Implementation tasks](specs/001-autonomous-fork-maintenance/tasks.md)
+v0.2 is under design. Implementation has not been authorized.
 
-Constitution 2.0.0 remains unchanged for v0.1.
-Planning approval and execution authorization are separate.
+The design baseline records the established product intent,
+maintenance loops, engineering principles, and open questions.
 
-## Documentation
+## Existing implementation
 
-- [Implementation architecture](docs/architecture.md)
-- [Configuration](docs/configuration.md)
+The existing source and tests belong to the previous v0.1
+implementation. They are retained for engineering reference
+and selective reuse.
 
-The approved v0.1 plan defines the active architectural authority.
+They do not define the v0.2 architecture or implementation scope.
 
-## Historical references
+## Design history
 
-- [V0 contract and planning archive](design-history/pre-v01-2026-12-04/README.md)
-- [Pre-V0 extended design archive](design-history/pre-v0-2026-12-03/README.md)
-- Historical acceptance and verification evidence: `evidence/`
+- [v0.1 design and acceptance records](design-history/pre-v02-2026-12-07/README.md)
+- [V0 design archive](design-history/pre-v01-2026-12-04/README.md)
+- [Original extended design](design-history/pre-v0-2026-12-03/README.md)
 
-Historical designs are reference material, not implementation obligations.
-Consult them when relevant to a concrete engineering decision.
+Historical designs and acceptance records are reference material,
+not active requirements or implementation instructions.
 
-S00/S01 acceptance and historical evidence retain their original
-provenance under Constitution 1.0.0.
+Historical source revisions remain available in Git history.

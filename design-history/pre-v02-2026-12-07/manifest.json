@@ -1,0 +1,42 @@
+{
+  ".specify/feature.json": {
+    "bytes": 67,
+    "sha256": "c71c75486f53f821b59e1657128fd0e5cd1530113b417190a24f12d3c136a821"
+  },
+  ".specify/memory/constitution.md": {
+    "bytes": 31595,
+    "sha256": "c252880ff122629018a830da9f945ff40d47b3021cf95622d168c233ef821a7d"
+  },
+  "README.md": {
+    "bytes": 1359,
+    "sha256": "04470df982100383da63efd4ca605fe22b4e8777a18637c83e8c9d8590ebdb50"
+  },
+  "docs/architecture.md": {
+    "bytes": 7086,
+    "sha256": "94be7c2b4d86d7a91314122f439cb983d3770db569285e96e88e329b299426b0"
+  },
+  "docs/configuration.md": {
+    "bytes": 5466,
+    "sha256": "c5945eadc781445331328fdf48cf397de70bf42304b674bfc748b5e37898b325"
+  },
+  "specs/001-autonomous-fork-maintenance/acceptance-s1.json": {
+    "bytes": 4375,
+    "sha256": "4409ef84c09321629bba01d7f26bf8b9d0908fadafac0536d3d706bf38382725"
+  },
+  "specs/001-autonomous-fork-maintenance/acceptance-s2.json": {
+    "bytes": 4395,
+    "sha256": "f52c77fd2f0be0302c798176cfea53dbcff3d8e30b888d7bf4ae1689eb7ee694"
+  },
+  "specs/001-autonomous-fork-maintenance/plan.md": {
+    "bytes": 46474,
+    "sha256": "b71d4f5e3487845d3c80e0ac58a14d6a4cc423f9994a2d4ee59da2499c03b48f"
+  },
+  "specs/001-autonomous-fork-maintenance/spec.md": {
+    "bytes": 61874,
+    "sha256": "3472be24a85cb592271cd5c901f877fca400a8a653550b620ba29eafee02d3a5"
+  },
+  "specs/001-autonomous-fork-maintenance/tasks.md": {
+    "bytes": 45455,
+    "sha256": "d9f3d304968deb83b59794d677d5a540999e3a61382bc1fe2ffdef9506a03bbd"
+  }
+}
