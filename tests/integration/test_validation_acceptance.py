@@ -31,7 +31,6 @@ class CandidateValidationTests(unittest.TestCase):
             self.repository,
             candidate_commit=self.fixture.fork,
             commands=PASS_COMMANDS,
-            checkout=self.fixture.repository.path,
         )
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(result["candidate_commit"], self.fixture.fork)
@@ -42,10 +41,27 @@ class CandidateValidationTests(unittest.TestCase):
             self.repository,
             candidate_commit=self.fixture.fork,
             commands=FAIL_COMMANDS,
-            checkout=self.fixture.repository.path,
         )
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["results"][0]["exit_code"], 3)
+
+    def test_wall_deadline_stops_validation_before_next_command(self) -> None:
+        import time
+
+        started = time.monotonic()
+        result = validate_candidate(
+            self.repository,
+            candidate_commit=self.fixture.fork,
+            commands=(("sleep", "3"), ("true",)),
+            timeout_seconds=0.15,
+        )
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(result["status"], "failed")
+        check, = result["results"]
+        self.assertEqual(check["argv"], ["sleep", "3"])
+        self.assertTrue(check["timed_out"])
+        self.assertFalse(check["writer_quiescence_verified"])
+        self.assertTrue(self.repository.observe().clean)
 
     def test_validation_rejects_dirty_workspace(self) -> None:
         self.fixture.repository.write("conflict.txt", b"dirty\n")
@@ -54,7 +70,6 @@ class CandidateValidationTests(unittest.TestCase):
                 self.repository,
                 candidate_commit=self.fixture.fork,
                 commands=PASS_COMMANDS,
-                checkout=self.fixture.repository.path,
             )
         self.assertEqual(raised.exception.code, "VALIDATION_WORKSPACE_UNVERIFIED")
 
@@ -65,7 +80,6 @@ class CandidateValidationTests(unittest.TestCase):
                 self.repository,
                 candidate_commit=self.fixture.endpoint,
                 commands=PASS_COMMANDS,
-                checkout=self.fixture.repository.path,
             )
         self.assertEqual(raised.exception.code, "VALIDATION_WORKSPACE_UNVERIFIED")
 
@@ -75,9 +89,41 @@ class CandidateValidationTests(unittest.TestCase):
                 self.repository,
                 candidate_commit=self.fixture.fork,
                 commands=(),
-                checkout=self.fixture.repository.path,
             )
         self.assertEqual(raised.exception.code, "VALIDATION_AUTHORITY_EMPTY")
+
+    def test_validation_rejects_independent_checkout_argument(self) -> None:
+        # Reproduced authority defect: validation no longer accepts an
+        # independent checkout that could differ from the repository.
+        from pathlib import Path
+
+        with self.assertRaises(TypeError):
+            validate_candidate(  # type: ignore[call-arg]
+                self.repository,
+                candidate_commit=self.fixture.fork,
+                commands=PASS_COMMANDS,
+                checkout=Path("/tmp"),
+            )
+
+    def test_validation_runs_only_in_repository_checkout(self) -> None:
+        # The approved command's cwd is the repository checkout, so its marker
+        # lands there; validation then fails closed because the workspace is no
+        # longer the exact clean candidate.
+        command = (
+            "python3",
+            "-c",
+            "import pathlib; pathlib.Path('cwd-marker.txt').write_text('ok')",
+        )
+        with self.assertRaises(Hold) as raised:
+            validate_candidate(
+                self.repository,
+                candidate_commit=self.fixture.fork,
+                commands=(command,),
+            )
+        self.assertEqual(raised.exception.code, "VALIDATION_WORKSPACE_UNVERIFIED")
+        self.assertTrue(
+            (self.fixture.repository.path / "cwd-marker.txt").exists()
+        )
 
 
 class ReviewParsingTests(unittest.TestCase):

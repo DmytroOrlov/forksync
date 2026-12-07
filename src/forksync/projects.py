@@ -11,18 +11,21 @@ acceptance itself is performed by the controller through the ordinary mechanism
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .git_engine import GitRepository
 from .knowledge import (
+    KnowledgeDocument,
     MaintenanceKnowledge,
     knowledge_identity,
     load_maintenance_knowledge,
 )
 from .outcomes import ForksyncError, Hold, SecurityViolation
-from .project_inputs import ProjectInputs
+from .project_inputs import ProjectInputs, verify_validation_documents
 from .runtime.authority import (
     NativeProfile,
     authorize_profile,
@@ -63,7 +66,7 @@ def build_profile_identity(
     inference.
     """
 
-    return {
+    identity = {
         "profile_name": profile.name,
         "provider": profile.provider_id,
         "package": profile.package,
@@ -78,6 +81,13 @@ def build_profile_identity(
         "implementation_agent": profile.roles["implementation"],
         "review_agent": profile.roles["review"],
     }
+
+    if inputs.approved_instruction_hashes:
+        instruction_hashes = json.dumps(dict(inputs.approved_instruction_hashes), sort_keys=True)
+        identity["approved_instruction_hashes_sha256"] = hashlib.sha256(
+            instruction_hashes.encode("utf-8")
+        ).hexdigest()
+    return identity
 
 
 def build_frozen_authority(
@@ -159,18 +169,51 @@ def onboard_project(
     build a separate onboarding acceptance subsystem.
     """
 
-    try:
-        knowledge = load_maintenance_knowledge(
-            inputs.knowledge_manifest, authorized_root=inputs.resolved_location
+    # A project is exactly one authorized checkout.  The operator inputs, the
+    # Git repository and the held canonical lock must all name it; otherwise
+    # knowledge or validation authority could be borrowed from a different
+    # repository and frozen against this one.
+    if (
+        repository.checkout != inputs.resolved_location
+        or lock.layout.checkout != repository.checkout
+    ):
+        raise SecurityViolation(
+            "operator inputs, Git repository and repository lock name different checkouts",
+            code="ONBOARDING_CHECKOUT_MISMATCH",
+            stage="onboarding",
         )
-    except ForksyncError as exc:
+
+    checkpoint = store.latest_checkpoint(project_id)
+    accepted_knowledge = checkpoint.review.get("accepted_knowledge") if checkpoint else None
+    try:
+        if accepted_knowledge:
+            documents = {}
+            for kind, identity in accepted_knowledge.items():
+                text = checkpoint.review["keeper_preservation"][kind]["candidate_text"]
+                documents[kind] = KnowledgeDocument(
+                    kind, None, hashlib.sha256(text.encode("utf-8")).hexdigest(), text,
+                )
+                if documents[kind].sha256 != identity["sha256"]:
+                    raise ValueError("retained knowledge hash mismatch")
+            knowledge = MaintenanceKnowledge(**documents)
+        else:
+            manifest = inputs.knowledge_manifest.resolve(strict=True)
+            knowledge = load_maintenance_knowledge(
+                manifest, authorized_root=manifest.parent, excluded_root=repository.checkout,
+            )
+    except (ForksyncError, KeyError, ValueError, OSError, TypeError) as exc:
         raise Hold(
-            f"approved maintenance knowledge cannot be verified: {exc.message}",
+            "approved maintenance knowledge cannot be verified",
             code="ONBOARDING_KNOWLEDGE_UNVERIFIED",
             stage="onboarding",
             next_action="supply the exact approved Contract/Keepers/Seams bytes",
         ) from exc
     authorize_profile(profile, inputs)
+    # A claimed validation-document digest is not authority; verify the actual
+    # approved bytes before freezing anything against them.
+    verify_validation_documents(
+        inputs.validation, root=inputs.resolved_location
+    )
     pair = verify_accepted_pair(
         repository,
         accepted_upstream_commit=accepted_upstream_commit,
@@ -179,12 +222,21 @@ def onboard_project(
     authority = build_frozen_authority(
         inputs=inputs, profile=profile, knowledge=knowledge
     )
+    if checkpoint is not None and authority.as_dict() != checkpoint.authority:
+        raise Hold(
+            "supplied execution authority differs from the accepted checkpoint",
+            code="ONBOARDING_AUTHORITY_CONFLICT", stage="onboarding",
+            next_action="restore the approved model profile and validation authority",
+        )
+    project_authority = (
+        store.get_project(project_id).frozen_authority() if checkpoint else authority
+    )
     project = store.register_project(
         lock,
         project_id,
         accepted_upstream_commit=pair["accepted_upstream"],
         accepted_fork_commit=pair["accepted_fork"],
-        authority=authority,
+        authority=project_authority,
     )
     return OnboardedProject(
         project=project,
@@ -200,7 +252,7 @@ def knowledge_summary(knowledge: MaintenanceKnowledge) -> dict[str, Any]:
 
     return {
         "identities": dict(knowledge_identity(knowledge)),
-        "contract_path": str(knowledge.contract.path),
-        "keepers_path": str(knowledge.keepers.path),
-        "seams_path": str(knowledge.seams.path),
+        "contract_path": str(knowledge.contract.path) if knowledge.contract.path else None,
+        "keepers_path": str(knowledge.keepers.path) if knowledge.keepers.path else None,
+        "seams_path": str(knowledge.seams.path) if knowledge.seams.path else None,
     }

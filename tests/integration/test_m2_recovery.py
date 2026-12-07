@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from forksync.git_engine import OperationAuthority
+from forksync.maintenance import recover_run
 from forksync.outcomes import ForksyncError, Hold
 from forksync.store import QuiescenceEvidence
 from tests.support.m2_harness import M2Harness
@@ -92,6 +93,11 @@ class M2RecoveryTests(unittest.TestCase):
         self.assertIsNone(harness.store.pending_effect())
 
     def test_accepted_ref_cas_completes_checkpoint_after_restart(self) -> None:
+        for checkpoint_already_completed in (False, True):
+            with self.subTest(checkpoint_already_completed=checkpoint_already_completed):
+                self.check_promotion_recovery(checkpoint_already_completed)
+
+    def check_promotion_recovery(self, checkpoint_already_completed: bool) -> None:
         harness = M2Harness(self, prefix="m2-recovery-cas")
         candidate = harness.progress_to_candidate()
         harness.resolve_all_obligations()
@@ -113,10 +119,22 @@ class M2RecoveryTests(unittest.TestCase):
         )
         self.assertTrue(update.updated)
         harness.restart()
-        reconciliation = harness.store.reconcile_pending_effect(
-            harness.lock, harness.repository
-        )
-        self.assertEqual(reconciliation.status, "completed")
+        if checkpoint_already_completed:
+            harness.store.reconcile_pending_effect(harness.lock, harness.repository)
+            harness.restart()
+            harness.fixture.repository.write("operator-work.txt", b"unattributed\n")
+            with self.assertRaises(Hold) as held:
+                recover_run(store=harness.store, lock=harness.lock, repository=harness.repository)
+            self.assertEqual(held.exception.code, "GIT_WORKSPACE_DIRTY")
+            self.assertEqual(harness.repository.observe().head, candidate.commit_id)
+            self.assertEqual((harness.repository.checkout / "operator-work.txt").read_bytes(), b"unattributed\n")
+            harness.fixture.repository.remove("operator-work.txt")
+        result = recover_run(store=harness.store, lock=harness.lock, repository=harness.repository)
+        self.assertEqual(result["status"], "completed")
+        workspace = harness.repository.observe()
+        self.assertEqual(workspace.branch, harness.run.original_branch)
+        self.assertEqual(workspace.head, harness.run.original_head_commit)
+        self.assertTrue(workspace.clean)
         checkpoint = harness.store.checkpoint_for_operation(effect.operation_id)
         self.assertIsNotNone(checkpoint)
         self.assertEqual(checkpoint.candidate_commit, candidate.commit_id)
@@ -139,6 +157,19 @@ class M2RecoveryTests(unittest.TestCase):
             harness.repository.ref_value(harness.accepted_ref),
             candidate.commit_id,
         )
+
+        next_run = harness.store.create_run(
+            harness.lock, harness.repository, "run_after_recovery", project_id=harness.project.project_id,
+            pinned_target_commit=harness.fixture.target, limits={"turns": 5}, original_branch="main",
+        )
+        next_attempt = harness.store.start_endpoint_attempt(
+            harness.lock, harness.repository, "att_after_recovery", run_id=next_run.run_id,
+            endpoint_commit=harness.fixture.target,
+        )
+        self.assertEqual(next_run.base_fork_commit, candidate.commit_id)
+        self.assertEqual(harness.store.prepare_draft(
+            harness.lock, harness.repository, next_attempt.attempt_id,
+        ).attempt.status, "drafted")
 
     def test_ref_still_old_reports_retry_without_claiming_acceptance(self) -> None:
         harness = M2Harness(self, prefix="m2-recovery-retry")

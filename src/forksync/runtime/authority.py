@@ -637,7 +637,7 @@ def require_ambient_isolation(
 def scan_checkout_authority(
     checkout: Path,
     *,
-    approved_instruction_hashes: Mapping[str, str] | None = None,
+    approved_instruction_hashes: Mapping[str, str | tuple[str, ...]] | None = None,
     project_configuration_inert: bool = False,
 ) -> None:
     """Reject candidate config or instruction sources inside the checkout.
@@ -690,7 +690,8 @@ def scan_checkout_authority(
                 except OSError:
                     found.append(f"{path.relative_to(root)} (unreadable)")
                     continue
-                if approved.get(str(path.relative_to(root))) == digest:
+                identities = approved.get(str(path.relative_to(root)), ())
+                if digest in ((identities,) if isinstance(identities, str) else identities):
                     continue
                 found.append(f"{path.relative_to(root)} ({digest})")
             elif project_configuration_inert:
@@ -763,18 +764,41 @@ def prepare_native_environment(
     inputs: ProjectInputs,
     *,
     approved_ambient: Mapping[str, str | None] | None = None,
+    instance_root: Path | str | None = None,
 ) -> NativeEnvironment:
-    """Create one fresh private native environment and trusted profile."""
+    """Create one fresh private native environment and trusted profile.
+
+    ``instance_root`` is an optional fresh runtime instance directory beneath
+    the approved profile root.  A repeated run uses a new instance directory
+    while the approved profile authority stays fixed, so native environment
+    preparation never collides with a prior run's existing root.
+    """
 
     authorize_profile(profile, inputs)
-    root = inputs.profile.root.resolve(strict=False)
+    approved_root = inputs.profile.root.resolve(strict=False)
     checkout = inputs.resolved_location
-    if root == checkout or root.is_relative_to(checkout) or checkout.is_relative_to(root):
+    if (
+        approved_root == checkout
+        or approved_root.is_relative_to(checkout)
+        or checkout.is_relative_to(approved_root)
+    ):
         raise SecurityViolation(
             "native profile root must be separate from the authorized checkout",
             code="AUTH_PROFILE_UNTRUSTED",
             stage="authorization",
         )
+    if instance_root is None:
+        root = approved_root
+    else:
+        candidate = Path(instance_root).expanduser().resolve(strict=False)
+        if candidate == approved_root or not candidate.is_relative_to(approved_root):
+            raise SecurityViolation(
+                "fresh runtime instance root is outside the approved profile authority",
+                code="AUTH_PROFILE_UNTRUSTED",
+                stage="authorization",
+            )
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        root = candidate
     root.parent.mkdir(parents=True, exist_ok=True)
     _fresh_private_directory(root)
     directories = {}

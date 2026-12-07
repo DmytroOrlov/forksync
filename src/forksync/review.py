@@ -12,6 +12,7 @@ tree, so a same-tree-but-different-commit candidate cannot reuse a review.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 # The review response schema.  ``schema_version`` pins the shape the controller
@@ -101,6 +102,19 @@ def build_review_prompt(
         "For verdict pass, findings and limitations must both be empty arrays. "
         "Never suppress a material finding or uncertainty to obtain pass.\n"
     )
+    if evidence.get("required_verifications"):
+        header += (
+            'For a pass include a "verified" object keyed by every required verification ID. '
+            "For conflict and prior finding IDs, give a concrete disposition citing the "
+            "candidate source and relevant assertion or check. For keeper IDs, give an "
+            'object with "old_assertion", "new_assertion", "positive_observation", '
+            'and "negative_observation", each a nonempty string citing concrete evidence. '
+            "Quote the keeper ID and exact old and new assertion text from the supplied "
+            'documents. For a newly added keeper use "new keeper" for old_assertion. '
+            "Explain why the same failure is still caught. For knowledge:seams, identify "
+            "the verified ownership change and its source. If evidence is insufficient, "
+            "return findings or inconclusive. An ID or generic pass is insufficient.\n"
+        )
     payload = json.dumps(
         {
             "candidate_commit": candidate_commit,
@@ -113,7 +127,7 @@ def build_review_prompt(
     return header + payload
 
 
-def _inconclusive(candidate_commit: str, candidate_tree: str, reason: str) -> dict[str, Any]:
+def inconclusive_review(candidate_commit: str, candidate_tree: str, reason: str) -> dict[str, Any]:
     return {
         "schema_version": REVIEW_SCHEMA_VERSION,
         "verdict": "inconclusive",
@@ -129,6 +143,8 @@ def parse_review_response(
     *,
     candidate_commit: str,
     candidate_tree: str,
+    required_verifications: tuple[str, ...] = (),
+    allow_knowledge_updates: bool = False,
 ) -> dict[str, Any]:
     """Parse one strict review response, rejecting malformed or contradictory ones.
 
@@ -145,15 +161,16 @@ def parse_review_response(
             parse_constant=_reject_constant,
         )
     except (ValueError, TypeError):
-        return _inconclusive(
+        return inconclusive_review(
             candidate_commit, candidate_tree, "Malformed or contradictory review response"
         )
     if (
         not isinstance(parsed, dict)
-        or set(parsed) != REVIEW_RESPONSE_FIELDS
+        or set(parsed) - {"verified", "knowledge_updates"} != REVIEW_RESPONSE_FIELDS
         or parsed["schema_version"] != REVIEW_SCHEMA_VERSION
         or parsed["reviewed_candidate_commit"] != candidate_commit
         or parsed["reviewed_candidate_tree"] != candidate_tree
+        or not isinstance(parsed["verdict"], str)
         or parsed["verdict"] not in REVIEW_VERDICTS
         or not isinstance(parsed["findings"], list)
         or not isinstance(parsed["limitations"], list)
@@ -162,7 +179,7 @@ def parse_review_response(
             for item in parsed["limitations"]
         )
     ):
-        return _inconclusive(
+        return inconclusive_review(
             candidate_commit,
             candidate_tree,
             "Review response shape, candidate identity or verdict is invalid",
@@ -182,20 +199,49 @@ def parse_review_response(
                 for item in finding["evidence"]
             )
         ):
-            return _inconclusive(
+            return inconclusive_review(
                 candidate_commit, candidate_tree, "Invalid review finding structure"
             )
     if parsed["verdict"] == "pass" and (
         parsed["findings"] or parsed["limitations"]
     ):
-        return _inconclusive(
+        return inconclusive_review(
             candidate_commit, candidate_tree, "Contradictory pass verdict with findings"
         )
     if parsed["verdict"] == "findings" and not parsed["findings"]:
-        return _inconclusive(
+        return inconclusive_review(
             candidate_commit, candidate_tree, "Findings verdict without findings"
         )
+    if parsed["verdict"] == "pass":
+        verified = parsed.get("verified", {})
+        updates = parsed.get("knowledge_updates", {})
+        if (not isinstance(updates, dict) or set(updates) - {"keepers", "seams"}
+            or any(not isinstance(value, str) or not value.strip() for value in updates.values())
+            or (updates and not allow_knowledge_updates)):
+            return inconclusive_review(candidate_commit, candidate_tree, "Invalid knowledge updates")
+        required = set(required_verifications)
+        if "keepers" in updates:
+            required.update(keeper_ids(updates["keepers"]))
+        if "seams" in updates:
+            required.add("knowledge:seams")
+        if not isinstance(verified, dict) or set(verified) != required:
+            return inconclusive_review(candidate_commit, candidate_tree, "Missing exact review verifications")
+        for identifier, observation in verified.items():
+            if identifier.startswith("KEEPER-"):
+                if not isinstance(observation, dict) or set(observation) != {
+                    "old_assertion", "new_assertion", "positive_observation", "negative_observation",
+                }:
+                    return inconclusive_review(candidate_commit, candidate_tree, "Missing keeper assertion mapping")
+                details = observation.values()
+            else:
+                details = (observation,)
+            if any(not isinstance(detail, str) or not detail.strip() for detail in details):
+                return inconclusive_review(candidate_commit, candidate_tree, "Empty review verification")
     return parsed
+
+
+def keeper_ids(text: str) -> set[str]:
+    return set(re.findall(r"\bKEEPER-[A-Za-z0-9_-]+\b", text))
 
 
 def review_status(verdict: str) -> str:
@@ -225,4 +271,5 @@ def build_review_evidence(
         "reviewer_session_id": reviewer_session_id,
         "implementer_session_ids": list(implementer_session_ids),
         "validation_status": validation.get("status"),
+        "verified": parsed.get("verified", {}),
     }

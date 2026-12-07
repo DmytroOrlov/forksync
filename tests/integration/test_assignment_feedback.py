@@ -46,8 +46,8 @@ class AssignmentPlanTests(unittest.TestCase):
     def test_builds_exact_path_assignment(self) -> None:
         assignments = build_assignments(
             self._plan("src/a.ts"),
+            scope="test",
             checkout=self.checkout,
-            anchor_commit="c" * 40,
         )
         self.assertEqual(len(assignments), 1)
         self.assertEqual(assignments[0].edit_paths, (b"src/a.ts",))
@@ -57,8 +57,8 @@ class AssignmentPlanTests(unittest.TestCase):
         with self.assertRaises(SecurityViolation):
             build_assignments(
                 self._plan("../escape.ts"),
+                scope="test",
                 checkout=self.checkout,
-                anchor_commit="c" * 40,
             )
 
     def test_rejects_wildcard_prefix(self) -> None:
@@ -66,16 +66,16 @@ class AssignmentPlanTests(unittest.TestCase):
         with self.assertRaises(SecurityViolation):
             build_assignments(
                 self._plan("src/*"),
+                scope="test",
                 checkout=self.checkout,
-                anchor_commit="c" * 40,
             )
 
     def test_rejects_missing_parent_directory(self) -> None:
         with self.assertRaises(SecurityViolation):
             build_assignments(
                 self._plan("does/not/exist.ts"),
+                scope="test",
                 checkout=self.checkout,
-                anchor_commit="c" * 40,
             )
 
     def test_prompt_binds_anchor_paths_and_criteria(self) -> None:

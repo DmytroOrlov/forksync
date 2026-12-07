@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+import signal
+import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -47,6 +51,7 @@ class CommandResult:
     timed_out: bool
     stdout_truncated: bool
     stderr_truncated: bool
+    writer_quiescence_verified: bool = True
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -55,6 +60,7 @@ class CommandResult:
             "stdout": self.stdout,
             "stderr": self.stderr,
             "timed_out": self.timed_out,
+            "writer_quiescence_verified": self.writer_quiescence_verified,
             "stdout_truncated": self.stdout_truncated,
             "stderr_truncated": self.stderr_truncated,
         }
@@ -72,11 +78,14 @@ def _require_workspace_at_candidate(
     candidate_commit: str,
     *,
     phase: str,
+    expected_branch: str | None,
 ) -> None:
     """Bind validation to the exact candidate workspace before and after."""
 
     observation = repository.observe()
-    if observation.head != candidate_commit or not observation.clean:
+    if (observation.head != candidate_commit or not observation.clean
+        or (expected_branch is not None and observation.branch != expected_branch)
+    ):
         raise Hold(
             f"validation {phase}: the workspace is not the exact clean candidate "
             f"{candidate_commit} (head={observation.head}, clean={observation.clean})",
@@ -89,53 +98,53 @@ def _require_workspace_at_candidate(
 def _run_command(
     argv: tuple[str, ...],
     checkout: Path,
-    timeout_seconds: float,
+    deadline: float,
     environment: dict[str, str],
+    interrupted: Callable[[], bool] | None,
 ) -> CommandResult:
-    try:
-        completed = subprocess.run(
-            list(argv),
-            cwd=str(checkout),
-            env=environment,
-            shell=False,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=timeout_seconds,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        stdout, stdout_truncated = _retain(exc.stdout)
-        stderr, stderr_truncated = _retain(exc.stderr)
+    # File-backed output avoids waiting on a descendant that inherited a pipe.
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        try:
+            process = subprocess.Popen(
+                argv, cwd=checkout, env=environment, stdin=subprocess.DEVNULL,
+                stdout=stdout_file, stderr=stderr_file, start_new_session=True,
+            )
+        except OSError as exc:
+            return CommandResult(
+                argv, None, "", f"validation command could not run: {exc}",
+                False, False, False,
+            )
+        timed_out = False
+        while process.poll() is None:
+            remaining = deadline - time.monotonic()
+            timed_out = remaining <= 0
+            if timed_out or (interrupted is not None and interrupted()):
+                break
+            try:
+                process.wait(timeout=min(remaining, 0.1))
+            except subprocess.TimeoutExpired:
+                continue
+        uncertain = process.returncode is None
+        try:
+            os.killpg(process.pid, signal.SIGKILL if uncertain else 0)
+        except ProcessLookupError:
+            pass
+        else:
+            # Even a successful leader can leave a writer in its process group.
+            uncertain = True
+        if process.returncode is None:
+            try:
+                process.wait(timeout=0.2)
+            except subprocess.TimeoutExpired:
+                pass
+        stdout_file.seek(0)
+        stderr_file.seek(0)
+        stdout, stdout_truncated = _retain(stdout_file.read(MAX_RETAINED_OUTPUT_BYTES + 1))
+        stderr, stderr_truncated = _retain(stderr_file.read(MAX_RETAINED_OUTPUT_BYTES + 1))
         return CommandResult(
-            argv=argv,
-            exit_code=None,
-            stdout=stdout,
-            stderr=stderr,
-            timed_out=True,
-            stdout_truncated=stdout_truncated,
-            stderr_truncated=stderr_truncated,
+            argv, process.returncode, stdout, stderr,
+            timed_out, stdout_truncated, stderr_truncated, not uncertain,
         )
-    except OSError as exc:
-        return CommandResult(
-            argv=argv,
-            exit_code=None,
-            stdout="",
-            stderr=f"validation command could not run: {exc}",
-            timed_out=False,
-            stdout_truncated=False,
-            stderr_truncated=False,
-        )
-    stdout, stdout_truncated = _retain(completed.stdout)
-    stderr, stderr_truncated = _retain(completed.stderr)
-    return CommandResult(
-        argv=argv,
-        exit_code=completed.returncode,
-        stdout=stdout,
-        stderr=stderr,
-        timed_out=False,
-        stdout_truncated=stdout_truncated,
-        stderr_truncated=stderr_truncated,
-    )
 
 
 def validate_candidate(
@@ -143,16 +152,19 @@ def validate_candidate(
     *,
     candidate_commit: str,
     commands: tuple[tuple[str, ...], ...],
-    checkout: Path,
     timeout_seconds: float = DEFAULT_VALIDATION_TIMEOUT_SECONDS,
     environment: dict[str, str] | None = None,
+    interrupted: Callable[[], bool] | None = None,
+    expected_branch: str | None = None,
 ) -> dict[str, Any]:
     """Run every approved validation argv against the exact candidate.
 
     Success requires the workspace to be the exact clean candidate before and
-    after the checks and every approved command to exit 0.  The returned record
-    is bound to ``candidate_commit`` and carries the real exit status and the
-    retained output of each check, ready for the store's candidate evidence.
+    after the checks and every approved command to exit 0.  Validation always
+    runs in the repository's own authorized checkout; there is no independent
+    checkout choice that could validate one repository while reporting another.
+    The returned record is bound to ``candidate_commit`` and carries the real
+    exit status and retained output of each check.
     """
 
     if not commands:
@@ -162,15 +174,25 @@ def validate_candidate(
             stage="validation",
             next_action="supply approved validation entry points for this project",
         )
+    checkout = repository.checkout
     run_env = dict(environment if environment is not None else _VALIDATION_ENVIRONMENT)
-    _require_workspace_at_candidate(repository, candidate_commit, phase="before")
-    results = [
-        _run_command(argv, Path(checkout), timeout_seconds, run_env)
-        for argv in commands
-    ]
-    _require_workspace_at_candidate(repository, candidate_commit, phase="after")
+    _require_workspace_at_candidate(repository, candidate_commit, phase="before", expected_branch=expected_branch)
+    deadline = time.monotonic() + min(timeout_seconds, DEFAULT_VALIDATION_TIMEOUT_SECONDS)
+    results = []
+    for argv in commands:
+        if time.monotonic() >= deadline or (interrupted is not None and interrupted()):
+            raise Hold(
+                "validation stopped before all approved commands ran",
+                code="VALIDATION_STOPPED", stage="validation",
+                next_action="inspect the retained validation effect",
+            )
+        result = _run_command(argv, checkout, deadline, run_env, interrupted)
+        results.append(result)
+        if not result.writer_quiescence_verified:
+            break
+    _require_workspace_at_candidate(repository, candidate_commit, phase="after", expected_branch=expected_branch)
     succeeded = all(
-        result.exit_code == 0 and not result.timed_out for result in results
+        result.exit_code == 0 and result.writer_quiescence_verified for result in results
     )
     return {
         "candidate_commit": candidate_commit,

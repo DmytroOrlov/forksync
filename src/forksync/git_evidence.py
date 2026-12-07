@@ -12,10 +12,12 @@ controller authority.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterable
 
 from .git_engine import GitRepository, encode_path
+from .outcomes import ForksyncError
 
 # Evidence bounds.  A single evidence pack must stay inside the native prompt
 # bound (ProjectInputs.limits.max_prompt_bytes, default 128 KiB) together with
@@ -277,34 +279,74 @@ def build_feasibility_evidence(
     return FeasibilityEvidence(payload=payload)
 
 
+def _authorized_commit(
+    repository: GitRepository,
+    value: Any,
+    allowed_commits: frozenset[str],
+    *,
+    label: str,
+) -> str:
+    """Resolve one explicit object id and require it to be authorized.
+
+    A request may name only an explicit full/abbreviated object id that resolves
+    to a commit the controller already authorized for this assignment.  Symbolic
+    refs (``HEAD``, branch names) and any other commit are rejected so a request
+    cannot widen the evidence boundary.
+    """
+
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{7,64}", value):
+        raise ValueError(f"{label} must be an explicit object id")
+    try:
+        resolved = repository.resolve_commit(value)
+    except ForksyncError as exc:
+        raise ValueError(f"{label} does not resolve to a commit") from exc
+    if resolved not in allowed_commits:
+        raise ValueError(f"{label} is outside the authorized evidence commits")
+    return resolved
+
+
 def resolve_evidence_request(
     repository: GitRepository,
     request: dict[str, Any],
     *,
     allowed_commit: str,
+    allowed_commits: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Resolve one narrowly structured evidence request.
 
     The planner and implementer may request only bounded reads of Git objects
     and history that the controller has already authorized for this assignment:
-    a source blob at the authorized commit, a tree inventory, or the changed
-    paths between two authorized commits.  Arbitrary argv, shell and repository
-    mutation are not representable here.  Requests naming a commit other than
-    the authorized one are rejected.
+    a source blob at an authorized commit, a tree inventory, the changed paths
+    between two authorized commits, or ancestry between two authorized commits.
+    Arbitrary argv, shell and repository mutation are not representable here.
+    Requests naming any commit outside the authorized set are rejected.
     """
 
+    authorized = frozenset(allowed_commits or (allowed_commit,))
+    if allowed_commit not in authorized:
+        authorized = authorized | {allowed_commit}
     kind = request.get("kind")
     if kind == "read_source":
         path = request.get("path")
         if not isinstance(path, str) or not path:
             raise ValueError("read_source requires a path")
-        return read_source_at(
-            repository, allowed_commit, os.fsencode(path)
+        commit = _authorized_commit(
+            repository,
+            request.get("commit", allowed_commit),
+            authorized,
+            label="read_source commit",
         )
+        return read_source_at(repository, commit, os.fsencode(path))
     if kind == "tree_inventory":
-        entries = repository.tree_entries(allowed_commit)
+        commit = _authorized_commit(
+            repository,
+            request.get("commit", allowed_commit),
+            authorized,
+            label="tree_inventory commit",
+        )
+        entries = repository.tree_entries(commit)
         return {
-            "commit": allowed_commit,
+            "commit": commit,
             "entries": [
                 {"mode": e.mode, "type": e.object_type, "path": _text(e.path)}
                 for e in entries[:MAX_PATHS_PER_SECTION]
@@ -312,20 +354,37 @@ def resolve_evidence_request(
             "truncated": len(entries) > MAX_PATHS_PER_SECTION,
         }
     if kind == "changed_paths":
-        other = request.get("other_commit")
-        if not isinstance(other, str) or not other:
-            raise ValueError("changed_paths requires other_commit")
-        changes = repository.changed_paths(allowed_commit, other)
+        base = _authorized_commit(
+            repository,
+            request.get("base_commit", allowed_commit),
+            authorized,
+            label="changed_paths base commit",
+        )
+        other = _authorized_commit(
+            repository,
+            request.get("other_commit"),
+            authorized,
+            label="changed_paths other commit",
+        )
+        changes = repository.changed_paths(base, other)
         return {
-            "from": allowed_commit,
+            "from": base,
             "to": other,
             "changed": _format_changes(changes, limit=MAX_PATHS_PER_SECTION),
         }
     if kind == "is_ancestor":
-        ancestor = request.get("ancestor")
-        descendant = request.get("descendant")
-        if not isinstance(ancestor, str) or not isinstance(descendant, str):
-            raise ValueError("is_ancestor requires ancestor and descendant")
+        ancestor = _authorized_commit(
+            repository,
+            request.get("ancestor"),
+            authorized,
+            label="is_ancestor ancestor",
+        )
+        descendant = _authorized_commit(
+            repository,
+            request.get("descendant"),
+            authorized,
+            label="is_ancestor descendant",
+        )
         return {
             "ancestor": ancestor,
             "descendant": descendant,

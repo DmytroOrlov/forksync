@@ -86,11 +86,16 @@ SHA-256:
 }
 ```
 
-Document paths are relative to the authorized checkout and must resolve inside
-it. The loader verifies the exact supplied bytes; a changed document fails
-closed. The Contract, Keepers, Seams identities, the validation authority and the
-profile identity are frozen together into the acceptance authority and bound to
-the run, candidate and accepted checkpoint.
+Place the manifest and its UTF-8 documents outside the maintained checkout.
+Document paths are relative to the resolved manifest directory and must stay
+within it. ForkSync hashes the same bytes it decodes. Before initial acceptance,
+a changed bootstrap document fails admission.
+
+After acceptance, ForkSync loads the exact document snapshots recorded in the
+latest checkpoint. The Contract stays fixed. Independent review can record
+verified Keeper and Seam updates against an exact candidate and its validation
+evidence. ForkSync records the resulting identities with the checkpoint. The
+bootstrap files are never rewritten.
 
 ## Validation authority (`validation`)
 

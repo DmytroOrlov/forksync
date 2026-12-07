@@ -21,7 +21,7 @@ KNOWLEDGE_KINDS = ("contract", "keepers", "seams")
 @dataclass(frozen=True)
 class KnowledgeDocument:
     kind: str
-    path: Path
+    path: Path | None
     sha256: str
     text: str
 
@@ -47,14 +47,6 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"duplicate key: {key}")
         result[key] = value
     return result
-
-
-def _hash_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _canonical_document_path(path: Path, *, root: Path) -> Path:
@@ -89,7 +81,7 @@ def _canonical_document_path(path: Path, *, root: Path) -> Path:
 
 
 def load_maintenance_knowledge(
-    manifest_path: Path | str, *, authorized_root: Path | str
+    manifest_path: Path | str, *, authorized_root: Path | str, excluded_root: Path | None = None
 ) -> MaintenanceKnowledge:
     """Load exactly one Contract, Keepers and Seams document.
 
@@ -99,6 +91,10 @@ def load_maintenance_knowledge(
     manifest = Path(manifest_path).expanduser()
     root = Path(authorized_root).expanduser()
     try:
+        manifest = manifest.resolve(strict=True)
+        if excluded_root is not None and manifest.is_relative_to(excluded_root):
+            raise SecurityViolation("knowledge manifest is inside the checkout",
+                                    code="KNOWLEDGE_PATH_UNTRUSTED", stage="knowledge")
         payload = json.loads(
             manifest.read_text(encoding="utf-8"),
             object_pairs_hook=_unique_object,
@@ -152,21 +148,22 @@ def load_maintenance_knowledge(
                 stage="knowledge",
             )
         path = _canonical_document_path(Path(entry["path"]), root=root)
-        observed = _hash_file(path)
+        if excluded_root is not None and path.is_relative_to(excluded_root):
+            raise SecurityViolation("knowledge document is inside the checkout",
+                                    code="KNOWLEDGE_PATH_UNTRUSTED", stage="knowledge")
+        try:
+            content = path.read_bytes()
+            text = content.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise SecurityViolation("knowledge document is not readable UTF-8",
+                                    code="KNOWLEDGE_UNAVAILABLE", stage="knowledge") from exc
+        observed = hashlib.sha256(content).hexdigest()
         if observed != expected.lower():
             raise SecurityViolation(
                 f"knowledge document changed: {kind}",
                 code="KNOWLEDGE_IDENTITY_MISMATCH",
                 stage="knowledge",
             )
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise SecurityViolation(
-                f"knowledge document is not readable UTF-8: {kind}",
-                code="KNOWLEDGE_UNAVAILABLE",
-                stage="knowledge",
-            ) from exc
         if not text.strip():
             raise SecurityViolation(
                 f"knowledge document is empty: {kind}",

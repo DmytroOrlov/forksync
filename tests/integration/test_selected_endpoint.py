@@ -133,6 +133,32 @@ class SelectedEndpointIntervalTests(unittest.TestCase):
             )
         )
 
+    def test_evidence_request_only_authorized_commits(self) -> None:
+        from forksync.git_evidence import resolve_evidence_request
+
+        # A commit outside the authorized set is rejected.
+        with self.assertRaises(ValueError):
+            resolve_evidence_request(
+                self.repository,
+                {"kind": "changed_paths", "other_commit": self.fixture.target},
+                allowed_commit=self.fixture.endpoint,
+            )
+        # An explicitly authorized commit resolves.
+        result = resolve_evidence_request(
+            self.repository,
+            {"kind": "changed_paths", "other_commit": self.fixture.target},
+            allowed_commit=self.fixture.endpoint,
+            allowed_commits={self.fixture.endpoint, self.fixture.target},
+        )
+        self.assertIn("changed", result)
+        # Symbolic refs are not accepted as authorized commit identities.
+        with self.assertRaises(ValueError):
+            resolve_evidence_request(
+                self.repository,
+                {"kind": "read_source", "commit": "HEAD", "path": "conflict.txt"},
+                allowed_commit=self.fixture.endpoint,
+            )
+
 
 class FeasibilityPromptTests(unittest.TestCase):
     def test_prompt_binds_exact_endpoint_and_evidence(self) -> None:

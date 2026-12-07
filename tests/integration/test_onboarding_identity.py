@@ -35,7 +35,7 @@ class OnboardingIdentityTests(unittest.TestCase):
         self.repository = GitRepository.open(self.checkout)
         self.store = Store(self.store_path)
         self.addCleanup(self.store.close)
-        self.manifest, self.identities = write_knowledge(self.checkout)
+        self.manifest, self.identities = write_knowledge(self.fixture.repository.root / "knowledge")
         self.profile = build_profile()
         self.inputs = build_inputs(
             checkout=self.checkout,
@@ -95,10 +95,108 @@ class OnboardingIdentityTests(unittest.TestCase):
     def test_onboarding_rejects_changed_knowledge(self) -> None:
         # Tampering with a knowledge document after the manifest was written
         # fails closed: the exact approved bytes are required.
-        (self.checkout / "contract.md").write_text("# Tampered\n", encoding="utf-8")
+        (self.manifest.parent / "contract.md").write_text("# Tampered\n", encoding="utf-8")
         with self.assertRaises(Hold) as raised:
             self._onboard()
         self.assertEqual(raised.exception.code, "ONBOARDING_KNOWLEDGE_UNVERIFIED")
+
+    def test_onboarding_rejects_document_symlink_into_checkout(self) -> None:
+        document = self.manifest.parent / "contract.md"
+        inside = self.checkout / "contract.md"
+        inside.write_bytes(document.read_bytes())
+        document.unlink()
+        document.symlink_to(inside)
+        with self.assertRaises(Hold) as raised:
+            self._onboard()
+        self.assertEqual(raised.exception.code, "ONBOARDING_KNOWLEDGE_UNVERIFIED")
+
+    def test_onboarding_rejects_checkout_mismatch(self) -> None:
+        # Reproduced authority defect: repository A must not be registered using
+        # approved inputs and knowledge from an unrelated repository B.
+        other = build_merge_fixture()
+        self.addCleanup(other.repository.close)
+        other_manifest, _ = write_knowledge(other.repository.path)
+        other_inputs = build_inputs(
+            checkout=other.repository.path,
+            profile=self.profile,
+            manifest=other_manifest,
+            executable_path=Path("/opt/fake/opencode"),
+            executable_sha256="e" * 64,
+            executable_version="0.0.0-test",
+            profile_root=other.repository.root / "native",
+        )
+        with self.assertRaises(SecurityViolation) as raised:
+            onboard_project(
+                self.store,
+                self.lock,
+                self.repository,
+                inputs=other_inputs,
+                profile=self.profile,
+                project_id="prj_cross_checkout",
+                accepted_upstream_commit=self.fixture.base,
+                accepted_fork_commit=self.fixture.fork,
+            )
+        self.assertEqual(raised.exception.code, "ONBOARDING_CHECKOUT_MISMATCH")
+        self.assertIsNone(self.store._project_or_none("prj_cross_checkout"))
+
+    def test_onboarding_rejects_unverified_validation_document(self) -> None:
+        # Reproduced authority defect: a claimed validation-document digest is
+        # not authority when the file does not exist.
+        inputs = build_inputs(
+            checkout=self.checkout,
+            profile=self.profile,
+            manifest=self.manifest,
+            executable_path=Path("/opt/fake/opencode"),
+            executable_sha256="e" * 64,
+            executable_version="0.0.0-test",
+            profile_root=self.fixture.repository.root / "native-unverified",
+            validation_documents={"missing-validation.md": "a" * 64},
+        )
+        with self.assertRaises(SecurityViolation) as raised:
+            onboard_project(
+                self.store,
+                self.lock,
+                self.repository,
+                inputs=inputs,
+                profile=self.profile,
+                project_id="prj_missing_doc",
+                accepted_upstream_commit=self.fixture.base,
+                accepted_fork_commit=self.fixture.fork,
+            )
+        self.assertEqual(raised.exception.code, "VALIDATION_DOCUMENT_UNAVAILABLE")
+        self.assertIsNone(self.store._project_or_none("prj_missing_doc"))
+
+    def test_onboarding_rejects_changed_validation_document(self) -> None:
+        import hashlib
+
+        document = self.checkout / "validation-input.txt"
+        document.write_text("approved bytes\n", encoding="utf-8")
+        digest = hashlib.sha256(document.read_bytes()).hexdigest()
+        inputs = build_inputs(
+            checkout=self.checkout,
+            profile=self.profile,
+            manifest=self.manifest,
+            executable_path=Path("/opt/fake/opencode"),
+            executable_sha256="e" * 64,
+            executable_version="0.0.0-test",
+            profile_root=self.fixture.repository.root / "native-changed",
+            validation_documents={"validation-input.txt": digest},
+        )
+        document.write_text("tampered bytes\n", encoding="utf-8")
+        with self.assertRaises(SecurityViolation) as raised:
+            onboard_project(
+                self.store,
+                self.lock,
+                self.repository,
+                inputs=inputs,
+                profile=self.profile,
+                project_id="prj_changed_doc",
+                accepted_upstream_commit=self.fixture.base,
+                accepted_fork_commit=self.fixture.fork,
+            )
+        self.assertEqual(
+            raised.exception.code, "VALIDATION_DOCUMENT_IDENTITY_MISMATCH"
+        )
 
     def test_onboarding_rejects_profile_mismatch(self) -> None:
         # A profile that does not match the operator inputs is not authorized.

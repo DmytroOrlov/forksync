@@ -9,11 +9,13 @@ candidate's sole-endpoint-parent topology.
 
 from __future__ import annotations
 
+import sqlite3
 import unittest
 
 from forksync.outcomes import Hold, SecurityViolation
 from forksync.store import (
     FrozenAuthority,
+    _PREVIOUS_SCHEMA_OBJECTS,
     RepositoryLock,
     Store,
     accepted_ref_for,
@@ -133,6 +135,37 @@ class InitialAcceptanceTests(unittest.TestCase):
         self.assertEqual(
             self.repository.ref_value("refs/heads/main"), self.fixture.fork
         )
+
+    def test_retry_preserves_rejected_initial_evidence_across_store_upgrade(self) -> None:
+        run, attempt = self._run_and_attempt()
+        first = self.store.register_initial_candidate(
+            self.lock, self.repository, run.run_id, attempt.attempt_id, candidate_id="cand_rejected",
+        )
+        evidence = {"candidate_commit": first.commit_id, "status": "failed"}
+        self.store.record_validation_evidence(self.lock, first.candidate_id, evidence)
+
+        # Recreate the prior S3 candidate uniqueness constraint around the
+        # retained record before reopening the database with the new Store.
+        path = self.store.path
+        self.store.close()
+        with sqlite3.connect(path) as connection:
+            connection.executescript(
+                "PRAGMA legacy_alter_table = ON; ALTER TABLE candidate RENAME TO candidate_test; "
+                + _PREVIOUS_SCHEMA_OBJECTS["table", "candidate"] + "; "
+                "INSERT INTO candidate SELECT * FROM candidate_test; DROP TABLE candidate_test; "
+                + _PREVIOUS_SCHEMA_OBJECTS["index", "candidate_attempt_idx"] + "; "
+                "UPDATE store_schema SET version = 1; PRAGMA user_version = 1;"
+            )
+        with Store(path) as reopened:
+            self.assertEqual(reopened.get_candidate(first.candidate_id).validation, evidence)
+            retry = reopened.register_initial_candidate(
+                self.lock, self.repository, run.run_id, attempt.attempt_id, candidate_id="cand_retry",
+            )
+            self.assertEqual(retry.commit_id, first.commit_id)
+            self.assertEqual(retry.tree_id, first.tree_id)
+            self.assertEqual(reopened.get_candidate(first.candidate_id).status, "rejected")
+            self.assertEqual(reopened.get_candidate(first.candidate_id).validation, evidence)
+            self.assertFalse(retry.validation)
 
     def test_initial_acceptance_requires_clean_checkout_at_fork(self) -> None:
         run, attempt = self._run_and_attempt()

@@ -191,6 +191,7 @@ def create_session(
     *,
     location: Path | str,
     session_id: str | None = None,
+    deadline_seconds: float | None = None,
 ) -> SessionIdentity:
     """Create or safely recover the exact authorized session identity."""
 
@@ -202,6 +203,7 @@ def create_session(
         model=authorized.model,
         location=directory,
         permissions=authorized.permissions,
+        deadline_seconds=deadline_seconds,
     )
     identity = session_identity(
         data,
@@ -228,10 +230,11 @@ def get_session_identity(
     *,
     session_id: str,
     location: Path | str,
+    deadline_seconds: float | None = None,
 ) -> SessionIdentity:
     """Verify owner, agent, model and location without judging permissions."""
 
-    data = client.get_session(session_id)
+    data = client.get_session(session_id, deadline_seconds=deadline_seconds)
     return session_identity(
         data,
         expected_id=session_id,
@@ -248,9 +251,11 @@ def get_verified_session(
     *,
     session_id: str,
     location: Path | str,
+    deadline_seconds: float | None = None,
 ) -> SessionIdentity:
     identity = get_session_identity(
-        client, authorized, session_id=session_id, location=location
+        client, authorized, session_id=session_id, location=location,
+        deadline_seconds=deadline_seconds,
     )
     if identity.permissions != authorized.permissions:
         raise Hold(
@@ -277,15 +282,21 @@ def replace_permissions(
     pending approval before the PATCH effect.
     """
 
+    deadline = time.monotonic() + quiescence_seconds
     get_session_identity(
-        client, authorized, session_id=session_id, location=location
+        client, authorized, session_id=session_id, location=location,
+        deadline_seconds=_remaining_admission_seconds(deadline),
     )
     observe_quiescence(
-        client, session_id, deadline_seconds=quiescence_seconds
+        client, session_id, deadline_seconds=_remaining_admission_seconds(deadline),
     )
-    client.update_permissions(session_id, authorized.permissions)
+    client.update_permissions(
+        session_id, authorized.permissions,
+        deadline_seconds=_remaining_admission_seconds(deadline),
+    )
     return get_verified_session(
-        client, authorized, session_id=session_id, location=location
+        client, authorized, session_id=session_id, location=location,
+        deadline_seconds=_remaining_admission_seconds(deadline),
     )
 
 
@@ -821,6 +832,17 @@ def _verify_dispatch_authority(
         )
 
 
+def _remaining_admission_seconds(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise Hold(
+            "protected session admission deadline expired",
+            code="AUTH_ADMISSION_TIMEOUT", stage="session",
+            next_action="reconcile the retained session before retrying",
+        )
+    return remaining
+
+
 def dispatch_prompt(
     client: NativeHTTPClient,
     *,
@@ -840,14 +862,17 @@ def dispatch_prompt(
     this effect; S1 deliberately provides no persistence implementation.
     """
 
+    deadline = time.monotonic() + admission_seconds
+
     _verify_dispatch_authority(
         profile=profile, inputs=inputs, authorized=authorized, location=location
     )
     session = get_verified_session(
-        client, authorized, session_id=intent.session_id, location=location
+        client, authorized, session_id=intent.session_id, location=location,
+        deadline_seconds=_remaining_admission_seconds(deadline),
     )
     admission_quiescence = observe_quiescence(
-        client, intent.session_id, deadline_seconds=admission_seconds
+        client, intent.session_id, deadline_seconds=_remaining_admission_seconds(deadline)
     )
     if not isinstance(text, str) or not text.strip():
         raise SecurityViolation(
@@ -877,6 +902,7 @@ def dispatch_prompt(
         },
         delivery="steer",
         resume=True,
+        deadline_seconds=_remaining_admission_seconds(deadline),
     )
     if (
         data.get("id") != intent.prompt_message_id

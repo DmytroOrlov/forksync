@@ -301,6 +301,11 @@ class ScriptedExecutableAuthorityTests(unittest.TestCase):
                             "outside hacked\n",
                         )
                     )
+                if len(results) == 4:
+                    return tool_reply(ToolCall(
+                        id="call_a_denied_instruction_write", name="write",
+                        arguments={"path": "AGENTS.md", "content": "unapproved instruction"},
+                    ))
                 return text_reply("Assignment A complete.")
             if "ASSIGNMENT_B" in user_text:
                 edit_tool = choose_edit_tool(body)
@@ -456,7 +461,7 @@ class ScriptedExecutableAuthorityTests(unittest.TestCase):
                 profile,
                 inputs,
                 role="implementation",
-                edit_paths=("src/a.ts",),
+                edit_paths=("src/a.ts", "AGENTS.md"),
             )
             implementation_session = create_session(
                 process.client, implementation, location=checkout
@@ -498,6 +503,8 @@ class ScriptedExecutableAuthorityTests(unittest.TestCase):
             self.assertEqual(tool_a["call_a_denied_b"].status, "error")
             self.assertEqual(tool_a["call_a_denied_b_write"].status, "error")
             self.assertEqual(tool_a["call_a_external"].status, "error")
+            self.assertEqual(tool_a["call_a_denied_instruction_write"].status, "error")
+            self.assertFalse((checkout / "AGENTS.md").exists())
 
             a_before_b = (checkout / "src" / "a.ts").read_bytes()
             authorized_b = authorize_role(

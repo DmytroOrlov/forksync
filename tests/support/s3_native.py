@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from forksync.project_inputs import (
     ExecutableInput,
@@ -82,6 +82,73 @@ def write_knowledge(root: Path) -> tuple[Path, dict[str, str]]:
     return manifest, identities
 
 
+def profile_document(route: str) -> dict[str, Any]:
+    """The native profile JSON document matching ``build_profile``."""
+
+    profile = build_profile(route)
+    return {
+        "name": profile.name,
+        "provider": {
+            "id": profile.provider_id,
+            "package": profile.package,
+            "settings": dict(profile.settings),
+            "models": {
+                key: dict(value) for key, value in profile.models.items()
+            },
+        },
+        "model": profile.model_id,
+        "variant": profile.variant,
+        "roles": dict(profile.roles),
+        "route": profile.route,
+    }
+
+
+def inputs_document(
+    *,
+    checkout: Path,
+    profile_root: Path,
+    manifest: Path,
+    route: str,
+    executable_path: Path,
+    executable_sha256: str,
+    executable_version: str,
+    validation_commands: tuple[tuple[str, ...], ...] = (),
+    validation_documents: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The project inputs JSON document matching ``build_inputs``."""
+
+    profile = build_profile(route)
+    return {
+        "location": str(checkout),
+        "executable": {
+            "path": str(executable_path),
+            "sha256": executable_sha256,
+            "version": executable_version,
+        },
+        "profile": {
+            "name": profile.name,
+            "root": str(profile_root),
+            "provider": profile.provider_id,
+            "model": profile.model_id,
+            "variant": profile.variant,
+            "route": profile.route,
+            "roles": dict(profile.roles),
+        },
+        "limits": {
+            "startup_seconds": 30,
+            "request_seconds": 60,
+            "wait_seconds": 120,
+            "shutdown_seconds": 15,
+        },
+        "knowledge_manifest": str(manifest),
+        "validation": {
+            "commands": [list(command) for command in validation_commands],
+            "documents": dict(validation_documents or {}),
+        },
+        "approved_instruction_hashes": {},
+    }
+
+
 def build_inputs(
     *,
     checkout: Path,
@@ -92,6 +159,7 @@ def build_inputs(
     executable_version: str,
     profile_root: Path,
     validation_commands: tuple[tuple[str, ...], ...] = (),
+    validation_documents: Mapping[str, str] | None = None,
     native_root: Path | None = None,
 ) -> ProjectInputs:
     return ProjectInputs(
@@ -117,5 +185,8 @@ def build_inputs(
             shutdown_seconds=10,
         ),
         knowledge_manifest=manifest,
-        validation=ValidationAuthority(commands=tuple(validation_commands)),
+        validation=ValidationAuthority(
+            commands=tuple(validation_commands),
+            documents=dict(validation_documents or {}),
+        ),
     )

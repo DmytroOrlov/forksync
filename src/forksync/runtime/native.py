@@ -18,6 +18,7 @@ import signal
 import socket
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -77,15 +78,21 @@ def _normalized_version(value: str) -> str:
 
 def _version_output(path: Path) -> str:
     try:
-        completed = subprocess.run(
-            [str(path), "--version"],
-            shell=False,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env={"PATH": MINIMAL_PATH, "LANG": "C.UTF-8", "TZ": "UTC"},
-            timeout=10,
-        )
+        # The approved binary initializes logging even for --version.
+        with tempfile.TemporaryDirectory(prefix="forksync-version-") as scratch:
+            completed = subprocess.run(
+                [str(path), "--version"],
+                shell=False,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env={
+                    "PATH": MINIMAL_PATH, "LANG": "C.UTF-8", "TZ": "UTC",
+                    "XDG_DATA_HOME": scratch, "XDG_CONFIG_HOME": scratch,
+                    "XDG_CACHE_HOME": scratch, "XDG_STATE_HOME": scratch,
+                },
+                timeout=10,
+            )
     except (OSError, subprocess.SubprocessError) as exc:
         raise SecurityViolation(
             "selected executable cannot report its version",

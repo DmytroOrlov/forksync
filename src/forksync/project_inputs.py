@@ -7,6 +7,7 @@ validation commands.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass, field
@@ -202,7 +203,7 @@ class ProjectInputs:
     limits: Limits
     knowledge_manifest: Path
     validation: ValidationAuthority = field(default_factory=ValidationAuthority)
-    approved_instruction_hashes: Mapping[str, str] = field(default_factory=dict)
+    approved_instruction_hashes: Mapping[str, str | tuple[str, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.location, Path) or not self.location.is_absolute():
@@ -239,9 +240,20 @@ class ProjectInputs:
                 code="INPUT_MISSING",
                 stage="inputs",
             )
-        for path, digest in self.approved_instruction_hashes.items():
+        approvals = {}
+        for path, identities in self.approved_instruction_hashes.items():
             _text(path, label="approved instruction path")
-            _sha256(digest, label="approved instruction sha256")
+            if isinstance(identities, str):
+                identities = (identities,)
+            if not isinstance(identities, (list, tuple)) or not identities:
+                raise SecurityViolation(
+                    "instruction approval requires one or more exact hashes",
+                    code="INPUT_INVALID", stage="inputs",
+                )
+            hashes = tuple(sorted({_sha256(digest, label="approved instruction sha256")
+                                   for digest in identities}))
+            approvals[path] = hashes[0] if len(hashes) == 1 else hashes
+        object.__setattr__(self, "approved_instruction_hashes", approvals)
 
     @property
     def resolved_location(self) -> Path:
@@ -374,3 +386,50 @@ def redacted_summary(inputs: ProjectInputs) -> dict[str, Any]:
             "max_message_entries": inputs.limits.max_message_entries,
         },
     }
+
+
+def verify_validation_documents(
+    authority: ValidationAuthority, *, root: Path | str
+) -> dict[str, str]:
+    """Verify the exact bytes of every operator-approved validation document.
+
+    The validation authority names documents by checkout-relative path and exact
+    SHA-256; a claimed digest alone never authorizes use.  Each path must resolve
+    inside the authorized root, be a regular file, and hash to the approved
+    digest.  Keeper source paths are deliberately not validated here: keepers are
+    semantic obligations that may be relocated, not fixed validation inputs.
+    """
+
+    base = Path(root).expanduser().resolve(strict=True)
+    verified: dict[str, str] = {}
+    for relative, expected in authority.documents.items():
+        relative_path = Path(relative)
+        if relative_path.is_absolute():
+            raise SecurityViolation(
+                f"approved validation document path is absolute: {relative}",
+                code="VALIDATION_DOCUMENT_UNTRUSTED",
+                stage="validation",
+            )
+        try:
+            path = (base / relative_path).resolve(strict=True)
+        except OSError as exc:
+            raise SecurityViolation(
+                f"approved validation document is unavailable: {relative}",
+                code="VALIDATION_DOCUMENT_UNAVAILABLE",
+                stage="validation",
+            ) from exc
+        if not path.is_relative_to(base) or not path.is_file():
+            raise SecurityViolation(
+                f"approved validation document escapes or is not a file: {relative}",
+                code="VALIDATION_DOCUMENT_UNTRUSTED",
+                stage="validation",
+            )
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if digest != expected.lower():
+            raise SecurityViolation(
+                f"approved validation document identity changed: {relative}",
+                code="VALIDATION_DOCUMENT_IDENTITY_MISMATCH",
+                stage="validation",
+            )
+        verified[relative] = digest
+    return verified

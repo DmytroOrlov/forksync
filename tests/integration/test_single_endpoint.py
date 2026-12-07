@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +43,7 @@ from tests.runtime.test_role_authority import (
     latest_user_text,
     tool_results_after_user,
 )
+from tests.support.s3_cli import verified_review_pass
 from tests.support.runtime_fixture import ScriptedProvider, ToolCall, text_reply, tool_reply
 
 CONTRACT = "# Contract\n\nPreserve the fork customizations.\n"
@@ -68,11 +68,6 @@ FEASIBILITY = json.dumps(
 )
 
 
-def _extract(pattern: str, text: str) -> str:
-    match = re.search(pattern, text)
-    return match.group(1) if match else ""
-
-
 def build_responder():
     def responder(body: Mapping[str, Any]):
         user_text = latest_user_text(body)
@@ -90,22 +85,7 @@ def build_responder():
         if "read-only planning role" in user_text:
             return text_reply(FEASIBILITY)
         if "Independently review" in user_text:
-            return text_reply(
-                json.dumps(
-                    {
-                        "schema_version": "1.0",
-                        "verdict": "pass",
-                        "findings": [],
-                        "limitations": [],
-                        "reviewed_candidate_commit": _extract(
-                            r"Candidate commit: ([0-9a-f]+)", user_text
-                        ),
-                        "reviewed_candidate_tree": _extract(
-                            r"Candidate tree: ([0-9a-f]+)", user_text
-                        ),
-                    }
-                )
-            )
+            return text_reply(verified_review_pass(user_text))
         return text_reply("ok")
 
     return responder
@@ -151,15 +131,16 @@ class SingleEndpointEndToEndTests(unittest.TestCase):
         self.addCleanup(repo.close)
         checkout = repo.path
 
-        # --- Disposable Git history with committed knowledge documents. ---
+        # Bootstrap knowledge stays outside the disposable Git checkout.
+        knowledge_root = repo.root / "knowledge"
+        knowledge_root.mkdir()
         def doc_digest(text: str) -> str:
             return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-        repo.write("contract.md", CONTRACT.encode("utf-8"))
-        repo.write("keepers.md", KEEPERS.encode("utf-8"))
-        repo.write("seams.md", SEAMS.encode("utf-8"))
-        repo.write(
-            "knowledge.json",
+        (knowledge_root / "contract.md").write_bytes( CONTRACT.encode("utf-8"))
+        (knowledge_root / "keepers.md").write_bytes( KEEPERS.encode("utf-8"))
+        (knowledge_root / "seams.md").write_bytes( SEAMS.encode("utf-8"))
+        (knowledge_root / "knowledge.json").write_bytes(
             json.dumps(
                 {
                     "documents": [
@@ -215,7 +196,7 @@ class SingleEndpointEndToEndTests(unittest.TestCase):
                 deadline_seconds=60,
             )
             knowledge = load_maintenance_knowledge(
-                checkout / "knowledge.json", authorized_root=checkout
+                knowledge_root / "knowledge.json", authorized_root=knowledge_root
             )
             outcome = maintain(
                 store=store,
@@ -248,8 +229,11 @@ class SingleEndpointEndToEndTests(unittest.TestCase):
             # The original fork branch is unchanged.
             self.assertEqual(repository.ref_value("refs/heads/main"), fork)
         finally:
-            store.close()
-            lock.release()
+            try:
+                process.close_stdin_and_wait()
+            finally:
+                store.close()
+                lock.release()
 
 
 def _inputs(checkout: Path, profile: NativeProfile, root: Path) -> ProjectInputs:
@@ -270,7 +254,7 @@ def _inputs(checkout: Path, profile: NativeProfile, root: Path) -> ProjectInputs
         limits=Limits(
             startup_seconds=30, request_seconds=60, wait_seconds=120, shutdown_seconds=15
         ),
-        knowledge_manifest=checkout / "knowledge.json",
+        knowledge_manifest=root / "knowledge" / "knowledge.json",
         validation=ValidationAuthority(
             commands=(
                 ("python3", "-c", "import pathlib,sys; sys.exit(0 if pathlib.Path('sentinel.txt').exists() else 1)"),

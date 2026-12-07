@@ -336,7 +336,7 @@ checkpoint acceptance; exact ordinary acceptance.
   `tests/cli/test_status.py`. Acceptance: usable run/status; target-reached/partial/HOLD distinct;
   no DB inspection; no worktree/push/publication. FR-V01-003, FR-V01-060–062, FR-V01-072;
   SC-V01-010–012, SC-V01-014.
-- [ ] T019 [US4] Implement Stage A `interrupt`, `resume`, and `recover` in `src/forksync/cli.py`,
+- [X] T019 [US4] Implement Stage A `interrupt`, `resume`, and `recover` in `src/forksync/cli.py`,
   `maintenance.py`, and `store.py`: bounded interruption, quiescence evidence, no blind resend,
   pending-effect reconciliation, unknown ownership/change HOLD, continuation of a safe existing draft
   from the last applicable provisional anchor when reconciled, rollback of a failed assignment,

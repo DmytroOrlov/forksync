@@ -13,11 +13,12 @@ import json
 import os
 import signal
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Sequence
 
 from .git_engine import GitRepository
-from .maintenance import MaintenanceRequest, maintain
+from .maintenance import MaintenanceRequest, _Interrupt, maintain, recover_run
 from .outcomes import ForksyncError, Hold, SecurityViolation
 from .project_inputs import load_project_inputs
 from .runtime.authority import load_native_profile
@@ -136,13 +137,33 @@ def cmd_onboard(args: argparse.Namespace) -> int:
 
 # --- run --------------------------------------------------------------------
 
+def _require_cli_checkout_admission(lock, repository, inputs) -> None:
+    """Operator inputs, Git repository and lock must name the same checkout."""
+
+    if (
+        inputs.resolved_location != repository.checkout
+        or lock.layout.checkout != repository.checkout
+    ):
+        raise SecurityViolation(
+            "operator inputs, Git repository and repository lock name different checkouts",
+            code="ONBOARDING_CHECKOUT_MISMATCH",
+            stage="onboarding",
+        )
+
+
 def _start_native_runtime(inputs, profile) -> tuple[Any, Any]:
     identity = verify_executable(
         inputs.executable.path,
         expected_sha256=inputs.executable.sha256,
         expected_version=inputs.executable.version,
+        maintained_roots=(inputs.resolved_location,),
     )
-    environment = prepare_native_environment(profile, inputs)
+    # A repeated run gets a fresh private instance directory under the approved
+    # profile authority; the approved root itself is never reused.
+    instance_root = inputs.profile.root / f"instance-{uuid.uuid4().hex[:12]}"
+    environment = prepare_native_environment(
+        profile, inputs, instance_root=instance_root
+    )
     process = NativeProcess.start(
         identity,
         environment=environment.child_environment(),
@@ -153,74 +174,89 @@ def _start_native_runtime(inputs, profile) -> tuple[Any, Any]:
     return environment, process
 
 
-def cmd_run(args: argparse.Namespace) -> int:
+def _run(args: argparse.Namespace, *, resume: bool) -> int:
+    command = "resume" if resume else "run"
     inputs, profile = _load_runtime(args.inputs, args.profile)
     store = Store(_state_path(args.state))
     process = None
+    lock = None
+    payload = {}
+    interrupt = _Interrupt()
+    interrupt.install()
     try:
-        lock = RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity())
-        try:
-            repository = GitRepository.open(lock.layout.checkout)
-            environment, process = _start_native_runtime(inputs, profile)
-            process.client.wait_for_model(
-                inputs.resolved_location,
-                provider_id=profile.provider_id,
-                model_id=profile.model_id,
-                variant=profile.variant,
-                deadline_seconds=inputs.limits.wait_seconds,
-            )
-            evidence_dir = Path(args.evidence_dir).expanduser() if args.evidence_dir else None
-            request = MaintenanceRequest(
-                project_id=args.project_id,
-                endpoint=args.endpoint,
-                target=args.target,
-                original_branch=args.branch,
-                limits=json.loads(args.limits) if args.limits else {},
-                slice_review=args.slice_review,
-                accepted_upstream_commit=args.upstream,
-                accepted_fork_commit=args.fork,
-                evidence_dir=evidence_dir,
-            )
-            outcome = maintain(
-                store=store,
-                lock=lock,
-                repository=repository,
-                inputs=inputs,
-                profile=profile,
-                client=process.client,
-                knowledge=_load_knowledge(inputs),
-                request=request,
-            )
-            return _emit(
-                {
-                    "command": "run",
-                    "status": outcome.result,
-                    "exit_code": _exit_code_for_result(outcome.result),
-                    "result": outcome.result,
-                    "detail": outcome.detail,
-                    "evidence": outcome.evidence,
-                },
-                as_json=args.json,
-            )
-        finally:
-            lock.release()
+        lock = RepositoryLock.acquire(
+            args.checkout, owner_identity=_owner_identity()
+        )
+        repository = GitRepository.open(lock.layout.checkout)
+        _require_cli_checkout_admission(lock, repository, inputs)
+        environment, process = _start_native_runtime(inputs, profile)
+        process.client.wait_for_model(
+            inputs.resolved_location,
+            provider_id=profile.provider_id,
+            model_id=profile.model_id,
+            variant=profile.variant,
+            deadline_seconds=inputs.limits.wait_seconds,
+        )
+        evidence_dir = (
+            Path(args.evidence_dir).expanduser() if args.evidence_dir else None
+        )
+        request = MaintenanceRequest(
+            project_id=args.project_id,
+            endpoint=args.endpoint,
+            target=args.target,
+            original_branch=args.branch,
+            limits=json.loads(args.limits) if args.limits else {},
+            slice_review=args.slice_review,
+            resume=resume,
+            run_id=args.run_id if resume else None,
+            accepted_upstream_commit=args.upstream,
+            accepted_fork_commit=args.fork,
+            evidence_dir=evidence_dir,
+        )
+        outcome = maintain(
+            store=store,
+            lock=lock,
+            repository=repository,
+            inputs=inputs,
+            profile=profile,
+            client=process.client,
+            request=request,
+            interrupt=interrupt,
+        )
+        payload = {
+            "command": command,
+            "status": outcome.result,
+            "exit_code": _exit_code_for_result(outcome.result),
+            "result": outcome.result,
+            "detail": outcome.detail,
+            "evidence": outcome.evidence,
+        }
     except ForksyncError as exc:
-        return _emit(_error_payload("run", exc), as_json=args.json)
+        payload = _error_payload(command, exc)
     finally:
-        if process is not None:
-            try:
-                process.close_stdin_and_wait()
-            except ForksyncError:
-                pass
-        store.close()
+        try:
+            if process is not None:
+                try:
+                    process.close_stdin_and_wait()
+                except ForksyncError as exc:
+                    payload = {
+                        **payload,
+                        "status": "hold", "result": "hold", "exit_code": EXIT_HOLD,
+                        "detail": exc.message,
+                        "evidence": {
+                            **payload.get("evidence", {}), "shutdown_error": exc.as_dict(),
+                        },
+                    }
+        finally:
+            if lock is not None:
+                lock.release()
+            store.close()
+            interrupt.restore()
+    return _emit(payload, as_json=args.json)
 
 
-def _load_knowledge(inputs):
-    from .knowledge import load_maintenance_knowledge
-
-    return load_maintenance_knowledge(
-        inputs.knowledge_manifest, authorized_root=inputs.resolved_location
-    )
+def cmd_run(args: argparse.Namespace) -> int:
+    return _run(args, resume=False)
 
 
 def _exit_code_for_result(result: str) -> int:
@@ -379,25 +415,26 @@ def cmd_interrupt(args: argparse.Namespace) -> int:
 # --- resume / recover -------------------------------------------------------
 
 def cmd_resume(args: argparse.Namespace) -> int:
-    return cmd_run(args)
+    return _run(args, resume=True)
 
 
 def cmd_recover(args: argparse.Namespace) -> int:
-    """Reconcile a pending effect or roll back to the last safe anchor."""
+    """Reconcile a pending effect when durable evidence establishes safety."""
 
     store = Store(_state_path(args.state))
     try:
         lock = RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity())
         try:
             repository = GitRepository.open(lock.layout.checkout)
-            reconciliation = store.reconcile_pending_effect(lock, repository)
+            result = recover_run(store=store, lock=lock, repository=repository)
+            status = result.get("status", "reconciled")
             return _emit(
                 {
                     "command": "recover",
-                    "status": "reconciled" if reconciliation.status != "none" else "clean",
+                    "status": status,
                     "exit_code": EXIT_OK,
-                    "detail": reconciliation.detail,
-                    "evidence": {"reconciliation": reconciliation.status},
+                    "detail": result.get("detail", status),
+                    "evidence": result,
                 },
                 as_json=args.json,
             )
@@ -469,11 +506,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_state(resume)
     add_checkout(resume)
     add_pair(resume)
-    resume.add_argument("--endpoint", required=True)
+    resume.add_argument("--endpoint", default=None,
+                        help="selected endpoint (optional on resume)")
     resume.add_argument("--target", default=None)
     resume.add_argument("--slice-review", action="store_true")
     resume.add_argument("--limits", default=None)
     resume.add_argument("--evidence-dir", default=None)
+    resume.add_argument("--run-id", default=None,
+                        help="exact active run to resume (default: latest active)")
 
     recover = sub.add_parser("recover", help="reconcile a pending effect")
     add_json(recover)
