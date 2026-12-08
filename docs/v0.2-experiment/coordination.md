@@ -450,3 +450,8 @@ Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Buil
 Candidate `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent E `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Fresh Plan session, same requested model and max effort, exact reusable ACCEPT v2. Native verdict PASS, no agent findings. Active acceptance 703.722 seconds, 90 calls, total B 3485.003 seconds/two prompts. Engineering remaining 1418.719 seconds/five prompts; acceptance 496.278 seconds/one prompt. The first pair completed autonomously but did not establish accepted behavior: operator source audit B-R1-F01 identifies loss of the executor's error-response body timeout before transport framing; no promotion. Other evidence limitations and comparison with A are preserved in the [full audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-accept-v2-audit.md). Preserve original PASS unchanged.
 
 Next: targeted negative regression for stalled HTTP error response and correction using the same IMPLEMENT v2 with dynamic findings, if continuing within existing allowances; then the remaining ACCEPT v2 final follow-up. No repeat of A, no prompt rewrite, no budget reset, no accepted baseline or larger sequential batch until justified acceptance and operator gates. AGENTS.md policy remains operator-owned. Independent architecture review and larger historical batch remain subsequent milestones.
+
+
+## Proposed quality-first research after B
+
+See [five quality-first migration hypotheses](quality-hypotheses.md) for the proposed experimental combinations, evidence criteria, and order of investigation. They are research hypotheses, not adopted requirements or changes to the current B correction protocol.
