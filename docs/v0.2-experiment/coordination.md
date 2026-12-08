@@ -438,3 +438,8 @@ Do not restore fixed edit maps, required completion of obsolete slices,
 mandatory research phases, artificial complexity scoring, universal
 workflow infrastructure, or blanket shell restrictions. Reuse is
 selective, not a reinstatement of all archived requirements.
+
+
+## B first IMPLEMENT v2 — 2026-12-08
+
+Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Build prompt consumed 2781.281 active seconds; seven paths differ from the initial draft. Provisional checkpoint `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Reported ready, not accepted. See [full operator audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-implement-audit.md) for native evidence, limitations, scope deviations, economics and next plan. Remaining engineering 1418.719 seconds/five prompts; acceptance 1200 seconds/two prompts. Next: fresh Plan ACCEPT v2; no prompt or authority changes. A remains frozen.
