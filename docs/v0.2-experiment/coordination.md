@@ -1,6 +1,6 @@
 # ForkSync v0.2 — Execution experiment
 
-Status: revised pilot design, pending targeted independent architecture review.
+Status: two-instruction pilot received targeted PROCEED. The revised validation policy is a new experiment hypothesis, to be reviewed after A follow-up and B.
 The product authority remains [v0.2 design](../v0.2-design.md).
 The original coordinator experiment is preserved in design history; it is
 not an active execution requirement.
@@ -69,10 +69,7 @@ state at execution boundaries. Do not run checks known to cause unauthorized
 external effects. Candidate test
 discovery cannot define away a required assertion. A relocated check
 needs an evidence-backed old-to-new mapping of decisive positive and
-negative controls. The operator observes final checks on the final
-candidate and records commit/tree, command, exit status and assertion
-coverage. Mechanical identity/exit checks and semantic equivalence
-judgments are distinct. Do not require advance approval of each argv.
+negative controls. Both roles may execute relevant project-native validation within approved conditions and budget; ACCEPT must leave candidate source, tests and protected state unchanged. Retain actual commands, source identity, exit status and assertion coverage from native tool receipts/exports or direct operator execution. Mechanical identity/exit checks and semantic equivalence judgments are distinct. Do not require advance approval of each argv. Changes to execution authority are explicit, versioned operator decisions; do not edit frozen behavioral or assertion authority to obtain PASS.
 
 ## 3. Evidence lifecycle
 
@@ -116,7 +113,7 @@ one-off workaround, not a storage convention; no relocation is needed
 for the prepared A review. The path is data, not a generated engineering
 instruction.
 Native command packaging is optional until its behavior is verified. Use
-identical instruction text per role across first and later calls. Exact
+identical instruction text per role across first and later calls within an instruction version. Record any experimental version change and preserve the original runs. Exact
 schemas and serialization remain open, not prerequisites to the pilot.
 
 ## 5. Dispatch and acceptance
@@ -133,8 +130,7 @@ premise. A HOLD for
 missing infrastructure or evidence is not automatically an implementation
 assignment. A reviewer's semantic PASS cannot bypass mechanical identity,
 validation and protection gates. If mandatory checks are missing, record
-HOLD or pending assessment and request the exact missing evidence; no
-promotion until both semantic and mechanical gates are satisfied.
+HOLD or pending assessment if the role cannot obtain the evidence within approved authority, environment and remaining budget; no promotion until both semantic and mechanical gates are satisfied. Before escalating, resolve applicable missing checks directly where feasible. For additional blockers, establish material relevance to the current batch and identify the smallest sufficient verification. An inventory entry or lack of a fresh green run alone is not a blocker; neither is unchanged source proof of an unverified baseline. Preserve explicitly required checks and decisive assertions.
 
 Intermediate review is optional; final independent semantic acceptance is
 mandatory for every batch in this pilot and initial v0.2. Record review
@@ -311,13 +307,44 @@ succeeded, 104 assistant messages, 21m 7.842s busy-to-idle, 349330 input,
 21085 output, 33932 reasoning and 20361728 cache-read tokens. Reported cost
 is zero, not evidence of free inference. The result receipt records five
 modified source/test paths, unchanged draft HEAD, intact recorded protected
-artifacts and a clean B. The five paths are staged; writer quiescence and
-staging origin require reconciliation. No independent PASS exists.
+artifacts and a clean B. The five paths were staged; the operator later confirmed custody, reconciled the exact observed index/tree and created final candidate c150098dcc4652b67fd0383d67b75b8b963b51f8 (tree caf4a2d8fa310f36819163148e74a108a39c6440). The exact staging mechanism was not proven. No independent PASS exists.
 The HTTP timeout suite and typechecks passed per retained logs; local
 listener/socket/PTY restrictions and missing browser/Electron resources
 leave mandatory validation evidence unresolved. Do not interpret all
 failed tests as infrastructure without checking actual failures. Retain
 original exports and logs. See the [observation record](../../design-history/v02-direct-loop-2026-12-08/observation.md).
+
+### First ACCEPT observation — 2026-12-08
+
+The first fixed ACCEPT in a separate session returned HOLD, with no
+established source defect. Actual agent was Build, not Plan; model was
+opencode-go/deepseek-v4.1-flash max. One user prompt, 112 assistant
+messages, 132 tool calls (75 shell, 54 read, 3 grep), 817.543 active
+seconds, 302647 input, 17457 output, 46832 reasoning and 21115520 cache-read
+tokens; reported cost zero is not a price. All 112 recorded snapshots
+retained the candidate tree. No test execution was observed. The report
+requested browser, listener/socket, exact HTTP command and home-discovery
+validation. The complete native export and report are retained in the
+A operational history by the operator. These are observed results, not
+proof of semantic correctness or of all failures being infrastructure.
+
+The previous instruction explicitly forbade ACCEPT to execute tests and
+required operator-observed validation. It therefore made ordinary missing
+evidence a potential manual handoff. Some requested checks also lacked a
+specific argument for current-batch blocking relevance. The frozen
+inventory was not intended as an indiscriminate run list. No finding is
+waived by this observation. The exact mandatory HTTP entry point remains
+required. F0 lacks complete observed acceptance, so no blanket reuse of
+unverified baseline behavior is justified.
+
+Hypothesis: proportional, evidence-driven ACCEPT with authority to run
+relevant native tests can reduce manual intervention and validation cost
+without weakening decisive coverage. Test this hypothesis rather than
+building A-specific validation scripts or requiring a full re-audit.
+Keep the original verdict and measure actual outcomes, additional tests,
+material blocker dispositions, operator actions, and total time. The
+existing final independent gate remains mandatory for the pilot; review
+omission is not being tested by this change.
 
 ### Revised sequence
 
@@ -328,12 +355,17 @@ original exports and logs. See the [observation record](../../design-history/v02
    any changed environment, exact commands and actual executed assertions.
    Do not build a general sandbox to unblock the experiment. Do not repeat
    sufficient unchanged evidence. Preserve the same authority in both runs.
-2. Finish A with fixed ACCEPT and, only if necessary and justified, fixed
-   IMPLEMENT in its Build session, then targeted ACCEPT. A does not test the
-   new IMPLEMENT from scratch. No individual repair prompt generated by a
-   different model. A full PASS or bounded HOLD is required to close A.
-3. Run B from the original draft with the fixed IMPLEMENT and ACCEPT from
-   the first turn. Use the same actual engineering model/effort and matched
+2. Continue A in the existing independent review session with the revised
+   ACCEPT and original HOLD as data. Reuse applicable dispositions,
+   reconsider blocking relevance under the revised policy and execute only
+   necessary authorized checks. Remaining acceptance allowance is 382.457
+   seconds and one user prompt. Do not reset it. A may close with bounded
+   HOLD. Use revised IMPLEMENT only for an established defect within the
+   original budget; do not manufacture repair. A does not test the revised
+   IMPLEMENT from scratch. No individual repair prompt or test matrix is
+   generated by a different model.
+3. Run B from the original draft with the revised fixed IMPLEMENT and ACCEPT
+   from the first turn, under the approved ordinary validation conditions. Use the same actual engineering model/effort and matched
    review policy/allowances. Do not disclose A's source solution or findings.
    Confirm actual dependency and validation conditions; record differences.
    Use the same cumulative ceilings (90 active minutes, 70 engineering,
@@ -343,7 +375,9 @@ original exports and logs. See the [observation record](../../design-history/v02
    original A consumption, count
    repeated attempts and acceptance; do not reset on fallback or replan.
    If matching is impossible, record the limitation, not a causal claim.
-4. Exercise a materially larger directed historical batch with the same
+4. After observing A follow-up and B, conduct a targeted independent design
+   review using their actual evidence before committing to production
+   implementation. Then exercise a materially larger directed historical batch with the same
    fixed instructions and meaningful ownership changes; use T beyond E if
    useful to test lookahead. To test cross-batch knowledge reuse, start
    from an accepted result and observe what actually carries forward.
@@ -363,7 +397,9 @@ profile must be recorded and its implications for timing and coverage
 made explicit. Keep separate candidate states and sessions. The original
 coordinator command is archived, not used. A provider outage or unmatched
 conditions leave any affected economic comparison open. One pair gives
-limited evidence. No automatic reduction in mandatory acceptance quality.
+limited evidence. No automatic reduction in mandatory acceptance quality. A used two ACCEPT
+versions and different validation conditions; B is a prospective test,
+not a matched causal comparison. Keep any later changes versioned.
 
 ## 13. Open interface decisions
 
