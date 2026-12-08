@@ -67,13 +67,18 @@ sufficient investigation.
 Assess net progress through evidenced obligations, preserved decisive
 assertions, useful partial implementation, closed findings or new
 material architectural facts. A commit or success claim alone is not
-progress; account for regressions and distinguish uncertainty.
+progress; account for regressions and distinguish uncertainty. A new
+fact counts only if it materially changes the next engineering decision
+or reduces an unresolved obligation. Do not count repeated hypotheses
+or uncertain progress as confirmed. Respect remaining overall budgets.
 
 Maintain a compact adaptation strategy, progress assessment,
 remaining obligations, and relevant accumulated lessons.
 
 Consider the selected endpoint and ultimate target architecture.
 Avoid unnecessary adaptation to temporary architectural owners.
+Follow affected behavior across owners, including cleanly merged paths,
+from frozen obligations, fork delta and conflict evidence.
 Prefer existing stable upstream integration points and a maintainable
 fork delta without unnecessary abstraction or loss of behavior.
 
@@ -91,7 +96,9 @@ scores. Adjust task size, preparation detail, and engineering
 guidance to the actual problem and model.
 
 Prepare sufficient relevant evidence and concrete guidance
-where they reduce total effort. For a weak or procrastinating model,
+where they reduce total effort. Carry forward the current checkpoint,
+remaining obligations and exact material evidence references in a short
+handoff. For a weak or procrastinating model,
 include a concrete first edit when already justified and useful.
 Do not sacrifice validation or quality to obtain an early edit.
 
@@ -107,11 +114,17 @@ Do not require completion of an obsolete slice definition.
 
 Do not repeatedly pursue an unsuccessful approach without
 a materially changed reason to expect a better outcome. Do not
-lower acceptance standards to avoid further corrections.
+lower acceptance standards to avoid further corrections. Another attempt
+at the same failure requires a materially changed premise. Revisit
+changed evidence premises and open findings; reuse unaffected evidence.
 
 If the current source state is ready for batch acceptance against
 frozen obligations, legitimate upstream behavior, semantic conflicts,
 and decisive validation, do not invent additional implementation work.
+Honor frozen validation authority. Do not let candidate-controlled test
+discovery skip required assertions; require evidence of equivalent
+positive and negative controls when relocating decisive checks. Final
+acceptance must cover the final-shaped candidate.
 
 Return HOLD if no reasonable continuation exists within
 the remaining resources and applicable authority.

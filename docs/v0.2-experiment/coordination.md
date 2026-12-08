@@ -6,7 +6,10 @@ The product authority remains [v0.2 design](../v0.2-design.md).
 
 ## 1. Responsibility boundary
 
-The coordinator determines the next useful engineering action.
+In the coordinated experimental path, the coordinator determines the
+next useful engineering action. The direct comparison arm delegates
+those engineering decisions to its single OpenCode session. Both paths
+use the same operator-owned execution record and acceptance authority.
 
 The implementer executes one prepared implementation prompt
 using native OpenCode engineering capabilities.
@@ -79,6 +82,17 @@ containment; test/assertion preservation remains an acceptance duty.
 The final candidate and published knowledge must agree with the
 verified result.
 
+Freeze validation authority too: operator-owned required assertions,
+acceptance entry points and trusted execution configuration. Determine
+what actual validation tools/processes can write before running them;
+protect the independent runtime, authority and evidence. Candidate test
+discovery cannot define away a required assertion. A relocated check
+needs an evidence-backed old-to-new mapping of decisive positive and
+negative controls. The operator observes final checks on the final
+candidate and records commit/tree, command, exit status and assertion
+coverage. Mechanical identity/exit checks and semantic equivalence
+judgments are distinct. Do not require advance approval of each argv.
+
 ## 3. Logical coordinator inputs
 
 Inputs are independent of the native command argument layout.
@@ -91,7 +105,7 @@ Inputs are independent of the native command argument layout.
 - Applicable Contract, Keepers, and Seams.
 - Mechanical draft identity and relevant conflict evidence.
 - Configured role models, variants, and available fallback.
-- Frozen authority and independent runtime identities.
+- Frozen knowledge and validation authority, independent runtime identities.
 - Applicable operator constraints and resource limits.
 
 ### Current factual execution context
@@ -131,8 +145,10 @@ Do not treat an implementer's success claim as observed validation.
 
 ## 4. Proposed native command arguments
 
-The following five-path interface is a candidate for the experiment,
-not a finalized runtime API.
+The following five-path interface is a candidate for the coordinated
+arm, not a finalized runtime API or a prerequisite for the direct arm.
+Use the minimum native handoff sufficient for the comparison; strict
+JSON and separate persistent sessions must earn their cost.
 
 | Placeholder | Required argument |
 | --- | --- |
@@ -274,7 +290,12 @@ resolved obligations, decisive checks passing without weakened
 assertions, closed findings, retained useful partial work, or new
 material architectural knowledge. A commit, self-report, or repeated
 failing check alone is not enough. Do not claim confirmed progress
-when uncertain. The exact counting policy remains experimental.
+when uncertain. New facts count only when they materially change the
+next engineering decision or reduce an unresolved obligation. Uncertain
+progress and new hypotheses do not reset no-progress accounting. Count
+all model turns and active time against the agreed overall ceiling.
+Require a materially changed premise for retrying the same failure.
+The exact configurable no-progress threshold remains experimental.
 
 Strategy, remaining obligations, and lessons should describe the
 current compact state, preserving material prior knowledge rather
@@ -298,6 +319,11 @@ Use applicable retained evidence. Where a concrete first edit is
 known and useful to the selected model, include it; do not require
 expensive preparatory research or prohibit necessary investigation.
 
+Keep the handoff short and grounded in the current checkpoint, remaining
+obligations, concrete evidence references and unresolved uncertainties.
+Follow affected behavior across owners, not only conflict paths. Do not
+make the implementer reconstruct a sufficient investigation.
+
 The implementation model should have freedom to investigate
 dependencies and choose appropriate technical solutions.
 
@@ -314,14 +340,19 @@ identity, decisive positive and negative assertions, semantic
 conflict disposition, observed validation and applicable evidence.
 Knowledge updates are accepted only with verified preservation of
 baseline obligations. A fresh reviewer is not a substitute for facts.
+Shape the final candidate before acceptance. After repair, revisit
+changed premises and open findings, reusing unaffected evidence where
+applicability is established.
 
 The exact reusable implementation template, required report
 fields, and validation evidence collection remain open.
 
 ## 9. Session policy
 
-The current proposal uses separate persistent coordinator and
-implementation sessions within a batch.
+The coordinated-arm proposal uses separate persistent coordinator and
+implementation sessions within a batch. The direct arm uses one
+engineering session. Keep the two arms isolated and never transfer
+learned solutions or session history between them.
 
 Both may use the same configured model.
 
@@ -436,7 +467,7 @@ intended to evaluate independent adaptation.
 
 ## 12. First experiment
 
-The known candidate is the historical 63-commit interval:
+Use the known historical 63-commit interval:
 
     accepted_upstream:
       7828491cc9d8e482eda4f7ca7bb2287fdbecca00
@@ -444,46 +475,97 @@ The known candidate is the historical 63-commit interval:
     accepted_fork:
       75eac78b27f20096e95b832034208aab0882693f
 
-    selected_endpoint:
+    selected_endpoint_and_ultimate_target:
       73215c55ebba6ce79c4e8597e047eb024ea64bb5
 
     previously_observed_draft_tree:
       fc614b15d61330d26429451d383e1c1b7493d8a2
 
-The historical mechanical draft had four conflicting paths.
+The historical draft had four conflicting paths. These observations
+are not proof of the current checkout or semantic adaptation.
 
-These retained observations are not proof of the current
-checkout state or semantic adaptation feasibility.
+### Shared setup (before either run)
 
-Before executing the real experiment, establish applicable frozen
-knowledge, net-delta draft, independent runtime and exact source state,
-model choice, trust boundary, and the minimal evidence collection
-procedure. Record operation intents and observed outcomes, protection
-checks, and applicable validation. The final acceptance quality is
-not optional in the manual experiment.
+Verify the imported upstream/fork pair, ancestry and applicable
+baseline evidence, net-delta draft, conflict stages and source objects.
+Freeze historically applicable knowledge and validation authority.
+Exclude later adaptation solutions and review findings that disclose
+those solutions from both engineering sessions. Identify required fork
+and upstream assertions, including applicable timeout, deadline and
+cancellation behavior; trace behavior across owners, not just conflicts.
+Verify the independent executable, trusted configuration, effective
+permissions, validation-process write boundary, actual model/variant
+and turn attribution. Record who can accept and how final checks will
+be observed. Establish finite matching active-time and model-turn
+ceilings, and any other enforceable budgets, before dispatch. Stop at
+these limits or when no materially justified continuation exists.
+Shared setup is counted separately; no free arm-specific engineering.
 
-Evaluate:
+### Two bounded arms
 
-- Quality of coordination and prepared prompts.
-- Useful progress per implementation attempt.
-- Ability to preserve partial work and adapt remaining work.
-- Duplicate investigation and time before useful changes.
-- Whether a prepared first edit improves total accepted-batch cost.
-- Legitimate upstream behavior and recurring maintenance surface.
-- Combined coordination and implementation resource consumption.
-- Quality of validation and independent acceptance.
-- Actual operator involvement.
+| Arm | Engineering path |
+| --- | --- |
+| A — Direct | Ordinary OpenCode in one engineering session, with normal latitude to plan, investigate, implement and repair. |
+| B — Coordinated | Read-only coordinator prepares the initial slice and subsequent decisions where useful; implementer executes the prepared work. |
 
-The synthetic command test and the historical maintenance
-experiment answer different questions.
+Use the same starting draft, applicable knowledge, executable, actual
+engineering model/variant (including the coordinator in B), budget,
+acceptance standard and ordinary engineering tool access. Isolate
+candidate states, sessions and arm-specific history. Use the dedicated
+maintenance checkout; no additional worktree is required. Sequential
+runs are acceptable if the operator safely restores the exact starting
+state and does not pass discoveries between arms. Retain each result
+and its history before restoring. Record operation intents and outcomes,
+checkpoints, protection checks and validation in one operator-owned
+record per arm. No silent stronger-model engineering assistance.
 
-Neither constitutes acceptance of a new controller.
+The five-path command, strict JSON, dual persistent sessions and
+rolling state are candidate mechanisms, not required for A. B tests
+whether explicit coordination and a short checkpoint-grounded handoff
+save enough effort. Let a capable implementer take the whole batch;
+try a smaller behavioral objective or justified first edit for a
+stalled model when warranted, recording its cost. Do not require a
+coordinator call solely to satisfy a fixed loop shape.
+
+Shape one final candidate commit per arm before independent fresh
+read-only semantic review and observed final validation. Keep required
+assertions and acceptance entry points under operator authority. Record
+actual candidate commit/tree, commands, outcomes and decisive coverage;
+map relocated assertions and reuse only applicable evidence. Do not
+publish either result merely because it passed mechanical checks.
+If unresolved effects or writer state prevent safe restoration, HOLD.
+
+### Measurement and decision
+
+Record PASS or bounded HOLD, actual inference usage/cost where
+available, active operator minutes, active and elapsed execution time,
+model turns, duplicate investigation, first substantive edit latency,
+useful partial work, repairs, validation, and the remaining maintenance
+surface (upstream owners modified and why). Count arm-specific evidence
+preparation, all engineering interventions, coordination, implementation,
+repair and acceptance. Report shared setup separately and show total
+cost with shared setup as well as the incremental cost of coordination.
+Do not compare first-edit latency as though it were cost to acceptance.
+Do not invent unavailable usage or cost figures.
+
+If both pass at comparable cost, favor the simpler direct default. If
+B is materially cheaper or only B passes, identify which coordination
+mechanism provided the benefit before automating it. If only A passes,
+identify the coordination overhead or failure. If both HOLD, diagnose
+the first material blocker before building a controller. One pair of
+runs is directional evidence, not a general claim about models or
+recurring economics. Leave session policy, first-edit guidance and
+role separation open where the results do not discriminate them.
+
+A synthetic command test answers an interface question, not the
+historical adaptation or economic question. Neither test accepts a
+new ForkSync controller.
 
 ## 13. Open interface decisions
 
-The next design discussion must complete the interaction
-between coordinator input/output and implementation input/output
-using the first two iterations of a real batch.
+Complete only the minimum handoff and pilot safety/stop contract before
+running the comparison. Resolve remaining interface questions by
+observation where possible; do not require a finalized controller API.
 
 Resolve particularly:
 
@@ -509,11 +591,21 @@ not additional requirements or a new implementation plan.
 - [v0.1 specification](../../design-history/pre-v02-2026-12-07/repository/specs/001-autonomous-fork-maintenance/spec.md): FR-V01-012, 026–027 (knowledge/authority and promotion), 020–025 (net-delta), 040–044 and 050–053 (runtime), 060–062 (pending effects/locking/recovery), 070–074 (validation, preservation, progress and acceptance).
 - [S1 acceptance](../../design-history/pre-v02-2026-12-07/repository/specs/001-autonomous-fork-maintenance/acceptance-s1.json) and [S2 acceptance](../../design-history/pre-v02-2026-12-07/repository/specs/001-autonomous-fork-maintenance/acceptance-s2.json): historical evidence for selective reuse of runtime/native.py, runtime/session.py, runtime/authority.py, git_engine.py and store.py with applicable regression scenarios. Original M1 HOLD and synthetic-only S2 acceptance limitations remain. No historical semantic acceptance is established.
 
+Additional review findings recover baseline onboarding verification,
+old-to-new assertion mapping, changed-premise finding closure, and
+final candidate shaping before acceptance. See the historical V0
+[validation contract](../../design-history/pre-v01-2026-12-04/repository/specs/001-autonomous-fork-maintenance/contracts/validation-acceptance.md)
+and the v0.1 specification linked above. The S1 record establishes
+native pathname authority only; S2 includes conservative HOLD on a lost
+staging result and interrupted promotion reconciliation. Reuse within
+these demonstrated boundaries. See the [original independent review](../../design-history/v02-independent-review-2026-12-07.md)
+for historical evidence and recommendations, not active requirements.
+
 Phase 1 uses the useful invariants manually, including frozen authority,
 net-delta, evidence applicability and exact acceptance. Phase 2 automates
 these and the recovery/runtime mechanisms, and provides prior model
 experience as relevant context. Phase 3 considers automatic outer-loop
-selection and evidence-driven optimization. Implementation-first
+selection and evidence-driven optimization after a larger directed batch. Implementation-first
 preparation may be tried already in phase 1 when justified; measure
 combined cost and acceptance quality, not just first-edit latency.
 
