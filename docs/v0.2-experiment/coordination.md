@@ -33,11 +33,13 @@ records. Keep complete history from initialization and selectively read it.
 
 ### Protected authority and knowledge proposals
 
-Freeze applicable knowledge outside the candidate's change authority.
-The inputs refer to these batch snapshots, not live editable
-candidate documents. Record exact hashes before dispatch. For the
-manual experiment check them as operator; in phase 2 check them
-mechanically before/after turns and before accepting or promoting.
+Freeze applicable knowledge under controller ownership as specified in
+section 10 of the product design. The inputs refer to these batch
+snapshots, not live candidate documents. Record exact hashes and retain
+expected identities independently of model outputs. For the manual
+experiment check them as operator; in phase 2 check them mechanically
+before/after turns and before accepting or promoting. Check any supplied
+copies against those identities too.
 Also check trusted runtime/templates, operational records, and the
 candidate's protected knowledge paths against the authorized state.
 A conflict involving these documents must be resolved without changing
@@ -61,9 +63,10 @@ The final candidate and published knowledge must agree with the
 verified result.
 
 Freeze validation authority too: operator-owned required assertions,
-acceptance entry points and trusted execution configuration. Determine
-what actual validation tools/processes can write before running them;
-protect the independent runtime, authority and evidence. Candidate test
+acceptance entry points and trusted execution configuration. Establish
+applicable validation conditions before running checks and verify protected
+state at execution boundaries. Do not run checks known to cause unauthorized
+external effects. Candidate test
 discovery cannot define away a required assertion. A relocated check
 needs an evidence-backed old-to-new mapping of decisive positive and
 negative controls. The operator observes final checks on the final
@@ -103,8 +106,15 @@ E and T, including renamed/deleted paths, or equivalent excerpts on demand.
 Retain the chosen approach and materially failed approaches when relevant
 to continuation after session loss.
 
-The pilot may paste the fixed text followed by a controlled path to the
-current state. That path is data, not a generated engineering instruction.
+The pilot uses ordinary OpenCode with the fixed text followed by a
+controlled path to the current state. Supply the referenced inputs within
+its working directory without manual external-directory approvals.
+Controller-owned originals and any local copies are checked mechanically;
+operational inputs are not product changes. Use an explicit input location,
+not a dependency directory. Existing A inputs in node_modules are a
+one-off workaround, not a storage convention; no relocation is needed
+for the prepared A review. The path is data, not a generated engineering
+instruction.
 Native command packaging is optional until its behavior is verified. Use
 identical instruction text per role across first and later calls. Exact
 schemas and serialization remain open, not prerequisites to the pilot.
@@ -248,9 +258,10 @@ completion and actual model/variant attribution. The loopback server
 API and inference provider route are distinct; do not reintroduce a
 loopback-only inference restriction. Keep the executable independent
 of the maintained candidate, and preserve native OpenCode ownership
-of provider credentials/configuration. Recheck applicability of the
-trusted configuration and permission boundary against the actual
-executable. S1 did not establish OS sandboxing or remote breadth.
+of provider credentials/configuration. Recheck applicability of the trusted configuration and ordinary tool
+permissions against the actual executable. S1 did not establish OS
+sandboxing or remote breadth; neither custom sandboxing nor a permission
+overlay is a prerequisite under the initial trust model.
 
 ## 11. Known OpenCode knowledge locations
 
@@ -313,8 +324,9 @@ original exports and logs. See the [observation record](../../design-history/v02
 1. Freeze the two candidate instruction texts and prepare a minimal handoff.
    Preserve A's original run and cumulative consumption. Reconcile its
    writer/index state; shape a final candidate before final acceptance.
-   Resolve the concrete validation boundary problems and record any changed
-   environment, exact commands and actual executed assertions. Do not repeat
+   Resolve concrete validation gaps where needed for acceptance and record
+   any changed environment, exact commands and actual executed assertions.
+   Do not build a general sandbox to unblock the experiment. Do not repeat
    sufficient unchanged evidence. Preserve the same authority in both runs.
 2. Finish A with fixed ACCEPT and, only if necessary and justified, fixed
    IMPLEMENT in its Build session, then targeted ACCEPT. A does not test the
