@@ -97,7 +97,11 @@ open findings (empty initially). Retain previous review dispositions and
 material premises for reuse; distinguish facts from model interpretations.
 On first call previous implementation and review are absent. After a repair
 pass the latest report and changed evidence, without rewriting the findings
-into a new prompt. Do not load all raw logs into every invocation.
+into a new prompt. Do not load all raw logs into every invocation. Both roles must have
+approved read-only access to exact relevant source and assertions at F0,
+E and T, including renamed/deleted paths, or equivalent excerpts on demand.
+Retain the chosen approach and materially failed approaches when relevant
+to continuation after session loss.
 
 The pilot may paste the fixed text followed by a controlled path to the
 current state. That path is data, not a generated engineering instruction.
@@ -112,7 +116,10 @@ current evidence. Initial v0.2 may automate justified continuation,
 subject to cumulative budget, protected authority, writer reconciliation
 and no-progress guards. The implementer reports remaining work or readiness;
 ACCEPT returns PASS, FINDINGS or HOLD. Pass findings verbatim to IMPLEMENT
-only when actionable within the current objective and budget. A HOLD for
+only when actionable within the current objective and budget. Unresolved
+writer, identity or authority state takes precedence over findings. Repeat
+engineering only for evidenced remaining work or a materially changed
+premise. A HOLD for
 missing infrastructure or evidence is not automatically an implementation
 assignment. A reviewer's semantic PASS cannot bypass mechanical identity,
 validation and protection gates. If mandatory checks are missing, record
@@ -120,7 +127,12 @@ HOLD or pending assessment and request the exact missing evidence; no
 promotion until both semantic and mechanical gates are satisfied.
 
 Intermediate review is optional; final independent semantic acceptance is
-mandatory for every batch in this pilot and initial v0.2. Use a fresh
+mandatory for every batch in this pilot and initial v0.2. Record review
+purpose (final, final follow-up, or intermediate) and covered obligations
+in the current state and review result. Intermediate PASS is scoped only.
+A and B use final assessment and targeted final follow-up, not intermediate
+review. Final follow-up reuses applicable dispositions but requires all
+mandatory obligations to be supported for final PASS. Use a fresh
 review context for the first final-candidate review, and targeted follow-up
 in that independent context or a fresh reviewer if necessary. A candidate
 with no required adaptation may skip IMPLEMENT, not final acceptance.
@@ -314,12 +326,16 @@ original exports and logs. See the [observation record](../../design-history/v02
    Confirm actual dependency and validation conditions; record differences.
    Use the same cumulative ceilings (90 active minutes, 70 engineering,
    20 acceptance; at most six engineering and two acceptance user prompts,
-   as recorded in pilot admission). Preserve original A consumption, count
+   as recorded in pilot admission). Count user-dispatched prompts against
+   these ceilings; report native assistant messages separately. Preserve
+   original A consumption, count
    repeated attempts and acceptance; do not reset on fallback or replan.
    If matching is impossible, record the limitation, not a causal claim.
 4. Exercise a materially larger directed historical batch with the same
-   fixed instructions; use T beyond E if useful to test target-first and
-   cross-batch knowledge reuse. Select the actual endpoint with the operator.
+   fixed instructions and meaningful ownership changes; use T beyond E if
+   useful to test lookahead. To test cross-batch knowledge reuse, start
+   from an accepted result and observe what actually carries forward.
+   Select the actual endpoint with the operator.
    If no natural repair occurs, the repair loop remains untested; do not
    manufacture defects. Defer production implementation until evidence and
    operator decision support the simplest useful architecture.

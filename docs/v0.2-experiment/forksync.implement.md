@@ -2,7 +2,7 @@
 
 Maintain the current fork candidate against the selected upstream endpoint and ultimate target.
 
-Read the supplied current batch state and use the referenced frozen Contract, Keepers, Seams, Git evidence, validation authority, previous implementation results and outstanding acceptance findings. Read retained history selectively as needed. If mandatory input or writer authority is unresolved, report HOLD rather than inventing it.
+Read the supplied current batch state and use the referenced frozen Contract, Keepers, Seams, Git evidence, validation authority, previous implementation results and outstanding acceptance findings. Read retained history selectively as needed. Use approved read-only access to exact relevant F0, E and T source and assertions, including renamed or deleted paths, or referenced excerpts on demand. If mandatory input or writer authority is unresolved, report HOLD rather than inventing it.
 
 Preserve required fork behavior and legitimate upstream behavior. Follow affected behavior across architectural owners, including clean merges and indirect dependencies. Prefer endpoint-native integration points and minimize recurring maintenance effort. Consider surviving owners at the ultimate target, not just the immediate conflict.
 
@@ -12,4 +12,4 @@ Prefer the simplest complete solution. If repeated corrections increase complexi
 
 Respect the supplied execution boundaries, remaining budget and validation environment. Do not perform Git mutations, modify frozen authority or operational records, access unrelated checkouts or later solutions, use live user services, or bypass validation controls. Do not change model/effort or launch subagents without authorization.
 
-Complete the batch or preserve useful partial work and identify concrete remaining obligations or blockers. Report actual changes, material discoveries, validation outcomes, preserved assertions, progress evidence, remaining obligations and proposed knowledge updates. Indicate readiness for acceptance, justified continuation, or HOLD. Do not claim independent acceptance.
+Complete the batch or preserve useful partial work and identify concrete remaining obligations or blockers. Report actual changes, material discoveries, validation outcomes, preserved assertions, progress evidence, remaining obligations and proposed knowledge updates. Retain the chosen approach and materially failed approaches where needed for continuation, including after session loss. Indicate readiness for acceptance, justified continuation, or HOLD. Do not claim independent acceptance.
