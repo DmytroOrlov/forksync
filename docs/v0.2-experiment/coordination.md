@@ -1,62 +1,40 @@
-# ForkSync v0.2 — Coordination experiment
+# ForkSync v0.2 — Execution experiment
 
-Status: experimental design, not an implementation specification.
-
+Status: revised pilot design, pending targeted independent architecture review.
 The product authority remains [v0.2 design](../v0.2-design.md).
+The original coordinator experiment is preserved in design history; it is
+not an active execution requirement.
 
 ## 1. Responsibility boundary
 
-In the coordinated experimental path, the coordinator determines the
-next useful engineering action. The direct comparison arm delegates
-those engineering decisions to its single OpenCode session. Both paths
-use the same operator-owned execution record and acceptance authority.
-
-The implementer executes one prepared implementation prompt
-using native OpenCode engineering capabilities.
-
-The controller collects observable facts, dispatches model work,
-retains outputs, accounts for resources, and creates operational
-Git checkpoints.
-
-The controller must not decide semantic workload size using
-arbitrary complexity scores.
-
-The coordinator does not modify maintained source or Git state.
-Both roles preserve legitimate upstream behavior as well as frozen
-fork obligations. Prefer stable upstream integration points and
-minimize future maintenance effort, not merely the present diff.
-
-Do not introduce separate mandatory planning, research,
-preparation, assessment, or history-summarization calls.
+The default path uses two fixed instructions: [IMPLEMENT](forksync.implement.md)
+and [ACCEPT](forksync.accept.md). IMPLEMENT owns planning and engineering.
+ACCEPT independently assesses behavior, assertions, evidence and knowledge
+proposals. Python owns deterministic preparation, state, checkpoints,
+budget, recovery and authority checks. It forwards findings unchanged as
+semantic input, without an extra model generating assignments.
 
 ## 2. Context layers
 
-| Context | Lifetime | Consumption |
+| Input | Lifetime | Owner |
 | --- | --- | --- |
-| Contract | Project | Applicable product authority |
-| Keepers | Project | Applicable engineering obligations and lessons |
-| Seams | Accepted architecture | Current integration map |
-| Compact batch state | Batch | Required on each coordination call |
-| Complete batch history | Batch | Selective access when needed |
-| Native session context | Session | Retain while applicable |
-| Relevant model experience | Across batches | Selective, grounded in observed outcomes |
+| Contract | Project | Operator-owned product meaning |
+| Keepers | Accepted baseline | Verified engineering lessons |
+| Seams | Accepted architecture | Verified current owner map |
+| Git evidence | Target, batch, checkpoint | Deterministic collection |
+| Validation authority | Frozen batch | Operator |
+| Compact state and full history | Batch | Controller; model reports retained verbatim |
+| Native session context | Session | OpenCode |
+| Model experience | Across batches | Recorded outcomes; selective use |
 
-Complete history exists from batch initialization, including
-before the first implementation attempt.
-
-Its location is always known to the coordinator.
-
-Reading the complete history is not mandatory. Do not impose
-a separate prohibition on weaker models consulting it.
-
-The compact state must remain sufficient to reconstruct the
-applicable coordination context after session loss, with
-references to retained evidence as necessary.
+The first three are project knowledge. Git evidence is a fourth logical
+input, not a fourth knowledge document. State and history are operational
+records. Keep complete history from initialization and selectively read it.
 
 ### Protected authority and knowledge proposals
 
 Freeze applicable knowledge outside the candidate's change authority.
-The five paths refer to these batch snapshots, not live editable
+The inputs refer to these batch snapshots, not live editable
 candidate documents. Record exact hashes before dispatch. For the
 manual experiment check them as operator; in phase 2 check them
 mechanically before/after turns and before accepting or promoting.
@@ -93,287 +71,109 @@ candidate and records commit/tree, command, exit status and assertion
 coverage. Mechanical identity/exit checks and semantic equivalence
 judgments are distinct. Do not require advance approval of each argv.
 
-## 3. Logical coordinator inputs
-
-Inputs are independent of the native command argument layout.
-
-### Fixed batch context
-
-- Maintained repository and applicable maintenance branch.
-- Accepted upstream and accepted fork identities.
-- Selected endpoint and ultimate target.
-- Applicable Contract, Keepers, and Seams.
-- Mechanical draft identity and relevant conflict evidence.
-- Configured role models, variants, and available fallback.
-- Frozen knowledge and validation authority, independent runtime identities.
-- Applicable operator constraints and resource limits.
-
-### Current factual execution context
-
-- Current operational checkpoint.
-- Latest event and its outcome.
-- Previous implementation prompt and actual response, if any.
-- Exact before/after source identities and applicable delta.
-- Observed validation results and available exit codes.
-- Relevant native session, tool, and attempt records.
-- Acceptance findings, when applicable.
-- Actual model identity and observed resource consumption.
-- Remaining enforceable resource budget.
-
-### Current semantic context
-
-- Compact architectural adaptation strategy.
-- Progress and remaining obligations.
-- Established architectural facts and relevant evidence references.
-- Unsuccessful approaches and established reasons.
-- Observed qualitative model performance, including relevant prior batches.
-- Proposed knowledge updates, distinct from frozen obligations.
-
-### Retained evidence
-
-- Location of complete batch history.
-- References to material source, validation, and execution evidence.
-- Evidence provenance and applicability: tested source identity,
-  relevant dependencies, assertions, command and execution conditions
-  where observed. Reuse sufficient evidence only while its material
-  premises remain applicable; recheck affected validation otherwise.
-
-The current compact state must distinguish observed facts
-from model assessments.
-
-Do not treat an implementer's success claim as observed validation.
-
-## 4. Proposed native command arguments
-
-The following five-path interface is a candidate for the coordinated
-arm, not a finalized runtime API or a prerequisite for the direct arm.
-Use the minimum native handoff sufficient for the comparison; strict
-JSON and separate persistent sessions must earn their cost.
-
-| Placeholder | Required argument |
-| --- | --- |
-| $1 | Contract path |
-| $2 | Keepers path |
-| $3 | Seams path |
-| $4 | Current batch state path |
-| $5 | Complete batch history path |
-
-All five paths are required, including the history directory
-on the initial call.
-
-The latest implementation report is referenced from the batch
-state and retained in complete history.
-
-It does not require a separate positional argument.
-
-A single manifest could later replace these paths if that
-simplifies the actual implementation.
-
-## 5. First and subsequent calls
-
-The following structures illustrate information flow.
-They are not finalized serialization schemas.
-
-### Initial call
-
-    previous_event:
-      kind: initial_draft
-
-    previous_implementation: null
-
-    current_checkpoint: <draft checkpoint>
-    strategy: null
-
-The coordinator establishes the initial strategy and selects
-the first implementation slice, ACCEPTANCE, or HOLD.
-
-### After a completed implementation prompt
-
-    previous_event:
-      kind: implementation_completed
-
-    previous_implementation:
-      prompt_path: <retained exact prompt>
-      response_path: <retained actual response>
-      before_commit: <pre-attempt checkpoint>
-      after_commit: <post-attempt checkpoint>
-      delta_reference: <observed source changes>
-      validation_reference: <observed validation>
-      telemetry_reference: <available execution evidence>
-
-A completed prompt that changed source files receives an
-operational Git checkpoint before the next coordination call.
-
-If no files changed, retain the same checkpoint and record
-the attempt without creating an empty commit.
-
-A completed prompt may be semantically unsuccessful.
-A changed source tree does not justify a progress claim. Preserve
-useful partial results and classify actual progress separately from
-completion status. Never lower acceptance standards to avoid repairs.
-
-An interrupted attempt is not automatically equivalent to
-a completed prompt. Apply the separate recovery policy.
-
-### After unsuccessful acceptance
-
-The latest event identifies the acceptance result and its
-concrete findings.
-
-Do not invent a new implementation result for this event.
-
-The coordinator decides whether to continue implementation
-or return HOLD.
-
-## 6. Compact state updates and history
-
-The controller retains each previous state version and exact
-model output in complete history.
-
-The coordinator receives current facts and the previous compact
-semantic state.
-
-Its normal response supplies the updated strategy, progress
-assessment, remaining obligations, and relevant lessons.
-
-The controller combines these with factual execution data
-to produce the next current state.
-
-No separate summarization prompt is required.
-
-Preserve sufficient original evidence to audit or challenge
-the compact representation.
-
-Full history includes coordination decisions, implementation
-prompts, responses, attempts, source identities, validation
-results, available telemetry, failures, and state versions.
-
-Storage layout and serialization are still open. Do not
-introduce multiple competing state authorities.
-
-Record intent before each external operation and reconcile its actual
-outcome before a dependent operation. Phase 1 uses an operator-owned
-record; phase 2 uses a canonical repository lock and durable pending
-effect with safe recovery. Do not replay an unknown native turn or
-Git operation solely because no completed history entry exists.
-Preserve cross-batch model observations from phase 1; phase 2 exposes
-relevant prior experience, with no mandatory extra summarization call.
-More advanced automation is phase 3.
-
-## 7. Proposed coordinator output
-
-A compact JSON object is a candidate for the first experiment.
-
-    {
-      "action": "IMPLEMENT",
-      "assessment": "...",
-      "progress": "meaningful",
-      "progress_evidence": ["..."],
-      "strategy": "...",
-      "remaining_obligations": ["..."],
-      "lessons": ["..."],
-      "knowledge_proposals": ["..."],
-      "reason": "...",
-      "implementation_prompt": "..."
-    }
-
-Allowed actions are IMPLEMENT, ACCEPTANCE, and HOLD.
-
-For IMPLEMENT, the output contains the complete English
-implementation prompt.
-
-For ACCEPTANCE or HOLD, implementation_prompt is null.
-
-Candidate progress values are not_applicable (initial call),
-meaningful, none, and uncertain. Assess net evidenced progress:
-resolved obligations, decisive checks passing without weakened
-assertions, closed findings, retained useful partial work, or new
-material architectural knowledge. A commit, self-report, or repeated
-failing check alone is not enough. Do not claim confirmed progress
-when uncertain. New facts count only when they materially change the
-next engineering decision or reduce an unresolved obligation. Uncertain
-progress and new hypotheses do not reset no-progress accounting. Count
-all model turns and active time against the agreed overall ceiling.
-Require a materially changed premise for retrying the same failure.
-The exact configurable no-progress threshold remains experimental.
-
-Strategy, remaining obligations, and lessons should describe the
-current compact state, preserving material prior knowledge rather
-than requiring the controller to semantically merge lists. The
-knowledge_proposals field records proposed verified knowledge changes
-or candidates for verification; it grants no authority to publish.
-The exact fields and representation remain experimental.
-
-The controller retains the output and does not rewrite
-its engineering decisions.
-
-The final output contract, malformed-output handling, and
-state-update semantics still require design verification.
-
-## 8. Implementation handoff
-
-The implementation prompt should identify the intended useful
-result, applicable obligations, relevant evidence, and
-verification expectations, including fork and upstream preservation.
-Use applicable retained evidence. Where a concrete first edit is
-known and useful to the selected model, include it; do not require
-expensive preparatory research or prohibit necessary investigation.
-
-Keep the handoff short and grounded in the current checkpoint, remaining
-obligations, concrete evidence references and unresolved uncertainties.
-Follow affected behavior across owners, not only conflict paths. Do not
-make the implementer reconstruct a sufficient investigation.
-
-The implementation model should have freedom to investigate
-dependencies and choose appropriate technical solutions.
-
-It should report actual changes, checks performed, outcomes,
-remaining problems, and useful new architectural discoveries
-as part of the ordinary implementation response.
-
-Do not add a separate mandatory reporting prompt.
-
-The controller must retain the original response and
-independently observable source and execution facts.
-Final acceptance uses frozen obligations, exact final candidate
-identity, decisive positive and negative assertions, semantic
-conflict disposition, observed validation and applicable evidence.
-Knowledge updates are accepted only with verified preservation of
-baseline obligations. A fresh reviewer is not a substitute for facts.
-Shape the final candidate before acceptance. After repair, revisit
-changed premises and open findings, reusing unaffected evidence where
-applicability is established.
-
-The exact reusable implementation template, required report
-fields, and validation evidence collection remain open.
-
-## 9. Session policy
-
-The coordinated-arm proposal uses separate persistent coordinator and
-implementation sessions within a batch. The direct arm uses one
-engineering session. Keep the two arms isolated and never transfer
-learned solutions or session history between them.
-
-Both may use the same configured model.
-
-Prefer native OpenCode context retention, compaction, and
-provider caching when available.
-
-Do not reset context mechanically after a fixed number of prompts.
-
-A fresh session may be needed when previous context no longer
-applies, a failed approach anchors reasoning, or the model changes.
-
-Following rollback, do not continue with context that incorrectly
-assumes reverted source changes still exist.
-
-A fresh fallback session with a checkpoint-grounded handoff
-is a proposed default, not a verified universal requirement.
-
-Final independent acceptance uses a fresh session.
-
-Persist the compact strategy and relevant evidence independently
-of native session survival.
+## 3. Evidence lifecycle
+
+Collect target-level Git facts at T pin, batch-level facts at E selection
+and mechanical integration, and candidate-level facts after each source
+change or relevant validation event. Reference reusable evidence by its
+actual premises and identity. Recompute baseline-relative facts when the
+accepted fork advances, even if T stays fixed. Do not infer semantic
+impact, surviving owners, equivalence or review safety from path overlap.
+The engineering roles interpret these facts as part of their ordinary work.
+No separate mandatory preparation or review call is needed to collect Git
+facts. ACCEPT can request additional evidence and update Keepers/Seams
+proposals, but cannot change frozen authority. A later batch starts with
+verified published knowledge, not with unaccepted candidate conclusions.
+
+## 4. Minimal handoff
+
+A single operator-owned current state record references the frozen three
+knowledge snapshots, current Git evidence, validation authority, and full
+history. It identifies repository/checkout, U0/F0/E/T, initial draft,
+current checkpoint/tree/source state, actual model/variant, remaining
+budget, execution boundaries and validation entry points. Include current
+obligations, latest observed delta and validation, latest model report and
+open findings (empty initially). Retain previous review dispositions and
+material premises for reuse; distinguish facts from model interpretations.
+On first call previous implementation and review are absent. After a repair
+pass the latest report and changed evidence, without rewriting the findings
+into a new prompt. Do not load all raw logs into every invocation.
+
+The pilot may paste the fixed text followed by a controlled path to the
+current state. That path is data, not a generated engineering instruction.
+Native command packaging is optional until its behavior is verified. Use
+identical instruction text per role across first and later calls. Exact
+schemas and serialization remain open, not prerequisites to the pilot.
+
+## 5. Dispatch and acceptance
+
+The operator owns the policy and may choose IMPLEMENT or ACCEPT with
+current evidence. Initial v0.2 may automate justified continuation,
+subject to cumulative budget, protected authority, writer reconciliation
+and no-progress guards. The implementer reports remaining work or readiness;
+ACCEPT returns PASS, FINDINGS or HOLD. Pass findings verbatim to IMPLEMENT
+only when actionable within the current objective and budget. A HOLD for
+missing infrastructure or evidence is not automatically an implementation
+assignment. A reviewer's semantic PASS cannot bypass mechanical identity,
+validation and protection gates. If mandatory checks are missing, record
+HOLD or pending assessment and request the exact missing evidence; no
+promotion until both semantic and mechanical gates are satisfied.
+
+Intermediate review is optional; final independent semantic acceptance is
+mandatory for every batch in this pilot and initial v0.2. Use a fresh
+review context for the first final-candidate review, and targeted follow-up
+in that independent context or a fresh reviewer if necessary. A candidate
+with no required adaptation may skip IMPLEMENT, not final acceptance.
+No automatic review waiver, score or metric threshold is authorized.
+Future operator-authorized policy may consider mechanical-only acceptance
+only with an explicit evidence bar and adequate measured experience.
+
+## 6. Reporting and knowledge publication
+
+IMPLEMENT reports actual engineering changes, observed checks, material
+new facts, remaining obligations and justified next action. ACCEPT reports
+candidate identity, obligation/assertion dispositions, concrete findings
+and exact missing evidence, and verifies or proposes knowledge updates.
+A finding contains violated requirement, affected owner, supporting
+evidence, required behavioral outcome and decisive verification. Keep
+unresolved findings visible and preserve original outputs. No separate
+prompt-generation or mandatory knowledge-summarization call. Publish only
+verified Keepers/Seams with accepted baseline; Contract meaning remains
+operator-owned. Previous sufficient evidence is reused only if its material
+premises hold. Final-shaped commit/tree and actual source state must match.
+
+## 7. Sessions and trust
+
+Retain the Build session while useful; reset or rehydrate when stale,
+rolled back, lost or an authorized fallback requires it. Reviewer context
+is independent from Build. Actual provider/model/variant and tool calls
+are recorded, including full available OpenCode session exports. Inspect
+for cross-checkout access, later solution leakage and unauthorized effects.
+Session audit is not a complete subprocess or OS isolation proof.
+Preserve pending-effect ordering, cumulative budgets and safe writer
+reconciliation. Unknown external effects block continuation. No subagent
+or model change without operator authorization in the pilot.
+
+## 8. Model experience and economics
+
+Record first-pass acceptance, material findings and clean-merge misses,
+assertion preservation, repair success, repeated failures, review yield,
+active/elapsed time, actual usage/cache, preparation, operator work and
+total cost to PASS or HOLD. Associate observations with actual model,
+variant, role, task characteristics and validation conditions. Do not
+confound infrastructure failure with engineering capability or count a
+model's self-assessment as independent correctness evidence. Use experience
+to inform review scope and recommendations, not automatic trust thresholds.
+Evaluate optional coordination only if a concrete failure or cost problem
+warrants a comparison; its benefit is not assumed.
+
+## 9. Boundaries
+
+The existing native runtime and Git engine remain the selective reuse
+basis. No new controller or production implementation is authorized by
+this document. The operator performs mechanical duties during phase 1;
+record any intellectual assistance and its cost, without transferring
+solutions between runs.
 
 ## 10. Established native OpenCode findings
 
@@ -467,118 +267,86 @@ intended to evaluate independent adaptation.
 
 ## 12. First experiment
 
-Use the known historical 63-commit interval:
+Historical fixture (E=T for A/B):
 
-    accepted_upstream:
-      7828491cc9d8e482eda4f7ca7bb2287fdbecca00
+    U0: 7828491cc9d8e482eda4f7ca7bb2287fdbecca00
+    F0: 75eac78b27f20096e95b832034208aab0882693f
+    E/T: 73215c55ebba6ce79c4e8597e047eb024ea64bb5
+    draft commit: 9cda786660a1ccb0d6762535aaad200f3780f063
+    draft tree: fc614b15d61330d26429451d383e1c1b7493d8a2
 
-    accepted_fork:
-      75eac78b27f20096e95b832034208aab0882693f
+63 upstream commits, 557 fork-changed paths, 542 upstream-changed paths,
+28 overlapping paths, four conflict paths and 11 conflict stages.
+Use existing separate historical checkouts A/B. This fixture arrangement
+is not a product architecture requirement.
 
-    selected_endpoint_and_ultimate_target:
-      73215c55ebba6ce79c4e8597e047eb024ea64bb5
+### Observed A, not acceptance
 
-    previously_observed_draft_tree:
-      fc614b15d61330d26429451d383e1c1b7493d8a2
+The first A run used one bespoke direct engineering prompt and native
+Build, opencode-go/deepseek-v4.1-flash, max. The exported session reports
+succeeded, 104 assistant messages, 21m 7.842s busy-to-idle, 349330 input,
+21085 output, 33932 reasoning and 20361728 cache-read tokens. Reported cost
+is zero, not evidence of free inference. The result receipt records five
+modified source/test paths, unchanged draft HEAD, intact recorded protected
+artifacts and a clean B. The five paths are staged; writer quiescence and
+staging origin require reconciliation. No independent PASS exists.
+The HTTP timeout suite and typechecks passed per retained logs; local
+listener/socket/PTY restrictions and missing browser/Electron resources
+leave mandatory validation evidence unresolved. Do not interpret all
+failed tests as infrastructure without checking actual failures. Retain
+original exports and logs. See the [observation record](../../design-history/v02-direct-loop-2026-12-08/observation.md).
 
-The historical draft had four conflicting paths. These observations
-are not proof of the current checkout or semantic adaptation.
+### Revised sequence
 
-### Shared setup (before either run)
+1. Freeze the two candidate instruction texts and prepare a minimal handoff.
+   Preserve A's original run and cumulative consumption. Reconcile its
+   writer/index state; shape a final candidate before final acceptance.
+   Resolve the concrete validation boundary problems and record any changed
+   environment, exact commands and actual executed assertions. Do not repeat
+   sufficient unchanged evidence. Preserve the same authority in both runs.
+2. Finish A with fixed ACCEPT and, only if necessary and justified, fixed
+   IMPLEMENT in its Build session, then targeted ACCEPT. A does not test the
+   new IMPLEMENT from scratch. No individual repair prompt generated by a
+   different model. A full PASS or bounded HOLD is required to close A.
+3. Run B from the original draft with the fixed IMPLEMENT and ACCEPT from
+   the first turn. Use the same actual engineering model/effort and matched
+   review policy/allowances. Do not disclose A's source solution or findings.
+   Confirm actual dependency and validation conditions; record differences.
+   Use the same cumulative ceilings (90 active minutes, 70 engineering,
+   20 acceptance; at most six engineering and two acceptance user prompts,
+   as recorded in pilot admission). Preserve original A consumption, count
+   repeated attempts and acceptance; do not reset on fallback or replan.
+   If matching is impossible, record the limitation, not a causal claim.
+4. Exercise a materially larger directed historical batch with the same
+   fixed instructions; use T beyond E if useful to test target-first and
+   cross-batch knowledge reuse. Select the actual endpoint with the operator.
+   If no natural repair occurs, the repair loop remains untested; do not
+   manufacture defects. Defer production implementation until evidence and
+   operator decision support the simplest useful architecture.
 
-Verify the imported upstream/fork pair, ancestry and applicable
-baseline evidence, net-delta draft, conflict stages and source objects.
-Freeze historically applicable knowledge and validation authority.
-Exclude later adaptation solutions and review findings that disclose
-those solutions from both engineering sessions. Identify required fork
-and upstream assertions, including applicable timeout, deadline and
-cancellation behavior; trace behavior across owners, not just conflicts.
-Verify the independent executable, trusted configuration, effective
-permissions, validation-process write boundary, actual model/variant
-and turn attribution. Record who can accept and how final checks will
-be observed. Establish finite matching active-time and model-turn
-ceilings, and any other enforceable budgets, before dispatch. Stop at
-these limits or when no materially justified continuation exists.
-Shared setup is counted separately; no free arm-specific engineering.
+### Interpretation
 
-### Two bounded arms
-
-| Arm | Engineering path |
-| --- | --- |
-| A — Direct | Ordinary OpenCode in one engineering session, with normal latitude to plan, investigate, implement and repair. |
-| B — Coordinated | Read-only coordinator prepares the initial slice and subsequent decisions where useful; implementer executes the prepared work. |
-
-Use the same starting draft, applicable knowledge, executable, actual
-engineering model/variant (including the coordinator in B), budget,
-acceptance standard and ordinary engineering tool access. Isolate
-candidate states, sessions and arm-specific history. Use the dedicated
-maintenance checkout; no additional worktree is required. Sequential
-runs are acceptable if the operator safely restores the exact starting
-state and does not pass discoveries between arms. Retain each result
-and its history before restoring. Record operation intents and outcomes,
-checkpoints, protection checks and validation in one operator-owned
-record per arm. No silent stronger-model engineering assistance.
-
-The five-path command, strict JSON, dual persistent sessions and
-rolling state are candidate mechanisms, not required for A. B tests
-whether explicit coordination and a short checkpoint-grounded handoff
-save enough effort. Let a capable implementer take the whole batch;
-try a smaller behavioral objective or justified first edit for a
-stalled model when warranted, recording its cost. Do not require a
-coordinator call solely to satisfy a fixed loop shape.
-
-Shape one final candidate commit per arm before independent fresh
-read-only semantic review and observed final validation. Keep required
-assertions and acceptance entry points under operator authority. Record
-actual candidate commit/tree, commands, outcomes and decisive coverage;
-map relocated assertions and reuse only applicable evidence. Do not
-publish either result merely because it passed mechanical checks.
-If unresolved effects or writer state prevent safe restoration, HOLD.
-
-### Measurement and decision
-
-Record PASS or bounded HOLD, actual inference usage/cost where
-available, active operator minutes, active and elapsed execution time,
-model turns, duplicate investigation, first substantive edit latency,
-useful partial work, repairs, validation, and the remaining maintenance
-surface (upstream owners modified and why). Count arm-specific evidence
-preparation, all engineering interventions, coordination, implementation,
-repair and acceptance. Report shared setup separately and show total
-cost with shared setup as well as the incremental cost of coordination.
-Do not compare first-edit latency as though it were cost to acceptance.
-Do not invent unavailable usage or cost figures.
-
-If both pass at comparable cost, favor the simpler direct default. If
-B is materially cheaper or only B passes, identify which coordination
-mechanism provided the benefit before automating it. If only A passes,
-identify the coordination overhead or failure. If both HOLD, diagnose
-the first material blocker before building a controller. One pair of
-runs is directional evidence, not a general claim about models or
-recurring economics. Leave session policy, first-edit guidance and
-role separation open where the results do not discriminate them.
-
-A synthetic command test answers an interface question, not the
-historical adaptation or economic question. Neither test accepts a
-new ForkSync controller.
+The original direct-versus-coordinator A/B protocol is superseded. A is a
+baseline observation and B a test of reusable instructions from scratch;
+this is not a controlled causal comparison of coordination or prompt text.
+Shared setup is separate; arm-specific preparation, operator work, repair
+and acceptance count toward total outcome cost. The changed validation
+profile must be recorded and its implications for timing and coverage
+made explicit. Keep separate candidate states and sessions. The original
+coordinator command is archived, not used. A provider outage or unmatched
+conditions leave any affected economic comparison open. One pair gives
+limited evidence. No automatic reduction in mandatory acceptance quality.
 
 ## 13. Open interface decisions
 
-Complete only the minimum handoff and pilot safety/stop contract before
-running the comparison. Resolve remaining interface questions by
-observation where possible; do not require a finalized controller API.
-
-Resolve particularly:
-
-- Whether the five-path interface is sufficient in practice.
-- Which state information must be inline versus referenced.
-- The implementation prompt and completion-report contract.
-- Reliable observation of actual execution and validation.
-- How the coordinator verifies useful partial progress.
-- Malformed output and no-progress handling.
-- Session retention, reset, and fallback.
-- Native tool access and the engineering trust boundary.
-
-Do not interpret this list as implementation tasks.
+Minimal state format and result schema, safe native command packaging,
+actual review model selection, validation profile and mandatory coverage,
+continuation and no-progress rules, recovery/session reset details, exact
+larger fixture, and evidence-backed model experience policy remain open.
+Resolve operational gates before dispatch without designing unneeded
+routing infrastructure. The proposed prompts do not install commands or
+change the runtime. Do not confuse native command submission with terminal
+turn completion.
 
 ## 14. Historical reuse and delivery mapping
 
@@ -604,8 +372,9 @@ for historical evidence and recommendations, not active requirements.
 Phase 1 uses the useful invariants manually, including frozen authority,
 net-delta, evidence applicability and exact acceptance. Phase 2 automates
 these and the recovery/runtime mechanisms, and provides prior model
-experience as relevant context. Phase 3 considers automatic outer-loop
-selection and evidence-driven optimization after a larger directed batch. Implementation-first
+experience as relevant context. Phase 1 includes a larger directed batch; Phase 3 considers automatic
+outer-loop selection and evidence-driven optimization after directed
+product delivery. Implementation-first
 preparation may be tried already in phase 1 when justified; measure
 combined cost and acceptance quality, not just first-edit latency.
 
