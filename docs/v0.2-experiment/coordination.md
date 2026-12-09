@@ -469,3 +469,8 @@ Quality research: H4 first; H3 with blinded H5 calibration (discovery versus sup
 ## Post-017 evidence and matched comparison — 2026-12-09
 
 [Confirmed historical H4 result and current comparison plan](post017-comparison.md). B-R1-F01 is confirmed by a matched native probe, with E 3/3 and B 2/3 (finite stalled-body bound fails), actual exits 0/1 and intact historical B. Freeze B as a scoped false-PASS calibration example; no mandatory repair or promotion. New independent aggregate 017 comparison pinned prospectively to E=T `2c3c40e70b66bfa428157a04ff0612fc9dcb333f` on common U0 `9e65f320a08ceb93528a22d718a4b3504a6a09b5`. 869 changed paths, 59 original overlaps, three direct 017 overlaps; do not substitute interval. Next: targeted boundary/oracle and matched-input preparation, followed by unchanged v2 roles with equal conditions. This supersedes the old proposed sequential repair-first roadmap. No prompt/design/authority change, no F04 closure, no agent dispatch.
+
+<!-- live-017-autonomous-convergence-20261209 -->
+## Current decision — live 017 autonomous convergence
+
+[Active research record and coordinator boundary](live-017-autonomous-convergence.md). This supersedes prior proposals to manually repair the Muse candidate or revive historical B. Findings route to unchanged IMPLEMENT; independent adjudication is private, AA=25 remains blind, and no promotion is authorized.
