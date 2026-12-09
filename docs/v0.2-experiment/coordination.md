@@ -477,3 +477,9 @@ Quality research: H4 first; H3 with blinded H5 calibration (discovery versus sup
 
 <!-- live017-local-implementation-and-fresh-disposition-20261209 -->
 Fresh ACCEPT plan-only noncompletion is recorded in [live 017](live-017-autonomous-convergence.md). Native success is not an operation verdict. No bespoke continuation or new orchestration entity is adopted. Preserve failed result; use the existing controller's operation-completion boundary; investigate effective role permissions/instructions if noncompletion recurs during necessary review. Continue the primary experiment with independent first ACCEPT of AA25 candidate. Preserve arm isolation and do not hand-repair candidate code.
+
+<!-- live017-local-accept-observation-20261209 -->
+
+### AA25 ACCEPT execution and operator disposition
+
+The independent AA25 review of 908886b4 / aa6e1a2e completed and reported PASS. Actual native agent was Build, not Plan; fresh session identity and actual model splashA3b/qwen4-a3b xhigh are in the archived export. The batch state read by the reviewer still named Muse. The measured worktree remained clean, but this is not evidence of enforced read-only permissions. Keep the actual execution mode separate from the intended mode. Do not retroactively change the run identity or repair the candidate for research. Preserve agent verdict separately from independently justified operator disposition. No promotion is authorized. No additional role, retry prompt, mandatory fresh-session fallback, or reviewer is established by this observation. Native completion and test counts do not establish operation correctness; applicable obligations and assertion strength still determine acceptance.
