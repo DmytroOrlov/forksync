@@ -122,3 +122,6 @@ Use existing operator model selection and versioned instructions for optional re
 ## Live 017: current H1–H5 investigation
 
 [Active experiment and open adjudication queue](live-017-autonomous-convergence.md). Natural convergence, independently labeled evidence, and separate model/role comparisons take precedence over economics, speculative intervention or hand-designed fixes. H1–H5 remain hypotheses, not established causal effects.
+
+<!-- live017-local-implementation-and-fresh-disposition-20261209 -->
+H3/H5: retained follow-up returned PASS; fresh matched follow-up returned no verdict (plan-only, history unread). This is one recovery noncompletion, not proof of general retained superiority or a causal diagnosis. Do not retry for its own sake. H1/H2/H4: independent AA25 reached a 27-file candidate on the same draft and exact submitted IMPLEMENT prompt, discovered boundary/fixture issues before acceptance, preserved SDK stream observation and reported broad native tests with unresolved failures. Independent ACCEPT/adjudication required; no cost or reliability ranking. See [live 017](live-017-autonomous-convergence.md).

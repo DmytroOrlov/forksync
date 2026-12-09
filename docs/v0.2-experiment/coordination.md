@@ -474,3 +474,6 @@ Quality research: H4 first; H3 with blinded H5 calibration (discovery versus sup
 ## Current decision — live 017 autonomous convergence
 
 [Active research record and coordinator boundary](live-017-autonomous-convergence.md). This supersedes prior proposals to manually repair the Muse candidate or revive historical B. Findings route to unchanged IMPLEMENT; independent adjudication is private, AA=25 remains blind, and no promotion is authorized.
+
+<!-- live017-local-implementation-and-fresh-disposition-20261209 -->
+Fresh ACCEPT plan-only noncompletion is recorded in [live 017](live-017-autonomous-convergence.md). Native success is not an operation verdict. No bespoke continuation or new orchestration entity is adopted. Preserve failed result; use the existing controller's operation-completion boundary; investigate effective role permissions/instructions if noncompletion recurs during necessary review. Continue the primary experiment with independent first ACCEPT of AA25 candidate. Preserve arm isolation and do not hand-repair candidate code.
