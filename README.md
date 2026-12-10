@@ -13,6 +13,9 @@ v0.2 is under design. Implementation has not been authorized.
 The design baseline records the established product intent,
 maintenance loops, engineering principles, and open questions.
 
+The active research direction is [quality hypotheses](docs/v0.2-experiment/quality-hypotheses.md#order-of-work-and-boundaries).
+The [pilot observations](docs/v0.2-experiment/pilot-63-results.md), [confirmed transport reference](docs/v0.2-experiment/post017-comparison.md), and [live 017 observations](docs/v0.2-experiment/live-017-autonomous-convergence.md) retain experimental results and limitations. These are evidence, not migration-agent instructions. Raw native evidence is local under the ignored `evidence/` directory.
+
 ## Existing implementation
 
 The existing source and tests belong to the previous v0.1

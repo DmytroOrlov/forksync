@@ -211,86 +211,13 @@ gaps/failed behavior under investigation, not a claim that the adaptation
 necessarily contains a regression. Do not spend a third review merely to get
 PASS, and do not declare v2 universally validated. Test B without A's findings.
 
-## Next experiments and product plan
+## Disposition and reusable lessons
 
-### Phase 1 — observe before building
+The A/B fixture and measured outcomes remain historical research controls. A's unresolved audit gaps and B's confirmed scoped false PASS do not establish accepted baselines. B was frozen after the matched native witness. Neither candidate is to be restarted merely to obtain a green result.
 
-- Preserve this entire record and the original A candidate; no rerun or
-  promotion in the recording operation. B can start independently of A's
-  unresolved audit gaps. Prepare its original draft, verified historical
-  authority, dynamic Git evidence, locally readable state and approved ordinary
-  validation conditions once. Confirm actual dependency availability and
-  measure operator preparation rather than assuming it is free.
-- Freeze IMPLEMENT v2 and ACCEPT v2 for B. Same actual model/effort; ordinary
-  OpenCode; one coherent engineering prompt from a fresh Build session; fresh
-  independent final ACCEPT (record actual agent). Use relevant tests, not an
-  A-specific test matrix. Candidate shaping and mechanical gates remain
-  operator-owned in the pilot. Do not reveal A's solution, findings, review
-  dispositions, later source or this retrospective to B.
-- Budgets: 90 active minutes per B run (70 engineering / 20 acceptance), at
-  most six engineering and two acceptance user prompts; no reset on repair,
-  fallback or session change. The UI is not a hard budget enforcer. Record
-  actual busy/idle, separate operator time, native calls/messages, tokens,
-  cache, failed/abandoned turns, actual provider costs when available and
-  progress/checkpoint identities. Do not infer price from cost=0. A budget
-  overrun remains an observation, never silently waived.
-- On concrete FINDINGS return them as data to the same unchanged IMPLEMENT;
-  no new LLM-generated assignment. Use retained implementation session/cache
-  where useful; fresh context after genuine invalidation/session loss as
-  needed; sufficient checkpoint-grounded state and prior failed approach
-  survive compaction or replacement. A follow-up of the **same** ACCEPT version
-  may reuse verified dispositions and focus on changed premises. First final
-  review is independent. HOLD is for a material blocker not resolvable within
-  authority, environment and budget. No manufactured repair experiment.
-- After B, targeted independent architecture review with all actual results,
-  including the failures and manual costs. Assess when short review suffices,
-  when deeper review earns cost, and whether any extra role would pay for
-  itself. Independent review omission is still an open optimization, not an
-  approved policy. No presumption of stronger model as guarantee.
-- Then a materially larger directed historical interval with meaningful
-  architectural-owner changes; choose E with the operator, T beyond E when
-  useful. Test target-first lookahead, real accepted progress and cross-batch
-  knowledge reuse. Start cross-batch reuse from an actually accepted pair,
-  never A merely because the model reported PASS. If A is selected later as
-  that pair, resolve A2-F01/F02 and mechanical gates first. The existing
-  historical 852-commit interval is a candidate, not a fixed requirement
-  or an already authorized endpoint. No artificial splitting into microsteps.
+Retain the demonstrated direct IMPLEMENT/ACCEPT loop, frozen knowledge/authority, exact candidate identity, ordinary native validation, independent first final review, targeted changed-premise follow-up, writer reconciliation and safe promotion. Neither the first successful native call nor a passing aggregate proves semantic correctness. The B resource allowances were conditions of that historical experiment, not a default for current quality-first research.
 
-### Phase 2 — reliable directed product
-
-Only after useful real results and independent design review: Python automates
-net-delta and exact Git identities, safe checkpoints after each file-changing
-implementation dispatch, writer quiescence/pending-effect recovery, rollback
-on infrastructure failure, cumulative active-time accounting across pauses,
-normal OpenCode integration with configurable models/effort and no routine
-approval prompts, and accepted-ref compare-and-swap. Use the operator-created
-maintenance branch distinct from origin/upstream; preserve source refs. Make
-routine validation model-owned with recorded native outcomes. Keep controller
-originals and readable inputs distinct if copied; mechanically verify frozen
-Contract, versioned Keepers/Seams, validation authority and append-only history.
-Contract meaning requires operator approval; verified knowledge proposals
-publish only with an accepted candidate. Regenerate baseline-relative Git facts
-when the pair changes; retain target facts on unchanged premises. No mandatory
-separate summarizer, scheduler, coordinator, assignment generator or bespoke
-validation runner. Preserve exact previous useful checkpoint and report.
-
-Support one preauthorized local fallback after recognized remote availability
-failure and prior-writer reconciliation, carrying forward budget and checkpoint;
-no overlapping writers. Optional final functional commit packaging (after
-adaptation, before final validation/acceptance of exact shaped tip); no need
-for separate implementation commits matching functional features during work.
-Reuse established S1/S2 mechanisms where they serve this path, not wholesale.
-Do not treat synthetic green tests as historical convergence.
-
-### Phase 3 — outer loop and optimization
-
-Automatic selection of architecturally coherent upstream endpoints and
-multi-batch progression toward pinned T; avoid obsolete intermediate owners;
-learn from actual model capability, progress, procrastination/redundant evidence
-search, costs and recovery observations. Model routing, quantitative calibration,
-prepared first edits and automatic review omission only if demonstrated useful
-and safe; do not cap strong models artificially or assume one model size suits
-all tasks. Model selection and user-visible risk policy remain configurable.
+The current research and delivery direction is [quality hypotheses](quality-hypotheses.md#order-of-work-and-boundaries) and the [product baseline](../v0.2-design.md). Historical proposals are available in the original commits and raw evidence; no new experiment is authorized by this retrospective.
 
 ## Evidence index and limits
 
@@ -310,11 +237,11 @@ is part of recording this experiment.
 
 ## B first IMPLEMENT v2 — 2026-12-08
 
-Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Build prompt consumed 2781.281 active seconds; seven paths differ from the initial draft. Provisional checkpoint `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Reported ready, not accepted. See [full operator audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-implement-audit.md) for native evidence, limitations, scope deviations, economics and next plan. Remaining engineering 1418.719 seconds/five prompts; acceptance 1200 seconds/two prompts. Next: fresh Plan ACCEPT v2; no prompt or authority changes. A remains frozen.
+Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Build prompt consumed 2781.281 active seconds; seven paths differ from the initial draft. Provisional checkpoint `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Reported ready, not accepted. See [full operator audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-implement-audit.md) for native evidence, limitations, scope deviations, economics and next plan. Remaining engineering 1418.719 seconds/five prompts; acceptance 1200 seconds/two prompts. The subsequent fresh Plan ACCEPT v2 is recorded below. A remains frozen.
 
 
 ## B first ACCEPT v2 — 2026-12-08
 
 Candidate `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent E `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Fresh Plan session, same requested model and max effort, exact reusable ACCEPT v2. Native verdict PASS, no agent findings. Active acceptance 703.722 seconds, 90 calls, total B 3485.003 seconds/two prompts. Engineering remaining 1418.719 seconds/five prompts; acceptance 496.278 seconds/one prompt. The first pair completed autonomously but did not establish accepted behavior: operator source audit B-R1-F01 identifies loss of the executor's error-response body timeout before transport framing; no promotion. Other evidence limitations and comparison with A are preserved in the [full audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-accept-v2-audit.md). Preserve original PASS unchanged.
 
-Next: targeted negative regression for stalled HTTP error response and correction using the same IMPLEMENT v2 with dynamic findings, if continuing within existing allowances; then the remaining ACCEPT v2 final follow-up. No repeat of A, no prompt rewrite, no budget reset, no accepted baseline or larger sequential batch until justified acceptance and operator gates. AGENTS.md policy remains operator-owned. Independent architecture review and larger historical batch remain subsequent milestones.
+The matched native witness later confirmed B-R1-F01; see [the scoped result](post017-comparison.md). B remains frozen, with original PASS and operator HOLD retained. No repair or promotion is authorized.

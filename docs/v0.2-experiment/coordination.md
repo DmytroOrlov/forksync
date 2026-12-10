@@ -358,28 +358,9 @@ coverage was not established. The audit retains the model's original PASS
 without authorizing promotion. See [pilot results and next experiments](pilot-63-results.md)
 for the detailed evidence, metrics, history and audit findings.
 
-### Current sequence
+### Disposition of the historical pilot
 
-1. Preserve all A trials, including original v1 HOLD and v2 reported PASS,
-   exact candidate, instructions, native exports and cumulative consumption.
-   The prepared v1-to-v2 follow-up was not the executed experiment. Do not
-   dispatch it or rerun A simply to achieve PASS.
-2. Run B from the untouched original draft with the revised fixed IMPLEMENT
-   and ACCEPT, ordinary OpenCode and approved native validation. Do not expose
-   A's results, findings or later solutions. Preserve frozen behavioral
-   obligations and decisive assertions; record actual setup/validation
-   conditions and the 90-minute total, 70/20 engineering/acceptance and six/two
-   prompt ceilings. Use applicable native evidence; do not require an A-specific
-   validation script. Check actual candidate and protected artifacts before
-   promotion; use unchanged instruction versions throughout B.
-3. Review the architecture independently after B, then exercise a larger
-   directed interval with meaningful ownership changes, T beyond E if useful.
-   Start cross-batch reuse only from an actually accepted pair. Select E with
-   the operator. If A is chosen for that purpose, resolve the two open audit
-   gaps and mechanical gates first. Repair only real defects; no forced trials.
-4. Decide the simplest product path using actual evidence and operator
-   authorization. Review depth should be proportionate; independent review
-   omission and extra coordination remain unproven optional optimizations.
+The A and B trials and original reports are retained in [pilot results](pilot-63-results.md). Neither is authorized for promotion; B is a frozen defective control after the confirmed native witness. No further historical B repair is required. The current research order is maintained in [quality hypotheses](quality-hypotheses.md#order-of-work-and-boundaries).
 
 ### Interpretation
 
@@ -442,33 +423,33 @@ selective, not a reinstatement of all archived requirements.
 
 ## B first IMPLEMENT v2 — 2026-12-08
 
-Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Build prompt consumed 2781.281 active seconds; seven paths differ from the initial draft. Provisional checkpoint `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Reported ready, not accepted. See [full operator audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-implement-audit.md) for native evidence, limitations, scope deviations, economics and next plan. Remaining engineering 1418.719 seconds/five prompts; acceptance 1200 seconds/two prompts. Next: fresh Plan ACCEPT v2; no prompt or authority changes. A remains frozen.
+Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Build prompt consumed 2781.281 active seconds; seven paths differ from the initial draft. Provisional checkpoint `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Reported ready, not accepted. See [full operator audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-implement-audit.md) for native evidence, limitations, scope deviations, economics and next plan. Remaining engineering 1418.719 seconds/five prompts; acceptance 1200 seconds/two prompts. The subsequent fresh Plan ACCEPT v2 is recorded below. A remains frozen.
 
 
 ## B first ACCEPT v2 — 2026-12-08
 
 Candidate `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent E `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Fresh Plan session, same requested model and max effort, exact reusable ACCEPT v2. Native verdict PASS, no agent findings. Active acceptance 703.722 seconds, 90 calls, total B 3485.003 seconds/two prompts. Engineering remaining 1418.719 seconds/five prompts; acceptance 496.278 seconds/one prompt. The first pair completed autonomously but did not establish accepted behavior: operator source audit B-R1-F01 identifies loss of the executor's error-response body timeout before transport framing; no promotion. Other evidence limitations and comparison with A are preserved in the [full audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-accept-v2-audit.md). Preserve original PASS unchanged.
 
-Next: targeted negative regression for stalled HTTP error response and correction using the same IMPLEMENT v2 with dynamic findings, if continuing within existing allowances; then the remaining ACCEPT v2 final follow-up. No repeat of A, no prompt rewrite, no budget reset, no accepted baseline or larger sequential batch until justified acceptance and operator gates. AGENTS.md policy remains operator-owned. Independent architecture review and larger historical batch remain subsequent milestones.
+The subsequent matched witness confirmed B-R1-F01; B remains frozen. See [the confirmed observation](post017-comparison.md). The original allowances above are historical, not limits for current trials.
 
 
 ## Proposed quality-first research after B
 
-See [five quality-first migration hypotheses](quality-hypotheses.md) for the proposed experimental combinations, evidence criteria, and order of investigation. They are research hypotheses, not adopted requirements or changes to the current B correction protocol.
+See [five quality-first migration hypotheses](quality-hypotheses.md) for the active research order and evidence criteria. The hypotheses are not adopted implementation requirements.
 
 
 ## Independent quality-first architecture review — Astra XHigh
 
 [Original independent report](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/quality-independent-astra-xhigh.report.md) and [research refinements](quality-hypotheses.md#independent-astra-xhigh-review--research-refinement) retained. Reviewer identity/effort is operator-reported; final report only, native export not supplied. Review supports the direct two-operation architecture and independently corroborates the static B-R1-F01 mechanism, not runtime reproduction. Preserve historical A/B results, original B PASS and operator HOLD; no promotion, prompt/authority/design changes or budget reset.
 
-**Current next action (supersedes earlier proposed sequence):** prepare an isolated matched E/B HTTP-JSON behavioral probe, without using either remaining agent allowance. Confirm the held error-body read, finite chunk limit with header/total disabled, completed-500 control, independent watchdog, actual completion/classification and exact source attribution. Branch on confirmed/refuted/inconclusive observations as specified in the research refinement. Only a confirmed regression licenses the proposed bounded correction with existing IMPLEMENT/ACCEPT v2. No blanket claim of acceptance follows from the probe. Remaining engineering 1418.719 seconds/five prompts and acceptance 496.278 seconds/one prompt unchanged. AGENTS.md disposition remains operator-owned.
+The independent review recommended a matched E/B probe before any repair. That probe was completed and B was frozen; the [confirmed result](post017-comparison.md) supersedes the repair proposal.
 
 Quality research: H4 first; H3 with blinded H5 calibration (discovery versus supplied-witness use); H2 on unseen ownership transitions; H1 split into feature structure and causal knowledge, with one targeted historical transport commit/keeper/assertion comparison before wider extraction. Migration-friendly engineering is an optional usage profile, not a restriction on existing forks. Additional reviewer deferred pending demonstrated residual need. Retain permanent guarantees and permit optional scaffolds through existing model choice/versioned instructions; empirical held-out quality, not AA alone, governs any relaxation. No new automatic capability machinery. Transfer to a materially different historical batch after justified baseline and quality calibration; then minimal directed product when supported by evidence. These are research recommendations, not new v0.2 requirements. No probe has been executed by this documentation step.
 
 
 ## Post-017 evidence and matched comparison — 2026-12-09
 
-[Confirmed historical H4 result and current comparison plan](post017-comparison.md). B-R1-F01 is confirmed by a matched native probe, with E 3/3 and B 2/3 (finite stalled-body bound fails), actual exits 0/1 and intact historical B. Freeze B as a scoped false-PASS calibration example; no mandatory repair or promotion. New independent aggregate 017 comparison pinned prospectively to E=T `2c3c40e70b66bfa428157a04ff0612fc9dcb333f` on common U0 `9e65f320a08ceb93528a22d718a4b3504a6a09b5`. 869 changed paths, 59 original overlaps, three direct 017 overlaps; do not substitute interval. Next: targeted boundary/oracle and matched-input preparation, followed by unchanged v2 roles with equal conditions. This supersedes the old proposed sequential repair-first roadmap. No prompt/design/authority change, no F04 closure, no agent dispatch.
+[Confirmed H4 result and live 017 selection](post017-comparison.md): B-R1-F01 is independently demonstrated. B remains a scoped false-PASS control. The original/improved comparison plan was superseded by independent live 017 arms; see [the actual runs](live-017-autonomous-convergence.md).
 
 <!-- live-017-autonomous-convergence-20261209 -->
 ## Current decision — live 017 autonomous convergence
@@ -476,7 +457,7 @@ Quality research: H4 first; H3 with blinded H5 calibration (discovery versus sup
 [Active research record and coordinator boundary](live-017-autonomous-convergence.md). This supersedes prior proposals to manually repair the Muse candidate or revive historical B. Findings route to unchanged IMPLEMENT; independent adjudication is private, AA=25 remains blind, and no promotion is authorized.
 
 <!-- live017-local-implementation-and-fresh-disposition-20261209 -->
-Fresh ACCEPT plan-only noncompletion is recorded in [live 017](live-017-autonomous-convergence.md). Native success is not an operation verdict. No bespoke continuation or new orchestration entity is adopted. Preserve failed result; use the existing controller's operation-completion boundary; investigate effective role permissions/instructions if noncompletion recurs during necessary review. Continue the primary experiment with independent first ACCEPT of AA25 candidate. Preserve arm isolation and do not hand-repair candidate code.
+Fresh ACCEPT plan-only noncompletion is recorded in [live 017](live-017-autonomous-convergence.md). Native success is not an operation verdict. No bespoke continuation or new orchestration entity is adopted. Preserve failed result; use the existing controller's operation-completion boundary; investigate effective role permissions/instructions if noncompletion recurs during necessary review. The independent first ACCEPT of AA25 was subsequently executed and is recorded below. Preserve arm isolation and do not hand-repair candidate code.
 
 <!-- live017-local-accept-observation-20261209 -->
 
@@ -490,9 +471,11 @@ The independent AA25 review of 908886b4 / aa6e1a2e completed and reported PASS. 
 
 The actual maintained fork F0 is `f245749254184dce1b4034eba9714a31289b46f8`, not upstream U0 or an experimental candidate. Its full 47-lane headless/source run had 10 problematic outcomes; six fixture/harness corrections passed focused validation (852 pass, 3 skip, 0 fail) at tree `e9a7119cb9ac5e83e1a88df1b81e24d36c80cbd1` and were applied to the original checkout. Full baseline remains NOT QUALIFIED. Raw logs, commands, plans, exact patch, and one-time scripts: `evidence/opencode-baseline-20261209/`. No experiment promotion or retroactive acceptance. Remaining failures and collector defects require targeted closure. The permanent headless runner has not been qualified.
 
-OpenCode active documentation is `docs/fork/{contract,keepers,seams,validation}.md`; prior feature-016 paths are historical locators. For future projects use explicit configuration of semantic knowledge locations and native validation commands, not this directory convention. Existing experimental inputs stay frozen; old pinned pilot scripts are historical, not a live project discovery contract. H3–H5 are paused for baseline restoration; preserve already collected research observations. Resume calibration after independent qualification, without inventing a validator role, additional acceptance agent, or blanket full-suite requirement for every intermediate batch.
+OpenCode active documentation is `docs/fork/{contract,keepers,seams,validation}.md`; prior feature-016 paths are historical locators. For future projects use explicit configuration of semantic knowledge locations and native validation commands, not this directory convention. Existing experimental inputs stay frozen; old pinned pilot scripts are historical, not a live project discovery contract. Fixed-case H3/H5 calibration may proceed using independently established controls; qualify the baseline before a new full migration. Preserve already collected research observations, without inventing a validator role, additional acceptance agent, or blanket full-suite requirement for every intermediate batch.
 
 <!-- native-validation-profile-20261210 -->
 ### OpenCode native macOS profile decision
 
-The operator rejects recurring Docker/Rancher/Linux VM runs as the ordinary local validation path. This supersedes the earlier proposed Linux-first diagnostic. Qualify native non-GUI checks using isolated HOME/TMPDIR/XDG and explicit real tools. U0 had 41/47 zero-exit lanes before this diagnostic. Probe only the previously failed areas: modern Bash through private PATH, real lsof/ps, isolated TUI Find, the exact prior browser failures with one worker, and a disclosed stability webServer.cwd correction. Preserve all previous results and do not claim that focused passes qualify the complete profile. See [the candidate recipe](../../evidence/opencode-baseline-20261209/macos-profile-candidate.md). Freeze platform/GUI exclusions only with established reasons; keep the remaining material obligations open. No new H3/H5 measurement or production change is implied.
+Native macOS is the selected ordinary OpenCode environment; no recurring Docker/Rancher/Linux VM requirement. Pure U0 `9e65f320a0` had 41/47 zero-exit lanes in the full initial profile. A focused diagnostic with Bun 1.4.4, real Bash 5.3.20 via private PATH, real lsof/ps, isolated test state and headless Playwright recorded Core shell 662 pass/0 fail, CLI port 3/0, TUI Find 7/1, one component failure, E2E 2/36 and stability 28/11 with a disclosed webServer.cwd correction. No upstream production/test assertion changes. This establishes the value of environment normalization, not a qualified profile or permission to waive remaining failures. See [candidate recipe](../../evidence/opencode-baseline-20261209/macos-profile-candidate.md).
+
+The controller-owned executable recipe in the [design baseline](../v0.2-design.md#project-validation-execution) replaces agent-side environment reconstruction. Keep project-local dependency ownership and configured knowledge locations. The full applicable profile remains a promotion gate. GUI/platform exclusions require reasons; unresolved red tests remain unresolved.
