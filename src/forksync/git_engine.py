@@ -1408,14 +1408,9 @@ class GitRepository:
             _git_hold("candidate adoption did not preserve the verified workspace", "GIT_CANDIDATE_ADOPTION_INCOMPLETE")
         return final
 
-    def inspect_assignment(
-        self,
-        lock: Any,
-        authority: OperationAuthority,
-        scope_paths: Sequence[bytes],
-        *,
-        scope_prefixes: Sequence[bytes] = (),
-    ) -> WorkspaceAssignment:
+    def inspect_workspace_changes(
+        self, lock: Any, authority: OperationAuthority
+    ) -> WorkspaceObservation:
         observation = self.verify_admission(lock, authority, require_clean=False)
         if not observation.index_matches_head:
             _git_hold("the index already differs from HEAD before assignment attribution", "GIT_INDEX_NOT_CLEAN", next_action="reconcile the existing staged work before retrying")
@@ -1430,6 +1425,18 @@ class GitRepository:
             )
         if not paths:
             _git_hold("assignment produced no workspace changes", "GIT_ASSIGNMENT_EMPTY", next_action="perform an attributable change or record a finding")
+        return observation
+
+    def inspect_assignment(
+        self,
+        lock: Any,
+        authority: OperationAuthority,
+        scope_paths: Sequence[bytes],
+        *,
+        scope_prefixes: Sequence[bytes] = (),
+    ) -> WorkspaceAssignment:
+        observation = self.inspect_workspace_changes(lock, authority)
+        paths = observation.changed_paths
         for path in paths:
             if not path_is_authorized(path, scope_paths, scope_prefixes):
                 _git_security(f"assignment changed an unauthorized path: {_decode_display(path)}", "GIT_ASSIGNMENT_SCOPE")
@@ -1446,13 +1453,40 @@ class GitRepository:
         authority: OperationAuthority,
         expected: WorkspaceAssignment,
     ) -> PreparedWorkspaceCommit:
+        paths = expected.observation.changed_paths
+        if expected.changed_paths != paths or any(
+            not path_is_authorized(path, expected.scope_paths, expected.scope_prefixes)
+            for path in paths
+        ):
+            _git_security("assignment staging exceeds its authorized scope", "GIT_ASSIGNMENT_SCOPE")
+        return self.stage_workspace_changes(lock, authority, expected.observation)
+
+    def stage_workspace_changes(
+        self,
+        lock: Any,
+        authority: OperationAuthority,
+        expected: WorkspaceObservation,
+    ) -> PreparedWorkspaceCommit:
         observation = self.verify_admission(lock, authority, require_clean=False)
-        if observation.snapshot() != expected.observation.snapshot():
-            _git_hold("workspace identity changed between assignment admission and staging", "GIT_ASSIGNMENT_STATE_CHANGED")
-        paths = expected.changed_paths
-        self.run(
-            ["add", "--all", "--", *[os.fsdecode(path) for path in paths]]
-        )
+        if observation.snapshot() != expected.snapshot():
+            _git_hold("workspace identity changed between admission and staging", "GIT_ASSIGNMENT_STATE_CHANGED")
+        self.inspect_workspace_changes(lock, authority)
+        self.run(["add", "--all", "--", *map(os.fsdecode, expected.changed_paths)])
+        return self.reconcile_workspace_staging(lock, authority, expected.snapshot())
+
+    def reconcile_workspace_staging(
+        self, lock: Any, authority: OperationAuthority, expected: dict[str, Any]
+    ) -> PreparedWorkspaceCommit:
+        observation = self.verify_admission(lock, authority, require_clean=False)
+        paths = observation.changed_paths
+        if (
+            not expected["index_matches_head"]
+            or not paths
+            or observation.unsafe_paths
+            or not observation.worktree_matches_index
+            or observation.snapshot()["content_identity"] != expected["content_identity"]
+        ):
+            _git_hold("staged workspace differs from the admitted content", "GIT_ASSIGNMENT_STATE_CHANGED")
         staged = self.run(
             [
                 "diff",

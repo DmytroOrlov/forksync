@@ -9,15 +9,19 @@ stable exit codes.  Status is actionable without database inspection.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 import os
 import signal
+import sqlite3
 import sys
 import uuid
 from pathlib import Path
 from typing import Any, Sequence
 
 from .git_engine import GitRepository
+from .directed import cli as directed_cli
+from .directed.state import canonical, digest, protected_bytes, refuse_directed_owner, write_once
 from .maintenance import MaintenanceRequest, _Interrupt, maintain, recover_run
 from .outcomes import ForksyncError, Hold, SecurityViolation
 from .project_inputs import load_project_inputs
@@ -96,11 +100,10 @@ def _load_runtime(inputs_path: str, profile_path: str):
 # --- onboard ----------------------------------------------------------------
 
 def cmd_onboard(args: argparse.Namespace) -> int:
-    inputs, profile = _load_runtime(args.inputs, args.profile)
-    store = Store(_state_path(args.state))
-    try:
-        lock = RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity())
-        try:
+    with RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity()) as lock:
+        refuse_directed_owner(lock)
+        inputs, profile = _load_runtime(args.inputs, args.profile)
+        with Store(_state_path(args.state)) as store:
             repository = GitRepository.open(lock.layout.checkout)
             from .projects import onboard_project
 
@@ -129,10 +132,6 @@ def cmd_onboard(args: argparse.Namespace) -> int:
                 },
                 as_json=args.json,
             )
-        finally:
-            lock.release()
-    finally:
-        store.close()
 
 
 # --- run --------------------------------------------------------------------
@@ -176,9 +175,9 @@ def _start_native_runtime(inputs, profile) -> tuple[Any, Any]:
 
 def _run(args: argparse.Namespace, *, resume: bool) -> int:
     command = "resume" if resume else "run"
-    inputs, profile = _load_runtime(args.inputs, args.profile)
-    store = Store(_state_path(args.state))
+    store = None
     process = None
+    launch_record = None
     lock = None
     payload = {}
     interrupt = _Interrupt()
@@ -187,8 +186,17 @@ def _run(args: argparse.Namespace, *, resume: bool) -> int:
         lock = RepositoryLock.acquire(
             args.checkout, owner_identity=_owner_identity()
         )
+        refuse_directed_owner(lock)
+        inputs, profile = _load_runtime(args.inputs, args.profile)
+        state_path = _state_path(args.state).resolve()
+        store = Store(state_path)
         repository = GitRepository.open(lock.layout.checkout)
         _require_cli_checkout_admission(lock, repository, inputs)
+        legacy_directory = lock.lock_path.parent / "legacy-runtime"
+        state_record = str(state_path).encode()
+        write_once(legacy_directory / "journals" / digest(state_record), state_record)
+        launch_record = legacy_directory / f"{uuid.uuid4().hex}.pending"
+        write_once(launch_record, canonical({"checkout": str(repository.checkout), "state": str(state_path)}).encode())
         environment, process = _start_native_runtime(inputs, profile)
         process.client.wait_for_model(
             inputs.resolved_location,
@@ -238,6 +246,8 @@ def _run(args: argparse.Namespace, *, resume: bool) -> int:
             if process is not None:
                 try:
                     process.close_stdin_and_wait()
+                    if launch_record is not None:
+                        launch_record.unlink()
                 except ForksyncError as exc:
                     payload = {
                         **payload,
@@ -250,7 +260,8 @@ def _run(args: argparse.Namespace, *, resume: bool) -> int:
         finally:
             if lock is not None:
                 lock.release()
-            store.close()
+            if store is not None:
+                store.close()
             interrupt.restore()
     return _emit(payload, as_json=args.json)
 
@@ -421,10 +432,9 @@ def cmd_resume(args: argparse.Namespace) -> int:
 def cmd_recover(args: argparse.Namespace) -> int:
     """Reconcile a pending effect when durable evidence establishes safety."""
 
-    store = Store(_state_path(args.state))
-    try:
-        lock = RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity())
-        try:
+    with RepositoryLock.acquire(args.checkout, owner_identity=_owner_identity()) as lock:
+        refuse_directed_owner(lock)
+        with Store(_state_path(args.state)) as store:
             repository = GitRepository.open(lock.layout.checkout)
             result = recover_run(store=store, lock=lock, repository=repository)
             status = result.get("status", "reconciled")
@@ -438,12 +448,29 @@ def cmd_recover(args: argparse.Namespace) -> int:
                 },
                 as_json=args.json,
             )
-        finally:
-            lock.release()
-    except ForksyncError as exc:
-        return _emit(_error_payload("recover", exc), as_json=args.json)
-    finally:
-        store.close()
+
+
+def check_legacy_effects(lock, path):
+    """Check the configured legacy journal without opening it for writes."""
+    lock.require_held()
+    legacy = lock.lock_path.parent / "legacy-runtime"
+    if legacy.is_symlink() or any(legacy.glob("*.pending")):
+        raise Hold("a legacy runtime launch lacks a verified shutdown",
+                   code="DIRECTED_LEGACY_WRITER", stage="directed", next_action="reconcile the legacy runtime first")
+    journals = {path.resolve()}
+    journals.update(Path(protected_bytes(pointer).decode()) for pointer in (legacy / "journals").glob("*"))
+    for journal in journals:
+        if not journal.is_file():
+            continue
+        with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)) as database:
+            unresolved = database.execute(
+                """SELECT 1 FROM pending_effect JOIN project USING(project_id)
+                   WHERE project.checkout_path = ? AND pending_effect.status IN ('intended','started','ambiguous')""",
+                (str(lock.layout.checkout),),
+            ).fetchone()
+        if unresolved:
+            raise Hold("legacy maintenance has an unresolved effect in this checkout",
+                       code="DIRECTED_LEGACY_EFFECT", stage="directed", next_action="reconcile the legacy effect first")
 
 
 # --- parser -----------------------------------------------------------------
@@ -520,6 +547,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_state(recover)
     add_checkout(recover)
 
+    directed_cli.register(sub)
     return parser
 
 
@@ -530,6 +558,7 @@ _COMMANDS = {
     "interrupt": cmd_interrupt,
     "resume": cmd_resume,
     "recover": cmd_recover,
+    "directed": directed_cli.handle,
 }
 
 

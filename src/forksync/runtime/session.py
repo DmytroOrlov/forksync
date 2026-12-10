@@ -557,7 +557,8 @@ def _terminal_turn(
         )
     metadata = current.get("metadata")
     if (
-        not isinstance(metadata, dict)
+        current.get("id") != prompt_message_id
+        or not isinstance(metadata, dict)
         or metadata.get("forksync_attempt_id") != attempt_id
         or metadata.get("forksync_request_hash") != request_hash
     ):
@@ -932,6 +933,7 @@ def observe_turn(
     dispatch: PromptDispatch,
     expected_identity: Mapping[str, str],
     wait_seconds: float,
+    message_bounds: Mapping[str, int] | None = None,
 ) -> TurnObservation:
     """Observe the terminal turn belonging to one already-dispatched prompt."""
 
@@ -962,6 +964,7 @@ def observe_turn(
         messages = client.messages(
             dispatch.session_id,
             deadline_seconds=min(remaining, 30.0),
+            **(message_bounds or {}),
         )
         if any(
             message.get("type") == "idle"

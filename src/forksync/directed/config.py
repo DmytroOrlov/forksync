@@ -1,0 +1,282 @@
+"""Strict directed configuration and immutable controller inputs."""
+
+from dataclasses import asdict, dataclass, fields
+from importlib.resources import files
+import math
+from pathlib import Path, PurePosixPath
+import re
+
+from ..outcomes import ForksyncError
+from ..project_inputs import Limits
+from ..validation_recipe import prepare_validation, verify_validation
+from ..runtime.native import verify_executable
+from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
+
+INSTRUCTIONS = {
+    "implement": ("implement-v3.md", "382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de"),
+    "accept": ("accept-alternative.md", "e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73"),
+}
+LOCATOR = PurePosixPath("node_modules/.forksync-inputs/batch-state.json")
+AUTHORITY_FILES = {"contract": "fork-contract.md", "keepers": "fork-keepers.md", "seams": "fork-seams.md"}
+OID = r"[0-9a-f]{40}|[0-9a-f]{64}"
+SHA256 = r"[0-9a-f]{64}"
+
+
+def shape(value, required, optional=""):
+    keys = set(required.split())
+    if not isinstance(value, dict) or not keys <= value.keys() or value.keys() - keys - set(optional.split()):
+        raise ValueError(f"expected fields {required!r}, optional {optional!r}")
+    return value
+
+
+def string(value, pattern=None):
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        raise ValueError("expected nonempty text")
+    if pattern and not re.fullmatch(pattern, value):
+        raise ValueError(f"text does not match {pattern}")
+    return value
+
+
+def positive(value, *, integer=False):
+    types = (int,) if integer else (int, float)
+    if type(value) not in types or value <= 0 or not math.isfinite(value):
+        raise ValueError("expected positive limit")
+    return value
+
+
+def strings(value):
+    if not isinstance(value, list):
+        raise ValueError("expected a list of strings")
+    names = [string(item) for item in value]
+    if len(names) != len(set(names)):
+        raise ValueError("expected unique names")
+    return names
+
+
+def relative(value):
+    path = PurePosixPath(string(value))
+    if path.is_absolute() or ".." in path.parts or not path.parts or str(path) != value:
+        raise ValueError("expected normalized repository-relative path")
+    return value
+
+
+def external(value, checkout, *, directory=False):
+    path = Path(string(value))
+    resolved = path.resolve(strict=True)
+    if not path.is_absolute() or path.is_relative_to(checkout) or resolved.is_relative_to(checkout):
+        raise ValueError("expected absolute path outside the checkout")
+    if directory:
+        if not resolved.is_dir():
+            raise ValueError("expected directory")
+    else:
+        protected_bytes(resolved)
+    return str(resolved)
+
+
+@dataclass(frozen=True)
+class DirectedConfig:
+    data: dict
+
+    @property
+    def limits(self):
+        return Limits(**{key: value for key, value in self.data["runtime"]["limits"].items()
+                         if key != "quiescence_seconds"})
+
+    @classmethod
+    def load(cls, path, repository, accepted=None):
+        try:
+            return cls(_load(path, repository, accepted))
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, ForksyncError) as exc:
+            hold("DIRECTED_CONFIG_INVALID", str(exc), "supply the exact qualified directed configuration")
+
+
+def _load(path, repository, accepted):
+    checkout = repository.checkout
+    data = shape(unique_json(protected_bytes(external(str(Path(path).absolute()), checkout))),
+                 "schema_version project_id checkout endpoint destination_branch knowledge validation runtime limits",
+                 "accepted_upstream accepted_fork ultimate_target work_branch instructions skip_implement")
+    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+        raise ValueError("unsupported directed configuration version")
+    string(data["project_id"], r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+    configured_checkout = Path(string(data["checkout"]))
+    if not configured_checkout.is_absolute() or configured_checkout.resolve(strict=True) != checkout:
+        raise ValueError("configuration checkout differs from locked checkout")
+    data["checkout"] = str(checkout)
+    data.setdefault("ultimate_target", data["endpoint"])
+    for key in ("accepted_upstream", "accepted_fork"):
+        if accepted:
+            if data.setdefault(key, accepted[key]) != accepted[key]:
+                raise ValueError("explicit accepted pair disagrees with the recorded pair")
+        string(data.get(key), OID)
+    for key in ("endpoint", "ultimate_target"):
+        string(data[key], OID)
+    data.setdefault("work_branch", None)
+    for key in ("destination_branch", "work_branch"):
+        if key == "work_branch" and data[key] is None:
+            continue
+        branch = string(data[key])
+        if (branch.startswith(("-", "refs/")) or branch == "HEAD" or
+                repository.run(["check-ref-format", f"refs/heads/{branch}"], allowed=(0, 1)).returncode):
+            raise ValueError("invalid local branch name")
+    if data["work_branch"] == data["destination_branch"]:
+        raise ValueError("work and destination branches must differ")
+    for value in shape(data["knowledge"], "contract keepers seams").values():
+        relative(value)
+    validation = shape(data["validation"], "authority recipe environment timeout_seconds policy")
+    relative(validation["authority"])
+    relative(validation["recipe"])
+    if not isinstance(validation["environment"], dict):
+        raise ValueError("validation environment must be an object")
+    positive(validation["timeout_seconds"])
+    policy = shape(validation["policy"], "allow_inherited_preexisting reference_receipts qualification")
+    if type(policy["allow_inherited_preexisting"]) is not bool or not isinstance(policy["reference_receipts"], list):
+        raise ValueError("invalid reference policy")
+    references = []
+    for entry in policy["reference_receipts"]:
+        shape(entry, "id path sha256 candidate_commit candidate_tree", "observations_path observations_sha256")
+        references.append(string(entry["id"]))
+        for key in ("candidate_commit", "candidate_tree"):
+            string(entry[key], OID)
+        string(entry["sha256"], SHA256)
+        entry["path"] = external(entry["path"], checkout)
+        observation_path = entry.setdefault("observations_path", None)
+        observation_hash = entry.setdefault("observations_sha256", None)
+        if observation_path is not None or observation_hash is not None:
+            entry["observations_path"] = external(observation_path, checkout)
+            string(observation_hash, SHA256)
+    qualification = shape(policy["qualification"],
+                          "accepted_upstream accepted_fork endpoint reference_receipt_ids approved_scope")
+    for key in ("accepted_upstream", "accepted_fork", "endpoint"):
+        if qualification[key] != data[key]:
+            raise ValueError("qualification does not match the exact pair and endpoint")
+    string(qualification["approved_scope"])
+    if sorted(strings(qualification["reference_receipt_ids"])) != sorted(references):
+        raise ValueError("reference receipts do not match qualification")
+    runtime = shape(data["runtime"], "executable config_dir config_files auth_file bash_action implement accept limits")
+    exe = shape(runtime["executable"], "path sha256 version")
+    exe["path"] = external(exe["path"], checkout)
+    string(exe["sha256"], SHA256)
+    string(exe["version"])
+    runtime["config_dir"] = external(runtime["config_dir"], checkout, directory=True)
+    for name in strings(runtime["config_files"]):
+        relative(name)
+    if runtime["auth_file"] is not None:
+        runtime["auth_file"] = external(runtime["auth_file"], checkout)
+    string(runtime["bash_action"])
+    for role in INSTRUCTIONS:
+        for value in shape(runtime[role], "agent provider_id model_id variant").values():
+            string(value)
+    native_keys = {field.name for field in fields(Limits)}
+    native_limits = shape(runtime["limits"], "quiescence_seconds", " ".join(native_keys))
+    runtime["limits"] = {
+        **asdict(Limits(**{key: native_limits[key] for key in native_keys & native_limits.keys()})),
+        "quiescence_seconds": positive(native_limits["quiescence_seconds"]),
+    }
+    supplied = shape(data.setdefault("instructions", {}), "", "implement accept")
+    for role, (_, expected) in INSTRUCTIONS.items():
+        instruction = shape(supplied.setdefault(role, {"sha256": expected}), "sha256", "path")
+        path_value = instruction.setdefault("path", None)
+        if path_value not in (None, "<packaged default>"):
+            instruction["path"] = external(path_value, checkout)
+        else:
+            instruction["path"] = None
+        if instruction["sha256"] != expected:
+            raise ValueError("instruction version does not match its approved locator")
+    if type(data.setdefault("skip_implement", False)) is not bool:
+        raise ValueError("skip_implement must be boolean")
+    budget = shape(data["limits"], "max_model_turns max_validation_runs", "max_active_seconds")
+    for key in ("max_model_turns", "max_validation_runs"):
+        positive(budget[key], integer=True)
+    if budget.setdefault("max_active_seconds", None) is not None:
+        positive(budget["max_active_seconds"])
+    return data
+
+
+def tracked_text(repository, commit, path):
+    result = repository.run(["ls-tree", "-z", commit, "--", path]).stdout
+    header, _, name = result.removesuffix(b"\0").partition(b"\t")
+    if name != path.encode() or not header.startswith((b"100644 blob ", b"100755 blob ")):
+        raise ValueError(f"missing regular tracked authority at {path}")
+    data = repository.read_blob(header.split()[2].decode())
+    if not data.decode("utf-8").strip():
+        raise ValueError(f"empty authority at {path}")
+    return data
+
+
+def freeze(config, repository, path):
+    from .validation import extract_archive, read_profile
+
+    values = config.data
+    runtime = values["runtime"]
+    executable = runtime["executable"]
+    verify_executable(executable["path"], expected_sha256=executable["sha256"],
+                      expected_version=executable["version"], maintained_roots=(repository.checkout,))
+    fork = values["accepted_fork"]
+    files_to_freeze = {name: values["knowledge"][key] for key, name in AUTHORITY_FILES.items()}
+    files_to_freeze.update({"validation-authority.md": values["validation"]["authority"],
+                            "constitution.md": ".specify/memory/constitution.md", "AGENTS.md": "AGENTS.md"})
+    documents = {name: write_once(path / name, tracked_text(repository, fork, source))
+                 for name, source in files_to_freeze.items()}
+    profile = read_profile(read_evidence(documents["validation-authority.md"]))
+    recipe = prepare_validation(repository.checkout, fork, path, values["validation"])
+    instructions = {}
+    for role, (name, expected) in INSTRUCTIONS.items():
+        supplied = values["instructions"][role]["path"]
+        data = protected_bytes(supplied) if supplied else files("forksync.directed").joinpath("instructions", name).read_bytes()
+        if digest(data) != expected:
+            raise ValueError(f"{role} instructions did not match their frozen digest")
+        instructions[role] = write_once(path / name, data)
+    runtime_files = {}
+    for name in runtime["config_files"]:
+        data = protected_bytes(Path(runtime["config_dir"]) / name)
+        runtime_files[name] = write_once(path / "runtime-config" / name, data)
+    auth_hash = digest(protected_bytes(runtime["auth_file"])) if runtime["auth_file"] else None
+    references = {}
+    reference_sources = set()
+    for index, reference in enumerate(values["validation"]["policy"]["reference_receipts"]):
+        commit = reference["candidate_commit"]
+        tree = reference["candidate_tree"]
+        if repository.resolve_commit(commit) != commit or repository.tree_of(commit) != tree:
+            raise ValueError("qualified reference source identity does not match Git")
+        archive = read_evidence(reference)
+        inventory = None
+        separate_ref = None
+        if reference["observations_path"]:
+            raw = read_evidence({"path": reference["observations_path"], "sha256": reference["observations_sha256"]})
+            inventory = unique_json(raw)
+            if inventory.get("archive_sha256") != reference["sha256"]:
+                raise ValueError("reference observation inventory does not bind the exact archive")
+            separate_ref = write_once(path / f"reference-{index}.json", raw)
+        observed = extract_archive(archive, profile, commit, tree, recipe["sha256"], observations=inventory)
+        if observed["gaps"] or reference["id"] in references:
+            raise ValueError("qualified reference is incomplete or duplicated")
+        references[reference["id"]] = dict(observed, archive=write_once(path / f"reference-{index}.zip", archive),
+                                           inventory=separate_ref, candidate_commit=commit, candidate_tree=tree)
+        reference_sources.add(commit)
+    if fork not in reference_sources or not ({values["endpoint"], values["ultimate_target"]} & reference_sources):
+        raise ValueError("qualification requires complete F0 and endpoint or ultimate-target reference evidence")
+    authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
+                     recipe=recipe, recipe_metadata_sha256=identity(recipe), profile=profile,
+                     runtime_files=runtime_files, auth_sha256=auth_hash, references=references)
+    write_once(path / "authority.json", canonical(authority).encode())
+    return authority
+
+
+def verify_originals(authority):
+    try:
+        recipe = authority["recipe"]
+        if identity(recipe) != authority["recipe_metadata_sha256"]:
+            raise ValueError("frozen recipe invocation metadata changed")
+        verify_validation(recipe)
+        original = Path(recipe["argv"][-1]).parent / "authority.json"
+        if protected_bytes(original) != canonical(authority).encode():
+            raise ValueError("frozen controller authority differs from its original")
+        for name in ("documents", "instructions", "runtime_files"):
+            for ref in authority[name].values():
+                read_evidence(ref)
+        for reference in authority["references"].values():
+            read_evidence(reference["archive"])
+            if reference["inventory"]:
+                read_evidence(reference["inventory"])
+    except (OSError, ValueError) as exc:
+        hold("DIRECTED_INPUT_CHANGED", str(exc))

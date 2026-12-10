@@ -1,0 +1,797 @@
+"""One durable directed loop for initialization, engineering and promotion."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import signal
+import time
+from uuid import uuid4
+
+from ..git_engine import GitRepository, encode_path
+from ..outcomes import ForksyncError, Hold
+from ..runtime.native import observe_process
+from ..runtime.session import export_session, observe_quiescence, prepare_prompt_intent
+from ..selected_endpoint import verify_endpoint_interval
+from ..store import RepositoryLock
+from . import native
+from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
+from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
+from .results import build_invocation, check_locator, parse_result, publish_inputs
+from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
+from .validation import execute_recipe, validate_dispositions
+
+
+INIT_OPERATIONS = {"destination_init", "draft", "activate"}
+GIT_OPERATIONS = INIT_OPERATIONS | {"checkpoint", "shape", "restore", "return_checkout"}
+
+
+def _lock(checkout):
+    observation = observe_process(os.getpid())
+    return RepositoryLock.acquire(checkout, owner_identity={
+        "process_start": observation.process_start, "owner_uid": observation.owner_uid,
+    })
+
+
+def _config_for_init(path, repository, store):
+    latest = store.batch()
+    if latest and (latest["status"] != "accepted" or latest["next_operation"] != "done"):
+        hold("DIRECTED_BATCH_EXISTS", "an existing directed batch needs reconciliation", "use directed resume")
+    accepted = store.accepted(latest["project_id"]) if latest else None
+    config = DirectedConfig.load(path, repository, accepted)
+    if latest and (
+        config.data["project_id"] != latest["project_id"]
+        or config.data["destination_branch"] != latest["authority"]["config"]["destination_branch"]
+    ):
+        hold("DIRECTED_DESTINATION_CHANGED", "later batches must use the recorded project and destination")
+    return config, latest
+
+
+def init_batch(checkout, config_path, *, check_legacy=None):
+    with _interrupt_event() as interrupted, _lock(checkout) as lock:
+        repository = GitRepository.open(lock.layout.checkout)
+        if check_legacy is None:
+            from ..cli import _state_path, check_legacy_effects
+            check_legacy_effects(lock, _state_path(None))
+        else:
+            check_legacy(lock, repository)
+        with DirectedStore(lock.layout, lock=lock) as store:
+            config, previous = _config_for_init(config_path, repository, store)
+            values = config.data
+            fork, upstream = values["accepted_fork"], values["accepted_upstream"]
+            for key in ("accepted_fork", "accepted_upstream", "endpoint", "ultimate_target"):
+                if repository.resolve_commit(values[key]) != values[key]:
+                    hold("DIRECTED_SOURCE_INVALID", f"{key} must identify the exact commit")
+            if upstream == fork or not repository.is_ancestor(upstream, fork):
+                hold("DIRECTED_PAIR_INVALID", "the accepted upstream must be a strict ancestor of the fork")
+            verify_endpoint_interval(repository, base_upstream=upstream, endpoint=values["endpoint"],
+                                     target=values["ultimate_target"])
+            observation = repository.observe()
+            if not observation.branch or observation.head != fork or not observation.clean:
+                hold("DIRECTED_START_DIRTY", "init requires a clean checkout at the accepted fork")
+            batch_id = f"b-{uuid4().hex}"
+            destination = values["destination_branch"]
+            destination_tip = checked_tip(repository, destination)
+            if destination_tip not in (None, fork) or (previous and destination_tip != fork):
+                hold("DIRECTED_DESTINATION_MOVED", "the destination does not match the accepted fork")
+            work = values["work_branch"] or f"forksync/directed/{batch_id}"
+            if work in (destination, observation.branch) or checked_tip(repository, work) is not None:
+                hold("DIRECTED_WORK_BRANCH_COLLISION", "the work branch is already in use")
+            visible = previous["details"]["visible"] if previous else {}
+            check_locator(repository, visible)
+            # Check the initial branch before the first possible destination mutation.
+            from ..git_engine import OperationAuthority
+            starting = OperationAuthority(values["project_id"], batch_id, batch_id, repository.checkout,
+                                          upstream, fork, values["endpoint"], values["ultimate_target"],
+                                          observation.branch, fork, observation.branch, fork)
+            repository.verify_admission(lock, starting, require_clean=True)
+            try:
+                authority = freeze(config, repository, store.root / "inputs" / batch_id)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                hold("DIRECTED_FREEZE_FAILED", str(exc))
+            details = dict(initial_branch=observation.branch, initial_destination=destination_tip,
+                           destination_expected=fork, work_branch=work, visible=visible, findings={}, turns=[],
+                           checkpoints=[], sessions={}, session_history=[], amendments=[], pending_knowledge=[],
+                           runtime=None, consumption={"turns": 0, "validation_runs": 0, "active_seconds": 0.0})
+            batch = store.create(batch_id, authority, details)
+            controller = Controller(repository, lock, store, batch, interrupted)
+            return controller.drive(initializing=True)
+
+
+@contextmanager
+def _interrupt_event():
+    requested = False
+
+    def mark(signum, frame):
+        nonlocal requested
+        requested = True
+
+    def consume():
+        nonlocal requested
+        value = requested
+        requested = False
+        return value
+
+    previous = {signum: signal.signal(signum, mark) for signum in (signal.SIGUSR1, signal.SIGINT)}
+    try:
+        yield consume
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def drive_batch(checkout, config_path, *, run_id=None, replace_model=()):
+    with _interrupt_event() as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store:
+        repository = GitRepository.open(lock.layout.checkout)
+        batch = store.batch(run_id)
+        latest = store.batch()
+        if batch is None or batch["batch_id"] != latest["batch_id"]:
+            hold("DIRECTED_BATCH_UNKNOWN", "the requested batch is not the current batch")
+        frozen = batch["authority"]["config"]
+        pair = {key: frozen[key] for key in ("accepted_upstream", "accepted_fork")}
+        config = DirectedConfig.load(config_path, repository, pair)
+        controller = Controller(repository, lock, store, batch, interrupted)
+        if config.data != frozen:
+            # An explicit replacement may also be reflected in the caller's config.
+            amended = unique_json(canonical(frozen))
+            bindings = {role: controller.binding(role) for role in ("implement", "accept")}
+            bindings.update(controller.parse_replacements(replace_model))
+            for role, binding in bindings.items():
+                amended["runtime"][role] = binding
+            if config.data != amended:
+                hold("DIRECTED_CONFIG_DRIFT", "resume configuration differs from its frozen authority")
+        return controller.drive(replacements=replace_model)
+
+
+def _status(repository, batch, accepted, pending, *, owner=None):
+    if batch is None:
+        return {"status": "hold", "detail": "no directed batch", "next_action": "run directed init"}
+    details, config = batch["details"], batch["authority"]["config"]
+    accepted = accepted or config
+    operation = batch["next_operation"]
+    validation = details.get("last_validation")
+    if validation:
+        validation = dict(validation, failures=list(validation["failures"].values()))
+    return dict(batch_id=batch["batch_id"], status=batch["status"], accepted_upstream=accepted["accepted_upstream"],
+                accepted_fork=accepted["accepted_fork"], endpoint=config["endpoint"], ultimate_target=config["ultimate_target"],
+                destination_branch=config["destination_branch"], destination_tip=repository.ref_value(ref(config["destination_branch"])),
+                destination_expected=details["destination_expected"], work_branch=details["work_branch"],
+                current_checkpoint=details.get("current_checkpoint"), final_candidate=details.get("final_candidate"),
+                pending_effect={key: pending[key] for key in ("kind", "effect_id")} if pending else None,
+                open_findings=sum(item["status"] != "closed" for item in details["findings"].values()),
+                last_validation=validation, consumption=details["consumption"],
+                blocker=details.get("blocker"), next_action=(details.get("blocker") or {}).get("next_action", operation),
+                detail=(details.get("blocker") or {}).get("message", operation), owner=owner)
+
+
+def status(checkout):
+    repository = GitRepository.open(checkout)
+    from .state import state_directory
+    if not (state_directory(repository.layout) / "state.db").exists():
+        return _status(repository, None, None, None)
+    with DirectedStore(repository.layout) as store:
+        with store.db:
+            store.db.execute("BEGIN")
+            batch = store.batch()
+            accepted = store.accepted(batch["project_id"]) if batch else None
+            pending = store.pending()
+        return _status(repository, batch, accepted, pending, owner=RepositoryLock.read_owner_without_lock(checkout))
+
+
+class Controller:
+    def __init__(self, repository, lock, store, batch, interrupted=lambda: False):
+        self.repository = repository
+        self.lock = lock
+        self.store = store
+        self.batch = batch
+        self.details = batch["details"]
+        self.authority = batch["authority"]
+        self.config = self.authority["config"]
+        self.runtime = self.config["runtime"]
+        self.interrupted = interrupted
+        self.client = None
+        pending = self.store.pending()
+        self.charged_at = (self.details.get("charged_at", time.time()) if pending else time.time())
+        self.protected_paths = [
+            ".git/**", f"{LOCATOR.parent}/**", self.config["validation"]["authority"],
+            self.config["validation"]["recipe"], self.config["knowledge"]["contract"],
+            "AGENTS.md", ".specify/memory/constitution.md",
+        ]
+
+    @staticmethod
+    def json_bytes(value):
+        return canonical(value).encode()
+
+    def check_commit(self, value):
+        commit = self.repository.commit_details(value["commit"])
+        if commit.tree != value["tree"] or commit.parents != (value["parent"],):
+            hold("DIRECTED_COMMIT_MISMATCH", "commit does not have the exact journaled tree and sole parent")
+
+    def candidate_knowledge(self, commit):
+        hashes = {}
+        try:
+            for name, path in self.authority["sources"].items():
+                data = tracked_text(self.repository, commit, path)
+                checksum = digest(data)
+                if name not in {"fork-keepers.md", "fork-seams.md"} and checksum != self.authority["documents"][name]["sha256"]:
+                    hold("DIRECTED_PROTECTED_PATH", f"candidate changes frozen authority at {path}")
+                hashes[name] = checksum
+            recipe = self.authority["recipe"]
+            source = self.repository.run(["ls-tree", "-z", commit, "--", recipe["recipe"]]).stdout
+            if not any(source.startswith(mode + b" blob " + recipe["blob"].encode() + b"\t")
+                       for mode in (b"100644", b"100755")):
+                hold("DIRECTED_PROTECTED_PATH", "candidate changes the approved recipe")
+        except (OSError, ValueError) as exc:
+            hold("DIRECTED_PROTECTED_PATH", str(exc))
+        return hashes
+
+    def charge_time(self):
+        now = time.time()
+        self.details["consumption"]["active_seconds"] += max(0.0, now - self.charged_at)
+        self.charged_at = now
+        self.details["charged_at"] = now
+
+    def git_identity(self):
+        refs = self.repository.run(["for-each-ref", "--format=%(refname) %(objectname) %(symref)"]).stdout
+        config = self.repository.run(["config", "--local", "--null", "--list"]).stdout
+        return {"refs_sha256": digest(refs), "local_config_sha256": digest(config)}
+
+    def budget(self, key=None):
+        self.charge_time()
+        counts, caps = self.details["consumption"], self.config["limits"]
+        if caps["max_active_seconds"] is not None and counts["active_seconds"] >= caps["max_active_seconds"]:
+            hold("DIRECTED_BUDGET_EXHAUSTED", "the batch active-time budget is exhausted")
+        if key and counts[key] >= caps[{"turns": "max_model_turns", "validation_runs": "max_validation_runs"}[key]]:
+            hold("DIRECTED_BUDGET_EXHAUSTED", f"the batch {key} budget is exhausted")
+        remaining = caps["max_active_seconds"]
+        return None if remaining is None else remaining - counts["active_seconds"]
+
+    def complete(self, effect, next_operation, observed, *, accepted=None):
+        self.charge_time()
+        self.batch["next_operation"] = next_operation
+        self.store.complete(self.batch, effect, observed, accepted=accepted)
+
+    def binding(self, role):
+        return next((entry["new"] for entry in reversed(self.details["amendments"]) if entry["role"] == role),
+                    self.runtime[role])
+
+    def parse_replacements(self, replacements):
+        bindings = {}
+        for replacement in replacements:
+            role, sep, value = replacement.partition("=")
+            provider, slash, binding = value.partition("/")
+            model, hashmark, variant = binding.partition("#")
+            if (role not in ("implement", "accept") or not sep or not slash or not hashmark
+                    or not all((provider, model, variant)) or role in bindings):
+                hold("DIRECTED_MODEL_REPLACEMENT_INVALID", "use role=provider/model#variant once for each role")
+            bindings[role] = dict(agent=self.binding(role)["agent"], provider_id=provider, model_id=model, variant=variant)
+        return bindings
+
+    def replace_models(self, replacements):
+        if self.batch["next_operation"] in {"done", "promotion", "return_checkout"}:
+            hold("DIRECTED_MODEL_REPLACEMENT_INVALID", "model replacement requires a pending engineering or review turn")
+        self.require_quiet()
+        for role, new in self.parse_replacements(replacements).items():
+            old = self.binding(role)
+            if old != new:
+                self.details["amendments"].append(dict(role=role, old=old, new=new, at=time.time()))
+                self.details["sessions"].pop(role, None)
+        self.store.save(self.batch)
+
+    def connect(self):
+        if self.client is None and self.details["runtime"]:
+            self.client = native.reattach(self.details["runtime"], native.limits(self.runtime))
+        return self.client
+
+    def require_quiet(self):
+        client = self.connect()
+        if client:
+            native.ensure_quiet(client, self.details["session_history"], self.runtime["limits"]["quiescence_seconds"])
+            native.verify_runtime_writers(self.details["runtime"])
+
+    def verify_configured_probe(self):
+        # Each distinct effective role pair must be compatible with the frozen runtime.
+        authority = dict(self.authority, config=dict(self.config, runtime=dict(self.runtime,
+                         implement=self.binding("implement"), accept=self.binding("accept"))))
+        return native.verify_probe(self.repository.layout, authority)
+
+    def ensure_runtime(self, role, pending):
+        next_operation = self.batch["next_operation"]
+        if not self.details["runtime"]:
+            fresh = pending is None
+            if fresh:
+                self.verify_configured_probe()
+                root = self.store.root / "inputs" / self.batch["batch_id"] / "instance"
+                pending = self.store.begin(self.batch, "runtime_start", dict(root=str(root), database=str(root / "state/opencode.db"),
+                                           binding=native.runtime_binding(self.authority)))
+            self.client, record = native.start_client(self, pending, recover=not fresh)
+            self.details["runtime"] = record
+            self.complete(pending, next_operation, record)
+            pending = None
+        client = self.connect()
+        if role in self.details["sessions"]:
+            return
+        binding = self.binding(role)
+        self.verify_configured_probe()
+        self.require_quiet()
+        rules = native.permissions(self.runtime, role, self.protected_paths)
+        if pending is None:
+            session_id = "ses_" + uuid4().hex
+            pending = self.store.begin(self.batch, "session_create", dict(session_id=session_id, role=role,
+                                       binding=binding, permissions=rules, location=self.config["checkout"],
+                                       requested=False))
+        intent = pending["intent"]
+        session_id = intent["session_id"]
+        if intent["binding"] != binding or intent["permissions"] != rules or intent["role"] != role:
+            hold("DIRECTED_SESSION_IDENTITY_CHANGED", "session creation intent conflicts with current authority")
+        if intent["requested"]:
+            try:
+                session = native.verify_session(client, session_id, binding, self.repository.checkout)
+            except (ForksyncError, KeyError) as exc:
+                hold("DIRECTED_SESSION_CREATE_UNKNOWN", f"cannot reconcile session creation ({getattr(exc, 'code', 'missing')})")
+            if session.permissions and list(session.permissions) != rules:
+                hold("RUNTIME_PERMISSION_MODEL", "recovered session permissions differ")
+        else:
+            client.wait_for_model(self.repository.checkout, provider_id=binding["provider_id"],
+                                  model_id=binding["model_id"], variant=binding["variant"],
+                                  deadline_seconds=self.runtime["limits"]["startup_seconds"])
+            self.store.amend_intent(pending, dict(intent, requested=True))
+            session = native.create_directed_session(client, session_id, binding, self.repository.checkout, rules)
+        if session_id in self.details["session_history"]:
+            hold("DIRECTED_SESSION_ALIAS", "the role session duplicates a recorded session")
+        self.details["sessions"][role] = session_id
+        self.details["session_history"].append(session_id)
+        self.complete(pending, next_operation, session.as_dict())
+
+    def prompt(self, role, pending):
+        if pending is None or pending["kind"] != "prompt":
+            self.budget("turns")
+            self.verify_configured_probe()
+            self.ensure_runtime(role, pending)
+            remaining = self.budget("turns")
+            self.require_quiet()
+            anchor = self.details["current_checkpoint"]
+            base = exact_workspace(self.repository, self.details["work_branch"], anchor["commit"], anchor["tree"])
+            invocation = build_invocation(self, role, uuid4().hex, self.binding(role))
+            session_id = self.details["sessions"][role]
+            prompt = prepare_prompt_intent(session_id=session_id, attempt_id=invocation["turn_id"],
+                                           request_hash=invocation["prompt"]["sha256"])
+            turn_seconds = self.runtime["limits"]["wait_seconds"]
+            if remaining is not None:
+                turn_seconds = min(turn_seconds, remaining)
+            start = time.time()
+            self.details["consumption"]["turns"] += 1
+            pending = self.store.begin(self.batch, "prompt", dict(invocation=invocation, prompt=prompt.as_dict(),
+                                       anchor_commit=anchor["commit"], before=base.snapshot(),
+                                       git_before=self.git_identity(), sent=False, started_at=start, deadline=start + turn_seconds))
+        intent = pending["intent"]
+        invocation = intent["invocation"]
+        if role != invocation["role"]:
+            hold("DIRECTED_PROMPT_ROLE_CHANGED", "the pending prompt belongs to a different role")
+        prompt = prepare_prompt_intent(**intent["prompt"])
+        binding = invocation["manifest"]["binding"]
+        client = self.connect()
+        rules = native.permissions(self.runtime, role, self.protected_paths)
+        session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout)
+        if session.permissions and list(session.permissions) != rules:
+            hold("RUNTIME_PERMISSION_MODEL", "session permissions changed before dispatch")
+        if not intent["sent"]:
+            if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
+                hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed before prompt admission")
+            if self.interrupted() or time.time() >= intent["deadline"]:
+                self.charge_time()
+                self.store.complete(self.batch, pending, {"sent": False}, abandoned=True)
+                hold("DIRECTED_PROMPT_NOT_DISPATCHED", "prompt was stopped before dispatch")
+            publish_inputs(self.repository, self.details["visible"], invocation["visible"])
+            self.details["visible"] = invocation["visible"]
+            self.store.save(self.batch)
+            self.require_quiet()
+            quiet = observe_quiescence(client, prompt.session_id,
+                                       deadline_seconds=self.runtime["limits"]["quiescence_seconds"])
+            text = read_evidence(invocation["prompt"]).decode()
+            if "\0" in text or len(text.encode()) > self.runtime["limits"]["max_prompt_bytes"]:
+                hold("DIRECTED_PROMPT_TOO_LARGE", "the frozen invocation exceeds the prompt bound")
+            remaining = intent["deadline"] - time.time()
+            if remaining <= 0 or self.interrupted():
+                self.charge_time()
+                self.store.complete(self.batch, pending, {"sent": False}, abandoned=True)
+                hold("DIRECTED_PROMPT_NOT_DISPATCHED", "the turn stopped before prompt admission")
+            intent = dict(intent, sent=True, admission=quiet.as_dict())
+            self.store.amend_intent(pending, intent)
+            dispatched = native.submit(client, prompt, text, session, quiet, remaining)
+            intent = dict(intent, acknowledgement=dispatched.acknowledgement)
+            self.store.amend_intent(pending, intent)
+        else:
+            self.verify_configured_probe()
+            from ..runtime.session import Quiescence
+            value = intent["admission"]
+            quiet = Quiescence(tuple(value["active_sessions"]), value["inbox_items"], value["pending_approvals"])
+            dispatched = native.dispatch_from(prompt, session, quiet, intent.get("acknowledgement", {}))
+
+        def mark_interrupt():
+            self.store.amend_intent(pending, dict(pending["intent"], interrupted=True))
+
+        observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
+                                             self.runtime, self.interrupted, mark_interrupt)
+        self.require_quiet()
+        try:
+            report = self.store.receipt(self.batch["batch_id"], observation.assistant_text.encode(), "md")
+            native_export = self.store.receipt(self.batch["batch_id"],
+                                               self.json_bytes(export_session(client, prompt.session_id)))
+            observed = self.store.receipt(self.batch["batch_id"], self.json_bytes(observation.as_dict()))
+        except (OSError, ValueError) as exc:
+            hold("DIRECTED_TURN_EVIDENCE_MISSING", str(exc))
+        self.finish_turn(pending, observation, report, native_export, observed)
+
+    def attributed_changes(self, observation, workspace):
+        writes = {}
+        for event in observation.tool_events:
+            if event.name not in {"edit", "write"} or event.status != "completed" or not event.input:
+                continue
+            path = event.input.get("filePath")
+            if not isinstance(path, str):
+                continue
+            target = Path(path)
+            if not target.is_absolute():
+                target = self.repository.checkout / target
+            try:
+                relative = target.relative_to(self.repository.checkout)
+            except ValueError:
+                continue
+            if ".." in relative.parts or target.resolve() != target:
+                continue
+            content = event.input.get("content") if event.name == "write" else event.input.get("newString")
+            if isinstance(content, str):
+                writes.setdefault(os.fsencode(relative), []).append(
+                (event.name, content, event.input.get("oldString"), event.input.get("replaceAll") is True))
+        for item in workspace.content_identity:
+            path = os.fsdecode(item.path)
+            if self.is_protected(path):
+                hold("DIRECTED_PROTECTED_PATH", f"implementation edited protected path {path}")
+            events = writes.get(item.path)
+            if not events or item.kind != "file":
+                hold("DIRECTED_UNKNOWN_WORK", f"no completed native edit accounts for {path}")
+            start = self.repository.run(["show", f"{workspace.head}:{path}"], allowed=(0, 128))
+            contents = start.stdout if start.returncode == 0 else None
+            for name, replacement, original, replace_all in events:
+                if name == "write":
+                    contents = replacement.encode()
+                elif isinstance(original, str) and original and contents is not None and original.encode() in contents:
+                    contents = contents.replace(original.encode(), replacement.encode(), -1 if replace_all else 1)
+                else:
+                    contents = None
+            if contents is None or digest(contents) != item.sha256:
+                hold("DIRECTED_UNKNOWN_WORK", f"final content of {path} is not explained by the current native edits")
+
+    def is_protected(self, path):
+        return any(path == pattern.removesuffix("/**") or path.startswith(pattern.removesuffix("/**") + "/")
+                   for pattern in self.protected_paths)
+
+    def finish_turn(self, effect, observation, report, native_export, observed):
+        intent = effect["intent"]
+        invocation = intent["invocation"]
+        role = invocation["role"]
+        turn_id = invocation["turn_id"]
+        work = self.details["work_branch"]
+        anchor = self.details["current_checkpoint"]
+        authority = git_authority(self, work, anchor["commit"])
+        workspace = self.repository.verify_admission(self.lock, authority, require_clean=False)
+        blocker = None
+        result = None
+        open_ids = {key for key, item in self.details["findings"].items() if item["status"] != "closed"}
+        blocking_ids = {key for key in open_ids if self.details["findings"][key]["payload"]["blocking"]}
+        try:
+            check_locator(self.repository, invocation["visible"])
+            if not observation.succeeded:
+                hold("DIRECTED_TURN_INCOMPLETE", "native turn did not complete successfully")
+            result = parse_result(observation.assistant_text, invocation, open_ids, blocking_ids=blocking_ids)
+        except ForksyncError as exc:
+            blocker = exc.as_dict()
+        record = dict(invocation, batch_id=self.batch["batch_id"], effect_id=effect["effect_id"],
+                      **intent["prompt"], status="incomplete" if blocker else "succeeded",
+                      result=result, report=report, export=native_export, observation=observed,
+                      actual_binding=observation.identity, tool_event_count=len(observation.tool_events),
+                      started_at=intent["started_at"], finished_at=time.time(),
+                      active_seconds=max(0.0, time.time() - intent["started_at"]))
+        self.details["turns"].append(record)
+        self.details[f"previous_{'implementation' if role == 'implement' else 'review'}"] = report["path"]
+        next_operation = role
+        preserve_delta = False
+        restore_delta = False
+        try:
+            verify_originals(self.authority)
+            check_locator(self.repository, invocation["visible"])
+            if self.git_identity() != intent["git_before"]:
+                hold("DIRECTED_GIT_CHANGED", "the native turn changed repository refs or local configuration")
+            if any(event.status not in {"completed", "error"} for event in observation.tool_events):
+                hold("DIRECTED_WRITER_UNRECONCILED", "the terminal native turn contains unresolved tool work")
+            if role == "accept":
+                if workspace.snapshot() != intent["before"]:
+                    if intent.get("interrupted") and not workspace.clean:
+                        workspace = self.repository.inspect_workspace_changes(self.lock, authority)
+                        self.attributed_changes(observation, workspace)
+                        restore_delta = True
+                    hold("DIRECTED_REVIEW_EDITED", "ACCEPT did not preserve the exact candidate workspace")
+            elif not workspace.clean:
+                workspace = self.repository.inspect_workspace_changes(self.lock, authority)
+                self.attributed_changes(observation, workspace)
+                preserve_delta = True
+            if blocker:
+                raise Hold(blocker["message"], code=blocker["code"], stage="directed")
+            if result["knowledge_proposals"]:
+                self.details["pending_knowledge"].append(dict(turn_id=turn_id, proposals=result["knowledge_proposals"]))
+            if role == "implement":
+                for finding_id in result["findings_addressed"]:
+                    self.details["findings"][finding_id].update(status="addressed", addressed_by_turn_id=turn_id)
+                if result["status"] == "ready_for_acceptance":
+                    next_operation = "shape"
+                    if self.details.get("final_candidate") and not preserve_delta:
+                        hold("DIRECTED_NO_PROGRESS", "repair did not change the rejected candidate")
+                elif result["status"] == "hold":
+                    hold("DIRECTED_IMPLEMENT_HOLD", "IMPLEMENT recorded unresolved blockers")
+                elif not preserve_delta:
+                    hold("DIRECTED_NO_PROGRESS", "IMPLEMENT requested continuation without an attributable change")
+            else:
+                verdict = result["verdict"]
+                if verdict == "findings":
+                    self.record_findings(turn_id, result["findings"])
+                    next_operation = "implement"
+                elif verdict == "pass":
+                    self.details["final_review"] = record
+                    next_operation = "promotion"
+                else:
+                    hold("DIRECTED_ACCEPT_HOLD", "ACCEPT recorded unresolved evidence or behavior")
+            if intent.get("interrupted"):
+                hold("DIRECTED_INTERRUPTED", "operator interrupted the recorded native turn")
+        except ForksyncError as exc:
+            blocker = exc.as_dict()
+            record["status"] = "incomplete"
+            self.details["deferred_hold"] = blocker
+        if preserve_delta:
+            self.details["attributable_delta"] = dict(workspace=workspace.snapshot(), turn_id=turn_id,
+                                                      next_operation=next_operation)
+            next_operation = "checkpoint"
+        if restore_delta:
+            self.details["restore_delta"] = dict(
+                anchor=anchor, workspace_sha256=identity(workspace.snapshot()),
+                allowed_paths=[encode_path(path) for path in workspace.changed_paths], source_turn_id=turn_id)
+            next_operation = "restore"
+        self.complete(effect, next_operation, {"turn_id": turn_id, "observation": observed, "report": report,
+                                               "export": native_export})
+
+    def record_findings(self, turn_id, findings):
+        for finding in findings:
+            finding_id = f"{turn_id}:{finding['id']}"
+            self.details["findings"][finding_id] = dict(
+                finding_id=finding_id, batch_id=self.batch["batch_id"], source_turn_id=turn_id,
+                status="open", payload=finding, created_at=time.time(),
+                addressed_by_turn_id=None, closed_by_accept_turn_id=None,
+            )
+
+    def validation(self, pending):
+        if pending:
+            if "validation_receipt" not in pending["intent"]:
+                candidate = pending["intent"]["candidate"]
+                self.details["last_validation"] = {
+                    "receipt_id": pending["effect_id"], "candidate_commit": candidate["commit"],
+                    "candidate_tree": candidate["tree"], "exit_code": None, "execution_complete": False,
+                    "failures": {}, "gaps": ["the original child exit has no durable observation"],
+                }
+                hold("DIRECTED_VALIDATION_EXIT_LOST", "a validation effect has no durable child exit",
+                     "reconcile the retained validation process and original result")
+            receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
+        else:
+            if self.interrupted():
+                hold("DIRECTED_INTERRUPTED", "controller interrupted before validation launch")
+            remaining = self.budget("validation_runs")
+            self.require_quiet()
+            candidate = self.details["final_candidate"]
+            before = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+            recipe = self.authority["recipe"]
+            self.details["consumption"]["validation_runs"] += 1
+            pending = self.store.begin(self.batch, "validation", dict(
+                candidate=candidate, before=before.snapshot(), git_before=self.git_identity(),
+                argv=recipe["argv"], cwd=self.config["checkout"], recipe_sha256=recipe["sha256"], argv_sha256=identity(recipe["argv"]),
+            ))
+            timeout = self.config["validation"]["timeout_seconds"]
+            if remaining is not None:
+                timeout = min(timeout, remaining)
+            receipt = execute_recipe(self, pending, self.interrupted, timeout)
+            evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(receipt))
+            self.store.amend_intent(pending, dict(pending["intent"], validation_receipt=evidence))
+        self.details["last_validation"] = receipt
+        self.details["validation_ref"] = pending["intent"]["validation_receipt"]
+        if not receipt["writers_reconciled"]:
+            hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "validation writer or process exit remains unresolved")
+        if not receipt["execution_complete"]:
+            self.details["deferred_hold"] = dict(
+                code="DIRECTED_VALIDATION_INCOMPLETE",
+                message="the retained validation receipt has unresolved execution or coverage gaps")
+        self.complete(pending, "accept" if receipt["execution_complete"] else "validation",
+                      {"receipt": self.details["validation_ref"], "exit_code": receipt["exit_code"]})
+
+    def evaluate_promotion_gate(self):
+        self.lock.require_held(self.repository.layout)
+        self.budget()
+        verify_originals(self.authority)
+        check_locator(self.repository, self.details["visible"])
+        probe_hash = self.verify_configured_probe()
+        self.require_quiet()
+        review = self.details.get("final_review")
+        candidate = self.details["final_candidate"]
+        if not review or review["role"] != "accept" or review["purpose"] not in {"final", "final_followup"}:
+            hold("DIRECTED_REVIEW_PURPOSE", "promotion requires a controller-dispatched final ACCEPT")
+        if (review["status"] != "succeeded" or review != self.details["turns"][-1]
+                or review["session_id"] != self.details["sessions"].get("accept")
+                or any(turn["session_id"] == review["session_id"] and turn["role"] == "implement"
+                       for turn in self.details["turns"])):
+            hold("DIRECTED_REVIEW_INDEPENDENCE", "review is not the exact latest independent ACCEPT turn")
+        effect = self.store.effect(review["effect_id"])
+        if (effect is None or effect["kind"] != "prompt" or effect["status"] != "completed"
+                or effect["batch_id"] != self.batch["batch_id"] or effect["intent"]["prompt"] != {
+                    key: review[key] for key in ("session_id", "prompt_message_id", "attempt_id", "request_hash")}
+                or any(review[key] != value for key, value in effect["intent"]["invocation"].items())
+                or effect["observed"]["observation"] != review["observation"]):
+            hold("DIRECTED_REVIEW_STALE", "review cannot be correlated with its completed dispatched effect")
+        result = review["result"]
+        if (review["candidate"] != candidate or review["scope"] !=
+                self.config["validation"]["policy"]["qualification"]["approved_scope"]
+                or result["purpose"] != review["purpose"] or result["scope"] != review["scope"]
+                or result["candidate_commit"] != candidate["commit"] or result["candidate_tree"] != candidate["tree"]
+                or result["verdict"] != "pass" or result["missing_evidence"]
+                or any(finding["blocking"] for finding in result["findings"])):
+            hold("DIRECTED_REVIEW_STALE", "final review does not cover the exact candidate and mandatory scope")
+        if review["actual_binding"] != native.execution_identity(self.binding("accept")):
+            hold("DIRECTED_REVIEW_STALE", "final review used a different role binding")
+        manifest = review["manifest"]
+        if (identity(manifest) != review["manifest_sha256"] or manifest["candidate"] != candidate
+                or manifest["checkpoint"] != self.details["current_checkpoint"]
+                or manifest["validation"] != self.details["validation_ref"]
+                or manifest["authority_sha256"] != self.batch["authority_sha256"]
+                or manifest["references"] != self.authority["references"]
+                or manifest["knowledge"] != self.details["candidate_knowledge"]
+                or manifest["probe_sha256"] != probe_hash
+                or manifest["findings"] != self.details["findings"]):
+            hold("DIRECTED_EVIDENCE_STALE", "the final review evidence manifest changed")
+        for key in ("prompt", "report", "export", "observation"):
+            read_evidence(review[key])
+        observed = unique_json(read_evidence(review["observation"]))
+        if (observed["outcome"] != "succeeded" or not observed["assistant_message_ids"]
+                or observed["identity"] != review["actual_binding"]
+                or any(observed[key] != review[key] for key in ("session_id", "prompt_message_id", "attempt_id", "request_hash"))
+                or review["prompt"]["sha256"] != review["request_hash"]):
+            hold("DIRECTED_REVIEW_STALE", "native observation does not identify the dispatched final turn")
+        if parse_result(observed["assistant_text"], review, set(self.details["findings"])) != result:
+            hold("DIRECTED_REVIEW_STALE", "native result differs from the recorded verdict")
+        if candidate["parent"] != self.config["endpoint"]:
+            hold("DIRECTED_PARENT_MISMATCH", "final candidate must have the exact endpoint as sole parent")
+        self.check_commit(candidate)
+        knowledge = self.candidate_knowledge(candidate["commit"])
+        if knowledge != manifest["knowledge"]:
+            hold("DIRECTED_KNOWLEDGE_STALE", "final knowledge did not receive exact-tree review")
+        workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+        if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
+            hold("DIRECTED_DESTINATION_MOVED", "the destination CAS expected tip changed")
+        receipt = unique_json(read_evidence(self.details["validation_ref"]))
+        if (receipt != self.details["last_validation"] or receipt["batch_id"] != self.batch["batch_id"]
+                or (receipt["candidate_commit"], receipt["candidate_tree"], receipt["parent"]) !=
+                   (candidate["commit"], candidate["tree"], candidate["parent"])
+                or receipt["recipe_sha256"] != self.authority["recipe"]["sha256"]
+                or receipt["recipe_metadata_sha256"] != self.authority["recipe_metadata_sha256"]
+                or receipt["argv"] != self.authority["recipe"]["argv"] or receipt["cwd"] != self.config["checkout"]
+                or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
+                or not receipt["writers_reconciled"]):
+            hold("DIRECTED_VALIDATION_STALE", "validation is not bound to the exact clean candidate and invocation")
+        validate_dispositions(receipt, result["validation_dispositions"], self.authority)
+        for key in ("archive", "stdout", "stderr", "observations_ref"):
+            read_evidence(receipt[key])
+        open_blocking = {key for key, item in self.details["findings"].items()
+                         if item["status"] != "closed" and item["payload"]["blocking"]}
+        if not open_blocking <= set(result["resolved_finding_ids"]):
+            hold("DIRECTED_FINDINGS_OPEN", "the independent final review omitted explicit finding closure")
+        return dict(candidate=candidate, review=review["turn_id"], proof=review["manifest_sha256"],
+                    probe=probe_hash, validation=receipt["receipt_id"], knowledge=knowledge,
+                    closed=result["resolved_finding_ids"],
+                    dispositions=[dict(item, accept_turn_id=review["turn_id"],
+                                       policy_ref=self.batch["authority_sha256"]) for item in result["validation_dispositions"]])
+
+    def promotion(self, pending):
+        branch = self.config["destination_branch"]
+        old = self.details["destination_expected"]
+        tip = checked_tip(self.repository, branch)
+        if pending:
+            intent = pending["intent"]
+            if tip == intent["new_value"]:
+                self.finish_promotion(pending, tip)
+                return
+            if tip != intent["expected_old"]:
+                hold("DIRECTED_DESTINATION_MOVED", "destination now holds a third commit")
+        gate = self.evaluate_promotion_gate()
+        candidate = gate["candidate"]
+        intent = dict(destination_ref=ref(branch), expected_old=old, new_value=candidate["commit"],
+                      final_tree=candidate["tree"], gate_sha256=identity(gate), gate=gate)
+        if pending and pending["intent"] != intent:
+            hold("DIRECTED_GATE_CHANGED", "current promotion gate no longer matches the original CAS intent")
+        pending = pending or self.store.begin(self.batch, "promotion", intent)
+        if not self.repository.update_ref_cas(self.lock, intent["destination_ref"], candidate["commit"], old).updated:
+            hold("DIRECTED_DESTINATION_MOVED", "destination compare-and-swap failed")
+        self.finish_promotion(pending, checked_tip(self.repository, branch))
+
+    def finish_promotion(self, effect, tip):
+        # This path only records an already-observed exact ref effect; it cannot issue a new CAS.
+        intent = effect["intent"]
+        gate = intent["gate"]
+        candidate = gate["candidate"]
+        if (tip != intent["new_value"] or tip != candidate["commit"] or intent["final_tree"] != candidate["tree"]
+                or intent["gate_sha256"] != identity(gate) or intent["destination_ref"] != ref(self.config["destination_branch"])
+                or intent["expected_old"] != self.details["destination_expected"]):
+            hold("DIRECTED_PROMOTION_UNRESOLVED", "observed destination does not identify the recorded CAS")
+        self.check_commit(candidate)
+        accepted = dict(project_id=self.batch["project_id"], accepted_upstream=candidate["parent"], accepted_fork=tip,
+                        batch_id=self.batch["batch_id"], knowledge=gate["knowledge"], updated_at=time.time())
+        for key in gate["closed"]:
+            self.details["findings"][key].update(status="closed", closed_by_accept_turn_id=gate["review"])
+        self.details["dispositions"] = gate["dispositions"]
+        self.details["final_candidate"] = candidate
+        self.batch["status"] = "accepted"
+        self.details["blocker"] = None
+        self.complete(effect, "return_checkout", {"tip": tip, "observed_at": time.time()}, accepted=accepted)
+
+    def drive(self, *, initializing=False, replacements=()):
+        old_blocker = self.details.get("blocker")
+        try:
+            while True:
+                operation = self.batch["next_operation"]
+                pending = self.store.pending()
+                if pending and pending["batch_id"] != self.batch["batch_id"]:
+                    hold("DIRECTED_PENDING_EFFECT", "a different batch owns the unresolved effect")
+                if pending and pending["kind"] not in {operation} | (
+                        {"runtime_start", "session_create", "prompt"} if operation in {"implement", "accept"} else set()):
+                    hold("DIRECTED_PENDING_EFFECT", "pending effect contradicts the journaled next operation")
+                # Reconcile a completed CAS even if its prior premises no longer hold.
+                completed_cas = bool(pending and pending["kind"] == "promotion" and
+                                     checked_tip(self.repository, self.config["destination_branch"]) == pending["intent"]["new_value"])
+                if not completed_cas and operation not in {"return_checkout", "done"}:
+                    verify_originals(self.authority)
+                    if operation not in INIT_OPERATIONS:
+                        if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
+                            hold("DIRECTED_DESTINATION_MOVED", "destination moved during engineering")
+                    if pending is None or pending["kind"] != "prompt":
+                        check_locator(self.repository, self.details["visible"])
+                if replacements and pending is None:
+                    self.replace_models(replacements)
+                    replacements = ()
+                if self.details.get("deferred_hold") and operation not in {"checkpoint", "restore"}:
+                    blocker = self.details.pop("deferred_hold")
+                    hold(blocker["code"], blocker["message"])
+                if operation == "done":
+                    self.details["blocker"] = None
+                    self.store.save(self.batch)
+                    break
+                if initializing and operation not in INIT_OPERATIONS:
+                    break
+                if operation in GIT_OPERATIONS:
+                    if self.interrupted() and pending is None:
+                        hold("DIRECTED_INTERRUPTED", "controller interrupted before the next Git effect")
+                    git_step(self, operation)
+                elif operation in {"implement", "accept"}:
+                    self.prompt(operation, pending)
+                elif operation == "validation":
+                    self.validation(pending)
+                elif operation == "promotion":
+                    self.promotion(pending)
+                else:
+                    hold("DIRECTED_NEXT_OPERATION_INVALID", "unknown directed operation")
+                if self.batch["status"] == "hold" and old_blocker == self.details.get("blocker"):
+                    self.batch["status"] = "active"
+                    self.details["blocker"] = None
+                    self.store.save(self.batch)
+        except (ForksyncError, OSError, ValueError) as exc:
+            blocker = (exc.as_dict() if isinstance(exc, ForksyncError)
+                       else {"code": "DIRECTED_IO_ERROR", "message": str(exc)})
+            blocker.setdefault("next_action", "reconcile the recorded blocker before resuming")
+            if self.batch["status"] != "accepted":
+                self.batch["status"] = "hold"
+            self.details["blocker"] = blocker
+            self.charge_time()
+            self.store.save(self.batch)
+        return _status(self.repository, self.batch, self.store.accepted(self.batch["project_id"]), self.store.pending())

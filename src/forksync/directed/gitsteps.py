@@ -1,0 +1,210 @@
+"""Journaled Git operations for directed batches."""
+
+from dataclasses import asdict
+from pathlib import Path
+import os
+
+from ..git_engine import decode_path, OperationAuthority
+from .state import hold, identity
+
+
+def ref(branch):
+    return f"refs/heads/{branch}"
+
+
+def checked_tip(repository, branch):
+    if repository.run(["symbolic-ref", "-q", ref(branch)], allowed=(0, 1, 128)).returncode == 0:
+        hold("DIRECTED_SYMBOLIC_REF", "protected branch refers symbolically to another ref")
+    return repository.ref_value(ref(branch))
+
+
+def git_authority(controller, branch, head):
+    batch = controller.batch
+    config = batch["authority"]["config"]
+    return OperationAuthority(
+        project_id=batch["project_id"], run_id=batch["batch_id"], attempt_id=batch["batch_id"],
+        checkout=controller.repository.checkout, accepted_upstream=config["accepted_upstream"],
+        accepted_fork=config["accepted_fork"], selected_endpoint=config["endpoint"],
+        ultimate_target=config["ultimate_target"], original_branch=config["destination_branch"],
+        original_head=config["accepted_fork"], expected_branch=branch, expected_head=head,
+    )
+
+
+def exact_workspace(repository, branch, commit, tree=None):
+    observation = repository.observe()
+    if observation.branch != branch or observation.head != commit or not observation.clean or (
+            tree is not None and observation.tree != tree):
+        hold("DIRECTED_WORKSPACE_CHANGED", "checkout does not equal the expected clean branch and commit")
+    return observation
+
+
+def git_step(controller, kind):
+    repository, store, batch, lock = controller.repository, controller.store, controller.batch, controller.lock
+    details, config = batch["details"], batch["authority"]["config"]
+    destination, fork = config["destination_branch"], config["accepted_fork"]
+    work = details["work_branch"]
+    pending = store.pending()
+
+    if kind == "destination_init":
+        expected = details["initial_destination"]
+        intent = {"branch": destination, "old": expected, "new": fork}
+        effect = pending or store.begin(batch, kind, intent)
+        exact_workspace(repository, details["initial_branch"], fork)
+        tip = checked_tip(repository, destination)
+        if tip != fork:
+            if tip != expected or tip is not None:
+                hold("DIRECTED_DESTINATION_MOVED", "destination initialization found a third ref")
+            if not repository.update_ref_cas(lock, ref(destination), fork, None).updated:
+                hold("DIRECTED_DESTINATION_MOVED", "destination initialization CAS failed")
+        if checked_tip(repository, destination) != fork:
+            hold("DIRECTED_DESTINATION_MOVED", "initialization did not create the expected destination")
+        controller.complete(effect, "draft", {"destination_tip": fork})
+        return
+
+    if kind == "draft":
+        authority = git_authority(controller, details["initial_branch"], fork)
+        effect = pending or store.begin(batch, kind, {"anchor": fork})
+        repository.verify_admission(lock, authority, require_clean=True)
+        # A lost merge-tree result has no workspace/ref effect. Once a commit is
+        # recorded, every retry retains that same object and stage identities.
+        draft = repository.prepare_draft(lock, authority)
+        intent = effect["intent"]
+        evidence = draft.as_evidence()
+        if "draft_commit" not in intent:
+            commit = repository.create_provisional_commit(lock, authority, draft.result_tree)
+            intent = dict(intent, draft_commit=commit.commit, evidence=evidence)
+            store.amend_intent(effect, intent)
+        if evidence != intent["evidence"]:
+            hold("DIRECTED_DRAFT_CHANGED", "the recovered draft differs from recorded merge evidence")
+        commit = repository.commit_details(intent["draft_commit"])
+        if commit.tree != draft.result_tree or commit.parents != (config["endpoint"],):
+            hold("DIRECTED_DRAFT_CHANGED", "draft commit differs from recorded source")
+        retained = repository.retain_draft_objects(lock, authority, draft, commit.commit)
+        provisional = repository.retain_provisional(lock, authority, commit.commit, sequence=0)
+        draft_ref = store.receipt(batch["batch_id"], controller.json_bytes(evidence))
+        details["draft"] = dict(commit=commit.commit, tree=commit.tree, clean=draft.clean,
+                                conflicted_paths=[os.fsdecode(path) for path in draft.conflicted_paths],
+                                evidence_ref=draft_ref)
+        details["current_checkpoint"] = dict(commit=commit.commit, tree=commit.tree, parent=config["endpoint"])
+        details["checkpoints"].append(dict(details["current_checkpoint"], checkpoint_id=f"{batch['batch_id']}:0",
+                                            batch_id=batch["batch_id"], seq=0, kind="draft", source_turn_id=None,
+                                            retained_ref=provisional.ref))
+        controller.complete(effect, "activate", {"retained": [asdict(item) for item in (*retained, provisional)]})
+        return
+
+    if kind == "activate":
+        commit = details["draft"]["commit"]
+        effect = pending or store.begin(batch, kind, {"branch": work, "old": details["initial_branch"], "new": commit})
+        observation = repository.observe()
+        if (observation.branch, observation.head) != (work, commit):
+            authority = git_authority(controller, details["initial_branch"], fork)
+            repository.activate_integration_branch(lock, authority, work, commit)
+        exact_workspace(repository, work, commit, details["draft"]["tree"])
+        if checked_tip(repository, destination) != fork or checked_tip(repository, work) != commit:
+            hold("DIRECTED_WORKSPACE_CHANGED", "activation refs do not match the recorded effect")
+        controller.complete(effect, "shape" if config["skip_implement"] and details["draft"]["clean"] else "implement",
+                            {"branch": work, "commit": commit})
+        return
+
+    if kind == "return_checkout":
+        commit = details["final_candidate"]["commit"]
+        effect = pending or store.begin(batch, kind, {"source": work, "destination": destination, "commit": commit})
+        if checked_tip(repository, destination) != commit:
+            hold("DIRECTED_DESTINATION_MOVED", "accepted destination changed before return checkout")
+        runtime = details["runtime"]
+        if runtime:
+            from .native import limits, stop_client
+            if not (Path(runtime["root"]) / "stop.json").exists():
+                controller.require_quiet()
+            stop_client(runtime, limits(controller.runtime))
+        if repository.observe().branch != destination:
+            exact_workspace(repository, work, commit, details["final_candidate"]["tree"])
+            repository.run(["switch", "--no-overwrite-ignore", destination])
+        exact_workspace(repository, destination, commit, details["final_candidate"]["tree"])
+        controller.complete(effect, "done", {"branch": destination, "commit": commit})
+        return
+
+    anchor = details["current_checkpoint"]
+    authority = git_authority(controller, work, anchor["commit"])
+    if kind == "shape":
+        controller.require_quiet()
+        effect = pending or store.begin(batch, kind, {"old": anchor, "branch": work, "parent": config["endpoint"]})
+        intent = effect["intent"]
+        if "new" not in intent:
+            commit = repository.create_provisional_commit(lock, authority, anchor["tree"])
+            intent = dict(intent, new={"commit": commit.commit, "tree": commit.tree, "parent": config["endpoint"]})
+            store.amend_intent(effect, intent)
+        new = intent["new"]
+        controller.check_commit(new)
+        kept = repository.retain_candidate(lock, authority, effect["effect_id"], new["commit"])
+        observed_tip = checked_tip(repository, work)
+        if observed_tip != new["commit"]:
+            if observed_tip != anchor["commit"]:
+                hold("DIRECTED_WORK_REF_MOVED", "work branch has a third tip during shaping")
+            repository.adopt_candidate_commit(lock, authority, new["commit"])
+        exact_workspace(repository, work, new["commit"], new["tree"])
+        details["final_candidate"] = new
+        details["current_checkpoint"] = new
+        details["candidate_knowledge"] = controller.candidate_knowledge(new["commit"])
+        details["last_validation"] = None
+        details["validation_ref"] = None
+        details["final_review"] = None
+        controller.complete(effect, "validation", {"candidate": new, "retained_ref": kept.ref})
+        return
+
+    if kind == "checkpoint":
+        controller.require_quiet()
+        delta = details["attributable_delta"]
+        effect = pending or store.begin(batch, kind, {"workspace": delta["workspace"], "old": anchor,
+                                                     "source_turn_id": delta["turn_id"], "branch": work})
+        intent = effect["intent"]
+        current = repository.observe()
+        if "new" not in intent:
+            if current.snapshot() == intent["workspace"]:
+                prepared = repository.stage_workspace_changes(lock, authority, current)
+            else:
+                prepared = repository.reconcile_workspace_staging(lock, authority, intent["workspace"])
+            new = dict(commit=prepared.commit, tree=prepared.tree, parent=prepared.parent)
+            intent = dict(intent, new=new)
+            store.amend_intent(effect, intent)
+        new = intent["new"]
+        controller.check_commit(new)
+        seq = len(details["checkpoints"])
+        retained = repository.retain_provisional(lock, authority, new["commit"], sequence=seq)
+        tip = checked_tip(repository, work)
+        if tip != new["commit"]:
+            if tip != anchor["commit"]:
+                hold("DIRECTED_WORK_REF_MOVED", "work branch has a third tip during checkpoint")
+            verified = repository.verify_admission(lock, authority, require_clean=False)
+            if (verified.snapshot()["content_identity"] != intent["workspace"]["content_identity"]
+                    or not verified.worktree_matches_index or repository.index_tree() != new["tree"]):
+                hold("DIRECTED_CHECKPOINT_CHANGED", "staging no longer matches the retained checkpoint")
+            if not repository.update_ref_cas(lock, ref(work), new["commit"], anchor["commit"]).updated:
+                hold("DIRECTED_WORK_REF_MOVED", "checkpoint CAS failed")
+        exact_workspace(repository, work, new["commit"], new["tree"])
+        details["checkpoints"].append(dict(new, checkpoint_id=f"{batch['batch_id']}:{seq}", batch_id=batch["batch_id"],
+                                            seq=seq, kind="implement", source_turn_id=delta["turn_id"],
+                                            retained_ref=retained.ref))
+        details["current_checkpoint"] = new
+        details["attributable_delta"] = None
+        controller.complete(effect, delta["next_operation"], {"checkpoint": new, "retained_ref": retained.ref})
+        return
+
+    if kind == "restore":
+        controller.require_quiet()
+        effect = pending or store.begin(batch, kind, details["restore_delta"])
+        intent = effect["intent"]
+        observed = repository.observe()
+        if intent["anchor"] != anchor:
+            hold("DIRECTED_RESTORE_STALE", "restore anchor changed after attribution")
+        if not observed.clean:
+            if identity(observed.snapshot()) != intent["workspace_sha256"]:
+                hold("DIRECTED_UNKNOWN_WORK", "restore would touch work outside the exact attributed snapshot")
+            repository.rollback_to_anchor(lock, authority, anchor["commit"],
+                                          tuple(decode_path(item) for item in intent["allowed_paths"]))
+        exact_workspace(repository, work, anchor["commit"], anchor["tree"])
+        details["restore_delta"] = None
+        controller.complete(effect, "accept", {"restored": anchor})
+        return
+
+    raise ValueError(f"unknown Git operation {kind}")

@@ -1,0 +1,255 @@
+"""Repository-local journal and content-addressed evidence."""
+
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+from uuid import uuid4
+
+from ..outcomes import Hold, SecurityViolation
+
+
+def hold(code, message, next_action="reconcile the recorded evidence before resuming"):
+    raise Hold(message, code=code, stage="directed", next_action=next_action)
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def identity(value):
+    return digest(canonical(value).encode())
+
+
+def unique_json(data):
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate JSON key")
+        return result
+
+    def invalid(value):
+        raise ValueError(f"invalid JSON constant {value}")
+
+    return json.loads(data, object_pairs_hook=unique, parse_constant=invalid)
+
+
+def state_directory(layout):
+    return layout.common_dir / "forksync-directed"
+
+
+def refuse_directed_owner(lock):
+    lock.require_held()
+    path = state_directory(lock.layout)
+    if path.is_symlink() or (path / "state.db").is_symlink():
+        hold("DIRECTED_STATE_UNTRUSTED", "directed state traverses a symlink")
+    if (path / "state.db").is_file():
+        with DirectedStore(lock.layout) as store:
+            if store.batch() is None:
+                return
+        hold("DIRECTED_REPOSITORY_OWNED", "this repository is owned by directed maintenance",
+             "use forksync directed status or resume")
+
+
+def protected_bytes(path):
+    path = Path(path)
+    if path.resolve() != path or not path.is_file():
+        raise ValueError(f"expected a regular file without symlink traversal: {path}")
+    return path.read_bytes()
+
+
+def write_once(path, data):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.resolve() != path.parent:
+        raise ValueError(f"unexpected evidence directory: {path.parent}")
+    if not path.exists() and not path.is_symlink():
+        temporary = path.parent / f".{uuid4().hex}"
+        try:
+            with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                pass
+            directory_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            temporary.unlink()
+    if protected_bytes(path) != data:
+        raise SecurityViolation("durable evidence differs from the original", code="DIRECTED_EVIDENCE_CHANGED",
+                                stage="directed")
+    return {"path": str(path), "sha256": digest(data)}
+
+
+def read_evidence(ref):
+    data = protected_bytes(Path(ref["path"]))
+    if digest(data) != ref["sha256"]:
+        raise SecurityViolation("durable evidence failed its digest check", code="DIRECTED_EVIDENCE_CHANGED",
+                                stage="directed")
+    return data
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS batches (
+    batch_id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('active','hold','accepted')),
+    authority_json TEXT NOT NULL, authority_sha256 TEXT NOT NULL,
+    next_operation TEXT NOT NULL, details_json TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unresolved_batch ON batches ((1))
+    WHERE status != 'accepted' OR next_operation != 'done';
+CREATE TABLE IF NOT EXISTS effects (
+    effect_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches,
+    kind TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN
+        ('pending','completed','abandoned_not_dispatched')),
+    intent_json TEXT NOT NULL, observed_json TEXT,
+    created_at REAL NOT NULL, completed_at REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_effect ON effects ((1)) WHERE status = 'pending';
+CREATE TABLE IF NOT EXISTS accepted_state (
+    project_id TEXT PRIMARY KEY, value_json TEXT NOT NULL
+);
+"""
+
+
+class DirectedStore:
+    def __init__(self, layout, *, lock=None):
+        self.root = state_directory(layout)
+        self.lock = lock
+        if self.root.is_symlink():
+            hold("DIRECTED_STATE_UNTRUSTED", "directed state directory is a symlink")
+        path = self.root / "state.db"
+        if path.is_symlink():
+            hold("DIRECTED_STATE_UNTRUSTED", "directed state database is a symlink")
+        if lock is None:
+            self.db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        else:
+            lock.require_held(layout)
+            self.root.mkdir(mode=0o700, exist_ok=True)
+            self.db = sqlite3.connect(path, isolation_level=None)
+            self.db.execute("PRAGMA foreign_keys=ON")
+            self.db.executescript(SCHEMA)
+        self.db.row_factory = sqlite3.Row
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.db.close()
+
+    @contextmanager
+    def transaction(self):
+        if self.lock is None:
+            raise RuntimeError("read-only directed store")
+        self.lock.require_held()
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def batch(self, batch_id=None):
+        if batch_id is None:
+            row = self.db.execute("SELECT * FROM batches ORDER BY rowid DESC LIMIT 1").fetchone()
+        else:
+            row = self.db.execute("SELECT * FROM batches WHERE batch_id=?", (batch_id,)).fetchone()
+        if row is None:
+            return None
+        batch = dict(row)
+        batch["authority"] = unique_json(batch.pop("authority_json"))
+        if identity(batch["authority"]) != batch["authority_sha256"]:
+            hold("DIRECTED_AUTHORITY_CHANGED", "frozen authority does not match its digest")
+        batch["details"] = unique_json(batch.pop("details_json"))
+        return batch
+
+    def create(self, batch_id, authority, details):
+        with self.transaction():
+            try:
+                self.db.execute("INSERT INTO batches VALUES (?, ?, 'active', ?, ?, 'destination_init', ?)",
+                                (batch_id, authority["config"]["project_id"], canonical(authority),
+                                 identity(authority), canonical(details)))
+            except sqlite3.IntegrityError:
+                hold("DIRECTED_BATCH_EXISTS", "a directed batch is already unresolved", "resume the existing batch")
+        return self.batch(batch_id)
+
+    def _save(self, batch):
+        self.db.execute("UPDATE batches SET status=?, next_operation=?, details_json=? WHERE batch_id=?",
+                        (batch["status"], batch["next_operation"], canonical(batch["details"]), batch["batch_id"]))
+
+    def save(self, batch):
+        with self.transaction():
+            self._save(batch)
+
+    def pending(self):
+        row = self.db.execute("SELECT * FROM effects WHERE status='pending'").fetchone()
+        if row is None:
+            return None
+        effect = dict(row)
+        effect["intent"] = unique_json(effect.pop("intent_json"))
+        return effect
+
+    def effect(self, effect_id):
+        row = self.db.execute("SELECT * FROM effects WHERE effect_id=?", (effect_id,)).fetchone()
+        if row is None:
+            return None
+        effect = dict(row)
+        effect["intent"] = unique_json(effect.pop("intent_json"))
+        effect["observed"] = unique_json(effect.pop("observed_json")) if effect["observed_json"] else None
+        return effect
+
+    def begin(self, batch, kind, intent):
+        effect_id = uuid4().hex
+        with self.transaction():
+            try:
+                self.db.execute(
+                    "INSERT INTO effects VALUES (?, ?, ?, 'pending', ?, NULL, ?, NULL)",
+                    (effect_id, batch["batch_id"], kind, canonical(intent), time.time()),
+                )
+            except sqlite3.IntegrityError:
+                hold("DIRECTED_PENDING_EFFECT", "an external effect is already unresolved")
+            self._save(batch)
+        return self.pending()
+
+    def amend_intent(self, effect, intent):
+        # Add an observed intermediate identity before the next part of the same effect.
+        with self.transaction():
+            changed = self.db.execute("UPDATE effects SET intent_json=? WHERE effect_id=? AND status='pending'",
+                                      (canonical(intent), effect["effect_id"]))
+            if changed.rowcount != 1:
+                raise RuntimeError("cannot amend a resolved effect")
+        effect["intent"] = intent
+
+    def complete(self, batch, effect, observed, *, accepted=None, abandoned=False):
+        with self.transaction():
+            status = "abandoned_not_dispatched" if abandoned else "completed"
+            changed = self.db.execute(
+                "UPDATE effects SET status=?, observed_json=?, completed_at=? WHERE effect_id=? AND status='pending'",
+                (status, canonical(observed), time.time(), effect["effect_id"]),
+            )
+            if changed.rowcount != 1 or effect["batch_id"] != batch["batch_id"]:
+                raise RuntimeError("cannot complete a different or resolved effect")
+            if accepted is not None:
+                self.db.execute("INSERT OR REPLACE INTO accepted_state VALUES (?, ?)",
+                                (batch["project_id"], canonical(accepted)))
+            self._save(batch)
+
+    def accepted(self, project_id):
+        row = self.db.execute("SELECT value_json FROM accepted_state WHERE project_id=?", (project_id,)).fetchone()
+        return unique_json(row[0]) if row else None
+
+    def receipt(self, batch_id, data, suffix="json"):
+        return write_once(self.root / "receipts" / batch_id / f"{digest(data)}.{suffix}", data)

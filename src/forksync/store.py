@@ -432,7 +432,19 @@ class RepositoryLock:
         """Read the active owner hint without acquiring the exclusive lock."""
 
         layout = inspect_repository_layout(checkout)
-        return _read_lock_metadata(layout.common_dir / LOCK_DIRECTORY / LOCK_FILE_NAME)
+        path = layout.common_dir / LOCK_DIRECTORY / LOCK_FILE_NAME
+        try:
+            descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return _read_lock_metadata(path)
+            return None
+        finally:
+            os.close(descriptor)
 
     def release(self) -> None:
         if self._held and self._fd >= 0:

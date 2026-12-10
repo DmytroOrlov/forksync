@@ -14,3 +14,6 @@ forksync = "forksync.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"forksync.directed" = ["instructions/*.md"]

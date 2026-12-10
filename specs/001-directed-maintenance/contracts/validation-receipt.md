@@ -88,3 +88,32 @@ missing mandatory evidence or material open findings; raw nonzero exit remains
 nonzero. Exact approved exclusions do not need repeated disposition. Focused
 agent checks are retained with their actual source, argv, exit and evidential
 scope; they supplement, never replace, the full final controller receipt.
+
+## Qualified inventory consumed by the controller
+
+Store one fenced block tagged `forksync-validation-profile` in the approved
+validation-authority document at F0. It contains a JSON object with
+`commands` (a map keyed by the exact selected lane IDs), `setup` (the exact
+prerequisite command IDs), `exclusions` (the exact approved baseline exclusions),
+and `tools` (the exact approved native tool identities). Each command entry
+contains `kind` (`bun`, `playwright` or `indivisible`),
+`selection_sha256` and `skips`. Compute the selection digest by hashing
+each factual structured test identity as canonical JSON, sorting the resulting
+hex digests, and hashing that canonical JSON array. Canonical JSON sorts keys,
+uses compact separators, and escapes non-ASCII characters. For Bun the
+structured identity is `{"file":"…","name":"…"}`. Playwright uses
+`{"project":"…","file":"…","title_path":["…"]}`. An indivisible lane uses
+`{"command":"…"}`. The inventory is qualified outside the batch and frozen
+from F0. A candidate archive cannot supply or rewrite it.
+
+The native command records carry factual `source` (head and tree),
+`argv`, `cwd`, `environment`, `kind`, `exit`, `cleanup_errors`,
+`log` and its `sha256`. Selected lanes additionally carry
+`selection` with `identities`, `missing` and `unexpected`, the
+recorded `skips` and `failure_ids`. Bun includes native `counts`;
+Playwright includes native `stats` and the raw `report` member and hash.
+The controller compares these records with `observations.json`, the raw
+members and the independent inventory. These are factual additions to the
+project's receipt output. The observed native exits and tests stay as invoked
+by the project. Qualification must identify complete F0 and selected endpoint
+or ultimate-target reference receipts.

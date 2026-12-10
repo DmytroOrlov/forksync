@@ -307,6 +307,39 @@ def verify_owned_process(
     return current
 
 
+def observe_process_family(pid: int) -> tuple[set[int], set[int]]:
+    """Return the owned process group and direct children using the native process API."""
+    # Darwin's PROC_PGRP_ONLY selector filters the kernel process table by PGID.
+    process_group_selector = 2
+    buffer = (ctypes.c_int * 4096)()
+    capacity = ctypes.sizeof(buffer)
+
+    def read(function, *arguments, bytes_returned=False):
+        ctypes.set_errno(0)
+        size = function(*arguments, ctypes.byref(buffer), capacity)
+        # proc_listpids returns bytes, while proc_listchildpids returns a PID count.
+        count, remainder = divmod(size, ctypes.sizeof(ctypes.c_int) if bytes_returned else 1)
+        if count < 0 or count >= len(buffer) or remainder or ctypes.get_errno():
+            raise Hold("owned runtime process inventory is unavailable",
+                       code="RUNTIME_PROCESS_FAMILY_UNAVAILABLE", stage="runtime")
+        return set(buffer[:count])
+
+    try:
+        library = ctypes.CDLL(SYSTEM_LIBPROC, use_errno=True)
+        group = os.getpgid(pid)
+        if group != pid:
+            raise OSError("the runtime does not lead its own process group")
+        members = read(library.proc_listpids, process_group_selector, group, bytes_returned=True)
+        children = read(library.proc_listchildpids, pid)
+    except (OSError, AttributeError) as exc:
+        raise Hold("cannot observe the owned runtime process family",
+                   code="RUNTIME_PROCESS_FAMILY_UNAVAILABLE", stage="runtime") from exc
+    if pid not in members:
+        raise Hold("the owned runtime is absent from its expected process group",
+                   code="RUNTIME_PROCESS_FAMILY_UNAVAILABLE", stage="runtime")
+    return members, children
+
+
 def _listening_addresses(pid: int) -> tuple[str, ...]:
     lsof = Path("/usr/sbin/lsof")
     if not lsof.exists():

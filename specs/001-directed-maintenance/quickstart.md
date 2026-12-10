@@ -1,12 +1,12 @@
 # Quickstart: Directed Maintenance Validation Guide
 
-Runnable proof scenarios for `specs/001-directed-maintenance`. Implementation
-belongs to the following task phase; this guide defines how each scenario is
-executed and what decisive outcome is required. Synthetic evidence and real
+Runnable proof scenarios for `specs/001-directed-maintenance`. This guide defines how each
+scenario is executed and what decisive outcome is required. Synthetic evidence and real
 native evidence are always reported separately (FR-018).
 
 ## Prerequisites
-- Python ≥ 3.15 (`pyproject.toml`), git ≥ 2.40. Standard library only.
+- Python ≥ 3.15 (`pyproject.toml`), git ≥ 2.40. The controller uses the standard library.
+- The offline wheel check uses locally available setuptools ≥ 68 and pip.
 - Run tests: `PYTHONPATH=src:. python3 -m unittest discover -s tests -v`
   (unittest; no pytest dependency).
 - Retained-mechanism suites must stay green throughout:
@@ -72,8 +72,19 @@ executable/config hashes recorded at batch init.
 ## C. First real migration (product usefulness, SC-005)
 Prerequisites (operator-owned, not controller development blockers):
 qualified F0/E reference evidence for the chosen pair, exact observation inventory and approved disposition policy, probe pass (B).
-Run `directed init`, then `directed run`; on HOLD use `directed status` /
-`directed resume`. Success = destination at the independently accepted
+From a source checkout, run the same public CLI with:
+
+```sh
+export PYTHONPATH=src:.
+python3 -m forksync directed init --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+python3 -m forksync directed run --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+python3 -m forksync directed status --checkout "$FORK_CHECKOUT" --json
+python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+```
+
+Use `forksync directed interrupt --checkout "$FORK_CHECKOUT" --json` to signal
+an active verified controller. Initialization returns exit 1 when prepared.
+Run and resume return exit 0 on accepted completion and exit 3 on HOLD. Success = destination at the independently accepted
 endpoint-parent commit after full-profile validation and fresh final ACCEPT,
 with all turns/checkpoints/receipts/consumption recorded and no bespoke
 operator scripts. A justified HOLD demonstrates safety but does **not**
