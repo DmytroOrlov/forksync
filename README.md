@@ -18,9 +18,7 @@ The [pilot observations](docs/v0.2-experiment/pilot-63-results.md), [confirmed t
 
 ## Existing implementation
 
-The existing source and tests belong to the previous v0.1
-implementation. They are retained for engineering reference
-and selective reuse.
+Except for the standalone validation-recipe preparation primitive and its tests, the existing source and tests belong to the previous v0.1 implementation. They are retained for engineering reference and selective reuse. The new primitive is used to prepare current experiments; it does not implement the v0.2 maintenance controller.
 
 They do not define the v0.2 architecture or implementation scope.
 
