@@ -19,31 +19,42 @@ Fixture: real git repo with U0/F0/E/T and a textual conflict
 real `RepositoryLock`/SQLite/receipts, scripted fake native client whose
 IMPLEMENT turn actually edits files and whose ACCEPT turn returns scripted
 envelopes. A tiny fake Python recipe emits a fixture archive
-(`receipt.json`/`commands.json` modeled on the retained OpenCode archive).
+(`receipt.json`/`commands.json` and exact `observations.json`, as specified in the validation contract).
 
 | # | Scenario | Decisive assertion |
 |---|---|---|
 | A1 | Happy path, conflicted draft | destination CAS F0→final, parent==E, tree==tested==reviewed; `accepted_state` updated; next init defaults to the new pair |
-| A2 | Mechanical-only (`skip_implement:true`, clean draft) | full validation + final ACCEPT still run; promotion succeeds |
+| A2 | Mechanical-only (`skip_implement:true`, clean draft) | full validation + final ACCEPT still run; if FINDINGS, IMPLEMENT runs despite initial skip |
 | A3 | Intermediate-purpose PASS | zero ref movement; gate blocker names purpose |
 | A4 | Stale PASS after repair | old verdict cannot promote new commit |
-| A5 | FINDINGS loop | findings verbatim in next IMPLEMENT dispatch + batch-state; findings retained; repair produces new shaped candidate, revalidated, re-reviewed |
-| A6 | Plan-only / missing envelope IMPLEMENT | turn incomplete HOLD; no checkpoint promotion |
+| A5 | FINDINGS loop | findings verbatim in next IMPLEMENT batch-state; addressed is not closed; explicit independent closure on repaired exact candidate; omitted previous finding blocks; stale or mislabelled final purpose cannot promote |
+| A6 | Plan-only / missing envelope IMPLEMENT | turn incomplete HOLD; completed attributable edits retained as checkpoint, never promoted |
 | A7 | Previous-turn ACCEPT text | rejected as current-turn result (port of `test_prior_turn_cannot_satisfy_current_request`) |
-| A8 | Lost prompt ack (fake records message, raises) | resume reconciles same `prompt_message_id`; prompt count == 1 |
-| A9 | Interrupt ack, writer still active | no checkpoint, no rollback, HOLD; after quiescence, partial work checkpointed |
+| A8 | Lost prompt ack (fake records message, raises) | resume reconciles same `prompt_message_id`; prompt count == 1; apparent absent history+idle while delayed POST can still admit must HOLD, no second prompt |
+| A9 | Interrupt ack, writer still active | no checkpoint, no rollback, HOLD; retain batch instance/database, reconcile previous writer before resuming; checkpoint only attributable completed work |
 | A10 | Unknown work at rollback | operator file preserved byte-exact; HOLD (port of `test_rollback_restores_attribution_and_holds_unknown_work`) |
 | A11 | Crash after destination CAS (raise after CAS, before record) | restart completes only that promotion effect; ref moved exactly once |
 | A12 | Ref observations old / intended / third | retry-without-claim / complete / HOLD-preserved (ports of the three M2 recovery cases) |
 | A13 | Cumulative consumption | abandoned attempt + resume + model replacement keep counters; budget exhaustion = HOLD before dispatch |
 | A14 | Validation green | complete exit 0 promotes (with all other gates) |
-| A15 | Inherited red, complete | exit stays 1 in receipt/status; disposition (in reference + policy + ACCEPT-listed) permits promotion **without falsifying exit** |
-| A16 | Candidate red, undispositioned | gate blocks; ACCEPT PASS cannot override |
-| A17 | Zero-selection / lost exit / stale receipt / recipe drift | each blocks as *incomplete*, distinct from complete red |
+| A15 | Inherited red, complete | actual matching executed failure + policy + exact independent disposition permits promotion with exit 1; different failed test in the same lane or a reference exclusion does not |
+| A16 | Candidate red, undispositioned | two failures in one lane, only one disposition, or new failed test in a historically red lane: zero advancement; PASS cannot override |
+| A17 | Zero-selection / lost exit / stale receipt / recipe drift | setup/cleanup failure, receipt HOLD/error, missing lane/report, selection gap, invalidated exclusion, missing exact failure inventory and lost exit all block; none can be waived as inherited test failure |
 | A18 | Protected-path edit by IMPLEMENT | checkpoint HOLD; protected bytes unchanged in product tree |
 
-Expected: `python3 -m unittest tests.directed -v` → all pass; destination ref
-moves only in A1/A2/A5/A15 cases.
+Add controls to A1/A11/A12: a second real synthetic batch starts from the
+recorded new accepted pair without moving the old source branch; crash during
+init, work-branch activation, native/session launch, shape and safe return
+checkout resumes or gives a precise HOLD, without replaying an ambiguous
+write. A3 must reject a self-reported final result from an intermediate
+invocation. A18 includes frozen validation authority, input-copy tampering and refusal of a legacy mutating command on a directed-owned repository.
+
+Expected: `PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -v`
+executes nonzero tests with all synthetic scenarios passing. Only deliberately
+live-gated tests may skip, and they are not evidence of native compatibility.
+Destination advancement occurs only in the explicitly authorized positive
+paths (including A14); every negative case asserts exact unchanged ref.
+Retain original native and Git regression controls.
 
 ## B. Live native probe (narrow compatibility gate)
 Requires an operator `directed.json` naming the independent executable and
@@ -60,8 +71,7 @@ executable/config hashes recorded at batch init.
 
 ## C. First real migration (product usefulness, SC-005)
 Prerequisites (operator-owned, not controller development blockers):
-qualified F0/E reference receipts for the chosen pair, approved validation
-policy for any inherited lanes, probe pass (B).
+qualified F0/E reference evidence for the chosen pair, exact observation inventory and approved disposition policy, probe pass (B).
 Run `directed init`, then `directed run`; on HOLD use `directed status` /
 `directed resume`. Success = destination at the independently accepted
 endpoint-parent commit after full-profile validation and fresh final ACCEPT,

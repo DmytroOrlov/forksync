@@ -18,6 +18,7 @@ product tree or in the legacy v0.1 store.
 | `authority_sha256` | Hash of `authority_json`; re-verified on every entry |
 | `destination_branch`, `destination_expected` | Destination ref and its F0 tip for the promotion CAS |
 | `work_branch` | Checked-out engineering branch |
+| `next_operation`, `runtime_identity_json` | Durable next operation and batch-owned native instance directory/database, verified process identity and launch/connection evidence (private credential reference, not secret bytes in logs); survive controller restart |
 | `draft_commit`, `draft_tree` | Provisional net-delta commit (parent = E) |
 | `current_checkpoint_commit/tree` | Latest attributable checkpoint on the work branch |
 | `final_candidate_commit/tree` | Shaped endpoint-parent candidate under review (null until shaped) |
@@ -28,12 +29,13 @@ product tree or in the legacy v0.1 store.
 
 State transitions: `active -> hold` (any gate/reconciliation block; resumable),
 `hold -> active` (reconciled on resume), `active -> accepted` (promotion effect
-completed). `hold` is a controller stop, not data loss: all rows/files remain.
+completed). The recorded safe return to destination may still be pending;
+finish/reconcile it before any new batch. `hold` preserves all rows/files.
 
-### Pending effect (`effects`; at most one `pending` per batch)
+### Pending effect (`effects`; at most one `pending` per repository)
 | Field | Meaning |
 |---|---|
-| `effect_id` PK, `batch_id`, `kind` | `destination_init`, `draft`, `prompt`, `checkpoint`, `restore`, `shape`, `validation`, `promotion` |
+| `effect_id` PK, `batch_id`, `kind` | `destination_init`, `draft`, `activate`, `runtime_start`, `session_create`, `prompt`, `checkpoint`, `restore`, `shape`, `validation`, `promotion`, `return_checkout` |
 | `status` | `pending`, `completed`, `abandoned_not_dispatched` (prompt only, see below) |
 | `intent_json` | Exact intended identity persisted **before** the external effect (FR-002) |
 | `observed_json` | Actual observation used to reconcile/complete |
@@ -42,16 +44,27 @@ completed). `hold` is a controller stop, not data loss: all rows/files remain.
 Per-kind intent/observation:
 - `prompt`: intent `{session_id, prompt_message_id, attempt_id, request_hash, role, purpose, anchor_commit}`.
   Completion requires the current-turn terminal observation, not the ack.
-  `abandoned_not_dispatched` only when the session is quiescent, message
-  history is fully paginated, and the prompt id/metadata are absent.
+  `abandoned_not_dispatched` only on positive proof of non-admission (e.g.
+  failure before sending or authoritative native rejection). Absence from
+  history/inbox plus apparent idle does not alone settle a lost POST. A
+  recovered durable matching prompt is observed without replay. If the old
+  admission path could still run, or durable absence cannot be established,
+  HOLD; do not mint a new prompt ID to bypass ambiguity.
+- `runtime_start`/`session_create`: intent binds the batch-owned private instance
+  directory/database, frozen config/executable and exact expected session
+  identity. Preserve PID/start/UID/process-group and actual returned identity.
+  Reuse that instance's durable session history across resume. Never replace
+  it with a fresh empty database while an old turn may be pending.
 - `checkpoint`: intent `{anchor_commit, observation_snapshot_sha256, changed_paths, protected_check}`.
-- `shape`: intent `{tree, parent=E}`; observed = created commit + details.
+  Persist exact written tree/commit and expected/intended refs before a
+  dependent ref mutation. A dirty workspace is not itself attribution proof.
+- `shape`: intent `{anchor, tree, parent=E}`; record observed created commit/details and exact old/new work ref before adopting.
 - `validation`: intent `{receipt_id, candidate_commit/tree, recipe_sha256, argv_sha256}`;
   observed = receipt file refs + real exit.
 - `promotion`: intent `{destination_ref, expected_old=F0, new_value=final_commit, gate_sha256, final_tree}`.
   Reconcile: obs==expected_old → not performed (re-gate before issuing);
   obs==new_value → complete this exact effect; anything else → HOLD.
-- `draft`: intent `{U0, F0, E}`; observed draft tree/stages + provisional commit.
+- `draft`: intent `{U0, F0, E}`; observed draft tree/stages + retained provisional commit. `activate` records exact prior checkout and intended work ref; reconcile both. `return_checkout` records expected and intended branch/head after accepted CAS; switch with `--no-overwrite-ignore` using the actual post-CAS accepted tip, not the old F0 authority. Unknown state is HOLD, not destructive reset.
 - `restore`: intent `{target_anchor, allowed_paths=observed turn paths, observation_snapshot_sha256}`.
 
 ### Turn (`turns`)
@@ -77,23 +90,26 @@ endpoint-parent commit only.
 `exit_code` (int, or null = lost/incomplete), `execution_complete` (bool),
 `selected_commands` (count), `archive_ref/sha256`, `stdout_ref/sha256`,
 `stderr_ref/sha256`, `workspace_before/after` observation hashes,
-`failures_json` (lane ids), `exclusions_json`, `created_at`.
+`failures_json` (exact observation IDs and raw evidence references), `gaps_json`, `exclusions_json`, `created_at`.
 A receipt with `execution_complete=false` is evidence of interruption only.
 
 ### Disposition (`validation_dispositions`)
-`receipt_id`, `command_id` (lane), `kind` (`inherited_preexisting`|
-`policy_excluded`), `reference_receipt_id` (nullable), `accept_turn_id`,
-`policy_ref`. Written only from the ACCEPT result envelope referencing the
-exact receipt; Python validates identity/policy membership, ACCEPT judges
-applicability (FR-012).
+`receipt_id`, `observation_id`, `kind` (`inherited_preexisting`),
+`reference_receipt_id`, `reference_observation_id`, `accept_turn_id`,
+`policy_ref`. Written only from exact current ACCEPT, against actual executed
+observations on both sides. Python validates identity and permission;
+ACCEPT judges applicability (FR-012). Exclusions are separate recorded facts,
+not dispositions for executed failures.
 
 ### Finding (`findings`)
-`finding_id` (from ACCEPT envelope), `batch_id`, `source_turn_id`,
-`status` (`open|addressed`), verbatim payload JSON (requirement, owner,
-evidence, required outcome, decisive verification, blocking flag),
-`created_at`, `addressed_by_turn_id`. Closed only when a later ACCEPT final
-result for a new candidate no longer lists it as blocking; the controller
-never interprets closure semantically beyond identity bookkeeping.
+`finding_id` (controller identity namespaced by ACCEPT turn and local ID),
+`batch_id`, `source_turn_id`, `status` (`open|addressed|closed`), verbatim
+payload JSON (requirement, owner, evidence, required outcome, decisive
+verification, blocking flag), `created_at`, `addressed_by_turn_id`,
+`closed_by_accept_turn_id`. IMPLEMENT can record addressed, never close.
+Only explicit independent verification of the finding on the current final
+candidate closes it; omission from a later report cannot close it. Retain
+all historical results and reopen dispositions on changed material premises.
 
 ### Accepted state (`accepted_state`, single row per repository)
 `project_id`, `accepted_upstream=E`, `accepted_fork=final_commit`,
@@ -110,8 +126,7 @@ promotion-critical refs are re-hashed at the gate (mismatch = HOLD).
 ## Invariants
 1. `RepositoryLock` (actual class from `store.py`) held for every mutating
    entry; `GitRepository._require_lock` type+identity checks apply unchanged.
-2. At most one `pending` effect per batch; intent persisted before effect;
-   dependent effects only after reconciliation/observation.
+2. At most one `pending` effect per repository (one active/held batch); intent persisted before effect; dependent effects only after reconciliation/observation. Record intermediate observed identities before dependent writes within a compound operation. Resume continues the recorded next operation, including incomplete init, not a fresh loop from IMPLEMENT.
 3. Frozen authority and recipe metadata are hashed in `batches`; copies fed
    to agents are verified against those hashes at dispatch boundaries.
 4. Consumption is append-only cumulative across retries, restarts, findings

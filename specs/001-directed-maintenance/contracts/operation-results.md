@@ -7,45 +7,60 @@
 Batch: <batch_id>  Role: implement|accept  Purpose: implement|final|final_followup
 Current checkpoint: <commit> (tree <tree>)        [implement]
 Final candidate: <commit> (tree <tree>, parent <E>) [accept]
-Outstanding findings (verbatim, do not rewrite): <JSON array or []>
-Batch state: <agent_input_relpath>
+Batch state: <actual instruction-pair locator> (contains verbatim outstanding findings and evidence references)
 Respond normally, then end with exactly one fenced JSON object
 <<<IMPLEMENT_RESULT_SCHEMA or ACCEPT_RESULT_SCHEMA>>>. No text after it.
 ```
-The instruction bodies are the frozen IMPLEMENT v3 / Alternative ACCEPT
-texts. The batch-state file is regenerated for every turn
-(schema below). ACcept findings are supplied both verbatim in the dispatch
-and by reference in batch-state; ACCEPT reports are retained verbatim as
-receipts and supplied to the next IMPLEMENT by reference + verbatim findings
-array (unchanged, FR-005/US2).
+The body bytes are frozen IMPLEMENT v3 / Alternative ACCEPT. The invocation
+footer, result schema and locator together form a new effective prompt version;
+retain its hash and exact submitted text. Do not claim the full envelope was
+already tested. Regenerate batch-state per turn at the single locator the
+body names. Keep verbatim ACCEPT findings once there and complete reports by
+reference, rather than duplicating findings in a potentially oversized prompt.
+The controller supplies the authoritative review purpose/scope and exact
+required evidence IDs; the agent echoes them, never chooses a narrower scope.
 
-## Batch-state (`<agent_input_relpath>`, generated `batch-state.json`)
+## Batch-state (at the instruction-pair locator, generated `batch-state.json`)
 ```json
 {
-  "schema_version": 1, "batch_id": "...", "role": "implement|accept", "purpose": "...",
-  "repository": {"checkout": "...", "work_branch": "...", "head": "..."},
-  "accepted_upstream": "...", "accepted_fork": "...", "endpoint": "...", "ultimate_target": "...",
+  "schema_version": 1, "batch_id": "...", "role": "implement|accept",
+  "repository": "/absolute/checkout", "work_branch": "...",
+  "review_scope": "<controller-owned full or targeted scope>", "review_purpose": "null for IMPLEMENT; final|final_followup for ACCEPT",
+  "U0": "...", "F0": "...", "E": "...", "T": "...",
   "draft": {"commit": "...", "tree": "...", "clean": true, "conflicted_paths": [], "evidence_ref": "<receipt>"},
-  "current_checkpoint": {"commit": "...", "tree": "...", "parent": "..."},
+  "current_checkpoint": "<commit>", "current_tree": "<tree>",
   "final_candidate": {"commit": "...", "tree": "...", "parent": "<E>"} ,
-  "frozen_inputs": {
-    "contract": {"input_path": "knowledge/contract.md", "sha256": "..."},
-    "keepers": {"input_path": "knowledge/keepers.md", "sha256": "..."},
-    "seams": {"input_path": "knowledge/seams.md", "sha256": "..."},
-    "validation": {"recipe_input_path": "validation/n.py", "argv": ["<python>", "<abs inputs n.py>"], "command": "...", "sha256": "..."},
-    "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}}
+  "authority": {
+    "fork-contract.md": "<absolute protected input path>",
+    "fork-keepers.md": "<absolute protected input path>",
+    "fork-seams.md": "<absolute protected input path>",
+    "validation-authority.md": "<absolute protected input path>",
+    "constitution.md": "<absolute protected input path>"
   },
-  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "exit_code": 1, "execution_complete": true, "failures": ["packages-core"]},
-  "previous_implementation": {"turn_id": "...", "report_ref": "reports/<turn>.md", "status": "continue"},
-  "outstanding_findings": [],
-  "history_ref": "history.json",
+  "validation_recipe": {"path": "<absolute frozen n.py>", "argv_prefix": ["<python>", "<absolute frozen n.py>"], "command": "...", "environment": {}, "sha256": "..."},
+  "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}},
+  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "exit_code": 1, "execution_complete": true, "observations_ref": "<relative inventory path>", "raw_receipt_ref": "<relative archive path>"},
+  "reference_evidence": ["<accessible frozen reference receipt and inventory paths>"],
+  "previous_implementation": "reports/<turn>.md",
+  "previous_review": "reports/<review-turn>.md",
+  "open_findings": [],
+  "history": "<absolute history index path>",
   "budget": {"turns_used": 0, "turns_limit": 12, "validation_runs_used": 0},
-  "boundaries": {"protected_paths": [".git/**", "<agent-inputs-dir>/**", "<recipe path>"], "git_mutations": "forbidden", "live_services": "forbidden"}
+  "execution_boundaries": "<explicit operator-owned restrictions>",
+  "validation_environment": "<exact native invocation and cwd/environment guidance>",
+  "boundaries": {"protected_paths": [".git/**", "<agent-inputs-dir>/**", "<recipe path>", "<validation authority>"], "git_mutations": "forbidden", "live_services": "forbidden"}
 }
 ```
-`history.json` (controller-owned, in the same protected inputs dir) carries
-turn summaries, actual bindings, checkpoint identities, and report refs for
-selective rehydration after session loss. It is never part of the product tree.
+Use resolvable paths from the actual checkout, not paths relative to an
+unspecified base. The `authority` and `validation_recipe` maps above follow
+successful pilot inputs; controller-side hashes and canonical metadata remain
+protected in the durable record, not a second authoritative agent map.
+`history.json` indexes retained turns and reports; no model
+summarizer. Controller originals remain separate from verified disposable
+agent-visible copies. Preserve original reports and raw receipts by identity;
+never expose credentials or unrelated private evidence in the agent inputs.
+Exact instructions and compact factual inputs, not preselected engineering
+assignments, drive each role.
 
 ## IMPLEMENT result (`forksync-implement-result/1`)
 ```json
@@ -56,8 +71,8 @@ selective rehydration after session loss. It is never part of the product tree.
 Controller checks: schema exact, status enum, non-empty summary;
 `hold` requires reasons; `findings_addressed` entries must reference open
 findings. A `succeeded` native turn with no valid envelope, or `ready`
-with unaddressed open findings, is *incomplete* (HOLD), never acceptance.
-No file changes + `continue` with no new premise = no-progress HOLD.
+with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete* (HOLD), never acceptance. A repair claim is not closure; retain the finding until independent verification.
+No file changes + `continue` with no new premise/useful remaining work = no-progress HOLD. Completed attributable changes are checkpointed even if the envelope is incomplete; the operation then remains HOLD.
 
 ## ACCEPT result (`forksync-accept-result/1`)
 ```json
@@ -66,15 +81,24 @@ No file changes + `continue` with no new premise = no-progress HOLD.
  "candidate_commit": "<shaped final>", "candidate_tree": "<tree>",
  "scope": "non-empty", "findings": [{"id": "F1", "requirement": "...", "owner": "...",
     "evidence": "...", "required_outcome": "...", "decisive_verification": "...", "blocking": true}],
- "missing_evidence": ["..."],
- "validation_dispositions": [{"receipt_id": "...", "command_id": "packages-core", "kind": "inherited_preexisting"}],
+ "missing_evidence": ["..."], "resolved_finding_ids": ["<controller-assigned prior finding id>"],
+ "validation_dispositions": [{"receipt_id": "...", "observation_id": "...", "kind": "inherited_preexisting", "reference_receipt_id": "...", "reference_observation_id": "..."}],
  "knowledge_proposals": {"keepers": "...", "seams": "..."}}
 ```
 Controller mechanical checks (semantic judgment remains ACCEPT's): exact
 schema; `candidate_commit/tree` equal the shaped final candidate;
-`purpose` recorded verbatim (promotion accepts only `final` or
-`final_followup`); `pass` requires empty blocking findings and empty
-`missing_evidence`; `findings` requires ≥1 finding; reviewer session ≠ every
-IMPLEMENT session of the batch. A `pass` never overrides the controller's
-validation/disposition gate (FR-014): gate failure after PASS = HOLD with the
-gate blockers as next action.
+purpose and scope must equal the controller-dispatched purpose and scope
+(promotion accepts only `final` or `final_followup` covering all mandatory
+obligations); `pass` requires empty blocking findings, empty missing evidence
+and explicit closure of every previously open blocking finding on the new
+candidate. A missing finding from the response is not closure. Namespace
+new finding IDs by source turn; preserve the verbatim agent finding and
+controller identity. `findings` requires at least one actionable blocking
+finding; reviewer session is distinct from all IMPLEMENT sessions. Bind the
+result to its actual current turn, candidate, frozen authority and evidence
+manifest; reject duplicate/malformed envelopes. The controller checks exact
+references, not the correctness of prose. PASS never overrides the validation
+gate: missing dispositions or unresolved gaps produce HOLD. If an ACCEPT
+needs a new in-scope focused check, retain its raw observation; no source
+edits by ACCEPT. Knowledge proposals after shaping remain pending unless
+applied, reshaped and accepted as part of the exact candidate.

@@ -1,62 +1,90 @@
 # Contract: Full-Profile Validation Observation and Dispositions
 
 ## Controller run (FR-010)
-For the exact shaped final candidate only: verify workspace is the clean
-candidate (head/tree/branch) before and after (`GitRepository.observe`);
-`verify_validation` byte-checks the frozen recipe copy; run the frozen
-prepared `argv` directly with `cwd=<checkout>`, stdin DEVNULL, file-backed
-stdout/stderr (no pipeline, no exit masking), timeout from frozen
-`validation.timeout_seconds` (no controller-imposed 10-minute cap; operator
-value required). `interrupted`/timeout leaves `exit_code=null` or
-process-group-uncertain = incomplete. Raw stdout/stderr and the emitted ZIP
-archive are retained as immutable receipt files (sha256 + byte counts, no
-64 KiB evidence cap).
+Verify the clean exact shaped candidate (head/tree/branch) before and after
+(`GitRepository.observe`). Verify frozen recipe bytes **and independently
+protected invocation metadata**. Invoke its no-argument argv directly from
+the checkout with its approved public environment, stdin DEVNULL and file-backed
+stdout/stderr. Preserve the actual child exit, process/cleanup outcome, argv,
+cwd and full streams. Timeout is operator-configured; interruption, lost exit
+or unaccounted writer is incomplete, never a test failure eligible for waiver.
+Retain the emitted ZIP and raw streams by hash. Exactly one existing archive
+path on stdout is required. No shell pipeline, evidence truncation or retry
+that replaces the original result.
 
-The recipe's stdout must contain exactly one existing `.zip` archive path
-line; zero or multiple candidate paths = incomplete observation.
+## Native receipt and complete observation inventory (FR-012)
+The approved project recipe owns test execution **and factual observation
+extraction**. ForkSync consumes a small receipt interface, not a test DSL or
+another runner. For OpenCode the existing `receipt.json`, `commands.json`, raw
+logs and Playwright reports remain authoritative. Add only a compact
+`observations.json` output to the project's own recipe before the first real
+run; it enumerates exact observed failures and execution gaps from these
+native records. It must not rerun or change tests, introduce exclusions, or
+change native exits. The current frozen recipe is not edited during a batch.
+The new output can first be verified offline against retained native archives;
+qualify the approved recipe on the actual pair before relying on it. Old
+reference archives can be used with a separately frozen, project-extracted
+observation inventory bound by hash to the exact original archive. The
+existing compact `reference-observations.json` is an example, not a waiver.
+No need to rerun historical checks solely to change receipt serialization.
 
-## Archive extraction (minimum correlation, FR-012)
-Read only `receipt.json` and `commands.json` from the archive (zip members
-validated: no absolute/`..` paths; other members are retained unopened).
-Cross-checks, all fail-closed to *incomplete*:
-- `receipt.source.head == candidate_commit` and `receipt.source.tree == candidate_tree`
-- `receipt.recipe_sha256 == frozen recipe sha256`
-- `receipt.exit == controller child exit_code` (null child exit = incomplete)
-- every `commands[]` record has integer `exit`; `receipt.pending` empty
-- selected commands = records with `kind != "setup"`; count ≥ 1 (zero = incomplete)
-- `receipt.exclusions[]` and `receipt.baseline_exclusions[]` retained verbatim in the observation
+The project-specific recipe supplies one unambiguous `receipt.json`, `commands.json`
+and `observations.json`; reject duplicate/unsafe member names and verify
+referenced raw record hashes. For OpenCode cross-check:
+- exact source head/tree, recipe SHA and controller child exit; require
+  `status == NATIVE_PROFILE_RESULTS_COLLECTED`, no `error`, empty `pending`;
+- exact unique expected versus executed selected lane IDs from the frozen
+  approved profile (not merely a nonempty list); retain command argv/cwd/environment, source, logs, reports,
+  selected tests, skips, exclusions and tool identities;
+- setup, inventory, build prerequisites and process cleanup must be established.
+  A failed setup, `timeout`, execution error, cleanup error (including the
+  stability server), missing native report, zero selection, missing/unexpected
+  selected cases, unresolved `invalidated_exclusions`, or mismatched counts
+  is an execution/coverage gap, not an inherited test failure;
+- require complete failure accounting for each failed selected command using
+  native outcome counts and records. Keep Bun file + full test name and actual
+  failure, Playwright project + repo-relative file + full title path + actual
+  result/errors, and whole-command identity only for genuinely indivisible
+  checks (not an aggregate test suite). A flaky/unexpected native result is
+  still an observation. If exact failures cannot be accounted for, report a
+  gap. No lane-level blanket disposition.
 
-Failure identity = command record `id` where
-`exit != 0 or ok == false or test_ok == false`. Recorded observation:
-```json
-{"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...",
- "exit_code": 1, "execution_complete": true, "selected_commands": 47,
- "failures": ["packages-core", "app-components", "app-e2e"],
- "exclusions": [{"lane": "...", "status": "NOT_RUN_GUI", "reason": "..."}],
- "baseline_exclusions": [{"lane": "...", "file": "...", "titles": ["..."], "reason": "..."}],
- "archive_sha256": "...", "stdout_sha256": "...", "stderr_sha256": "..."}
-```
-`exit_code != 0` with `execution_complete=true` is **complete red**, a
-distinct state from incomplete. The native exit is never rewritten
-(policy-permitted acceptance records the real nonzero exit alongside).
+`observations.json` is factual, with `expected_commands` (selected lane IDs),
+`failures` (one record per actual failed observation), and `gaps` (missing or
+unresolved execution/coverage observations). Each failure has a unique
+receipt-local `id`, `command_id`, exact `test_identity` (or an indivisible
+command identity), native outcome, actual failure detail and a raw evidence
+member/locator/digest. Selection/skip/exclusion evidence stays in native
+records. Reconcile failure counts and IDs against those records; do not
+interpret assertion meaning in Python. A normalized identity is a locator,
+not a claim of equivalent behavior. Retain the original archive and inventory.
+The first controller fixture emits this same factual interface; absence of
+qualified real output is a real-run HOLD, not a development blocker.
+
+A complete red profile has all required observations and no unresolved gaps,
+with the real nonzero exit preserved. Incomplete execution, changed or
+unaccounted coverage, or inconsistent raw evidence blocks promotion. Approved
+unchanged exact exclusions and expected skips are recorded separately; changed
+premises reopen their applicability. An exclusion is never evidence of an
+executed failure.
 
 ## Disposition validity (mechanical half; ACCEPT owns semantics)
-A disposition `{receipt_id, command_id, kind, reference_receipt_id}` is
-mechanically valid iff:
-1. `command_id` ∈ candidate receipt `failures`;
-2. kind `inherited_preexisting`: same command failed in the referenced
-   reference receipt (its `commands.json`) **or** appears in its
-   `baseline_exclusions` with matching `lane`; reference receipt candidate
-   binding matches its frozen binding;
-3. kind `policy_excluded`: `command_id` ∈ frozen
-   `validation.policy.approved_exclusions` with a reason, and (if it appears
-   in the candidate receipt `exclusions[]`) the records do not contradict;
-4. the exact candidate's ACCEPT result lists this disposition in
-   `validation_dispositions` (its semantic applicability judgment).
+A disposition `{receipt_id, observation_id, kind, reference_receipt_id,
+reference_observation_id}` must cite one exact candidate failure, not just
+its lane. For `inherited_preexisting`, the frozen policy must permit that
+class and the referenced frozen receipt must contain an **actual executed**
+matching failure observation of that identity (same test, not merely same
+command). Bind both observations and their raw evidence, reference candidate,
+recipe/runtime and approved scope. ACCEPT assesses whether the failure,
+assertions, dependencies and environment are genuinely comparable and whether
+required behavior remains established. Matching identity is only mechanical
+correlation. An excluded/skipped test cannot serve as a failed reference.
+An invalid or changed test requires equivalent approved evidence or repair;
+no model may grant itself an exclusion or waive a mandatory requirement.
 
-Gate rule: any failure without a valid disposition, any gap in
-`failures/exclusions/selected`, or `execution_complete=false` blocks
-promotion. An ACCEPT `pass` cannot override this; missing mandatory
-evidence is not an inherited failure. Agents may run focused native checks
-through the same frozen recipe during their turns; only the controller run
-above counts for promotion.
+Gate rule: every failed observation has a unique valid nonblocking disposition
+from the exact current final ACCEPT or the gate blocks. No unresolved gaps,
+missing mandatory evidence or material open findings; raw nonzero exit remains
+nonzero. Exact approved exclusions do not need repeated disposition. Focused
+agent checks are retained with their actual source, argv, exit and evidential
+scope; they supplement, never replace, the full final controller receipt.

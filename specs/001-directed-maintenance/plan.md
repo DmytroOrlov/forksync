@@ -1,12 +1,12 @@
 # Implementation Plan: Directed Fork Maintenance
 
-**Branch**: `001-directed-maintenance` (setup-plan; working tree currently on `main`) | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md) | **Research**: [research.md](research.md) | **Data model**: [data-model.md](data-model.md) | **Contracts**: [contracts/](contracts/cli.md) | **Quickstart**: [quickstart.md](quickstart.md)
+**Branch**: `main` (active feature directory `001-directed-maintenance`) | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md) | **Research**: [research.md](research.md) | **Data model**: [data-model.md](data-model.md) | **Contracts**: [contracts/](contracts/cli.md) | **Quickstart**: [quickstart.md](quickstart.md)
 
 **Input**: Feature specification from `/specs/001-directed-maintenance/spec.md`; product baseline `docs/v0.2-design.md`; product-transition reuse decision in `docs/v0.2-experiment/coordination.md` (§Product transition 2026-12-10). Reviewed source revision `bb9a35a33ad99617adbf589cffd92e6199f0e5aa` (verified: `src/` unchanged between that revision and HEAD).
 
 ## Summary
 
-Deliver one complete v0.2 vertical slice — a new directed entry path that takes one operator-selected endpoint in one ordinary maintenance checkout from accepted pair (U0/F0) to a protected local destination advancement, through: frozen authority, explicit-base mechanical net-delta draft with retained conflict evidence, direct IMPLEMENT v3 / independent Alternative ACCEPT turns against the independent OpenCode runtime, attributable checkpoints, finding-driven correction without operator-authored assignments, controller-run full native validation of the exact shaped (single endpoint-parent) final candidate, a single mandatory promotion gate, and intent-before-effect recovery shared by run and resume. Legacy v0.1 orchestration (assignments, feasibility planner, three-role native profile, assignment store) stays in the tree for its retained tests but is outside the active workflow; no manufactured legacy records, no database migration, no product-code changes during planning. Concrete choices (native adapter without `NativeProfile`, probe gating, result envelopes, lane-level validation correlation, branch topology, per-repository state) are resolved in `research.md` (R1–R10) and `contracts/`; remaining live prerequisites are listed under *Contradictions & prerequisites*.
+Deliver one complete v0.2 vertical slice — a new directed entry path that takes one operator-selected endpoint in one ordinary maintenance checkout from accepted pair (U0/F0) to a protected local destination advancement, through: frozen authority, explicit-base mechanical net-delta draft with retained conflict evidence, direct IMPLEMENT v3 / independent Alternative ACCEPT turns against the independent OpenCode runtime, attributable checkpoints, finding-driven correction without operator-authored assignments, controller-run full native validation of the exact shaped (single endpoint-parent) final candidate, a single mandatory promotion gate, and intent-before-effect recovery shared by run and resume. Legacy v0.1 orchestration (assignments, feasibility planner, three-role native profile, assignment store) stays in the tree for its retained tests but is outside the active workflow; no manufactured legacy records, no database migration, no product-code changes during planning. Concrete choices (native adapter without `NativeProfile`, probe gating, result envelopes, exact observation-level validation correlation, branch topology, per-repository state) are resolved in `research.md` (R1–R10) and `contracts/`; remaining live prerequisites are listed under *Contradictions & prerequisites*.
 
 ## Technical Context
 
@@ -26,9 +26,9 @@ Deliver one complete v0.2 vertical slice — a new directed entry path that take
 | Principle | Design compliance |
 |---|---|
 | I. Working Product, Proportionate Engineering | Single coherent vertical slice; reuses proven Git/lock/recipe/attribution mechanisms at their actual contracts; new code only where interfaces provably do not fit (native profile boundary, promotion predicate, validation defaults). No assignments/feasibility/three-role resurrection, no routing/DSL/speculative layers. |
-| II. Authoritative Owners and Protected Inputs | Operator freezes scope/baseline/endpoint/runtime/models/budgets/policy in `directed.json`; controller owns identity/state/checkpoints/ref CAS; IMPLEMENT owns engineering; independent ACCEPT owns semantics. Protected set = `.git/**`, agent-inputs dir, frozen knowledge copies, recipe path (candidate proposals to *project* knowledge paths are reviewable product changes; Contract delta blocks the gate). Metadata of the prepared validation invocation is hashed into frozen authority independently of `verify_validation`. |
+| II. Authoritative Owners and Protected Inputs | Operator freezes scope/baseline/endpoint/runtime/models/budgets/policy in `directed.json`; controller owns identity/state/checkpoints/ref CAS; IMPLEMENT owns engineering; independent ACCEPT owns semantics. Protected set = `.git/**`, agent-inputs dir, frozen knowledge/validation authority and recipe path (candidate proposals to *project* knowledge paths are reviewable product changes; Contract delta blocks the gate). Metadata of the prepared validation invocation is hashed into frozen authority independently of `verify_validation`. |
 | III. Durable, Attributable Effects | Actual `RepositoryLock` class + `GitRepository._require_lock` concrete-type/identity check; intent-before-effect with observed reconciliation for prompt/checkpoint/shape/validation/promotion/draft/destination effects; lost ack ≠ dispatched-and-lost vs absent ambiguity handled per-kind; interrupt ack never treated as quiescence (`observe_quiescence` required). |
-| IV. Evidence Before Acceptance | Frozen recipe argv shared controller/agent; controller independently runs full profile on exact shaped final; real exits preserved; complete-nonzero ≠ incomplete; lane-level disposition accounting against frozen reference receipts + policy + ACCEPT listing; intermediate PASS cannot promote (purpose is a gate input). |
+| IV. Evidence Before Acceptance | Frozen recipe argv shared controller/agent; controller independently runs full profile on exact shaped final; real exits preserved; complete-nonzero ≠ incomplete; per-observation accounting against frozen executed reference observations + operator policy + exact ACCEPT dispositions; intermediate PASS cannot promote (purpose is a gate input). |
 | V. Exact Final Result and Safe Continuation | Promotion = CAS `destination: F0 → final` only after the single gate, with exact before/after identities persisted; one endpoint-parent final commit; accepted pair + knowledge hashes reconciled only on completed effect; cumulative consumption across retries/resets/model replacement; local-only advancement. |
 
 Development gates: tests exercise the actual public directed path incl.
@@ -61,12 +61,12 @@ specs/001-directed-maintenance/
 |---|---|
 | `__init__.py` | Public surface re-exports (`DirectedConfig`, `drive_batch`, `directed_status`, errors). |
 | `config.py` | `DirectedConfig` load/validate (unknown-field rejection), canonical frozen form + sha256. Consumes `Limits`. Nothing else validates config. |
-| `state.py` | `DirectedStore` (SQLite): batches, effects (single-pending enforcement), turns, checkpoints, validation receipts/dispositions, findings, accepted_state, amendments; immutable receipt write/read/hash-verify helpers. No Git/native knowledge. |
+| `state.py` | `DirectedStore` (SQLite): batch/next operation, runtime instance identity, pending effect, turns, checkpoints, validation observations/dispositions, findings, accepted pair, amendments; immutable receipt helpers. No Git/native knowledge. |
 | `instructions/implement-v3.md`, `instructions/accept-alternative.md` | Byte-exact packaged instruction bodies (sha256 in contracts/config.md; test asserts hashes). |
 | `results.py` | Dispatch-text assembly, `batch-state.json`/`history.json` generation, IMPLEMENT/ACCEPT envelope parsing + mechanical checks (contracts/operation-results.md). No semantics. |
 | `native.py` | `DirectedNativeRuntime`: `prepare_directed_environment`, server start/stop via `NativeProcess`, `wait_for_model` for both bindings, session create/verify (`session_identity`), mini-dispatch (admission quiescence → `client.prompt` → ack check → `PromptDispatch`), chunked `observe_turn`, `interrupt_and_reconcile`, `export_session`, and `probe_runtime`. The *only* directed consumer of `NativeHTTPClient`. |
 | `gitsteps.py` | Directed Git sequencing over existing `GitRepository` ops: init/destination, draft retention, turn checkpoint, shaping (`create_provisional_commit`+adopt), safe restore to anchor with turn-path allowlist. Protected/unsafe checks live here. |
-| `validation.py` | `run_full_profile` (direct child, file-backed streams, real exit, workspace before/after), archive extraction + cross-checks, disposition validity. Uses `prepare_validation/verify_validation`. |
+| `validation.py` | `run_full_profile` (direct child, file-backed streams, real exit, workspace before/after), native receipt and exact observation inventory cross-checks, disposition validity. Uses `prepare_validation/verify_validation`; no semantic parsing or aggregate-lane waiver. |
 | `controller.py` | `init_batch`, `drive_batch` (run==resume core loop), pending-effect reconciliation per kind, `evaluate_promotion_gate` (single gate), promotion CAS + accepted-pair completion, status assembly, interrupt-event handling, SIGUSR1/SIGINT cooperation. |
 | `cli.py` | Directed command handlers (`probe/init/run/resume/status/interrupt`) → payloads/exit codes; thin, no logic. |
 
@@ -75,7 +75,8 @@ specs/001-directed-maintenance/
 | File | Change |
 |---|---|
 | `src/forksync/git_engine.py` | Extract `inspect_workspace_changes`/`stage_workspace_changes` (R6, minus scope check); `inspect_assignment`/`stage_assignment` delegate + re-apply scope. No signature/behavior change for legacy callers. |
-| `src/forksync/cli.py` | Additive `directed` subparser registration delegating to `directed.cli`. Legacy parser/commands untouched. |
+| `src/forksync/cli.py` | Additive `directed` subparser registration; legacy mutating entry points refuse a directed-owned repository under the canonical lock. Legacy behavior elsewhere stays unchanged. |
+| `pyproject.toml` | Package the exact default instruction resources; test that an installed package can read them. |
 
 **Reused unchanged** (verified at `bb9a35a`): `store.RepositoryLock` (+`GitRepository._require_lock`); `git_engine` `prepare_draft`, `create_provisional_commit`, `retain_draft_objects`, `retain_stage_objects`, `retain_provisional`, `retain_candidate`, `observe`, `commit_details`, `update_ref_cas` (plus `verify_admission`, `activate_integration_branch`, `adopt_candidate_commit`, `rollback_to_anchor`, `OperationAuthority`, `DraftResult.as_evidence`); `selected_endpoint.verify_endpoint_interval`; `runtime.native.verify_executable/NativeHTTPClient/NativeProcess/observe_process`; `runtime.session.prepare_prompt_intent/observe_turn/observe_quiescence/interrupt_and_reconcile/export_session/session_identity`; `validation_recipe.prepare_validation/verify_validation`; `outcomes.*`; `candidate_validation` workspace-check/direct-child pattern (conceptually; directed runner in `validation.py` with operator timeout + uncapped file evidence).
 
@@ -92,49 +93,81 @@ manager exposing `.client` + role bindings — production factory starts
 ## Design
 
 ### Flow (single loop, `controller.drive_batch`)
-1. Lock → load+verify frozen authority (hash) → open repo → reconcile pending effect if any (per-kind, data-model.md) → verify executable+config identity (probe receipt required before first *real* dispatch; config-hash change ⇒ re-probe) → verify protected inputs (knowledge copies, recipe bytes, prepared-metadata hash, instruction hashes).
-2. `init` (once): destination ensure-at-F0 effect → `verify_endpoint_interval` → `prepare_draft` (explicit `accepted_upstream` merge-base preserved) → provisional commit (parent E) → retentions → `activate_integration_branch(work_branch)` → snapshot knowledge@F0 + `prepare_validation`@F0 into controller inputs.
-3. IMPLEMENT turn (unless frozen `skip_implement`): write protected agent inputs (`batch-state.json`, knowledge copies, `n.py`, reports/, history) → prompt effect (`prepare_prompt_intent`) → dispatch (R1/R4) → chunked observe → envelope parse → quiescence+protected check → checkpoint if changes (R6; unchanged+ready ⇒ proceed from anchor; unchanged+continue ⇒ no-progress HOLD) → next.
-4. Shape: `create_provisional_commit(tree)` (parent E) → retain → adopt into work branch → final candidate.
-5. Controller full validation on final candidate → receipt+extraction (or incomplete HOLD).
-6. ACCEPT final (fresh session first time; targeted `final_followup` may reuse the ACCEPT session after repair): envelope → gate.
-7. Gate pass ⇒ promotion effect (persist intent incl. gate digest) → `update_ref_cas(destination, final, expected_old=F0)` → observe → complete effect + `accepted_state(E, final, knowledge hashes of final tree)` → switch checkout to destination (recorded, best-effort after completion; failure = status note, not un-acceptance).
-   Findings ⇒ retain verbatim, mark addressed only by a repair turn ⇒ loop to 3 (budget-checked). HOLD/incomplete ⇒ batch `hold` with blocker+next_action; resume re-enters at 1.
+1. Lock, verify exact repository, recorded batch authority, pending effect and
+   current workspace; reconcile the recorded next operation before any new
+   dispatch or mutation. Resume must finish an interrupted init as well as
+   later stages. Verify controller originals and agent-visible copies before
+   and after execution, and before acceptance/promotion.
+2. Init: validate all starting identities/ancestry, authority, approved scope
+   and reference evidence; no unaccounted legacy writer or pending external effect. Freeze project knowledge/validation authority,
+   actual recipe metadata and instructions from F0. Ensure the destination at
+   F0 by recorded CAS if absent, prepare/retain draft and provisional commit,
+   record/activate work branch. The starting source branch remains untouched.
+3. Verify/probe actual independent runtime and role bindings before real
+   dispatch. Persist batch-owned instance/database and launch/session intent.
+   Prepare protected input copies and exact current prompt intent before POST;
+   observe actual current turn and quiescence under the single deadline.
+   Checkpoint all completed attributable unprotected changes, including
+   incomplete operation results; never attribute arbitrary dirty paths.
+   Readiness goes to shaping; justified continuation goes to IMPLEMENT; HOLD
+   preserves the checkpoint. Skip the first IMPLEMENT only for an explicitly
+   requested clean draft, never after FINDINGS.
+4. Shape one endpoint-parent commit with the adaptation tree and approved
+   knowledge updates. Record exact identities before adopting; retain history.
+5. Run full frozen profile on that exact candidate; retain complete raw
+   evidence and observation inventory. Incomplete validation blocks acceptance.
+6. Fresh final ACCEPT (targeted final follow-up may retain independent review
+   context) with exact purpose/scope, candidate, authority, evidence references
+   and outstanding findings. Explicitly close old findings; new actionable
+   findings go verbatim to IMPLEMENT; plan-only, contradictory, stale or
+   missing result is incomplete. Keep knowledge proposals pending if not in
+   the final reviewed tree. Preserve all rejected candidates and receipts.
+7. Single final promotion gate; persist CAS intent, perform and observe CAS,
+   atomically reconcile accepted pair and verified knowledge. Record safe
+   return to destination separately; no unrecorded checkout mutation. Next
+   batch starts from recorded E/final; old source branch need not move.
 
-Gate (`evaluate_promotion_gate`, the *only* promotion authorization; recovery
-reuses it for any new CAS, never for completing an already-performed one):
-exact final purpose + fresh ACCEPT identity (≠ IMPLEMENT sessions) + candidate
-commit/tree/parent + frozen authority untouched + Contract-hash unchanged +
-complete validation with every failure validly dispositioned + no open
-blocking findings + writer quiescent + destination still at expected tip +
-probe/executable/config identities current. Intermediate/stale PASS,
-missing/undispositioned evidence, or protected drift ⇒ blocker code, zero ref movement.
+Gate (`evaluate_promotion_gate`, the only authorization for a new destination
+CAS): exact controller-dispatched final purpose/scope and actual independent
+review turn, candidate commit/tree/parent, evidence manifest and frozen
+inputs/runtime/qualification/policy; Contract and validation authority
+unchanged, full required profile complete, every failed selected observation
+accounted for with an applicable policy-permitted disposition, no unresolved
+coverage/cleanup/authority gaps, explicit independent closure of blocking
+findings, actual writer quiescence and expected destination tip. A different
+tree or material evidence change invalidates affected review. Normal and
+recovery CAS use the same gate; completion of a previously performed CAS
+reconciles only that exact recorded effect.
 
 ### Recovery rules (shared by run/resume)
-Lost ack: reconcile by prompt id/metadata in session history; found ⇒ observe
-that turn; provably absent+quiescent ⇒ `abandoned_not_dispatched` (new intents
-only with a new message id); ambiguous ⇒ HOLD. Interrupt ack with live/unknown
-writer ⇒ no replay/rollback. Crash-after-CAS ⇒ complete exact effect (A11).
-Third ref identity ⇒ HOLD preserved. Unknown workspace work ⇒ preserved,
-blocks restore/checkpoint/promotion (A10). Consumption never resets (A13).
+Recover from the durable next operation and one pending external effect,
+including init, native launch/session creation, checkpoint/shape, validation
+and return checkout. Observe actual retained identities before a dependent
+write. Retain the batch-owned native instance/session database. A lost POST
+is not known unaccepted from absence in one history read plus idle; recover
+exact durable turn or positive non-admission, otherwise HOLD. Reattach only
+to a verified owned runtime; a fresh instance cannot prove old-writer
+quiescence. Verify all relevant writers and unresolved native/validation
+children before checkpoint, restore or promotion. Restore only attributed
+work; unknown changes/effects remain preserved. Ref old/intended/third and
+crash-after-CAS outcomes follow the data-model contract. Consumption and
+prior evidence never reset.
 
 ### Contradictions & prerequisites (precise; none reopen product decisions)
 1. **Legacy native profile vs directed runtime** — `NativeProfile` demands 3 roles + loopback provider + reconstructed settings; incompatible by design. Resolution: R1/R3 adapter + explicit operator config. *Prerequisite for real runs:* operator supplies `config_dir`+`config_files` (+`auth_file` if needed) such that the imported executable resolves and can call both bindings — established by the probe, not assumed.
 2. **Permission model vs validation** — legacy rules deny shell; directed requires it. Resolution: R4 (bash allow; mechanical gates authoritative; probe verifies action semantics/echo).
 3. **Legacy validation defaults vs spec** — 600s cap / 64 KiB cap / all-zero rule conflict with FR-010–012. Resolution: new directed runner; legacy untouched.
 4. **Legacy promotion predicate** — `_evidence_blockers` cannot distinguish intermediate/final. Resolution: new single gate (R9); legacy store unused by directed path.
-5. **Prompt bodies lack a result schema** — resolution: controller envelope footer (R5); body hashes frozen. Risk accepted & fail-closed: models ignoring the footer produce *incomplete*, detected deterministically.
-6. **Recipe archive schema** — extractor spec grounded in the retained fork-comparison archive (fields enumerated in R7). *Prerequisite:* the next real run's `n.py` must emit the same `receipt.json`/`commands.json` fields; extractor fail-closed otherwise (incomplete, never inferred).
+5. **Prompt bodies lack a result schema** — resolution: controller envelope footer (R5); exact body hashes frozen, full dispatch is a new effective prompt version. Models ignoring the footer produce incomplete results; preserve attributable work and do not accept.
+6. **Recipe archive schema** — current OpenCode commands are aggregate lane records, not exact failure accounting. R7 and the validation contract require a compact project-produced observation inventory. Implement controller against that factual interface; verify the OpenCode extraction offline on retained archives and qualify the approved recipe before real migration. Do not alter the frozen recipe in a batch.
 7. **Real-pair qualification** — OpenCode F0 baseline is not fully qualified and F04 remains open (coordination); controller development/synthetic tests do not depend on making upstream green (FR-011). *Prerequisite for SC-005 only:* operator-qualified F0/E reference receipts + policy for the chosen pair.
 8. **Destination branch** must be at F0 or creatable by the recorded init effect; existing branch at any other commit = init HOLD (operator action).
-9. Setup-plan reports branch `001-directed-maintenance`; the working tree is on `main` and `spec.md` says `main`. Planning made no branch/history changes; implementation should use the existing feature dir without renaming history.
+9. The working tree is on `main`; use the existing active feature directory without renaming history. Setup-plan's feature name is not authority to switch Git branches.
 
 ## Constitution Check (post-design re-evaluation)
 Same table as above, re-verified against `research.md`/`data-model.md`/`contracts/`:
 design adds no roles, routing, DSL, or bypass paths; the single gate is shared
-by normal and recovery mutation; protected-operation bypass is structurally
-impossible (`controller.py` is the only `update_ref_cas(destination)` caller
-and it is gate+intent guarded). **Result: PASS, no justified violations.**
+by normal and recovery mutation; the design requires one gate- and intent-guarded destination CAS path. Actual bypass resistance, writer reconciliation and exact observation accounting remain implementation acceptance obligations, not proven by a plan. **Design ready for task generation; implementation evidence pending.**
 
 ## Complexity Tracking
 No violations to justify. Deliberately avoided: generic validation DSL,

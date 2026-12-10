@@ -18,9 +18,11 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   The adapter constructs `PromptDispatch` itself after
   session-identity verification + admission quiescence, then calls
   `observe_turn(client, dispatch=..., expected_identity={provider, model, variant, agent})`.
-  Long turns are observed in bounded chunks so an operator interrupt event is
-  checked between chunks; a chunk `AUTH_TERMINAL_TIMEOUT` is translated to
-  "continue until turn deadline", all other failures fail closed.
+  Observe under one operator-configured absolute turn deadline, checking
+  interrupts between bounded requests. Reuse current-turn parsing and
+  quiescence rather than renewing the overall deadline on each observation.
+  Before dispatch persist exact prompt intent. A lost POST may have been
+  admitted; absence from history and idle alone never authorize redispatch.
 - **Rationale**: `dispatch_prompt`, `prompt_and_observe`, and
   `session.create_session` require `NativeProfile` (exactly the
   `planning/implementation/review` roles, a loopback provider route, and
@@ -64,22 +66,30 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
 ## R3. Directed native environment (no provider reconstruction)
 
 - **Decision**: `prepare_directed_environment` creates a fresh private
-  instance root (0700: home/config/data/cache/state/tmp/work/logs), copies
+  batch-owned instance root (0700: home/config/data/cache/state/tmp/work/logs), retained across restart, copies
   only operator-named regular config files (`runtime.config_files`, e.g.
   `opencode.json`) from an explicit `runtime.config_dir` outside the checkout
   into the instance config dir (0600, sha256 recorded; symlinks/non-regular
   files rejected), and sets instance-private `HOME`, XDG dirs,
   `OPENCODE_CONFIG_DIR`, `OPENCODE_DB`, `TMPDIR`, generated
-  `OPENCODE_PASSWORD`, `OPENCODE_CONFIG_PROJECT_DISABLE=1`,
-  `OPENCODE_DISABLE_CLAUDE_CODE=1`, `OPENCODE_DISABLE_MODELS_FETCH=1`,
-  minimal `PATH`, no proxy variables. If the operator names
+  `OPENCODE_PASSWORD`, minimal explicit public tool `PATH`, no ambient proxy
+  variables. Do not carry legacy disabling flags forward by assumption; check
+  their actual effect and preserve applicable repository instructions, required
+  tools and ordinary native validation. Use only approved isolation settings. If the operator names
   `runtime.auth_file`, it is copied opaque (0600, hash only recorded, content
   never logged) to the location the probe confirms. `trusted_config_document`
   and `prepare_native_environment` are not used.
 - **Rationale**: OpenCode owns provider credentials/configuration
   (coordination §10); the controller must not rebuild provider settings or
   read ambient credentials implicitly. Explicit config files + optional
-  explicit auth file make the frozen runtime identity auditable.
+  explicit auth file make the frozen runtime identity auditable. Persist the
+  batch instance, private connection reference and observed process identity
+  before dispatch. Resume may reattach only to a verified matching owned
+  runtime; otherwise establish old runtime/process-group and relevant writer
+  quiescence before reopening the same durable session database. Unknown
+  writer/launch outcome is HOLD. Use the existing process ownership checks;
+  a session-level idle record is not proof that a different session or an
+  unaccounted validation child cannot write.
 - **Alternatives**: Reuse `prepare_native_environment` — rejected (requires
   `NativeProfile`, reconstructs provider). Ambient `~/.config/opencode` —
   rejected (unfrozen, mutable, unrecorded).
@@ -92,7 +102,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   ACCEPT: no edit allow; both roles: bash-action allow (config
   `runtime.bash_action`, default `bash`) so project-native validation can run.
   The probe records whether the runtime echoes permissions and whether a
-  harmless bash command actually executes; a mismatch is
+  harmless bash command actually executes; also verify actual ACCEPT edit denial and ordinary IMPLEMENT edit permission in the scratch repo, without claiming bash is sandboxed. A mismatch is
   `RUNTIME_PERMISSION_MODEL` HOLD, not silent adoption.
 - **Rationale**: Legacy `canonical_permissions` denies `execute/shell/bash/...`
   (`authority.py:421`, `DENIED_ACTIONS`), which would block the mandatory
@@ -122,7 +132,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   schema; a controller-appended factual footer (like the existing
   batch-state locator already in those files) adds correlation without
   changing the tested instruction bodies. Any future body change is a new
-  instruction version with a new frozen hash.
+  instruction version with a new frozen hash. The complete dispatch including the new footer is a new effective version and has its own hash; the prior experiment tested only the original bodies. Bind result purpose/scope to the invocation; explicitly close prior findings by independent review.
 - **Alternatives**: Parse free text by keywords — rejected (semantic string
   matching). New prompt versions — rejected (reopens established prompt
   decisions; see coordination product-transition note).
@@ -147,31 +157,33 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   (two copies of a safety check). Ban the legacy methods — rejected
   (retained legacy tests still cover them).
 
-## R7. Validation observation correlation for the OpenCode recipe archive
+## R7. Exact validation observation correlation
 
-- **Decision**: The controller runs the frozen recipe argv directly (no
-  shell pipeline), captures stdout/stderr to immutable files, records the
-  real child exit, and keeps the emitted ZIP archive. The extractor reads
-  only `receipt.json` + `commands.json` from the archive and cross-checks:
-  `receipt.source.head/tree == candidate`, `receipt.recipe_sha256 == frozen
-  sha256`, `receipt.exit == controller child exit`, every command record has
-  an integer `exit`, `pending` is empty, and at least one non-`setup`
-  command was selected. Failures are command records (`id`) with
-  `exit != 0 or ok == false or test_ok == false`. Dispositions are keyed by
-  that command `id`; mechanical validity requires the id to fail in the
-  candidate receipt, appear in a frozen reference receipt's failures or
-  `baseline_exclusions`, be policy-permitted, and be referenced by the
-  ACCEPT result. Schema basis: retained archive
-  `evidence/opencode-baseline-20261209/fork-comparison-81a596630ae4.zip`
-  (`native-profile.zip` receipt/commands inspected at planning time:
-  56 command records, kinds setup/bun/playwright/rule-tests/generated,
-  3 failing lanes, 47 baseline exclusions, 7 profile exclusions).
-- **Rationale**: FR-010/FR-012 require complete accounting without semantic
-  parsing in Python. Lane-level identity is the factual granularity this
-  recipe emits; in-lane test meaning is ACCEPT's domain.
-- **Alternatives**: Parse native logs for test names — rejected (brittle,
-  semantic). All-zero-exit acceptance — rejected (spec FR-012). Treat
-  reference-red as automatic waiver — rejected (spec FR-011/FR-012).
+- **Decision**: Follow `contracts/validation-receipt.md`. The project recipe
+  produces the compact exact observation inventory alongside existing native
+  logs/reports and command receipts. The controller verifies identity,
+  completeness, counts and policy; ACCEPT decides behavioral equivalence.
+  Extend the OpenCode recipe output only as needed before a real run; validate
+  extraction against the retained native archive first. No new runner or
+  generic test-language abstraction.
+- **Evidence**: `next-baseline/baseline-comparison-native.zip` in the H5
+  closeout archive (same retained fork-comparison native receipt): 56 command
+  records, 47 selected lanes, three failed lanes, eight failed tests. U0 and
+  fork each had four E2E failures, but only one shared identity. Existing
+  `commands.json` contains aggregate counts, `cleanup_errors`, native report
+  selection metadata and log hashes. The actual test-level failures are in
+  Bun logs and Playwright JSON; the existing compact pre-feature reference
+  already records exact per-test identities, test blobs and failure messages.
+  The old lane-only plan would permit a new E2E failure to borrow a different
+  reference failure, and even a reference exclusion to substitute for an
+  executed failure. Both contradict FR-012. An observed failed setup,
+  cleanup failure, missing/zero selection, invalidated exclusion or receipt
+  HOLD/error is not an inherited test failure.
+- **Alternative rejected**: lane-wide red waiver, all-zero-only acceptance,
+  parsing semantic test meaning in Python, or a duplicate test registry.
+  Freeze actual reference observations and the operator's permitted
+  disposition policy. For the first slice accept inherited red only by
+  exact failure observation plus independent assessment, never by lane match.
 
 ## R8. Durable state: compact per-repository SQLite + refs + immutable files
 
@@ -179,7 +191,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   `state.db` (SQLite WAL, tables in `data-model.md`), `inputs/<batch>/`
   frozen controller originals, agent-visible inputs inside the checkout at
   the configured ignored relpath, and write-once `receipts/<batch>/` files
-  named by sha256. One pending effect per batch (enforced transactionally).
+  named by sha256. One non-terminal batch and at most one pending effect per repository (enforced transactionally); retain next operation and native-instance identity so resume cannot accidentally start over.
   The legacy `store.Store` schema and `_evidence_blockers` are not used by
   the directed path.
 - **Rationale**: FR-008/FR-015 and the verified reuse boundary: preserve
@@ -200,15 +212,23 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   intermediate from final acceptance and is not reused.
 - **Rationale**: Constitution III/V; spec FR-014/FR-015; SC-002 negative cases.
 
-## R10. Branch topology
+## R10. Branch topology and recurrence
 
-- **Decision**: `original_branch` stays at F0 untouched (enforced by
-  `verify_admission`). `destination_branch` is distinct, must be at F0 at
-  init or be created at F0 by a recorded `destination_init` effect;
-  promotion CAS is `F0 -> final`. Engineering happens on a separate
-  `work_branch` (default `forksync/work/<batch-id>`) activated at the draft
-  provisional commit via the existing `activate_integration_branch`.
-  `OperationAuthority(run_id=batch_id, attempt_id=...)` supplies the
-  retention-ref namespaces the reused `retain_*` operations expect.
-- **Rationale**: The destination must remain at its prior tip until final
-  acceptance (SC-001); checkpoints need a movable checked-out branch.
+- **Decision**: The authorized maintenance destination is the protected
+  accepted tip for each batch. On first init, after checking all identities,
+  ancestry, clean checkout and operator authority, ensure the destination
+  exists at F0 (record the creation effect if needed); the starting source
+  branch, if different, is left unchanged. Engineering uses a separate work
+  branch. Set `OperationAuthority.original_branch=destination_branch` and
+  `original_head=F0` for that batch, with expected branch/head set to the
+  actual authorized work location. The existing `verify_admission` protects
+  the destination throughout engineering. Promotion CAS moves F0 to final
+  only after the single gate. Reconcile the accepted pair before the recorded
+  safe return to destination. Never restore an obsolete original branch to
+  F0 for a later batch. Next init uses the recorded E/final as U0/F0, with
+  explicit inputs required to agree. `run_id=batch_id` and exact attempt IDs
+  retain the existing Git retention namespaces.
+- **Rationale**: A dedicated local maintenance branch stays unchanged during
+  engineering; recurring maintenance must start from its actual newly
+  accepted tip. The old three-branch assumption pinned a historical original
+  branch to every future F0. Reuse `verify_admission` without that assumption.

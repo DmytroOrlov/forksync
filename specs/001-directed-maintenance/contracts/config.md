@@ -11,11 +11,10 @@ unless the only difference is an explicit `--replace-model` amendment.
   "schema_version": 1,
   "project_id": "opencode",
   "checkout": "/absolute/path/to/maintenance-checkout",
-  "accepted_upstream": "<U0 oid>",
-  "accepted_fork": "<F0 oid>",
+  "accepted_upstream": "<U0 oid, optional after first accepted batch>",
+  "accepted_fork": "<F0 oid, optional after first accepted batch>",
   "endpoint": "<E oid, strict descendant of U0>",
   "ultimate_target": "<T oid, optional; defaults to endpoint>",
-  "original_branch": "main",
   "destination_branch": "forksync/maintenance",
   "work_branch": null,
   "knowledge": {
@@ -24,16 +23,16 @@ unless the only difference is an explicit `--replace-model` amendment.
     "seams": "docs/fork/seams.md"
   },
   "validation": {
+    "authority": "docs/fork/validation.md",
     "recipe": "script/n.py",
     "environment": {"BASH_BIN": "/abs/bash"},
     "timeout_seconds": 7200,
     "policy": {
+      "allow_inherited_preexisting": true,
       "reference_receipts": [
-        {"id": "f0-full", "path": "/abs/receipt-archive.zip", "sha256": "<hex>", "candidate_commit": "<F0>"}
+        {"id": "f0-full", "path": "/abs/receipt-archive.zip", "sha256": "<hex>", "candidate_commit": "<F0>", "candidate_tree": "<tree>", "observations_path": null, "observations_sha256": null}
       ],
-      "approved_exclusions": [
-        {"command_id": "packages-core", "reason": "operator-approved scope note"}
-      ]
+      "qualification": {"accepted_upstream": "<U0>", "accepted_fork": "<F0>", "endpoint": "<E>", "reference_receipt_ids": ["f0-full"], "approved_scope": "<operator-approved actual scope and any remaining permitted evidence limits>"}
     }
   },
   "runtime": {
@@ -44,13 +43,12 @@ unless the only difference is an explicit `--replace-model` amendment.
     "bash_action": "bash",
     "implement": {"agent": "Build", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
     "accept": {"agent": "Plan", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
-    "limits": {"startup_seconds": 20, "request_seconds": 30, "turn_seconds": 1800, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152}
+    "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": 1800, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
   },
   "instructions": {
     "implement": {"path": "<packaged default>", "sha256": "382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de"},
     "accept": {"path": "<packaged default>", "sha256": "e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73"}
   },
-  "agent_input_relpath": "node_modules/.forksync-inputs/batch-state.json",
   "skip_implement": false,
   "limits": {"max_model_turns": 12, "max_validation_runs": 6, "max_active_seconds": null}
 }
@@ -61,8 +59,13 @@ unless the only difference is an explicit `--replace-model` amendment.
   U0 ancestor-of F0 and U0 != F0 (`verify_admission` re-checks every operation).
 - Checkout is an ordinary checkout (`inspect_repository_layout`); config
   checkout, lock layout, and repository checkout must agree.
-- Knowledge paths are repo-relative, tracked at F0, regular UTF-8 files;
-  snapshots taken from F0 blobs, hashed, frozen. Missing/ambiguous = HOLD.
+- Knowledge and validation-authority paths are repo-relative, tracked at F0,
+  regular UTF-8 files; snapshots taken from F0 blobs, hashed, frozen. Include
+  applicable Constitution and repository instructions as accepted authority;
+  preserve the actual governing candidate instructions separately. Missing or
+  ambiguous required authority = HOLD. The maintained checkout and destination
+  must initially identify F0; after acceptance use the recorded accepted pair
+  (explicit values must agree), not the historical original branch.
 - `validation.recipe` rules are those of `prepare_validation` (regular
   tracked `.py` at F0; no silent fallback from an explicit invalid path).
   `environment` keys obey `prepare_validation` restrictions (no PATH/HOME/
@@ -76,13 +79,31 @@ unless the only difference is an explicit `--replace-model` amendment.
 - Role bindings: agent/provider/model/variant non-empty strings; same model
   for both roles is permitted. Agent names are **not** assumed — the probe
   confirms them against the selected executable.
-- `agent_input_relpath` must resolve inside the checkout, below an ignored
-  directory (verified with `git check-ignore` / observation at init and
-  before each dispatch); otherwise HOLD.
+- The selected exact instruction pair uses
+  `node_modules/.forksync-inputs/batch-state.json`. Use that single locator
+  for this pair; verify its parent is ignored, has no tracked/unknown content
+  collision and resolves within the checkout without symlink traversal. A
+  different project locator requires an approved matching instruction version,
+  not a contradictory second locator in a footer. Do not require this layout
+  for every project.
 - Instruction paths default to packaged copies (`directed/instructions/`);
   any override must be a regular file outside the product tree whose sha256
   equals the configured value.
 - Limits are positive; `max_model_turns`/`max_validation_runs` are required
   (explicit operator budget, FR-016); `max_active_seconds` optional.
-- Reference receipts: regular files, sha256 + candidate binding verified at
-  init; they are correlation inputs only, never waivers (FR-011).
+- Reference receipts: regular files, hashes and exact candidate commit/tree
+  verified at init. `observations_path`/hash are both null when observations
+  are in the archive; otherwise the separate project-generated inventory must
+  bind to that exact archive. They are correlation inputs only, never waivers.
+  Operator qualification must bind the actual starting pair, E and applicable
+  references/approved scope; absent material qualification blocks a real
+  dispatch or promotion. Exact unchanged exclusions remain in frozen recipe,
+  authority and receipt, not a second lane blacklist in config.
+- Map the native limits to existing `project_inputs.Limits` by its actual field
+  names; `quiescence_seconds` is a separate directed observation bound. The
+  turn deadline and budget are cumulative, never renewed by observation chunks.
+- `skip_implement` applies only to an explicitly requested initially clean
+  draft; any FINDINGS must dispatch IMPLEMENT. It never skips final review.
+- Copy the approved packaged instruction resources into frozen inputs; include
+  them in the installed package (`pyproject.toml` package data). The experimental
+  files in docs retain exact historical provenance, not a second runtime owner.
