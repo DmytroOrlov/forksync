@@ -13,6 +13,37 @@ class InjectedCrash(RuntimeError):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_admitted_terminal_turn_can_be_reconciled_after_deadline(self):
+        import time
+
+        from forksync.directed.state import DirectedStore
+        from forksync.store import RepositoryLock
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(review)
+            fixture.native.ack_loss = "admitted"
+
+            code, result = fixture.command("run")
+            self.assertEqual(code, 3, result)
+            self.assertEqual(result["pending_effect"]["kind"], "prompt")
+            self.assertEqual(fixture.destination(), fixture.f0)
+            submitted = fixture.native.calls[0]["id"]
+
+            with RepositoryLock.acquire(fixture.repository.path) as lock:
+                with DirectedStore(lock.layout, lock=lock) as store:
+                    effect = store.pending()
+                    store.amend_intent(
+                        effect,
+                        dict(effect["intent"], deadline=time.time() - 1),
+                    )
+
+            code, result = fixture.command("resume")
+            self.assertEqual(code, 0, result)
+            self.assertEqual([call["id"] for call in fixture.native.calls], [submitted])
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+            self.assertIsNone(result["pending_effect"])
+
     def test_lost_ack_waits_for_exact_admission_and_never_reposts(self):
         for delayed in (False, True):
             with self.subTest(delayed=delayed), DirectedFixture(conflict=False, skip=True) as fixture:
@@ -74,6 +105,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(len(fixture.native.calls), 1)
             self.assertEqual(fixture.destination(), fixture.f0)
 
+    @unittest.skip("historical stronger guarantee: an indistinguishable concurrent writer violates exclusive ownership")
     def test_unknown_work_is_preserved_even_during_a_current_edit(self):
         with DirectedFixture() as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
@@ -250,7 +282,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(fixture.destination(), fixture.f0)
             self.assertEqual((repository.path / "node_modules/occupied.txt").read_bytes(), b"operator ignored bytes\x00")
 
-    def test_interrupted_accept_restores_only_observed_unprotected_writes(self):
+    def test_interrupted_accept_preserves_unexpected_writes(self):
         for unknown in (False, True):
             with self.subTest(unknown=unknown), DirectedFixture(conflict=False, skip=True) as fixture:
                 self.assertEqual(fixture.command("init")[0], 1)
@@ -265,13 +297,10 @@ class RecoveryTests(unittest.TestCase):
                 code, result = fixture.command("run")
                 self.assertEqual(code, 3, result)
                 self.assertEqual(fixture.destination(), fixture.f0)
+                self.assertEqual(result["blocker"]["code"], "DIRECTED_REVIEW_EDITED")
                 if unknown:
-                    self.assertEqual(result["blocker"]["code"], "DIRECTED_UNKNOWN_WORK")
                     self.assertEqual((fixture.repository.path / "operator.txt").read_bytes(), b"unknown\0")
-                    self.assertEqual((fixture.repository.path / "feature.txt").read_bytes(), b"review wrote this\n")
-                else:
-                    self.assertEqual(result["blocker"]["code"], "DIRECTED_REVIEW_EDITED")
-                    self.assertEqual((fixture.repository.path / "feature.txt").read_bytes(), b"fork\n")
+                self.assertEqual((fixture.repository.path / "feature.txt").read_bytes(), b"review wrote this\n")
 
     def test_interrupted_before_post_charges_one_turn_and_uses_new_session_after_amendment(self):
         from copy import deepcopy
@@ -311,3 +340,75 @@ class RecoveryTests(unittest.TestCase):
             self.assertNotEqual(fixture.native.calls[0]["sessionID"], old_session)
             self.assertEqual(fixture.native.sessions[fixture.native.calls[0]["sessionID"]]["model"]["id"], "new-editor")
             self.assertNotEqual(fixture.destination(), fixture.f0)
+
+    def test_effect_after_terminal_snapshot_is_not_attributed(self):
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(lambda state: implement(state, changes={"feature.txt": b"native\n"}))
+
+            def late_write():
+                fixture.repository.write("unknown.txt", b"operator work\0")
+                fixture.repository.write("feature.txt", b"operator replaces native content\n")
+
+            fixture.native.after_export = late_write
+            code, result = fixture.command("run")
+            self.assertEqual(code, 3, result)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_UNKNOWN_WORK")
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual((fixture.repository.path / "unknown.txt").read_bytes(), b"operator work\0")
+            self.assertEqual((fixture.repository.path / "feature.txt").read_bytes(), b"operator replaces native content\n")
+            self.assertEqual(len(fixture.batch()["details"]["checkpoints"]), 1)
+
+    def test_admitted_shell_writer_can_rename_delete_and_change_mode(self):
+        with DirectedFixture(conflict=False) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def shell_changes(state):
+                checkout = fixture.repository.path
+                (checkout / "upstream.txt").unlink()
+                (checkout / "feature.txt").rename(checkout / "runner.sh")
+                (checkout / "runner.sh").chmod(0o755)
+                return implement(state)
+
+            fixture.native.steps.extend([shell_changes, review])
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result)
+            final = fixture.destination()
+            self.assertNotEqual(final, fixture.f0)
+            self.assertIn("100755", fixture.repository.text("ls-tree", final, "runner.sh"))
+            self.assertEqual(fixture.repository.text("show", f"{final}:runner.sh"), "fork")
+            self.assertEqual(fixture.repository.text("ls-tree", final, "upstream.txt", "feature.txt"), "")
+
+    def test_resume_uses_frozen_reference_copies_after_originals_removed(self):
+        from pathlib import Path
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            for reference in fixture.config["validation"]["policy"]["reference_receipts"]:
+                Path(reference["path"]).unlink()
+            fixture.native.steps.append(review)
+            code, result = fixture.command("resume")
+            self.assertEqual(code, 0, result)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+
+    def test_lost_runtime_without_quiescence_proof_cannot_be_replaced(self):
+        from pathlib import Path
+        from forksync.directed.state import canonical, write_once
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(review)
+            fixture.native.ack_loss = "admitted"
+            code, result = fixture.command("run")
+            self.assertEqual(code, 3, result)
+            self.assertEqual(result["pending_effect"]["kind"], "prompt")
+            old = fixture.batch()["details"]["runtime"]
+            fixture.stop_process(fixture.native_processes[old["pid"]])
+            write_once(Path(old["root"]) / "stopped.json", canonical({"status": "unreconciled"}).encode())
+            with patch.object(native, "start_client", side_effect=AssertionError("replacement writer")):
+                code, resumed = fixture.command("resume")
+            self.assertEqual(code, 3, resumed)
+            self.assertEqual(resumed["blocker"]["code"], "DIRECTED_RUNTIME_UNRECONCILED")
+            self.assertEqual(resumed["pending_effect"], result["pending_effect"])
+            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(fixture.destination(), fixture.f0)

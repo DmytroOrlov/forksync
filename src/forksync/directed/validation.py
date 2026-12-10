@@ -10,7 +10,9 @@ import subprocess
 import time
 from zipfile import BadZipFile, ZipFile
 
-from .state import canonical, digest, hold, identity, protected_bytes, unique_json
+from ..outcomes import ForksyncError
+from ..runtime.native import observe_process
+from .state import canonical, digest, hold, identity, unique_json
 
 
 def read_profile(authority):
@@ -18,8 +20,10 @@ def read_profile(authority):
     if len(blocks) != 1:
         raise ValueError("validation authority must contain one qualified forksync-validation-profile inventory")
     profile = unique_json(blocks[0])
-    if not isinstance(profile, dict) or set(profile) != {"commands", "setup", "exclusions", "tools"}:
-        raise ValueError("invalid qualified validation profile inventory")
+    required = {"commands", "setup", "exclusions", "tools"}
+    if not isinstance(profile, dict) or not required <= set(profile) <= required | {"profile_exclusions"}:
+        raise ValueError("invalid qualified validation profile policy")
+    profile.setdefault("profile_exclusions", [])
     commands = profile["commands"]
     if not isinstance(commands, dict) or not commands or not isinstance(profile["tools"], dict):
         raise ValueError("missing independently qualified commands or tools")
@@ -27,15 +31,13 @@ def read_profile(authority):
         raise ValueError("invalid setup inventory")
     if len(set(profile["setup"])) != len(profile["setup"]) or set(profile["setup"]) & commands.keys():
         raise ValueError("duplicate qualified commands")
-    if not isinstance(profile["exclusions"], list):
+    if not all(isinstance(profile[key], list) for key in ("exclusions", "profile_exclusions")):
         raise ValueError("invalid exclusion inventory")
     for command in commands.values():
-        if not isinstance(command, dict) or set(command) != {"kind", "selection_sha256", "skips"}:
+        if not isinstance(command, dict) or set(command) != {"kind", "skips"}:
             raise ValueError("invalid qualified lane")
         if command["kind"] not in {"bun", "playwright", "indivisible"} or not isinstance(command["skips"], list):
             raise ValueError("invalid qualified lane kind or skips")
-        if not re.fullmatch(r"[0-9a-f]{64}", command["selection_sha256"]):
-            raise ValueError("missing qualified selection digest")
     return profile
 
 
@@ -62,7 +64,7 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
     """Cross-check receipt-layer inventories against the frozen profile and native records."""
     gaps = []
     failures = {}
-    result = dict(failures=failures, gaps=gaps, exclusions=[], selected_commands=[], exit_code=exit_code)
+    result = dict(failures=failures, gaps=gaps, exclusions=[], selected_commands=[], exit_code=exit_code, cleanup_verified=False, selection={})
     try:
         with ZipFile(BytesIO(raw)) as archive:
             members = _members(archive)
@@ -76,6 +78,17 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
 
             receipt = load("receipt.json")
             commands = load("commands.json")
+            # The outer wrapper and its native lanes can own different groups.
+            # Only the approved recipe can attest cleanup of the lanes it launched.
+            stability = receipt.get("stability_server")
+            result["cleanup_verified"] = bool(
+                isinstance(commands, list) and commands
+                and receipt.get("source") == {"head": commit, "tree": tree}
+                and receipt.get("recipe_sha256") == recipe_sha256
+                and receipt.get("cleanup_errors", []) == []
+                and (stability is None or stability.get("cleanup_errors") == [])
+                and all(command.get("cleanup_errors") == [] for command in commands)
+            )
             inventory = observations if observations is not None else load("observations.json")
             result["observations"] = inventory
             expected_lanes = profile["commands"]
@@ -98,8 +111,9 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
                     or receipt.get("tools") != profile["tools"]):
                 gaps.append("receipt identity, native completion, or tool identity differs")
             exclusions = receipt["baseline_exclusions"]
-            result["exclusions"] = exclusions
-            if exclusions != profile["exclusions"]:
+            profile_exclusions = receipt.get("exclusions", [])
+            result["exclusions"] = {"baseline": exclusions, "profile": profile_exclusions}
+            if exclusions != profile["exclusions"] or profile_exclusions != profile.get("profile_exclusions", []):
                 gaps.append("excluded coverage differs from the qualified profile")
             for item in inventory["failures"]:
                 if (not isinstance(item["id"], str) or not item["id"] or item["id"] in failures
@@ -130,35 +144,45 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
                     gaps.append(f"{lane}: execution or cleanup incomplete")
                 check_raw(command["log"], command["sha256"])
                 if selected is None:
-                    if lane not in profile["setup"] or command["kind"] != "setup" or command["exit"] != 0:
+                    if (lane not in profile["setup"] or command["kind"] != "setup" or command["exit"] != 0
+                            or command.get("ok") is not True or command.get("test_ok") is not True):
                         gaps.append(f"{lane}: unexpected or unsuccessful prerequisite")
                     continue
                 result["selected_commands"].append(lane)
                 lane_failures = [item for item in failures.values() if item["command_id"] == lane]
-                _check_lane(archive, members, command, selected, lane_failures, gaps, check_raw)
+                discovery = inventory["discovery"][lane]
+                check_raw(discovery["member"], discovery["sha256"])
+                discovered = load(discovery["member"])
+                if discovered["source"] != receipt["source"] or discovered["command_id"] != lane:
+                    raise ValueError(f"{lane}: native discovery belongs to a different source or lane")
+                result["selection"][lane] = _check_lane(
+                    archive, members, command, selected, discovered["identities"], lane_failures, gaps, check_raw)
+            if set(inventory["discovery"]) != set(expected_lanes):
+                gaps.append("native discovery lanes differ from the approved profile")
             if seen != set(expected_lanes) | set(profile["setup"]):
                 gaps.append("native command selection is incomplete or unexpected")
-            if (code == 0) != (not failures):
+            if ((code == 0) != (not failures)
+                    or "all_selected_commands_green" in receipt
+                    and receipt["all_selected_commands_green"] is not (code == 0)):
                 gaps.append("native profile exit disagrees with observed failures")
     except (BadZipFile, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         gaps.append(f"incomplete native inventory: {exc}")
     return result
 
 
-def _check_lane(archive, members, command, approved, failures, gaps, check_raw):
+def _check_lane(archive, members, command, approved, discovered, failures, gaps, check_raw):
     lane = command["id"]
     kind = command["kind"]
     selection = command["selection"]
-    identities = [identity(item) for item in selection["identities"]]
+    expected = identity_set(discovered, kind)
+    identities = identity_set(selection["identities"], kind)
     failure_ids = [item["id"] for item in failures]
     failed_tests = [identity(item["test_identity"]) for item in failures]
     skipped_tests = [identity(item.get("test_identity", item)) for item in command["skips"]]
     raw_locations = {(item["raw_member"], identity(item["raw_locator"])) for item in failures}
-    if (kind != approved["kind"] or not identities or len(identities) != len(set(identities))
-            or identity(sorted(identities)) != approved["selection_sha256"]
+    if (kind != approved["kind"] or not expected or identities != expected
             or selection["missing"] or selection["unexpected"] or selection.get("error")
-            or command["skips"] != approved["skips"]
-            or not set(failed_tests + skipped_tests) <= set(identities)
+            or not set(failed_tests + skipped_tests) <= identities
             or set(failed_tests) & set(skipped_tests)
             or len(failed_tests) != len(set(failed_tests)) or len(skipped_tests) != len(set(skipped_tests))
             or len(raw_locations) != len(failures)
@@ -191,8 +215,13 @@ def _check_lane(archive, members, command, approved, failures, gaps, check_raw):
     exit_matches = (command["exit"] != 0) == bool(failed) or (
         command["exit"] == 0 and zero_exit_with_observed_failure)
     if (observed != len(identities) or skipped != len(command["skips"]) or failed != len(failures)
-            or not exit_matches):
+            or observed <= skipped or not exit_matches):
         gaps.append(f"{lane}: native counts or exit disagree with observation inventory")
+    # An unsuccessful native lane needs its own executed red observations.
+    # An unrelated lane being red cannot explain an unsuccessful lane.
+    green = not failures
+    if command.get("ok") is not green or command.get("test_ok") is not green:
+        gaps.append(f"{lane}: native ok/test_ok disagrees with the accounted execution")
     for failure in failures:
         expected = ({"file", "name"} if kind == "bun" else {"project", "file", "title_path"}
                     if kind == "playwright" else {"command"})
@@ -201,6 +230,69 @@ def _check_lane(archive, members, command, approved, failures, gaps, check_raw):
             raw_members.add(command["report"]["member"])
         if set(failure["test_identity"]) != expected or failure["raw_member"] not in raw_members:
             gaps.append(f"{lane}: failed observation lacks exact native identity or evidence")
+
+
+    return {"discovered": discovered, "executed": selection["identities"], "skipped": command["skips"],
+            "passed": [item for item in selection["identities"] if identity(item) not in failed_tests + skipped_tests]}
+
+
+def identity_set(records, kind):
+    fields = {"bun": {"file", "name"}, "playwright": {"project", "file", "title_path"},
+              "indivisible": {"command"}}[kind]
+    if not isinstance(records, list) or any(not isinstance(record, dict) or set(record) != fields for record in records):
+        raise ValueError("missing exact native test identities")
+    ids = {identity(record) for record in records}
+    if len(ids) != len(records):
+        raise ValueError("duplicated native test identity")
+    return ids
+
+
+def coverage_changes(selection, authority):
+    """Compare source-specific factual inventories. ACCEPT judges equivalence."""
+    changes = {}
+    for lane, facts in selection.items():
+        present = {identity(test) for test in facts["discovered"]}
+        skipped = {identity(test.get("test_identity", test)): test.get("test_identity", test)
+                   for test in facts["skipped"]}
+        approved_skips = {identity(test.get("test_identity", test))
+                          for test in authority["profile"]["commands"][lane]["skips"]}
+        known = {}
+        for reference_id, reference in authority["references"].items():
+            reference_lane = reference["selection"][lane]
+            reference_skips = {identity(test.get("test_identity", test)) for test in reference_lane["skipped"]}
+            for test in reference_lane["discovered"]:
+                test_id = identity(test)
+                if test_id not in reference_skips:
+                    entry = known.setdefault(test_id, (test, []))
+                    entry[1].append(reference_id)
+        for test_id, (test, references) in known.items():
+            if test_id not in present:
+                changes[f"{lane}:{test_id}"] = dict(kind="removed", command_id=lane, test_identity=test,
+                                                    reference_receipt_ids=references)
+        for test_id, test in skipped.items():
+            if test_id in known or test_id not in approved_skips:
+                changes[f"{lane}:{test_id}"] = dict(kind="new_skip", command_id=lane, test_identity=test,
+                                                    reference_receipt_ids=known.get(test_id, (None, []))[1])
+    return changes
+
+
+def validate_coverage_dispositions(receipt, dispositions):
+    changes = receipt["coverage_changes"]
+    accounted = set()
+    for item in dispositions:
+        if (not isinstance(item, dict)
+                or set(item) != {"coverage_id", "receipt_id", "command_id", "replacement", "assessment"}):
+            hold("DIRECTED_COVERAGE_UNACCOUNTED", "review supplied an invalid coverage disposition")
+        change = item["coverage_id"]
+        lane = item["command_id"]
+        if (not isinstance(change, str) or not isinstance(lane, str)
+                or change not in changes or change in accounted or item["receipt_id"] != receipt["receipt_id"]
+                or item["replacement"] not in receipt["selection"].get(lane, {}).get("passed", [])
+                or not isinstance(item["assessment"], str) or not item["assessment"].strip()):
+            hold("DIRECTED_COVERAGE_UNACCOUNTED", "review lacks an exact passing replacement and equivalence assessment")
+        accounted.add(change)
+    if accounted != set(changes):
+        hold("DIRECTED_COVERAGE_UNACCOUNTED", "independent review did not account for removed or newly skipped coverage")
 
 
 def validate_dispositions(receipt, dispositions, authority):
@@ -238,6 +330,33 @@ def group_gone(pid):
     return False
 
 
+def read_emitted_archive(path):
+    if not path.is_absolute() or ".." in path.parts or path.suffix != ".zip":
+        raise ValueError("stdout did not identify an absolute ZIP")
+    parent = path.parent
+    temporary_alias = Path("/tmp")
+    if parent.is_relative_to(temporary_alias):
+        parent = temporary_alias.resolve(strict=True) / parent.relative_to(temporary_alias)
+    if parent.resolve(strict=True) != parent:
+        raise ValueError("validation archive has an untrusted parent")
+    directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(descriptor, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError("validation archive is not a regular file")
+            data = stream.read()
+            after = os.fstat(stream.fileno())
+            current = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+            stamp = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if stamp(before) != stamp(after) or stamp(after) != stamp(current):
+                raise ValueError("validation archive changed while being captured")
+            return data
+    finally:
+        os.close(directory)
+
+
 def execute_recipe(controller, effect, interrupted, timeout):
     """The caller persisted the exact invocation and owns the canonical lock."""
     store, batch, repository = controller.store, controller.batch, controller.repository
@@ -251,12 +370,23 @@ def execute_recipe(controller, effect, interrupted, timeout):
     started = time.monotonic()
     code = None
     error = None
-    child_gone = True
+    child_gone = False
+    cleanup_verified = False
     try:
         with (root / "stdout").open("xb") as stdout, (root / "stderr").open("xb") as stderr:
             child = subprocess.Popen(intent["argv"], cwd=intent["cwd"], stdin=subprocess.DEVNULL,
                                      stdout=stdout, stderr=stderr, start_new_session=True,
                                      pass_fds=(controller.lock._fd,))
+            process = {"pid": child.pid, "pgid": child.pid, "started_at": time.time()}
+            try:
+                observed = observe_process(child.pid)
+                process.update(process_start=observed.process_start, owner_uid=observed.owner_uid,
+                               executable=str(observed.executable_realpath))
+            except ForksyncError:
+                # A fast exit can make the process identity unavailable. Its
+                # actual wait result and recipe cleanup evidence remain required.
+                pass
+            store.amend_intent(effect, dict(effect["intent"], process=process, streams=str(root)))
             while True:
                 try:
                     code = child.wait(timeout=0.2)
@@ -265,10 +395,14 @@ def execute_recipe(controller, effect, interrupted, timeout):
                     if interrupted() or time.monotonic() - started >= timeout:
                         error = "interrupted or timed out; recipe cleanup has not been established"
                         try:
-                            os.killpg(child.pid, signal.SIGKILL)
+                            os.kill(child.pid, signal.SIGINT)
                         except ProcessLookupError:
                             pass
-                        code = child.wait(timeout=5)
+                        try:
+                            code = child.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(child.pid, signal.SIGKILL)
+                            code = child.wait(timeout=5)
                         break
             child_gone = group_gone(child.pid)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -283,8 +417,10 @@ def execute_recipe(controller, effect, interrupted, timeout):
                    recipe_sha256=batch["authority"]["recipe"]["sha256"],
                    recipe_metadata_sha256=batch["authority"]["recipe_metadata_sha256"],
                    argv=intent["argv"], cwd=intent["cwd"], exit_code=code,
+                   process=effect["intent"].get("process"),
                    stdout=retain(stdout_data, "log"), stderr=retain(stderr_data, "log"),
                    archive=None, observations_ref=None, selected_commands=[], failures={}, gaps=[], exclusions=[],
+                   selection={}, coverage_changes={},
                    workspace_before_sha256=identity(before.snapshot()), workspace_after_sha256=identity(after.snapshot()),
                    created_at=time.time(), active_seconds=time.monotonic() - started)
     if error or not child_gone or code is None:
@@ -295,20 +431,22 @@ def execute_recipe(controller, effect, interrupted, timeout):
         receipt["gaps"].append("validation changed repository refs or local configuration")
     try:
         path, = stdout_data.decode().splitlines()
-        archive_path = Path(path)
-        if archive_path.suffix != ".zip":
-            raise ValueError("stdout did not identify a ZIP")
-        raw = protected_bytes(archive_path)
+        raw = read_emitted_archive(Path(path))
         receipt["archive"] = retain(raw, "zip")
         evidence = extract_archive(raw, batch["authority"]["profile"], candidate["commit"], candidate["tree"],
                                    receipt["recipe_sha256"], exit_code=code)
         receipt["gaps"].extend(evidence["gaps"])
-        for key in ("selected_commands", "failures", "exclusions"):
+        cleanup_verified = evidence["cleanup_verified"]
+        for key in ("selected_commands", "failures", "exclusions", "selection"):
             receipt[key] = evidence[key]
+        if not evidence["gaps"]:
+            receipt["coverage_changes"] = coverage_changes(receipt["selection"], batch["authority"])
         if "observations" in evidence:
             receipt["observations_ref"] = retain(canonical(evidence["observations"]).encode(), "json")
     except (OSError, ValueError) as exc:
         receipt["gaps"].append(f"validation archive unavailable: {exc}")
+    receipt["writers_reconciled"] = child_gone and cleanup_verified and code is not None
+    if not receipt["writers_reconciled"]:
+        receipt["gaps"].append("native lane or outer process cleanup has not been established")
     receipt["execution_complete"] = not receipt["gaps"]
-    receipt["writers_reconciled"] = child_gone and error is None and code is not None
     return receipt

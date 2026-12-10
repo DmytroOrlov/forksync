@@ -934,6 +934,7 @@ def observe_turn(
     expected_identity: Mapping[str, str],
     wait_seconds: float,
     message_bounds: Mapping[str, int] | None = None,
+    read_only: bool = False,
 ) -> TurnObservation:
     """Observe the terminal turn belonging to one already-dispatched prompt."""
 
@@ -948,12 +949,11 @@ def observe_turn(
                 stage="session",
                 next_action="interrupt and reconcile the session before retrying",
             )
-        try:
-            client.wait(
-                dispatch.session_id, deadline_seconds=min(remaining, 30.0)
-            )
-        except Hold:
-            pass
+        if not read_only:
+            try:
+                client.wait(dispatch.session_id, deadline_seconds=min(remaining, 30.0))
+            except Hold:
+                pass
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise Hold(
@@ -966,7 +966,7 @@ def observe_turn(
             deadline_seconds=min(remaining, 30.0),
             **(message_bounds or {}),
         )
-        if any(
+        if read_only or any(
             message.get("type") == "idle"
             and any(
                 earlier.get("id") == dispatch.prompt_message_id

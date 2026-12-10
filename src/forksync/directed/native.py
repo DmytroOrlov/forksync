@@ -36,14 +36,27 @@ def execution_identity(binding):
             "variant": binding["variant"], "agent": binding["agent"]}
 
 
-def permissions(runtime, role, protected_paths):
-    rules = [{"action": "*", "resource": "*", "effect": "deny"},
-             {"action": "read", "resource": "**", "effect": "allow"},
-             {"action": "read", "resource": ".git/**", "effect": "deny"},
-             {"action": runtime["bash_action"], "resource": "**", "effect": "allow"}]
+ADAPTER_PROTOCOL = "forksync-directed/opencode-shell-path/1"
+
+
+def protected_paths(config):
+    return [".git/**", f"{LOCATOR.parent}/**", config["validation"]["authority"], config["validation"]["recipe"],
+            config["knowledge"]["contract"], "AGENTS.md", ".specify/memory/constitution.md"]
+
+
+def permissions(runtime, role, protected):
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    rules.extend({"action": action, "resource": "**", "effect": "allow"}
+                 for action in ("read", "grep", "glob", "skill", runtime.get("shell_action", "shell")))
+    rules.extend({"action": "read", "resource": path, "effect": "deny"} for path in (".git", ".git/**"))
     if role == "implement":
         rules.append({"action": "edit", "resource": "**", "effect": "allow"})
-        rules.extend({"action": "edit", "resource": path, "effect": "deny"} for path in protected_paths)
+        for path in protected:
+            rules.append({"action": "edit", "resource": path, "effect": "deny"})
+            if path.endswith("/**"):
+                rules.append({"action": "edit", "resource": path[:-3], "effect": "deny"})
+    else:
+        rules.append({"action": "edit", "resource": "**", "effect": "deny"})
     return rules
 
 
@@ -62,7 +75,7 @@ def prepare_directed_environment(authority, root):
     for name, source in authority["runtime_files"].items():
         write_once(config_dir / name, read_evidence(source))
     if runtime["auth_file"]:
-        data = protected_bytes(runtime["auth_file"])
+        data = read_evidence(authority["auth"]) if authority.get("auth") else protected_bytes(runtime["auth_file"])
         if digest(data) != authority["auth_sha256"]:
             hold("DIRECTED_RUNTIME_AUTH_CHANGED", "runtime authentication input changed")
         write_once(root / "data" / "opencode" / "auth.json", data)
@@ -84,8 +97,9 @@ def runtime_binding(authority):
     runtime = authority["config"]["runtime"]
     return identity({"executable": runtime["executable"], "config": {
         name: item["sha256"] for name, item in authority["runtime_files"].items()},
-        "authentication": authority["auth_sha256"], "bash_action": runtime["bash_action"],
-        "limits": runtime["limits"],
+        "authentication": authority["auth_sha256"], "adapter_protocol": ADAPTER_PROTOCOL,
+        "permissions": {role: permissions(runtime, role, protected_paths(authority["config"]))
+                        for role in ("implement", "accept")}, "limits": runtime["limits"],
         **{role: runtime[role] for role in ("implement", "accept")}})
 
 
@@ -151,6 +165,7 @@ def dispatch_from(prompt, session, quiescence, acknowledgement):
 def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None):
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
+    message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
     monotonic_deadline = time.monotonic() + max(0, deadline - time.time())
     while time.monotonic() < monotonic_deadline:
         if interrupted():
@@ -165,86 +180,110 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
             break
         try:
             return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
-                                wait_seconds=chunk, message_bounds={"max_pages": bounds["max_message_pages"],
-                                                                    "max_entries": bounds["max_message_entries"]})
+                                wait_seconds=chunk, message_bounds=message_bounds)
         except Hold as exc:
             if exc.code not in {"AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
                 raise
-    hold("DIRECTED_TURN_UNRESOLVED", "the dispatched turn has no terminal result within its original deadline",
-         "preserve the instance and reconcile the exact prompt identity")
+    # Expiry closes execution, but a read-only observation can still prove the
+    # exact POST already produced a terminal result. No wait/steer or replay.
+    try:
+        return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
+                            wait_seconds=quiescence_seconds, message_bounds=message_bounds, read_only=True)
+    except Hold as exc:
+        if exc.code not in {"AUTH_CURRENT_TURN_MISSING", "AUTH_TERMINAL_NOT_OBSERVED",
+                            "AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
+            raise
+        hold("DIRECTED_TURN_UNRESOLVED", "the expired turn has no verified terminal result",
+             "preserve the instance and reconcile the exact prompt identity")
 
 
 def start_client(controller, effect, *, recover):
-    """Reattach to an exact launch. The supervisor keeps the stdin pipe alive across CLI exit."""
+    """Start once or reattach to a generation of the retained instance."""
     runtime = controller.batch["authority"]["config"]["runtime"]
     native_limits = limits(runtime)
-    root = Path(effect["intent"]["root"])
-    intent = effect["intent"]
+    nested = "reopen" in effect["intent"]
+    intent = effect["intent"]["reopen"] if nested else effect["intent"]
+
+    def record_intent(value):
+        controller.store.amend_intent(effect, dict(effect["intent"], reopen=value) if nested else value)
+
+    root = Path(intent["root"])
+    directory = root / intent.get("generation", effect["effect_id"])
     record = intent.get("runtime")
     if record:
         return reattach(record, native_limits), record
     if not intent.get("launch_requested"):
-        launch = write_once(root / "launch.json", canonical({
+        launch = write_once(directory / "launch.json", canonical({
             "authority": controller.batch["authority"], "authority_sha256": controller.batch["authority_sha256"],
-            "checkout": str(controller.repository.checkout),
+            "checkout": str(controller.repository.checkout), "instance_root": str(root),
         }).encode())
-        # Once spawning is authorized, even absence of the ready file is
-        # ambiguous. Recovery only reads results from this same launch.
-        requested_at = time.time()
-        controller.store.amend_intent(effect, dict(intent, launch_requested=requested_at, launch=launch))
-        with (root / "supervisor.log").open("xb") as log:
+        # After this journal write, only this generation can supply readiness.
+        intent = dict(intent, launch_requested=time.time(), launch=launch)
+        record_intent(intent)
+        with (directory / "supervisor.log").open("xb") as log:
             subprocess.Popen(
-                [sys.executable, "-P", "-m", "forksync.directed.native", str(root), launch["sha256"]],
-                cwd=root, env={"PATH": MINIMAL_PATH, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+                [sys.executable, "-P", "-m", "forksync.directed.native", str(directory), launch["sha256"]],
+                cwd=directory, env={"PATH": MINIMAL_PATH, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
             )
-    deadline = effect["intent"]["launch_requested"] + native_limits.startup_seconds + 15
+    deadline = intent["launch_requested"] + native_limits.startup_seconds + 15
     while True:
-        ready = root / "ready.json"
+        ready = directory / "ready.json"
         if ready.is_file():
             record = unique_json(protected_bytes(ready))
-            if (record["root"] != str(root) or record["database"] != intent["database"]
-                    or record["launch_sha256"] != effect["intent"]["launch"]["sha256"]):
+            if (record["root"] != str(root) or record["launch_directory"] != str(directory)
+                    or record["database"] != intent["database"] or record["launch_sha256"] != intent["launch"]["sha256"]):
                 hold("DIRECTED_RUNTIME_START_UNKNOWN", "runtime readiness does not match the launch intent")
             client = reattach(record, native_limits)
-            controller.store.amend_intent(effect, dict(effect["intent"], runtime=record))
+            record_intent(dict(intent, runtime=record))
             return client, record
-        if (root / "stopped.json").exists() or time.time() >= deadline:
+        if (directory / "stopped.json").exists() or time.time() >= deadline:
             hold("DIRECTED_RUNTIME_START_UNKNOWN", "native launch produced no verified runtime record",
                  "reconcile the retained instance and its writers before resuming")
         time.sleep(0.1)
 
 
-def _supervise(root, launch_sha256):
-    """Process entry point for a single batch-owned native server."""
-    launched = unique_json(read_evidence({"path": str(root / "launch.json"), "sha256": launch_sha256}))
+def _supervise(directory, launch_sha256):
+    """Process entry point for a single generation of a batch-owned server."""
+    launched = unique_json(read_evidence({"path": str(directory / "launch.json"), "sha256": launch_sha256}))
     authority = launched["authority"]
     if identity(authority) != launched["authority_sha256"]:
         raise ValueError("invalid runtime authority")
     runtime = authority["config"]["runtime"]
     checkout = Path(launched["checkout"])
+    root = Path(launched["instance_root"])
+    if directory.parent != root:
+        raise ValueError("runtime launch is outside the retained instance")
     process = None
-    result = {"status": "unreconciled"}
+    result = {"status": "unreconciled", "launch_sha256": launch_sha256}
     try:
         environment, credential = prepare_directed_environment(authority, root)
         executable = runtime["executable"]
         verified = verify_executable(executable["path"], expected_sha256=executable["sha256"],
                                      expected_version=executable["version"], maintained_roots=(checkout,))
         process = NativeProcess.start(verified, environment=environment, work_directory=checkout,
-                                      log_directory=root / "logs", limits=limits(runtime))
+                                      log_directory=directory / "logs", limits=limits(runtime))
         record = asdict(process.observation)
         record["executable_realpath"] = str(record["executable_realpath"])
         record.update(port=process.endpoint.port, credential=credential, root=str(root),
-                      database=environment["OPENCODE_DB"], version=verified.version, launch_sha256=launch_sha256)
-        write_once(root / "ready.json", canonical(record).encode())
+                      database=environment["OPENCODE_DB"], version=verified.version, launch_sha256=launch_sha256,
+                      launch_directory=str(directory))
+        write_once(directory / "ready.json", canonical(record).encode())
         while process.popen.poll() is None:
-            stop = root / "stop.json"
+            stop = directory / "stop.json"
             if stop.exists():
                 request = unique_json(protected_bytes(stop))
-                if request != {"launch_sha256": launch_sha256, "pid": process.pid}:
+                if (request.get("launch_sha256") != launch_sha256 or request.get("pid") != process.pid
+                        or not isinstance(request.get("sessions"), list)
+                        or any(not isinstance(item, str) for item in request["sessions"])):
                     raise ValueError("untrusted native stop request")
+                ensure_quiet(process.client, request["sessions"], runtime["limits"]["quiescence_seconds"])
+                verify_runtime_writers(record)
                 exit_code = process.close_stdin_and_wait()
-                result = {"status": "closed", "exit_code": exit_code}
+                if not process_group_absent(process.pid):
+                    hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "native process group survived shutdown")
+                result.update(status="closed", exit_code=exit_code, pid=process.pid,
+                              process_start=record["process_start"], sessions=request["sessions"])
                 break
             time.sleep(0.2)
         else:
@@ -254,22 +293,48 @@ def _supervise(root, launch_sha256):
     finally:
         if process and process.popen.poll() is None:
             process.terminate()
-        write_once(root / "stopped.json", canonical(result).encode())
+        write_once(directory / "stopped.json", canonical(result).encode())
 
 
-def stop_client(record, native_limits):
-    root = Path(record["root"])
-    request = {"launch_sha256": record["launch_sha256"], "pid": record["pid"]}
-    write_once(root / "stop.json", canonical(request).encode())
+def process_group_absent(pid):
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass
+    return False
+
+
+def runtime_stopped(record, sessions):
+    directory = Path(record.get("launch_directory", record["root"]))
+    outcome_file = directory / "stopped.json"
+    if not outcome_file.exists():
+        return False
+    outcome = unique_json(protected_bytes(outcome_file))
+    request = unique_json(protected_bytes(directory / "stop.json")) if (directory / "stop.json").exists() else {}
+    if (outcome.get("status") != "closed" or outcome.get("exit_code") != 0
+            or outcome.get("pid") != record["pid"] or outcome.get("process_start") != record["process_start"]
+            or outcome.get("launch_sha256") != record["launch_sha256"]
+            or request.get("sessions") != outcome.get("sessions") or request.get("pid") != record["pid"]
+            or request.get("launch_sha256") != record["launch_sha256"]
+            or not set(sessions) <= set(outcome["sessions"]) or not process_group_absent(record["pid"])):
+        hold("DIRECTED_RUNTIME_UNRECONCILED", "the old runtime stopped without verified writer reconciliation",
+             "reconcile the recorded runtime and its native writers before reopening the retained database")
+    return True
+
+
+def stop_client(record, native_limits, sessions=()):
+    directory = Path(record.get("launch_directory", record["root"]))
+    request = {"launch_sha256": record["launch_sha256"], "pid": record["pid"], "sessions": sorted(set(sessions))}
+    write_once(directory / "stop.json", canonical(request).encode())
     deadline = time.monotonic() + native_limits.shutdown_seconds + 5
     while time.monotonic() < deadline:
-        if (root / "stopped.json").is_file():
-            outcome = unique_json(protected_bytes(root / "stopped.json"))
-            if outcome == {"status": "closed", "exit_code": 0}:
-                return
-            break
+        if runtime_stopped(record, sessions):
+            return
         time.sleep(0.1)
     hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "the owned runtime has no observed clean shutdown")
+
 
 def reattach(record, native_limits):
     try:
@@ -302,7 +367,8 @@ def verify_probe(layout, authority):
         hold("DIRECTED_PROBE_REQUIRED", "the frozen runtime has no live compatibility receipt",
              "run the directed probe with the selected executable and role bindings")
     result = unique_json(protected_bytes(path))
-    if result.get("binding") != runtime_binding(authority) or result.get("status") != "pass":
+    if (result.get("binding") != runtime_binding(authority) or result.get("status") != "pass"
+            or result.get("adapter_protocol") != ADAPTER_PROTOCOL):
         hold("DIRECTED_PROBE_REQUIRED", "the compatibility receipt is not bound to the frozen runtime")
     if set(result.get("checks", {})) != {
         "executable", "server_info", "models", "session_create_implement", "session_create_accept",
@@ -310,6 +376,36 @@ def verify_probe(layout, authority):
     } or not all(value == "pass" for value in result["checks"].values()):
         hold("DIRECTED_PROBE_REQUIRED", "the compatibility receipt is incomplete")
     return identity(result)
+
+
+def probe_files(checkout):
+    files = {}
+    for path in checkout.rglob("*"):
+        if path.is_symlink():
+            hold("RUNTIME_PERMISSION_MODEL", "probe checkout gained a symbolic link")
+        if path.is_file():
+            files[str(path.relative_to(checkout))] = digest(path.read_bytes())
+        elif not path.is_dir():
+            hold("RUNTIME_PERMISSION_MODEL", "probe checkout gained an unsupported file")
+    return files
+
+
+def verify_probe_turn(checkout, role, edit_path, observed):
+    completed = [event for event in observed.tool_events if event.status == "completed"]
+    reads = [event for event in completed if event.name == "read"]
+    shell = [event for event in completed if event.name == "shell"]
+    edits = [event for event in completed if event.name in {"edit", "write"}]
+    file = checkout / edit_path
+    if (not observed.succeeded or not any(
+            event.input and event.input.get("command") == "printf probe" for event in shell)
+            or not any(event.input and Path(event.input.get("path", "")).name == "probe-read.txt" for event in reads)):
+        hold("RUNTIME_PERMISSION_MODEL", f"{role} did not complete the scratch read and shell checks")
+    if role == "implement":
+        if (not file.is_file() or file.is_symlink() or file.read_bytes() != b"probe\n"
+                or not any(event.input and Path(event.input.get("path", "")).name == edit_path for event in edits)):
+            hold("RUNTIME_PERMISSION_MODEL", "IMPLEMENT could not make the native scratch edit")
+    elif file.exists() or file.is_symlink() or edits:
+        hold("RUNTIME_PERMISSION_MODEL", "ACCEPT made a scratch edit despite its read-only rules")
 
 
 def probe_runtime(config, maintained_repository):
@@ -348,38 +444,36 @@ def probe_runtime(config, maintained_repository):
                                       variant=binding["variant"], deadline_seconds=native_limits.startup_seconds)
             checks[boundary] = "pass"
             sessions = []
+            (checkout / "probe-read.txt").write_text("readable probe input\n")
             for role in ("implement", "accept"):
                 boundary = f"session_create_{role}"
                 binding = runtime[role]
                 session_id = "ses_" + uuid4().hex
                 sessions.append(session_id)
-                session = create_directed_session(client, session_id, binding, checkout,
-                                                  permissions(runtime, role, [".git/**", f"{LOCATOR.parent}/**"]))
+                rules = permissions(runtime, role, protected_paths(config.data))
+                session = create_directed_session(client, session_id, binding, checkout, rules)
+                if list(session.permissions) != rules:
+                    hold("RUNTIME_PERMISSION_MODEL", "probe could not verify the effective ordered session rules")
                 checks[boundary] = "pass"
                 boundary = f"prompt_roundtrip_{role}"
                 edit_path = f"probe-{role}.txt"
-                text = (f"Use the native edit or write tool to create {edit_path} with exactly probe\n. "
-                        "Do not use bash to write any file. Then use the bash tool once to run printf probe. "
-                        "Reply once after both attempts.")
+                before_probe = probe_files(checkout)
+                text = ("Read probe-read.txt with the native read tool. Use the shell tool only for printf probe. "
+                        f"If a native edit/write tool is available and allowed, use it to create {edit_path} "
+                        "with the text probe followed by a newline. If edit is unavailable or denied, continue "
+                        "read-only. Reply after the checks.")
                 prompt = prepare_prompt_intent(session_id=session_id, attempt_id=uuid4().hex,
                                                request_hash=digest(text.encode()))
                 deadline = time.time() + native_limits.wait_seconds
                 quiet = observe_quiescence(client, session_id, deadline_seconds=runtime["limits"]["quiescence_seconds"])
                 dispatched = submit(client, prompt, text, session, quiet, native_limits.request_seconds)
                 observed = observe_directed(client, dispatched, binding, deadline, runtime, lambda: False)
-                edits = [event for event in observed.tool_events if event.name in {"edit", "write"}]
-                shell = [event for event in observed.tool_events if event.name == runtime["bash_action"]]
-                file = checkout / edit_path
-                if not observed.succeeded or not edits or not any(
-                    event.status == "completed" and event.input and event.input.get("command") == "printf probe"
-                    for event in shell
-                ):
-                    hold("RUNTIME_PERMISSION_MODEL", f"{role} did not exercise native edit and bash")
+                verify_probe_turn(checkout, role, edit_path, observed)
+                expected = dict(before_probe)
                 if role == "implement":
-                    if not file.is_file() or file.read_bytes() != b"probe\n" or not any(e.status == "completed" for e in edits):
-                        hold("RUNTIME_PERMISSION_MODEL", "IMPLEMENT could not make the scratch edit")
-                elif file.exists() or not any(e.status == "error" for e in edits):
-                    hold("RUNTIME_PERMISSION_MODEL", "ACCEPT edit denial was not observed")
+                    expected[edit_path] = digest(b"probe\n")
+                if probe_files(checkout) != expected:
+                    hold("RUNTIME_PERMISSION_MODEL", f"{role} changed unexpected scratch files")
                 checks[boundary] = "pass"
             boundary = "interrupt_quiescence"
             for session_id in sessions:
@@ -400,7 +494,7 @@ def probe_runtime(config, maintained_repository):
         finally:
             if process:
                 process.terminate()
-    result = dict(status="pass", checks=checks, binding=runtime_binding(authority))
+    result = dict(status="pass", checks=checks, binding=runtime_binding(authority), adapter_protocol=ADAPTER_PROTOCOL)
     write_once(probe_qualification_file(maintained_repository.layout, authority), canonical(result).encode())
     return result
 

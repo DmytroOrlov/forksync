@@ -114,9 +114,9 @@ def git_step(controller, kind):
         runtime = details["runtime"]
         if runtime:
             from .native import limits, stop_client
-            if not (Path(runtime["root"]) / "stop.json").exists():
+            if not (Path(runtime.get("launch_directory", runtime["root"])) / "stop.json").exists():
                 controller.require_quiet()
-            stop_client(runtime, limits(controller.runtime))
+            stop_client(runtime, limits(controller.runtime), details["session_history"])
         if repository.observe().branch != destination:
             exact_workspace(repository, work, commit, details["final_candidate"]["tree"])
             repository.run(["switch", "--no-overwrite-ignore", destination])
@@ -155,6 +155,8 @@ def git_step(controller, kind):
     if kind == "checkpoint":
         controller.require_quiet()
         delta = details["attributable_delta"]
+        if not pending and delta.get("git_identity") != controller.git_identity():
+            hold("DIRECTED_UNKNOWN_WORK", "Git state changed after terminal checkpoint admission")
         effect = pending or store.begin(batch, kind, {"workspace": delta["workspace"], "old": anchor,
                                                      "source_turn_id": delta["turn_id"], "branch": work})
         intent = effect["intent"]

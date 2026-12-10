@@ -60,11 +60,15 @@ def relative(value):
     return value
 
 
-def external(value, checkout, *, directory=False):
+def external(value, checkout, *, directory=False, frozen=None):
     path = Path(string(value))
-    resolved = path.resolve(strict=True)
+    resolved = path.resolve(strict=frozen is None)
+    if frozen is not None and str(resolved) != frozen:
+        raise ValueError("external input path differs from the frozen configuration")
     if not path.is_absolute() or path.is_relative_to(checkout) or resolved.is_relative_to(checkout):
         raise ValueError("expected absolute path outside the checkout")
+    if frozen is not None:
+        return frozen
     if directory:
         if not resolved.is_dir():
             raise ValueError("expected directory")
@@ -83,14 +87,14 @@ class DirectedConfig:
                          if key != "quiescence_seconds"})
 
     @classmethod
-    def load(cls, path, repository, accepted=None):
+    def load(cls, path, repository, accepted=None, *, frozen=None):
         try:
-            return cls(_load(path, repository, accepted))
+            return cls(_load(path, repository, accepted, frozen))
         except (OSError, ValueError, TypeError, KeyError, OverflowError, ForksyncError) as exc:
             hold("DIRECTED_CONFIG_INVALID", str(exc), "supply the exact qualified directed configuration")
 
 
-def _load(path, repository, accepted):
+def _load(path, repository, accepted, frozen):
     checkout = repository.checkout
     data = shape(unique_json(protected_bytes(external(str(Path(path).absolute()), checkout))),
                  "schema_version project_id checkout endpoint destination_branch knowledge validation runtime limits",
@@ -132,17 +136,20 @@ def _load(path, repository, accepted):
     if type(policy["allow_inherited_preexisting"]) is not bool or not isinstance(policy["reference_receipts"], list):
         raise ValueError("invalid reference policy")
     references = []
+    frozen_references = {entry["id"]: entry for entry in
+                         frozen["validation"]["policy"]["reference_receipts"]} if frozen else {}
     for entry in policy["reference_receipts"]:
         shape(entry, "id path sha256 candidate_commit candidate_tree", "observations_path observations_sha256")
         references.append(string(entry["id"]))
         for key in ("candidate_commit", "candidate_tree"):
             string(entry[key], OID)
         string(entry["sha256"], SHA256)
-        entry["path"] = external(entry["path"], checkout)
+        known = frozen_references.get(entry["id"], {})
+        entry["path"] = external(entry["path"], checkout, frozen=known.get("path"))
         observation_path = entry.setdefault("observations_path", None)
         observation_hash = entry.setdefault("observations_sha256", None)
         if observation_path is not None or observation_hash is not None:
-            entry["observations_path"] = external(observation_path, checkout)
+            entry["observations_path"] = external(observation_path, checkout, frozen=known.get("observations_path"))
             string(observation_hash, SHA256)
     qualification = shape(policy["qualification"],
                           "accepted_upstream accepted_fork endpoint reference_receipt_ids approved_scope")
@@ -152,17 +159,20 @@ def _load(path, repository, accepted):
     string(qualification["approved_scope"])
     if sorted(strings(qualification["reference_receipt_ids"])) != sorted(references):
         raise ValueError("reference receipts do not match qualification")
-    runtime = shape(data["runtime"], "executable config_dir config_files auth_file bash_action implement accept limits")
+    runtime = shape(data["runtime"], "executable config_dir config_files auth_file implement accept limits", "shell_action")
     exe = shape(runtime["executable"], "path sha256 version")
     exe["path"] = external(exe["path"], checkout)
     string(exe["sha256"], SHA256)
     string(exe["version"])
-    runtime["config_dir"] = external(runtime["config_dir"], checkout, directory=True)
+    prior_runtime = frozen["runtime"] if frozen else {}
+    runtime["config_dir"] = external(runtime["config_dir"], checkout, directory=True,
+                                     frozen=prior_runtime.get("config_dir"))
     for name in strings(runtime["config_files"]):
         relative(name)
     if runtime["auth_file"] is not None:
-        runtime["auth_file"] = external(runtime["auth_file"], checkout)
-    string(runtime["bash_action"])
+        runtime["auth_file"] = external(runtime["auth_file"], checkout, frozen=prior_runtime.get("auth_file"))
+    if runtime.setdefault("shell_action", "shell") != "shell":
+        raise ValueError("directed OpenCode requires the shell permission action")
     for role in INSTRUCTIONS:
         for value in shape(runtime[role], "agent provider_id model_id variant").values():
             string(value)
@@ -177,7 +187,8 @@ def _load(path, repository, accepted):
         instruction = shape(supplied.setdefault(role, {"sha256": expected}), "sha256", "path")
         path_value = instruction.setdefault("path", None)
         if path_value not in (None, "<packaged default>"):
-            instruction["path"] = external(path_value, checkout)
+            prior = frozen["instructions"][role]["path"] if frozen else None
+            instruction["path"] = external(path_value, checkout, frozen=prior)
         else:
             instruction["path"] = None
         if instruction["sha256"] != expected:
@@ -230,7 +241,8 @@ def freeze(config, repository, path):
     for name in runtime["config_files"]:
         data = protected_bytes(Path(runtime["config_dir"]) / name)
         runtime_files[name] = write_once(path / "runtime-config" / name, data)
-    auth_hash = digest(protected_bytes(runtime["auth_file"])) if runtime["auth_file"] else None
+    auth = write_once(path / "runtime-auth", protected_bytes(runtime["auth_file"])) if runtime["auth_file"] else None
+    auth_hash = auth["sha256"] if auth else None
     references = {}
     reference_sources = set()
     for index, reference in enumerate(values["validation"]["policy"]["reference_receipts"]):
@@ -257,7 +269,7 @@ def freeze(config, repository, path):
         raise ValueError("qualification requires complete F0 and endpoint or ultimate-target reference evidence")
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      recipe=recipe, recipe_metadata_sha256=identity(recipe), profile=profile,
-                     runtime_files=runtime_files, auth_sha256=auth_hash, references=references)
+                     runtime_files=runtime_files, auth_sha256=auth_hash, auth=auth, references=references)
     write_once(path / "authority.json", canonical(authority).encode())
     return authority
 
@@ -274,6 +286,8 @@ def verify_originals(authority):
         for name in ("documents", "instructions", "runtime_files"):
             for ref in authority[name].values():
                 read_evidence(ref)
+        if authority.get("auth"):
+            read_evidence(authority["auth"])
         for reference in authority["references"].values():
             read_evidence(reference["archive"])
             if reference["inventory"]:

@@ -22,6 +22,9 @@ ACCEPT = {
     }], "missing_evidence": [], "resolved_finding_ids": [], "validation_dispositions": [{
         "receipt_id": "...", "observation_id": "...", "kind": "inherited_preexisting",
         "reference_receipt_id": "...", "reference_observation_id": "...",
+    }], "coverage_dispositions": [{
+        "receipt_id": "...", "coverage_id": "...", "command_id": "...",
+        "replacement": {"file": "...", "name": "..."}, "assessment": "equivalent or stronger decisive coverage",
     }], "knowledge_proposals": {},
 }
 
@@ -35,6 +38,9 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
         value = unique_json(matches[0][2])
         role = invocation["role"]
         schema = IMPLEMENT if role == "implement" else ACCEPT
+        # Previously recorded complete envelopes remain usable when there is no coverage change.
+        if role == "accept":
+            value.setdefault("coverage_dispositions", [])
         shape(value, " ".join(schema))
         if value["schema_version"] != schema["schema_version"]:
             raise ValueError("result schema version differs")
@@ -65,7 +71,7 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
             strings(value["missing_evidence"])
             if not set(strings(value["resolved_finding_ids"])) <= open_ids:
                 raise ValueError("review cites unknown findings")
-            if not isinstance(value["findings"], list) or not isinstance(value["validation_dispositions"], list):
+            if not all(isinstance(value[key], list) for key in ("findings", "validation_dispositions", "coverage_dispositions")):
                 raise ValueError("review inventories must be lists")
             ids = set()
             blocking = False
@@ -205,7 +211,7 @@ def build_invocation(controller, role, turn_id, binding):
                 visible[name] = artifact
                 evidence[key] = str(directory / name)
         state["latest_validation"] = {
-            key: receipt[key] for key in ("receipt_id", "candidate_commit", "exit_code", "execution_complete")
+            key: receipt[key] for key in ("receipt_id", "candidate_commit", "exit_code", "execution_complete", "selection", "coverage_changes")
         } | evidence
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()

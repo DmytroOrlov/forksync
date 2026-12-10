@@ -29,8 +29,7 @@ def build_directed_repository(repository: DisposableRepository, *, conflict=True
     repository.write("feature.txt", b"base\n")
     for name in ("contract", "keepers", "seams", "validation"):
         repository.write(f"docs/{name}.md", f"# Fixture {name}\n".encode())
-    profile = dict(commands={"unit": dict(kind="bun", selection_sha256=identity(sorted(map(identity, CASE_IDENTITIES))),
-                                          skips=[])}, setup=[], exclusions=APPROVED_EXCLUSIONS, tools={})
+    profile = dict(commands={"unit": dict(kind="bun", skips=[])}, setup=[], exclusions=APPROVED_EXCLUSIONS, tools={})
     repository.write("docs/validation.md", ("# Fixture validation\n```forksync-validation-profile\n"
                      + canonical(profile) + "\n```\n").encode())
     repository.write("AGENTS.md", b"# Fixture instructions\n")
@@ -121,7 +120,7 @@ class ScriptedNative:
             for index, (path, data) in enumerate(changes.items()):
                 self.repository.write(path, data)
                 content.append({"type": "tool", "id": f"tool-{index}", "name": "write",
-                                "state": {"status": "completed", "input": {"filePath": path, "content": data.decode()}}})
+                                "state": {"status": "completed", "input": {"path": path, "content": data.decode()}}})
             if isinstance(result, dict):
                 result = "\x60\x60\x60json\n" + canonical(result) + "\n\x60\x60\x60"
             if result is not None:
@@ -155,7 +154,7 @@ def review(state, **changes):
     candidate = state["final_candidate"]
     return dict(results.ACCEPT, purpose=state["review_purpose"], scope=state["review_scope"],
                 verdict="pass", candidate_commit=candidate["commit"], candidate_tree=candidate["tree"],
-                findings=[], validation_dispositions=[]) | changes
+                findings=[], validation_dispositions=[], coverage_dispositions=[]) | changes
 
 
 class DirectedFixture:
@@ -180,9 +179,9 @@ class DirectedFixture:
                             environment={"FIXTURE_PROFILE": str(self.profile)}, timeout_seconds=20,
                             policy=dict(allow_inherited_preexisting=True, reference_receipts=[], qualification={})),
             runtime=dict(executable=dict(path=str(self.executable), sha256=digest(self.executable.read_bytes()), version="9.8.7"),
-                         config_dir=str(self.root), config_files=[], auth_file=None, bash_action="bash",
-                         implement=dict(agent="Build", provider_id="fixture", model_id="editor", variant="max"),
-                         accept=dict(agent="Plan", provider_id="fixture", model_id="reviewer", variant="max"),
+                         config_dir=str(self.root), config_files=[], auth_file=None, shell_action="shell",
+                         implement=dict(agent="build", provider_id="fixture", model_id="editor", variant="max"),
+                         accept=dict(agent="plan", provider_id="fixture", model_id="reviewer", variant="max"),
                          limits=dict(quiescence_seconds=0.1, wait_seconds=4, request_seconds=1)),
             limits=dict(max_model_turns=8, max_validation_runs=5), skip_implement=skip,
         )
@@ -222,12 +221,12 @@ class DirectedFixture:
             process.stdin.close()
         process.wait(timeout=5)
 
-    def stop_client(self, record, limits):
+    def stop_client(self, record, limits, sessions=()):
         write_once(Path(record["root"]) / "stop.json", canonical({"pid": record["pid"]}).encode())
         self.stop_process(self.native_processes[record["pid"]])
 
     def write_profile(self, **patches):
-        self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES, exclusions=APPROVED_EXCLUSIONS, **patches)))
+        self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES, exclusions=APPROVED_EXCLUSIONS) | patches))
 
     def write_config(self, *, omit_pair=False):
         args = self.config
@@ -248,7 +247,8 @@ class DirectedFixture:
             "executable", "server_info", "models", "session_create_implement", "session_create_accept",
             "prompt_roundtrip_implement", "prompt_roundtrip_accept", "interrupt_quiescence", "export",
         )}
-        receipt = dict(status="pass", checks=checks, binding=native.runtime_binding(authority))
+        receipt = dict(status="pass", checks=checks, binding=native.runtime_binding(authority),
+                       adapter_protocol=native.ADAPTER_PROTOCOL)
         write_once(native.probe_qualification_file(repository.layout, authority), canonical(receipt).encode())
 
     def command(self, name, *args):
@@ -268,13 +268,13 @@ class DirectedFixture:
         with DirectedStore(GitRepository.open(self.repository.path).layout) as store:
             return store.batch()
 
-    def frozen_references(self, *failures):
-        self.write_profile(failures=failures)
+    def frozen_references(self, *failures, selections=None):
         prior = self.repository.text("branch", "--show-current")
         references = []
         try:
             for name, key in (("f0", "accepted_fork"), ("endpoint", "endpoint")):
                 source = self.config[key]
+                self.write_profile(failures=failures, identities=selections[name] if selections else CASE_IDENTITIES)
                 self.repository.git("switch", "--detach", source)
                 # The project-run authority comes from F0, where the fixture recipe is tracked.
                 recipe = self.root / "reference-recipe.py"

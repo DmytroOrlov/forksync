@@ -25,21 +25,27 @@ def main():
     receipt = dict(status="NATIVE_PROFILE_RESULTS_COLLECTED", error=None, pending=[],
                    source=source, exit=exit_code, tools={}, baseline_exclusions=profile["exclusions"],
                    recipe_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
-    selections = profile["identities"]
+    selections = profile.get("executed_identities", profile["identities"])
+    skips = profile.get("skips", [])
+    discovered = json.dumps(dict(source=source, command_id="unit", identities=profile["identities"])).encode()
     commands = [dict(id="unit", kind="bun", source=source, exit=exit_code, cleanup_errors=[],
+                     ok=not failures and len(selections) > len(skips),
+                     test_ok=not failures and len(selections) > len(skips),
                      selection=dict(identities=selections, missing=[], unexpected=[]),
                      failure_ids=[item["id"] for item in failures],
-                     counts=dict(fail=len(failures), **{"pass": len(selections) - len(failures)}), skips=[],
+                     counts=dict(fail=len(failures), skip=len(skips), **{"pass": len(selections) - len(failures) - len(skips)}), skips=skips,
                      log="native.json", sha256=hashlib.sha256(raw).hexdigest(),
                      argv=["fixture-test"], cwd=os.getcwd(), environment={})]
     receipt.update(profile.get("receipt_patch", {}))
     commands[0].update(profile.get("command_patch", {}))
     if profile.get("omit_commands"):
         commands = []
-    observations = dict(expected_commands=["unit"], failures=failures, gaps=[])
+    observations = dict(expected_commands=["unit"], failures=failures, gaps=[],
+                        discovery={"unit": dict(member="discovery.json", sha256=hashlib.sha256(discovered).hexdigest())})
     output = Path(os.environ["FIXTURE_PROFILE"]).parent / f"{head}.zip"
     with zipfile.ZipFile(output, "w") as archive:
         archive.writestr("native.json", raw)
+        archive.writestr("discovery.json", discovered)
         for name, value in (("receipt", receipt), ("commands", commands), ("observations", observations)):
             if name not in profile.get("omit_members", []):
                 archive.writestr(f"{name}.json", json.dumps(value))
