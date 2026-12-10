@@ -8,12 +8,12 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-v0.2 is under design. Implementation has not been authorized.
+v0.2 is entering directed-maintenance product planning. See [the first feature specification](specs/001-directed-maintenance/spec.md) and [the product transition decision](docs/v0.2-experiment/coordination.md#product-transition-2026-12-10). Controller implementation remains subject to operator approval of the plan. Another manual migration is not a prerequisite for development.
 
 The design baseline records the established product intent,
 maintenance loops, engineering principles, and open questions.
 
-The active research direction is [quality hypotheses](docs/v0.2-experiment/quality-hypotheses.md#order-of-work-and-boundaries).
+The completed research series and its limitations are recorded in [quality hypotheses](docs/v0.2-experiment/quality-hypotheses.md#order-of-work-and-boundaries). The next real migration through the directed controller is the delivery experiment.
 The [pilot observations](docs/v0.2-experiment/pilot-63-results.md), [confirmed transport reference](docs/v0.2-experiment/post017-comparison.md), and [live 017 observations](docs/v0.2-experiment/live-017-autonomous-convergence.md) retain experimental results and limitations. These are evidence, not migration-agent instructions. Raw native evidence is local under the ignored `evidence/` directory.
 
 ## Existing implementation
