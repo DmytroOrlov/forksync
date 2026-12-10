@@ -38,13 +38,22 @@ def main():
                      argv=["fixture-test"], cwd=os.getcwd(), environment={})]
     receipt.update(profile.get("receipt_patch", {}))
     commands[0].update(profile.get("command_patch", {}))
+    if profile.get("stop_before_lanes"):
+        commands = []
+    receipt["native_finalization"] = dict(
+        commands_sha256=hashlib.sha256(json.dumps(commands).encode()).hexdigest(),
+        stability_server_launched="stability_server" in receipt,
+        not_launched=["unit"] if profile.get("stop_before_lanes") else [],
+    )
+    if profile.get("finalization_patch"):
+        receipt["native_finalization"].update(profile["finalization_patch"])
     if profile.get("omit_commands"):
         commands = []
     observations = dict(expected_commands=["unit"], failures=failures, gaps=[],
                         discovery={"unit": dict(member="discovery.json", sha256=hashlib.sha256(discovered).hexdigest())})
     output = Path(os.environ["FIXTURE_PROFILE"]).parent / f"{head}.zip"
     with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr("native.json", raw)
+        archive.writestr("native.json", raw + b"corrupt" if profile.get("corrupt_command_log") else raw)
         archive.writestr("discovery.json", discovered)
         for name, value in (("receipt", receipt), ("commands", commands), ("observations", observations)):
             if name not in profile.get("omit_members", []):

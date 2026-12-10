@@ -46,6 +46,77 @@ class DirectedEndToEnd(unittest.TestCase):
             self.assertEqual(result["consumption"]["validation_runs"], 1)
             self.assertNotEqual(fixture.destination(), fixture.f0)
 
+    def test_accept_reads_factual_draft_reference_and_focused_command_evidence(self):
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tests.support.directed_fixture import CASE_IDENTITIES
+
+        with DirectedFixture() as fixture:
+            fixture.reference(CASE_IDENTITIES[0])
+            fixture.write_profile()
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(lambda state: implement(state, changes={"feature.txt": b"resolved\n"}))
+
+            def assess(state):
+                draft = json.loads(Path(state["draft"]["evidence_ref"]).read_text())
+                self.assertTrue(draft["conflicted_paths"])
+                self.assertTrue(draft["stages"])
+                ref = state["reference_evidence"]["f0"]
+                self.assertEqual(ref["candidate_commit"], fixture.f0)
+                self.assertEqual(ref["candidate_tree"], fixture.repository.rev_parse(fixture.f0 + "^{tree}"))
+                self.assertEqual(ref["failure_observation_ids"], ["failure-0"])
+                self.assertTrue(Path(ref["archive"]).is_file())
+                latest = state["latest_validation"]
+                self.assertEqual(latest["candidate_commit"], state["final_candidate"]["commit"])
+                self.assertTrue(latest["receipt_id"])
+                self.assertNotIn("selection", latest)
+                self.assertTrue(json.loads(Path(latest["coverage_ref"]).read_text())["selection"])
+                engineering, = json.loads(Path(state["history"]).read_text())
+                focused = json.loads(Path(engineering["focused_commands"]).read_text())
+                self.assertEqual(focused["turn_id"], engineering["turn_id"])
+                self.assertEqual(focused["prompt_message_id"], fixture.native.calls[0]["id"])
+                self.assertEqual(focused["admission_checkpoint"]["commit"], state["draft"]["commit"])
+                self.assertNotEqual(focused["workspace_before_sha256"], focused["workspace_terminal_sha256"])
+                self.assertIsNone(focused["source_at_command"])
+                command, = focused["commands"]
+                self.assertEqual((command["command"], command["exit_code"]), ("fixture-test focused", 7))
+                return review(state)
+
+            fixture.native.steps.append(assess)
+            original_messages = fixture.native.messages
+
+            def add_shell_events(*args, **kwargs):
+                messages = original_messages(*args, **kwargs)
+                if len(fixture.native.calls) == 1 and len(messages) == 3:
+                    content = messages[1]["content"]
+                    if not any(part.get("id") == "focused" for part in content):
+                        for identifier in ("focused", "status-only"):
+                            content.append(dict(type="tool", id=identifier, name="shell", state=dict(
+                                status="completed", input={"command": "fixture-test " + identifier},
+                            )))
+                return messages
+
+            original_export = fixture.native.export_session
+
+            def export(session_id):
+                result = original_export(session_id)
+                if len(fixture.native.calls) == 1:
+                    messages = result["messages"]
+                    assistant = messages[1]
+                    focused = next(part for part in assistant["content"] if part.get("id") == "focused")
+                    part = dict(focused, state=dict(focused["state"], metadata={"exit": 7}))
+                    result["messages"] = [messages[0], dict(assistant, content=[part] + assistant["content"]),
+                                          dict(assistant, id="stale-assistant", content=[part]), messages[2]]
+                return result
+
+            with (patch.object(fixture.native, "messages", side_effect=add_shell_events),
+                  patch.object(fixture.native, "export_session", side_effect=export)):
+                code, result = fixture.command("run")
+            self.assertEqual(code, 0, result)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+
     def test_installed_wheel_contains_exact_frozen_instructions(self):
         import os
         from pathlib import Path

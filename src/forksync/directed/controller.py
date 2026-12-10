@@ -16,7 +16,7 @@ from ..store import RepositoryLock
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
 from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
-from .results import build_invocation, check_locator, parse_result, publish_inputs
+from .results import build_invocation, check_locator, focused_command_outcomes, parse_result, publish_inputs
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import execute_recipe, validate_coverage_dispositions, validate_dispositions
 
@@ -331,11 +331,11 @@ class Controller:
             hold("DIRECTED_SESSION_IDENTITY_CHANGED", "session creation intent conflicts with current authority")
         if intent["requested"]:
             try:
-                session = native.verify_session(client, session_id, binding, self.repository.checkout)
+                session = native.verify_session(client, session_id, binding, self.repository.checkout, rules)
             except (ForksyncError, KeyError) as exc:
+                if getattr(exc, "code", None) == "RUNTIME_PERMISSION_MODEL":
+                    raise
                 hold("DIRECTED_SESSION_CREATE_UNKNOWN", f"cannot reconcile session creation ({getattr(exc, 'code', 'missing')})")
-            if session.permissions and list(session.permissions) != rules:
-                hold("RUNTIME_PERMISSION_MODEL", "recovered session permissions differ")
         else:
             client.wait_for_model(self.repository.checkout, provider_id=binding["provider_id"],
                                   model_id=binding["model_id"], variant=binding["variant"],
@@ -398,9 +398,7 @@ class Controller:
             client = self.reopen_runtime(pending, self.details["runtime"])
             intent = pending["intent"]
         rules = native.permissions(self.runtime, role, self.protected_paths)
-        session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout)
-        if session.permissions and list(session.permissions) != rules:
-            hold("RUNTIME_PERMISSION_MODEL", "session permissions changed before dispatch")
+        session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout, rules)
         if not intent["sent"]:
             if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
                 hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed before prompt admission")
@@ -450,18 +448,25 @@ class Controller:
             self.store.amend_intent(pending, dict(pending["intent"], terminal_workspace=snapshot))
         try:
             report = self.store.receipt(self.batch["batch_id"], observation.assistant_text.encode(), "md")
-            native_export = self.store.receipt(self.batch["batch_id"],
-                                               self.json_bytes(export_session(client, prompt.session_id)))
+            exported = export_session(client, prompt.session_id)
+            native_export = self.store.receipt(self.batch["batch_id"], self.json_bytes(exported))
             observed = self.store.receipt(self.batch["batch_id"], self.json_bytes(observation.as_dict()))
         except (OSError, ValueError) as exc:
             hold("DIRECTED_TURN_EVIDENCE_MISSING", str(exc))
-        self.finish_turn(pending, observation, report, native_export, observed)
+        commands = focused_command_outcomes(exported, observation, self.runtime["shell_action"])
+        focused = self.store.receipt(self.batch["batch_id"], self.json_bytes(dict(
+            turn_id=invocation["turn_id"], prompt_message_id=prompt.prompt_message_id,
+            admission_checkpoint=invocation["manifest"]["checkpoint"],
+            workspace_before_sha256=identity(intent["before"]), workspace_terminal_sha256=identity(snapshot),
+            source_at_command=None, commands=commands,
+        ))) if commands else None
+        self.finish_turn(pending, observation, report, native_export, observed, focused)
 
     def is_protected(self, path):
         return any(path == pattern.removesuffix("/**") or path.startswith(pattern.removesuffix("/**") + "/")
                    for pattern in self.protected_paths)
 
-    def finish_turn(self, effect, observation, report, native_export, observed):
+    def finish_turn(self, effect, observation, report, native_export, observed, focused):
         intent = effect["intent"]
         invocation = intent["invocation"]
         role = invocation["role"]
@@ -484,6 +489,7 @@ class Controller:
         record = dict(invocation, batch_id=self.batch["batch_id"], effect_id=effect["effect_id"],
                       **intent["prompt"], status="incomplete" if blocker else "succeeded",
                       result=result, report=report, export=native_export, observation=observed,
+                      focused_commands=focused,
                       actual_binding=observation.identity, tool_event_count=len(observation.tool_events),
                       started_at=intent["started_at"], finished_at=time.time(),
                       active_seconds=max(0.0, time.time() - intent["started_at"]))
@@ -643,6 +649,7 @@ class Controller:
                 or manifest["authority_sha256"] != self.batch["authority_sha256"]
                 or manifest["references"] != self.authority["references"]
                 or manifest["knowledge"] != self.details["candidate_knowledge"]
+                or manifest.get("review_followup") != self.details.get("review_followup")
                 or manifest["probe_sha256"] != probe_hash
                 or manifest["findings"] != self.details["findings"]):
             hold("DIRECTED_EVIDENCE_STALE", "the final review evidence manifest changed")
@@ -675,10 +682,10 @@ class Controller:
                 or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
                 or not receipt["writers_reconciled"]):
             hold("DIRECTED_VALIDATION_STALE", "validation is not bound to the exact clean candidate and invocation")
-        validate_dispositions(receipt, result["validation_dispositions"], self.authority)
-        validate_coverage_dispositions(receipt, result["coverage_dispositions"])
         for key in ("archive", "stdout", "stderr", "observations_ref"):
             read_evidence(receipt[key])
+        validate_dispositions(receipt, result["validation_dispositions"], self.authority)
+        validate_coverage_dispositions(receipt, result["coverage_dispositions"], self.authority)
         open_blocking = {key for key, item in self.details["findings"].items()
                          if item["status"] != "closed" and item["payload"]["blocking"]}
         if not open_blocking <= set(result["resolved_finding_ids"]):
@@ -700,7 +707,17 @@ class Controller:
                 return
             if tip != intent["expected_old"]:
                 hold("DIRECTED_DESTINATION_MOVED", "destination now holds a third commit")
-        gate = self.evaluate_promotion_gate()
+        try:
+            gate = self.evaluate_promotion_gate()
+        except Hold as exc:
+            if pending is None and exc.code in {"DIRECTED_FAILURE_UNACCOUNTED", "DIRECTED_DISPOSITION_INVALID",
+                                                "DIRECTED_COVERAGE_UNACCOUNTED", "DIRECTED_FINDINGS_OPEN"}:
+                rejected = self.details["final_review"]
+                self.details["review_followup"] = dict(rejected_turn_id=rejected["turn_id"], **exc.as_dict())
+                self.details["final_review"] = None
+                self.batch["next_operation"] = "accept"
+                hold(exc.code, exc.message, "resume with independent ACCEPT on the retained candidate and receipt")
+            raise
         candidate = gate["candidate"]
         intent = dict(destination_ref=ref(branch), expected_old=old, new_value=candidate["commit"],
                       final_tree=candidate["tree"], gate_sha256=identity(gate), gate=gate)

@@ -152,13 +152,18 @@ def _load(path, repository, accepted, frozen):
             entry["observations_path"] = external(observation_path, checkout, frozen=known.get("observations_path"))
             string(observation_hash, SHA256)
     qualification = shape(policy["qualification"],
-                          "accepted_upstream accepted_fork endpoint reference_receipt_ids approved_scope")
+                          "accepted_upstream accepted_fork endpoint reference_receipt_ids approved_scope",
+                          "endpoint_applicable_reference_ids")
     for key in ("accepted_upstream", "accepted_fork", "endpoint"):
         if qualification[key] != data[key]:
             raise ValueError("qualification does not match the exact pair and endpoint")
     string(qualification["approved_scope"])
     if sorted(strings(qualification["reference_receipt_ids"])) != sorted(references):
         raise ValueError("reference receipts do not match qualification")
+    applicable = strings(qualification.get("endpoint_applicable_reference_ids", []))
+    if not set(applicable) <= {entry["id"] for entry in policy["reference_receipts"]
+                              if entry["candidate_commit"] == data["ultimate_target"]}:
+        raise ValueError("endpoint applicability must identify qualified target receipts")
     runtime = shape(data["runtime"], "executable config_dir config_files auth_file implement accept limits", "shell_action")
     exe = shape(runtime["executable"], "path sha256 version")
     exe["path"] = external(exe["path"], checkout)
@@ -265,8 +270,9 @@ def freeze(config, repository, path):
         references[reference["id"]] = dict(observed, archive=write_once(path / f"reference-{index}.zip", archive),
                                            inventory=separate_ref, candidate_commit=commit, candidate_tree=tree)
         reference_sources.add(commit)
-    if fork not in reference_sources or not ({values["endpoint"], values["ultimate_target"]} & reference_sources):
-        raise ValueError("qualification requires complete F0 and endpoint or ultimate-target reference evidence")
+    applicable = values["validation"]["policy"]["qualification"].get("endpoint_applicable_reference_ids", [])
+    if fork not in reference_sources or (values["endpoint"] not in reference_sources and not applicable):
+        raise ValueError("qualification requires complete F0 and applicable endpoint evidence")
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      recipe=recipe, recipe_metadata_sha256=identity(recipe), profile=profile,
                      runtime_files=runtime_files, auth_sha256=auth_hash, auth=auth, references=references)

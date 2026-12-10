@@ -149,6 +149,7 @@ def git_step(controller, kind):
         details["last_validation"] = None
         details["validation_ref"] = None
         details["final_review"] = None
+        details.pop("review_followup", None)
         controller.complete(effect, "validation", {"candidate": new, "retained_ref": kept.ref})
         return
 

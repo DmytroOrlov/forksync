@@ -103,23 +103,25 @@ def runtime_binding(authority):
         **{role: runtime[role] for role in ("implement", "accept")}})
 
 
-def verify_session(client, session_id, binding, checkout, *, deadline_seconds=None):
+def verify_session(client, session_id, binding, checkout, rules, *, deadline_seconds=None):
     payload = client.get_session(session_id, deadline_seconds=deadline_seconds)
-    return session_identity(payload, expected_id=session_id, expected_agent=binding["agent"],
-                            expected_model=model(binding), expected_location=canonical_directory(checkout),
-                            require_permissions=False)
+    observed = session_identity(payload, expected_id=session_id, expected_agent=binding["agent"],
+                                expected_model=model(binding), expected_location=canonical_directory(checkout),
+                                require_permissions=False)
+    if list(observed.permissions) != rules:
+        hold("RUNTIME_PERMISSION_MODEL", "session readback lacks the exact ordered directed permissions")
+    return observed
 
 
 def create_directed_session(client, session_id, binding, checkout, rules):
     value = client.create_session(session_id=session_id, agent=binding["agent"], model=model(binding),
                                   location=checkout, permissions=rules)
-    session_identity(value, expected_id=session_id, expected_agent=binding["agent"],
-                     expected_model=model(binding), expected_location=canonical_directory(checkout),
-                     require_permissions=False)
-    observed = verify_session(client, session_id, binding, checkout)
-    if observed.permissions and list(observed.permissions) != rules:
-        hold("RUNTIME_PERMISSION_MODEL", "session permission echo differs from the directed rules")
-    return observed
+    created = session_identity(value, expected_id=session_id, expected_agent=binding["agent"],
+                               expected_model=model(binding), expected_location=canonical_directory(checkout),
+                               require_permissions=False)
+    if "permissions" in value and list(created.permissions) != rules:
+        hold("RUNTIME_PERMISSION_MODEL", "session creation echoed different directed permissions")
+    return verify_session(client, session_id, binding, checkout, rules)
 
 
 def ensure_quiet(client, sessions, seconds):
@@ -452,8 +454,6 @@ def probe_runtime(config, maintained_repository):
                 sessions.append(session_id)
                 rules = permissions(runtime, role, protected_paths(config.data))
                 session = create_directed_session(client, session_id, binding, checkout, rules)
-                if list(session.permissions) != rules:
-                    hold("RUNTIME_PERMISSION_MODEL", "probe could not verify the effective ordered session rules")
                 checks[boundary] = "pass"
                 boundary = f"prompt_roundtrip_{role}"
                 edit_path = f"probe-{role}.txt"

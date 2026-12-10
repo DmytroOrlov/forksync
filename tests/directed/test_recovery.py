@@ -230,6 +230,38 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(len(fixture.native.sessions), 1)
                 self.assertEqual(len(fixture.native.calls), 1)
 
+    def test_session_creation_recovery_and_dispatch_require_exact_permission_readback(self):
+        for boundary, injected in (("create", None), ("recover", []), ("dispatch", [
+            {"action": "shell", "resource": "*", "effect": "deny"},
+        ])):
+            with self.subTest(boundary=boundary), DirectedFixture(conflict=False, skip=True) as fixture:
+                self.assertEqual(fixture.command("init")[0], 1)
+                if boundary == "recover":
+                    fixture.native.after_create = self.crash
+                    self.assertEqual(fixture.command("run")[0], 6)
+                    fixture.native.after_create = None
+                get_session = fixture.native.get_session
+                reads = 0
+
+                def readback(*args, **kwargs):
+                    nonlocal reads
+                    session = dict(get_session(*args, **kwargs))
+                    reads += 1
+                    if boundary != "dispatch" or reads == 2:
+                        if injected is None:
+                            session.pop("permissions")
+                        else:
+                            session["permissions"] = injected
+                    return session
+
+                with patch.object(fixture.native, "get_session", side_effect=readback):
+                    code, result = fixture.command("resume" if boundary == "recover" else "run")
+                self.assertEqual(code, 3, result)
+                self.assertEqual(result["blocker"]["code"], "RUNTIME_PERMISSION_MODEL")
+                self.assertEqual(result["pending_effect"]["kind"], "prompt" if boundary == "dispatch" else "session_create")
+                self.assertEqual(fixture.native.calls, [])
+                self.assertEqual(fixture.destination(), fixture.f0)
+
     @staticmethod
     def crash():
         raise InjectedCrash("after session creation")
@@ -412,3 +444,65 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(resumed["pending_effect"], result["pending_effect"])
             self.assertEqual(len(fixture.native.calls), 1)
             self.assertEqual(fixture.destination(), fixture.f0)
+
+    def test_verified_runtime_stop_resumes_original_pending_turn_with_retained_database(self):
+        from contextlib import closing
+        import json
+        from pathlib import Path
+        import sqlite3
+
+        from forksync.directed.state import DirectedStore
+        from tests.support.directed_fixture import ScriptedNative
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(review)
+            fixture.native.ack_loss = "admitted"
+            code, held = fixture.command("run")
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["pending_effect"]["kind"], "prompt")
+            batch = fixture.batch()
+            old = batch["details"]["runtime"]
+            sessions = batch["details"]["session_history"]
+            database = Path(old["database"])
+            database.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(database)) as connection:
+                with connection:
+                    connection.execute("CREATE TABLE original_session (session TEXT, history TEXT)")
+                    session, = sessions
+                    connection.execute("INSERT INTO original_session VALUES (?, ?)", (
+                        json.dumps(fixture.native.sessions[session]), json.dumps(fixture.native.history[session]),
+                    ))
+            fixture.stop_client(old, None, sessions)
+            self.assertTrue(native.runtime_stopped(old, sessions))
+            with DirectedStore(GitRepository.open(fixture.repository.path).layout) as store:
+                original = store.pending()
+
+            reopened = ScriptedNative(fixture.repository)
+
+            def recover(current, effect, *, recover):
+                self.assertTrue(recover)
+                _, record = fixture.start_client(current, effect, recover=recover)
+                self.assertEqual(record["database"], str(database))
+                with closing(sqlite3.connect(record["database"])) as connection:
+                    identity, history = connection.execute("SELECT session, history FROM original_session").fetchone()
+                reopened.sessions[session] = json.loads(identity)
+                reopened.history[session] = json.loads(history)
+                return reopened, record
+
+            with patch.object(native, "start_client", side_effect=recover):
+                code, accepted = fixture.command("resume")
+            self.assertEqual(code, 0, accepted)
+            self.assertIsNone(accepted["pending_effect"])
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(reopened.calls, [])
+            details = fixture.batch()["details"]
+            self.assertEqual(details["runtime_history"], [old])
+            self.assertEqual(details["runtime"]["database"], str(database))
+            self.assertNotEqual(details["runtime"]["pid"], old["pid"])
+            with DirectedStore(GitRepository.open(fixture.repository.path).layout) as store:
+                completed = store.effect(original["effect_id"])
+            self.assertEqual(completed["status"], "completed")
+            for key in ("prompt", "deadline", "invocation"):
+                self.assertEqual(completed["intent"][key], original["intent"][key])

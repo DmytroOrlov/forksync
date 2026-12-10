@@ -30,9 +30,10 @@ unless the only difference is an explicit `--replace-model` amendment.
     "policy": {
       "allow_inherited_preexisting": true,
       "reference_receipts": [
-        {"id": "f0-full", "path": "/abs/receipt-archive.zip", "sha256": "<hex>", "candidate_commit": "<F0>", "candidate_tree": "<tree>", "observations_path": null, "observations_sha256": null}
+        {"id": "f0-full", "path": "/abs/f0-archive.zip", "sha256": "<hex>", "candidate_commit": "<F0>", "candidate_tree": "<F0 tree>"},
+        {"id": "e-full", "path": "/abs/e-archive.zip", "sha256": "<hex>", "candidate_commit": "<E>", "candidate_tree": "<E tree>"}
       ],
-      "qualification": {"accepted_upstream": "<U0>", "accepted_fork": "<F0>", "endpoint": "<E>", "reference_receipt_ids": ["f0-full"], "approved_scope": "<operator-approved actual scope and any remaining permitted evidence limits>"}
+      "qualification": {"accepted_upstream": "<U0>", "accepted_fork": "<F0>", "endpoint": "<E>", "reference_receipt_ids": ["f0-full", "e-full"], "approved_scope": "<operator-approved actual scope and any remaining permitted evidence limits>"}
     }
   },
   "runtime": {
@@ -40,9 +41,9 @@ unless the only difference is an explicit `--replace-model` amendment.
     "config_dir": "/abs/opencode-config",
     "config_files": ["opencode.json"],
     "auth_file": null,
-    "bash_action": "bash",
-    "implement": {"agent": "Build", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
-    "accept": {"agent": "Plan", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
+    "shell_action": "shell",
+    "implement": {"agent": "build", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
+    "accept": {"agent": "plan", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
     "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": 1800, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
   },
   "instructions": {
@@ -59,6 +60,10 @@ unless the only difference is an explicit `--replace-model` amendment.
   U0 ancestor-of F0 and U0 != F0 (`verify_admission` re-checks every operation).
 - Checkout is an ordinary checkout (`inspect_repository_layout`); config
   checkout, lock layout, and repository checkout must agree.
+- The operator reserves the checkout for the controller and its admitted
+  writer for as long as an unresolved operation may write, including during
+  HOLD. This premise provides neither OS containment nor detection of
+  indistinguishable unauthorized concurrent writes.
 - Knowledge and validation-authority paths are repo-relative, tracked at F0,
   regular UTF-8 files; snapshots taken from F0 blobs, hashed, frozen. Include
   applicable Constitution and repository instructions as accepted authority;
@@ -76,9 +81,10 @@ unless the only difference is an explicit `--replace-model` amendment.
   batch hash + controller-originals check (FR-003).
 - Executable path absolute + outside checkout; `verify_executable` must
   match sha256/version (also re-verified per runtime start).
-- Role bindings: agent/provider/model/variant non-empty strings; same model
-  for both roles is permitted. Agent names are **not** assumed — the probe
-  confirms them against the selected executable.
+- Role bindings use the native OpenCode agent IDs `build` and `plan` for the
+  roles shown. Both roles may use the same model. The probe confirms the
+  configured bindings against the executable. Session creation, recovery and
+  dispatch require exact ordered permission readback.
 - The selected exact instruction pair uses
   `node_modules/.forksync-inputs/batch-state.json`. Use that single locator
   for this pair; verify its parent is ignored, has no tracked/unknown content
@@ -99,6 +105,10 @@ unless the only difference is an explicit `--replace-model` amendment.
   references/approved scope; absent material qualification blocks a real
   dispatch or promotion. Exact unchanged exclusions remain in frozen recipe,
   authority and receipt, not a second lane blacklist in config.
+  A target receipt is future context unless the operator independently
+  qualifies its inventory for E and lists its ID under the optional
+  `qualification.endpoint_applicable_reference_ids`. F0 and applicable
+  endpoint evidence are required even when other target receipts are supplied.
 - Map the native limits to existing `project_inputs.Limits` by its actual field
   names; `quiescence_seconds` is a separate directed observation bound. The
   turn deadline and budget are cumulative, never renewed by observation chunks.

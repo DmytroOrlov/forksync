@@ -88,10 +88,12 @@ endpoint-parent commit only.
 `receipt_id`, `batch_id`, `candidate_commit/tree`, `parent`,
 `recipe_sha256`, `recipe_metadata_sha256` (frozen prepared metadata),
 `exit_code` (int, or null = lost/incomplete), `execution_complete` (bool),
+`writers_reconciled` (bool, independent of test completion),
 `selected_commands` (count), `archive_ref/sha256`, `stdout_ref/sha256`,
 `stderr_ref/sha256`, `workspace_before/after` observation hashes,
 `failures_json` (exact observation IDs and raw evidence references), `gaps_json`, `exclusions_json`, `created_at`.
-A receipt with `execution_complete=false` is evidence of interruption only.
+Incomplete receipts retain observed execution without satisfying the promotion
+gate. A receipt with unresolved writers keeps its validation effect pending.
 
 ### Disposition (`validation_dispositions`)
 `receipt_id`, `observation_id`, `kind` (`inherited_preexisting`),
@@ -100,6 +102,14 @@ A receipt with `execution_complete=false` is evidence of interruption only.
 observations on both sides. Python validates identity and permission;
 ACCEPT judges applicability (FR-012). Exclusions are separate recorded facts,
 not dispositions for executed failures.
+
+### Coverage dispositions
+
+Each entry binds `coverage_id`, `receipt_id`, `command_id` and `assessment`
+to the final review. It identifies a passing equivalent replacement or
+quotes frozen authority for upstream-only retirement or nonapplicability.
+Selection and coverage details are available through protected evidence
+references. The promotion gate records the accepted dispositions.
 
 ### Finding (`findings`)
 `finding_id` (controller identity namespaced by ACCEPT turn and local ID),

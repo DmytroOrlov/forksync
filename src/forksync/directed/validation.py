@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 
 from ..outcomes import ForksyncError
 from ..runtime.native import observe_process
-from .state import canonical, digest, hold, identity, unique_json
+from .state import canonical, digest, hold, identity, read_evidence, unique_json
 
 
 def read_profile(authority):
@@ -77,18 +77,36 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
                     raise ValueError(f"raw record hash differs for {name}")
 
             receipt = load("receipt.json")
-            commands = load("commands.json")
+            command_bytes = archive.read(members["commands.json"])
+            commands = unique_json(command_bytes)
             # The outer wrapper and its native lanes can own different groups.
             # Only the approved recipe can attest cleanup of the lanes it launched.
             stability = receipt.get("stability_server")
-            result["cleanup_verified"] = bool(
-                isinstance(commands, list) and commands
+            finalization = receipt.get("native_finalization")
+            expected_commands = set(profile["commands"]) | set(profile["setup"])
+            recorded_ids = [command["id"] for command in commands] if isinstance(commands, list) else []
+            finalized = (
+                isinstance(commands, list)
+                and isinstance(finalization, dict)
+                and finalization == {"commands_sha256": digest(command_bytes),
+                                     "stability_server_launched": stability is not None,
+                                     "not_launched": sorted(expected_commands - set(recorded_ids))}
+                and finalization["stability_server_launched"] is (stability is not None)
                 and receipt.get("source") == {"head": commit, "tree": tree}
                 and receipt.get("recipe_sha256") == recipe_sha256
                 and receipt.get("cleanup_errors", []) == []
                 and (stability is None or stability.get("cleanup_errors") == [])
-                and all(command.get("cleanup_errors") == [] for command in commands)
+                and all(command.get("cleanup_errors") == [] and command.get("source") == receipt["source"]
+                        for command in commands)
             )
+            if finalized:
+                if archive.testzip() is not None:
+                    raise ValueError("archive member failed ZIP integrity verification")
+                if len(set(recorded_ids)) != len(recorded_ids):
+                    raise ValueError("duplicate native command in finalization")
+                for command in commands:
+                    check_raw(command["log"], command["sha256"])
+                result["cleanup_verified"] = True
             inventory = observations if observations is not None else load("observations.json")
             result["observations"] = inventory
             expected_lanes = profile["commands"]
@@ -159,7 +177,7 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
                     archive, members, command, selected, discovered["identities"], lane_failures, gaps, check_raw)
             if set(inventory["discovery"]) != set(expected_lanes):
                 gaps.append("native discovery lanes differ from the approved profile")
-            if seen != set(expected_lanes) | set(profile["setup"]):
+            if seen != expected_commands:
                 gaps.append("native command selection is incomplete or unexpected")
             if ((code == 0) != (not failures)
                     or "all_selected_commands_green" in receipt
@@ -247,6 +265,13 @@ def identity_set(records, kind):
     return ids
 
 
+def applicable_references(authority):
+    config = authority["config"]
+    qualified = config["validation"]["policy"]["qualification"].get("endpoint_applicable_reference_ids", [])
+    return {key: ref for key, ref in authority["references"].items()
+            if ref["candidate_commit"] in {config["accepted_fork"], config["endpoint"]} or key in qualified}
+
+
 def coverage_changes(selection, authority):
     """Compare source-specific factual inventories. ACCEPT judges equivalence."""
     changes = {}
@@ -257,7 +282,7 @@ def coverage_changes(selection, authority):
         approved_skips = {identity(test.get("test_identity", test))
                           for test in authority["profile"]["commands"][lane]["skips"]}
         known = {}
-        for reference_id, reference in authority["references"].items():
+        for reference_id, reference in applicable_references(authority).items():
             reference_lane = reference["selection"][lane]
             reference_skips = {identity(test.get("test_identity", test)) for test in reference_lane["skipped"]}
             for test in reference_lane["discovered"]:
@@ -276,20 +301,38 @@ def coverage_changes(selection, authority):
     return changes
 
 
-def validate_coverage_dispositions(receipt, dispositions):
+def validate_coverage_dispositions(receipt, dispositions, authority):
     changes = receipt["coverage_changes"]
     accounted = set()
     for item in dispositions:
-        if (not isinstance(item, dict)
-                or set(item) != {"coverage_id", "receipt_id", "command_id", "replacement", "assessment"}):
+        common = {"coverage_id", "receipt_id", "command_id", "assessment"}
+        if (not isinstance(item, dict) or set(item) not in (
+                common | {"replacement"}, common | {"kind", "authority_document", "authority_excerpt"})):
             hold("DIRECTED_COVERAGE_UNACCOUNTED", "review supplied an invalid coverage disposition")
         change = item["coverage_id"]
         lane = item["command_id"]
         if (not isinstance(change, str) or not isinstance(lane, str)
                 or change not in changes or change in accounted or item["receipt_id"] != receipt["receipt_id"]
-                or item["replacement"] not in receipt["selection"].get(lane, {}).get("passed", [])
                 or not isinstance(item["assessment"], str) or not item["assessment"].strip()):
-            hold("DIRECTED_COVERAGE_UNACCOUNTED", "review lacks an exact passing replacement and equivalence assessment")
+            hold("DIRECTED_COVERAGE_UNACCOUNTED", "review disposition does not identify exact coverage and receipt")
+        if "replacement" in item:
+            if item["replacement"] not in receipt["selection"].get(lane, {}).get("passed", []):
+                hold("DIRECTED_COVERAGE_UNACCOUNTED", "review lacks an exact passing replacement")
+        else:
+            loss = changes[change]
+            excerpt = item["authority_excerpt"]
+            document = item["authority_document"]
+            documents = authority["documents"]
+            references = authority["references"]
+            if (item["kind"] not in ("retired", "nonapplicable")
+                    or lane != loss["command_id"] or loss["kind"] != "removed"
+                    or not loss["reference_receipt_ids"] or any(
+                        references[key]["candidate_commit"] == authority["config"]["accepted_fork"]
+                        for key in loss["reference_receipt_ids"])
+                    or document not in ("fork-contract.md", "fork-keepers.md", "fork-seams.md", "validation-authority.md")
+                    or not isinstance(excerpt, str) or not excerpt.strip()
+                    or excerpt not in read_evidence(documents[document]).decode()):
+                hold("DIRECTED_COVERAGE_UNACCOUNTED", "retirement requires removed upstream-only coverage and frozen authority")
         accounted.add(change)
     if accounted != set(changes):
         hold("DIRECTED_COVERAGE_UNACCOUNTED", "independent review did not account for removed or newly skipped coverage")
@@ -301,13 +344,14 @@ def validate_dispositions(receipt, dispositions, authority):
     failures = receipt["failures"]
     accounted = set()
     policy = authority["config"]["validation"]["policy"]
+    references = applicable_references(authority)
     for item in dispositions:
         if not isinstance(item, dict) or set(item) != {
             "receipt_id", "observation_id", "kind", "reference_receipt_id", "reference_observation_id"
         } or any(not isinstance(value, str) for value in item.values()):
             hold("DIRECTED_DISPOSITION_INVALID", "malformed validation disposition")
         failed = item["observation_id"]
-        reference = authority["references"].get(item["reference_receipt_id"], {})
+        reference = references.get(item["reference_receipt_id"], {})
         match = reference.get("failures", {}).get(item["reference_observation_id"])
         if (not policy["allow_inherited_preexisting"] or item["kind"] != "inherited_preexisting"
                 or item["receipt_id"] != receipt["receipt_id"] or failed not in failures

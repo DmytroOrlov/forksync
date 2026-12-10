@@ -8,6 +8,7 @@ Batch: <batch_id>  Role: implement|accept  Purpose: implement|final|final_follow
 Current checkpoint: <commit> (tree <tree>)        [implement]
 Final candidate: <commit> (tree <tree>, parent <E>) [accept]
 Batch state: <actual instruction-pair locator> (contains verbatim outstanding findings and evidence references)
+<ACCEPT only: coverage evidence and authorized disposition guidance>
 Respond normally, then end with exactly one fenced JSON object
 <<<IMPLEMENT_RESULT_SCHEMA or ACCEPT_RESULT_SCHEMA>>>. No text after it.
 ```
@@ -27,7 +28,7 @@ required evidence IDs; the agent echoes them, never chooses a narrower scope.
   "repository": "/absolute/checkout", "work_branch": "...",
   "review_scope": "<controller-owned full or targeted scope>", "review_purpose": "null for IMPLEMENT; final|final_followup for ACCEPT",
   "U0": "...", "F0": "...", "E": "...", "T": "...",
-  "draft": {"commit": "...", "tree": "...", "clean": true, "conflicted_paths": [], "evidence_ref": "<receipt>"},
+  "draft": {"commit": "...", "tree": "...", "clean": true, "conflicted_paths": [], "evidence_ref": "<absolute draft evidence path>"},
   "current_checkpoint": "<commit>", "current_tree": "<tree>",
   "final_candidate": {"commit": "...", "tree": "...", "parent": "<E>"} ,
   "authority": {
@@ -39,8 +40,9 @@ required evidence IDs; the agent echoes them, never chooses a narrower scope.
   },
   "validation_recipe": {"path": "<absolute frozen n.py>", "argv_prefix": ["<python>", "<absolute frozen n.py>"], "command": "...", "environment": {}, "sha256": "..."},
   "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}},
-  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "exit_code": 1, "execution_complete": true, "observations_ref": "<relative inventory path>", "raw_receipt_ref": "<relative archive path>"},
-  "reference_evidence": ["<accessible frozen reference receipt and inventory paths>"],
+  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 1, "execution_complete": true, "failure_observation_ids": ["failure-0"], "coverage_changes": ["<difference ID>"], "observations_ref": "<absolute inventory path>", "raw_receipt_ref": "<absolute archive path>", "coverage_ref": "<absolute selection and difference details path>"},
+  "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "failure_observation_ids": ["failure-0"], "archive": "<absolute archive path>", "inventory": "<absolute separate inventory path if present>"}},
+  "review_followup": {"rejected_turn_id": "...", "code": "...", "message": "..."},
   "previous_implementation": "reports/<turn>.md",
   "previous_review": "reports/<review-turn>.md",
   "open_findings": [],
@@ -55,8 +57,11 @@ Use resolvable paths from the actual checkout, not paths relative to an
 unspecified base. The `authority` and `validation_recipe` maps above follow
 successful pilot inputs; controller-side hashes and canonical metadata remain
 protected in the durable record, not a second authoritative agent map.
-`history.json` indexes retained turns and reports; no model
-summarizer. Controller originals remain separate from verified disposable
+`history.json` indexes retained turns, reports and protected focused-command
+evidence when the current native export supplies an explicit exit for a
+correlated shell call. The evidence identifies the original turn and
+observed admission and terminal workspace. Command-time source remains
+unknown unless measured. Controller originals remain separate from verified disposable
 agent-visible copies. Preserve original reports and raw receipts by identity;
 never expose credentials or unrelated private evidence in the agent inputs.
 Exact instructions and compact factual inputs, not preselected engineering
@@ -83,6 +88,7 @@ No file changes + `continue` with no new premise/useful remaining work = no-prog
     "evidence": "...", "required_outcome": "...", "decisive_verification": "...", "blocking": true}],
  "missing_evidence": ["..."], "resolved_finding_ids": ["<controller-assigned prior finding id>"],
  "validation_dispositions": [{"receipt_id": "...", "observation_id": "...", "kind": "inherited_preexisting", "reference_receipt_id": "...", "reference_observation_id": "..."}],
+ "coverage_dispositions": [{"receipt_id": "...", "coverage_id": "...", "command_id": "...", "replacement": {"file": "...", "name": "..."}, "assessment": "..."}],
  "knowledge_proposals": {"keepers": "...", "seams": "..."}}
 ```
 Controller mechanical checks (semantic judgment remains ACCEPT's): exact
@@ -98,7 +104,11 @@ finding; reviewer session is distinct from all IMPLEMENT sessions. Bind the
 result to its actual current turn, candidate, frozen authority and evidence
 manifest; reject duplicate/malformed envelopes. The controller checks exact
 references, not the correctness of prose. PASS never overrides the validation
-gate: missing dispositions or unresolved gaps produce HOLD. If an ACCEPT
+gate: missing dispositions or unresolved gaps produce HOLD. See the validation
+receipt contract for equivalent coverage and qualified retirement or
+nonapplicability. Before a CAS intent exists, missing or invalid dispositions
+and omitted finding closure keep the rejected result in history and set the
+next operation to ACCEPT with the exact gate blocker. If an ACCEPT
 needs a new in-scope focused check, retain its raw observation; no source
 edits by ACCEPT. Knowledge proposals after shaping remain pending unless
 applied, reshaped and accepted as part of the exact candidate.

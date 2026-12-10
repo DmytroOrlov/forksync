@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from forksync.directed import controller
-from tests.support.directed_fixture import CASE_IDENTITIES, DirectedFixture, review
+from tests.support.directed_fixture import CASE_IDENTITIES, RETIREMENT_AUTHORITY, DirectedFixture, review
 
 
 def disposition(state, *, observed="failure-0", reference="failure-0"):
@@ -11,6 +11,43 @@ def disposition(state, *, observed="failure-0", reference="failure-0"):
 
 
 class ValidationGateTests(unittest.TestCase):
+    def test_missing_disposition_can_be_corrected_without_revalidation(self):
+        first = CASE_IDENTITIES[0]
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.reference(first)
+            fixture.write_profile(failures=[first])
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            fixture.native.steps.append(review)
+            code, rejected = fixture.command("run")
+
+            self.assertEqual(code, 3, rejected)
+            self.assertEqual(
+                rejected["blocker"]["code"],
+                "DIRECTED_FAILURE_UNACCOUNTED",
+            )
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertIsNone(rejected["pending_effect"])
+            receipt = rejected["last_validation"]["receipt_id"]
+
+            fixture.native.steps.append(
+                lambda state: review(
+                    state,
+                    validation_dispositions=[disposition(state)],
+                )
+            )
+            code, accepted = fixture.command("resume")
+
+            self.assertEqual(code, 0, accepted)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(
+                accepted["last_validation"]["receipt_id"], receipt
+            )
+            self.assertEqual(
+                accepted["consumption"]["validation_runs"], 1
+            )
+            self.assertEqual(len(fixture.native.calls), 2)
+
     def test_complete_red_requires_an_exact_executed_reference_for_each_failure(self):
         first, second, _ = CASE_IDENTITIES
         for reference, candidate, expected in (
@@ -50,6 +87,7 @@ class ValidationGateTests(unittest.TestCase):
             {"receipt_patch": {"status": "HOLD", "error": "setup failed"}},
             {"receipt_patch": {"invalidated_exclusions": ["no longer applicable"]}},
             {"omit_commands": True},
+            {"stop_before_lanes": True},
             {"omit_members": ["observations"]},
             {"command_patch": {"selection": {"identities": [], "missing": [], "unexpected": []}}},
             {"command_patch": {"selection": {"identities": CASE_IDENTITIES, "missing": ["first"], "unexpected": []}}},
@@ -70,6 +108,9 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertEqual(fixture.destination(), fixture.f0)
                 self.assertFalse(result["last_validation"]["execution_complete"])
                 self.assertTrue(result["last_validation"]["gaps"])
+                if patches.get("stop_before_lanes"):
+                    self.assertTrue(result["last_validation"]["writers_reconciled"])
+                    self.assertIsNone(result["pending_effect"])
                 self.assertFalse(fixture.native.calls)
 
     def test_lost_exit_never_runs_validation_again_or_moves_destination(self):
@@ -98,6 +139,9 @@ class ValidationGateTests(unittest.TestCase):
         for patches in (
             {"command_patch": {"cleanup_errors": ["native lane group still active"]}},
             {"receipt_patch": {"stability_server": {"cleanup_errors": ["server group still active"]}}},
+            {"omit_commands": True},
+            {"finalization_patch": {"commands_sha256": "0" * 64}},
+            {"corrupt_command_log": True},
         ):
             with self.subTest(patches=patches), DirectedFixture(conflict=False, skip=True) as fixture:
                 fixture.write_profile(**patches)
@@ -153,3 +197,113 @@ class ValidationGateTests(unittest.TestCase):
                     self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_INCOMPLETE"
                                      if scenario == "unexecuted" else "DIRECTED_COVERAGE_UNACCOUNTED")
                 self.assertEqual(result["last_validation"]["exit_code"], 0)
+
+    def test_future_only_coverage_is_not_required_at_endpoint(self):
+        a, b, c = CASE_IDENTITIES
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.frozen_references(selections={"f0": [a], "endpoint": [a, b], "target": [a, b, c]})
+            fixture.write_config()
+            fixture.write_profile(identities=[a, b])
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(review)
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(result["last_validation"]["coverage_changes"], {})
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+
+    def test_target_evidence_can_substitute_only_with_frozen_endpoint_applicability(self):
+        from forksync.directed.state import canonical
+
+        a, b, _ = CASE_IDENTITIES
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.frozen_references(selections={"f0": [a], "endpoint": [a, b], "target": [a, b]})
+            policy = fixture.config["validation"]["policy"]
+            policy["reference_receipts"] = [ref for ref in policy["reference_receipts"] if ref["id"] != "endpoint"]
+            fixture.write_config()
+            code, rejected = fixture.command("init")
+            self.assertEqual(code, 3, rejected)
+            self.assertIn("applicable endpoint evidence", rejected["blocker"]["message"])
+
+            policy["qualification"]["endpoint_applicable_reference_ids"] = ["target"]
+            fixture.config_path.write_text(canonical(fixture.config))
+            fixture.write_profile(identities=[a, b])
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def assess(state):
+                self.assertTrue(state["reference_evidence"]["target"]["applicable"])
+                return review(state)
+
+            fixture.native.steps.append(assess)
+            code, accepted = fixture.command("run")
+            self.assertEqual(code, 0, accepted)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+
+    def test_retirement_requires_upstream_only_coverage_and_frozen_authority(self):
+        a, _, retired = CASE_IDENTITIES
+        for scenario in ("authorized", "fork", "unsupported"):
+            with self.subTest(scenario=scenario), DirectedFixture(conflict=False, skip=True) as fixture:
+                fixture.frozen_references(selections={
+                    "f0": [a, retired] if scenario == "fork" else [a], "endpoint": [a, retired],
+                })
+                fixture.write_config()
+                fixture.write_profile(identities=[a])
+                self.assertEqual(fixture.command("init")[0], 1)
+
+                def assess(state):
+                    latest = state["latest_validation"]
+                    return review(state, coverage_dispositions=[
+                        dict(receipt_id=latest["receipt_id"], coverage_id=key, command_id="unit",
+                             kind="retired", authority_document="fork-contract.md",
+                             authority_excerpt="Unfrozen permission" if scenario == "unsupported" else RETIREMENT_AUTHORITY,
+                             assessment="The legacy adapter was removed and its upstream-only check is retired.")
+                        for key in latest["coverage_changes"]
+                    ])
+
+                fixture.native.steps.append(assess)
+                code, result = fixture.command("run")
+                self.assertEqual(code, 0 if scenario == "authorized" else 3, result)
+                self.assertEqual(fixture.destination() == fixture.f0, scenario != "authorized")
+                if scenario != "authorized":
+                    self.assertEqual(result["blocker"]["code"], "DIRECTED_COVERAGE_UNACCOUNTED")
+
+    def test_insufficient_pass_can_be_corrected_by_replacement_accept_without_revalidation(self):
+        from copy import deepcopy
+        from forksync.directed.config import DirectedConfig
+        from forksync.directed.state import canonical
+        from forksync.git_engine import GitRepository
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.reference(CASE_IDENTITIES[0])
+            fixture.write_profile(failures=[CASE_IDENTITIES[0]])
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(review)
+            code, rejected = fixture.command("run")
+            self.assertEqual(code, 3, rejected)
+            self.assertEqual(rejected["blocker"]["code"], "DIRECTED_FAILURE_UNACCOUNTED")
+            self.assertEqual(fixture.batch()["next_operation"], "accept")
+            self.assertEqual(fixture.destination(), fixture.f0)
+
+            amended = deepcopy(fixture.config)
+            amended["runtime"]["accept"]["model_id"] = "replacement-reviewer"
+            probe_config = fixture.root / "probe-replacement.json"
+            probe_config.write_text(canonical(amended))
+            config = DirectedConfig.load(probe_config, GitRepository.open(fixture.repository.path))
+            fixture.qualify_runtime(config.data)
+
+            def corrected(state):
+                self.assertEqual(fixture.destination(), fixture.f0)
+                self.assertEqual(state["review_purpose"], "final_followup")
+                self.assertEqual(state["final_candidate"], rejected["final_candidate"])
+                self.assertEqual(state["latest_validation"]["receipt_id"], rejected["last_validation"]["receipt_id"])
+                return review(state, validation_dispositions=[disposition(state)])
+
+            fixture.native.steps.append(corrected)
+            with patch.object(controller, "execute_recipe", side_effect=AssertionError("unnecessary rerun")):
+                code, accepted = fixture.command("resume", "--replace-model", "accept=fixture/replacement-reviewer#max")
+            self.assertEqual(code, 0, accepted)
+            self.assertEqual(accepted["consumption"]["validation_runs"], 1)
+            self.assertEqual(accepted["last_validation"], rejected["last_validation"])
+            self.assertEqual(accepted["last_validation"]["exit_code"], 1)
+            self.assertEqual(len(fixture.native.calls), 2)
+            self.assertNotEqual(fixture.native.calls[0]["sessionID"], fixture.native.calls[1]["sessionID"])
+            self.assertEqual(fixture.destination(), rejected["final_candidate"]["commit"])

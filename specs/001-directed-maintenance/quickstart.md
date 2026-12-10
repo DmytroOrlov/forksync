@@ -50,8 +50,10 @@ write. A3 must reject a self-reported final result from an intermediate
 invocation. A18 includes frozen validation authority, input-copy tampering and refusal of a legacy mutating command on a directed-owned repository.
 
 Expected: `PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -v`
-executes nonzero tests with all synthetic scenarios passing. Only deliberately
-live-gated tests may skip, and they are not evidence of native compatibility.
+executes nonzero tests with all supported synthetic scenarios passing. The
+historical indistinguishable concurrent-writer control stays explicitly
+skipped under the exclusive-checkout premise. Live-gated skips carry no
+native compatibility evidence.
 Destination advancement occurs only in the explicitly authorized positive
 paths (including A14); every negative case asserts exact unchanged ref.
 Retain original native and Git regression controls.
@@ -72,6 +74,10 @@ executable/config hashes recorded at batch init.
 ## C. First real migration (product usefulness, SC-005)
 Prerequisites (operator-owned, not controller development blockers):
 qualified F0/E reference evidence for the chosen pair, exact observation inventory and approved disposition policy, probe pass (B).
+Keep the maintenance checkout exclusive to the controller and its admitted
+writer, including during HOLD whenever an unresolved operation may still
+write. This premise provides neither OS containment nor detection of an
+indistinguishable unauthorized concurrent write.
 From a source checkout, run the same public CLI with:
 
 ```sh

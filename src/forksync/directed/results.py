@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from .config import LOCATOR, shape, string, strings
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json
+from .validation import applicable_references
 
 IMPLEMENT = {
     "schema_version": "forksync-implement-result/1", "status": "ready_for_acceptance|continue|hold",
@@ -139,17 +140,47 @@ def publish_inputs(repository, previous, desired):
     check_locator(repository, desired)
 
 
+def focused_command_outcomes(export, observation, shell_action):
+    """A native tool status alone says nothing about the command's exit."""
+    commands = []
+    calls = {event.call_id: event for event in observation.tool_events if event.name == shell_action}
+    messages = export.get("messages")
+    for message in messages if isinstance(messages, list) else ():
+        if not isinstance(message, dict):
+            continue
+        info = message.get("info", message)
+        if not isinstance(info, dict) or info.get("id") not in observation.assistant_message_ids:
+            continue
+        parts = message.get("parts", message.get("content"))
+        for part in parts if isinstance(parts, list) else ():
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            call_id = part.get("callID", part.get("id"))
+            event = calls.get(call_id) if isinstance(call_id, str) else None
+            state = part.get("state")
+            if event is None or not isinstance(state, dict) or event.status not in {"completed", "error"}:
+                continue
+            metadata = state.get("metadata")
+            exit_code = metadata.get("exit") if isinstance(metadata, dict) else None
+            command = (event.input or {}).get("command")
+            if type(exit_code) is int and isinstance(command, str):
+                commands.append(dict(call_id=call_id, assistant_message_id=info["id"],
+                                     command=command, workdir=metadata.get("cwd"), exit_code=exit_code))
+    return commands
+
+
 def build_invocation(controller, role, turn_id, binding):
     batch = controller.batch
     authority, details = batch["authority"], batch["details"]
     config = authority["config"]
     candidate = details.get("final_candidate") if role == "accept" else None
     scope = config["validation"]["policy"]["qualification"]["approved_scope"]
-    purpose = ("final_followup" if details["findings"] else "final") if role == "accept" else "implement"
+    purpose = ("final_followup" if details["findings"] or details.get("review_followup") else "final") if role == "accept" else "implement"
     manifest = {"candidate": candidate, "checkpoint": details["current_checkpoint"],
                 "validation": details.get("validation_ref"), "references": authority["references"],
                 "authority_sha256": batch["authority_sha256"], "findings": details["findings"],
                 "knowledge": details.get("candidate_knowledge"), "binding": binding,
+                "review_followup": details.get("review_followup"),
                 "probe_sha256": controller.verify_configured_probe()}
     manifest_hash = identity(manifest)
     directory = controller.repository.checkout / LOCATOR.parent
@@ -160,6 +191,8 @@ def build_invocation(controller, role, turn_id, binding):
         return str(directory / name)
 
     documents = {name: save(name, read_evidence(ref)) for name, ref in authority["documents"].items()}
+    draft = details["draft"].copy()
+    draft["evidence_ref"] = save("draft-evidence.json", read_evidence(draft["evidence_ref"]))
     receipt = details.get("last_validation")
     candidate_name = f"Final candidate: {candidate['commit']} (tree {candidate['tree']}, parent {candidate['parent']})" if candidate else (
         f"Current checkpoint: {details['current_checkpoint']['commit']} (tree {details['current_checkpoint']['tree']})")
@@ -173,27 +206,38 @@ def build_invocation(controller, role, turn_id, binding):
         visible[name] = turn["report"]
         report = str(directory / name)
         previous[turn["role"]] = report
-        index.append({key: turn[key] for key in ("turn_id", "role", "purpose", "status", "request_hash")}
-                     | {"report": report, "candidate": turn["candidate"]})
+        entry = {key: turn[key] for key in ("turn_id", "role", "purpose", "status", "request_hash")}
+        entry.update(report=report, candidate=turn["candidate"])
+        if turn.get("focused_commands"):
+            name = f"focused-{turn['turn_id']}.json"
+            visible[name] = turn["focused_commands"]
+            entry["focused_commands"] = str(directory / name)
+        index.append(entry)
     history = save("history.json", canonical(index).encode())
-    references = []
-    for reference in authority["references"].values():
+    references = {}
+    applicable = applicable_references(authority)
+    for reference_id, reference in authority["references"].items():
+        entry = {key: reference[key] for key in ("candidate_commit", "candidate_tree")}
+        entry["applicable"] = reference_id in applicable
+        entry["failure_observation_ids"] = sorted(reference["failures"])
         for field, suffix in (("archive", "zip"), ("inventory", "json")):
             artifact = reference[field]
             if artifact:
                 name = f"reference-{artifact['sha256']}.{suffix}"
                 visible[name] = artifact
-                references.append(str(directory / name))
+                entry[field] = str(directory / name)
+        references[reference_id] = entry
     state = dict(schema_version=1, batch_id=batch["batch_id"], role=role, repository=config["checkout"],
                  work_branch=details["work_branch"], review_scope=scope, review_purpose=purpose if candidate else None,
                  U0=config["accepted_upstream"], F0=config["accepted_fork"], E=config["endpoint"], T=config["ultimate_target"],
-                 draft=details["draft"], current_checkpoint=details["current_checkpoint"]["commit"],
+                 draft=draft, current_checkpoint=details["current_checkpoint"]["commit"],
                  current_tree=details["current_checkpoint"]["tree"], final_candidate=candidate,
                  authority=documents, validation_recipe={"path": recipe["argv"][-1], "argv_prefix": recipe["argv"],
                     "command": recipe["command"], "environment": config["validation"]["environment"], "sha256": recipe["sha256"]},
                  runtime={"executable_sha256": config["runtime"]["executable"]["sha256"],
                           **{name: controller.binding(name) for name in ("implement", "accept")}},
                  latest_validation=receipt, reference_evidence=references, open_findings=findings, history=history,
+                 review_followup=details.get("review_followup"),
                  previous_implementation=previous.get("implement"),
                  previous_review=previous.get("accept"),
                  evidence_manifest_sha256=manifest_hash, candidate_knowledge=details.get("candidate_knowledge"),
@@ -210,14 +254,27 @@ def build_invocation(controller, role, turn_id, binding):
                 name = f"validation-{artifact['sha256']}.{suffix}"
                 visible[name] = artifact
                 evidence[key] = str(directory / name)
+        evidence["coverage_ref"] = save("validation-coverage.json", canonical({
+            key: receipt[key] for key in ("selection", "coverage_changes")
+        }).encode())
         state["latest_validation"] = {
-            key: receipt[key] for key in ("receipt_id", "candidate_commit", "exit_code", "execution_complete", "selection", "coverage_changes")
-        } | evidence
+            key: receipt[key] for key in ("receipt_id", "candidate_commit", "candidate_tree", "exit_code", "execution_complete")
+        } | dict(coverage_changes=sorted(receipt["coverage_changes"]),
+                 failure_observation_ids=sorted(receipt["failures"])) | evidence
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     schema = canonical(IMPLEMENT if role == "implement" else ACCEPT)
+    coverage_guidance = ""
+    if role == "accept":
+        coverage_guidance = (
+            "Use latest_validation.coverage_ref for coverage details. For removed upstream-only coverage "
+            "whose retirement or nonapplicability is consistent with frozen authority, replace the replacement "
+            "field with kind (retired or nonapplicable), authority_document (the batch-state authority key), "
+            "and authority_excerpt (verbatim). Explain why it applies in assessment.\n"
+        )
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"
             f"{candidate_name}\nBatch state: {LOCATOR}\n"
+            f"{coverage_guidance}"
             f"Respond normally, then end with exactly one fenced JSON object\n{schema}\nNo text after it.\n")
     prompt = controller.store.receipt(batch["batch_id"], text.encode(), "md")
     return dict(turn_id=turn_id, role=role, purpose=purpose, scope=scope, candidate=candidate,

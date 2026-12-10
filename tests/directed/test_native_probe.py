@@ -89,10 +89,12 @@ def start(identity, *, environment, work_directory, log_directory, limits):
     database = Path(environment["OPENCODE_DB"])
     with database.open("a") as state:
         state.write("generation\\n")
-    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
-                             stdin=subprocess.PIPE, start_new_session=True)
+    child = subprocess.Popen([sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.buffer.read()"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+    assert child.stdout.readline().strip() == b"ready"
     def close():
         child.stdin.close()
+        child.stdout.close()
         return child.wait(timeout=5)
     return SimpleNamespace(popen=child, pid=child.pid, observation=observe_process(child.pid),
         endpoint=SimpleNamespace(port=42731), client=SimpleNamespace(active_sessions=lambda **options: {}),
@@ -108,6 +110,22 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
                     return spawn(argv, *args, **kwargs)
                 process = spawn([sys.executable, "-P", str(bootstrap), *argv[4:]], *args, **kwargs)
                 supervisors.append(process)
+                def release_supervisor():
+                    if process.poll() is None:
+                        import json
+                        directory = Path(argv[4])
+                        ready = directory / "ready.json"
+                        request = directory / "stop.json"
+                        if ready.exists() and not request.exists():
+                            record = json.loads(ready.read_text())
+                            request.write_text(json.dumps(dict(launch_sha256=record["launch_sha256"],
+                                                               pid=record["pid"], sessions=[])))
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.terminate()
+                            process.wait(timeout=5)
+                fixture.stack.callback(release_supervisor)
                 return process
 
             with (patch.object(native, "reattach", reattach),

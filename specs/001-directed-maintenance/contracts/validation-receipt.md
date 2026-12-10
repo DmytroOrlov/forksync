@@ -16,11 +16,11 @@ that replaces the original result.
 The approved project recipe owns test execution **and factual observation
 extraction**. ForkSync consumes a small receipt interface, not a test DSL or
 another runner. For OpenCode the existing `receipt.json`, `commands.json`, raw
-logs and Playwright reports remain authoritative. Add only a compact
-`observations.json` output to the project's own recipe before the first real
-run; it enumerates exact observed failures and execution gaps from these
-native records. It must not rerun or change tests, introduce exclusions, or
-change native exits. The current frozen recipe is not edited during a batch.
+logs and Playwright reports remain authoritative. The recipe adds compact
+`observations.json` and recipe-owned finalization evidence before qualification.
+It derives failures and gaps from the existing native records and preserves
+the selected tests, exclusions and native exits. Freeze the qualified recipe
+for the batch.
 The new output can first be verified offline against retained native archives;
 qualify the approved recipe on the actual pair before relying on it. Old
 reference archives can be used with a separately frozen, project-extracted
@@ -61,6 +61,21 @@ not a claim of equivalent behavior. Retain the original archive and inventory.
 The first controller fixture emits this same factual interface; absence of
 qualified real output is a real-run HOLD, not a development blocker.
 
+For a controller invocation, the recipe emits `receipt.json.native_finalization`
+only after all launched native execution processes and their writers are
+accounted for and stopped. Include `commands_sha256` for the exact
+`commands.json` bytes, `not_launched` with the sorted IDs of any planned
+setup commands or lanes positively known never to have launched, and
+`stability_server_launched` as a boolean. Keep a cleanup record for each
+launched command and, when launched, the stability server. An absent record
+alone gives no evidence of non-launch. The controller verifies archive
+integrity, command-log hashes, the finalization inventory, the outer
+process exit and outer group quiescence before resolving the pending effect.
+This cleanup evidence is independent of execution completeness or test
+success. An incomplete but stopped run can clear the pending writer effect
+and still hold. Historical reference receipts can establish factual coverage
+and failures without proving cleanup of a current execution.
+
 A complete red profile has all required observations and no unresolved gaps,
 with the real nonzero exit preserved. Incomplete execution, changed or
 unaccounted coverage, or inconsistent raw evidence blocks promotion. Approved
@@ -82,12 +97,25 @@ correlation. An excluded/skipped test cannot serve as a failed reference.
 An invalid or changed test requires equivalent approved evidence or repair;
 no model may grant itself an exclusion or waive a mandatory requirement.
 
+Coverage differences compare discovered and skipped identities against F0 and
+applicable E references. T contributes only where independently qualified for E.
+For each difference, cite the exact `receipt_id`, `coverage_id` and
+`command_id`. To establish equivalent coverage, give a `replacement` native
+test identity that passed in the named candidate lane and explain equivalence
+in `assessment`. For removed upstream-only coverage, `kind` may instead be
+`retired` or `nonapplicable`, with an `authority_document`, an exact
+`authority_excerpt` and an independent `assessment` explaining its application.
+Mandatory fork behavior, newly skipped coverage and gaps in mandatory
+execution cannot be retired under this rule.
+
 Gate rule: every failed observation has a unique valid nonblocking disposition
 from the exact current final ACCEPT or the gate blocks. No unresolved gaps,
 missing mandatory evidence or material open findings; raw nonzero exit remains
 nonzero. Exact approved exclusions do not need repeated disposition. Focused
-agent checks are retained with their actual source, argv, exit and evidential
-scope; they supplement, never replace, the full final controller receipt.
+agent checks supplement the full controller receipt. Retain explicit native
+command exits from correlated current-turn evidence and describe which
+source observations bound the turn. A tool status alone supplies no exit,
+and intermediate source may be unknown.
 
 ## Qualified inventory consumed by the controller
 
@@ -95,12 +123,11 @@ Store one fenced block tagged `forksync-validation-profile` in the approved
 validation-authority document at F0. It contains a JSON object with
 `commands` (a map keyed by the exact selected lane IDs), `setup` (the exact
 prerequisite command IDs), `exclusions` (the exact approved baseline exclusions),
-and `tools` (the exact approved native tool identities). Each command entry
-contains `kind` (`bun`, `playwright` or `indivisible`),
-`selection_sha256` and `skips`. Compute the selection digest by hashing
-each factual structured test identity as canonical JSON, sorting the resulting
-hex digests, and hashing that canonical JSON array. Canonical JSON sorts keys,
-uses compact separators, and escapes non-ASCII characters. For Bun the
+optional `profile_exclusions`, and `tools` (the exact approved native tool
+identities). Each command entry contains `kind` (`bun`, `playwright` or
+`indivisible`) and `skips`. Independently discover and retain the factual
+selection per source and lane in the hashed `observations.json.discovery`
+records. Reconcile discovery with each source's native execution. For Bun the
 structured identity is `{"file":"…","name":"…"}`. Playwright uses
 `{"project":"…","file":"…","title_path":["…"]}`. An indivisible lane uses
 `{"command":"…"}`. The inventory is qualified outside the batch and frozen
@@ -115,5 +142,5 @@ Playwright includes native `stats` and the raw `report` member and hash.
 The controller compares these records with `observations.json`, the raw
 members and the independent inventory. These are factual additions to the
 project's receipt output. The observed native exits and tests stay as invoked
-by the project. Qualification must identify complete F0 and selected endpoint
-or ultimate-target reference receipts.
+by the project. Qualification identifies complete F0 and applicable E
+reference evidence.

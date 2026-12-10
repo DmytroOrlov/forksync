@@ -22,6 +22,7 @@ from tests.support.git_fixture import DisposableRepository
 CASE_IDENTITIES = [{"file": "unit.test.ts", "name": name} for name in ("first", "second", "third")]
 APPROVED_EXCLUSIONS = [{"id": "excluded-native", "command_id": "unit",
                         "test_identity": {"file": "excluded.test.ts", "name": "approved exclusion"}}]
+RETIREMENT_AUTHORITY = "The upstream legacy adapter and its third test may retire when the adapter is removed."
 
 
 def build_directed_repository(repository: DisposableRepository, *, conflict=True):
@@ -29,6 +30,7 @@ def build_directed_repository(repository: DisposableRepository, *, conflict=True
     repository.write("feature.txt", b"base\n")
     for name in ("contract", "keepers", "seams", "validation"):
         repository.write(f"docs/{name}.md", f"# Fixture {name}\n".encode())
+    repository.write("docs/contract.md", f"# Fixture contract\n{RETIREMENT_AUTHORITY}\n".encode())
     profile = dict(commands={"unit": dict(kind="bun", skips=[])}, setup=[], exclusions=APPROVED_EXCLUSIONS, tools={})
     repository.write("docs/validation.md", ("# Fixture validation\n```forksync-validation-profile\n"
                      + canonical(profile) + "\n```\n").encode())
@@ -200,7 +202,9 @@ class DirectedFixture:
         self.stack.close()
 
     def start_client(self, controller, effect, *, recover):
-        intent = effect["intent"]
+        enclosing = effect["intent"]
+        nested = "reopen" in enclosing
+        intent = enclosing["reopen"] if nested else enclosing
         if "runtime" in intent:
             return self.native, intent["runtime"]
         process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
@@ -212,7 +216,11 @@ class DirectedFixture:
         record = dict(root=intent["root"], database=intent["database"], pid=process.pid,
                       owner_uid=observed.owner_uid, process_start=observed.process_start,
                       launch_sha256=digest(intent["root"].encode()))
-        controller.store.amend_intent(effect, dict(intent, runtime=record))
+        if nested:
+            record.update(launch_directory=str(Path(intent["root"]) / intent["generation"]),
+                          launch_sha256=digest(intent["generation"].encode()))
+        updated = dict(intent, runtime=record)
+        controller.store.amend_intent(effect, dict(enclosing, reopen=updated) if nested else updated)
         return self.native, record
 
     @staticmethod
@@ -222,8 +230,19 @@ class DirectedFixture:
         process.wait(timeout=5)
 
     def stop_client(self, record, limits, sessions=()):
-        write_once(Path(record["root"]) / "stop.json", canonical({"pid": record["pid"]}).encode())
-        self.stop_process(self.native_processes[record["pid"]])
+        if native.runtime_stopped(record, sessions):
+            return
+        directory = Path(record.get("launch_directory", record["root"]))
+        request = dict(pid=record["pid"], launch_sha256=record["launch_sha256"], sessions=sorted(sessions))
+        native.ensure_quiet(self.native, sessions, 1)
+        native.verify_runtime_writers(record)
+        write_once(directory / "stop.json", canonical(request).encode())
+        process = self.native_processes[record["pid"]]
+        self.stop_process(process)
+        if native.process_group_absent(record["pid"]):
+            write_once(directory / "stopped.json", canonical(dict(
+                request, status="closed", exit_code=process.returncode, process_start=record["process_start"],
+            )).encode())
 
     def write_profile(self, **patches):
         self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES, exclusions=APPROVED_EXCLUSIONS) | patches))
@@ -272,7 +291,10 @@ class DirectedFixture:
         prior = self.repository.text("branch", "--show-current")
         references = []
         try:
-            for name, key in (("f0", "accepted_fork"), ("endpoint", "endpoint")):
+            sources = [("f0", "accepted_fork"), ("endpoint", "endpoint")]
+            if selections and "target" in selections:
+                sources.append(("target", "ultimate_target"))
+            for name, key in sources:
                 source = self.config[key]
                 self.write_profile(failures=failures, identities=selections[name] if selections else CASE_IDENTITIES)
                 self.repository.git("switch", "--detach", source)
