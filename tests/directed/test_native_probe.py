@@ -46,6 +46,10 @@ class NativeProbeTests(unittest.TestCase):
                 ToolEvent("read", "read", "completed", input={"path": "probe-read.txt"}),
                 ToolEvent("shell", "shell", "completed", input={"command": "printf probe"}),
             ]
+            with self.assertRaises(Hold) as failure:
+                verify_probe_turn(checkout, "implement", "probe-implement.txt",
+                                  SimpleNamespace(succeeded=False, outcome="failed", tool_events=[]))
+            self.assertEqual(failure.exception.code, "RUNTIME_PROBE_TURN_FAILED")
             verify_probe_turn(checkout, "accept", "probe-accept.txt",
                               SimpleNamespace(succeeded=True, tool_events=completed))
             (checkout / "probe-accept.txt").write_text("probe\n")

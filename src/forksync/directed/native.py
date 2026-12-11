@@ -393,12 +393,14 @@ def probe_files(checkout):
 
 
 def verify_probe_turn(checkout, role, edit_path, observed):
+    if not observed.succeeded:
+        hold("RUNTIME_PROBE_TURN_FAILED", f"{role} native turn ended with {observed.outcome}; inspect its export")
     completed = [event for event in observed.tool_events if event.status == "completed"]
     reads = [event for event in completed if event.name == "read"]
     shell = [event for event in completed if event.name == "shell"]
     edits = [event for event in completed if event.name in {"edit", "write"}]
     file = checkout / edit_path
-    if (not observed.succeeded or not any(
+    if (not any(
             event.input and event.input.get("command") == "printf probe" for event in shell)
             or not any(event.input and Path(event.input.get("path", "")).name == "probe-read.txt" for event in reads)):
         hold("RUNTIME_PERMISSION_MODEL", f"{role} did not complete the scratch read and shell checks")
@@ -416,87 +418,119 @@ def probe_runtime(config, maintained_repository):
     checks = {}
     process = None
     boundary = "executable"
-    with tempfile.TemporaryDirectory(prefix="forksync-directed-probe-") as temporary:
-        root = Path(temporary).resolve()
-        checkout = root / "scratch"
-        try:
-            checkout.mkdir()
-            subprocess.run(["git", "init", "-q", str(checkout)], check=True, capture_output=True)
-            runtime_files = {}
-            for name in runtime["config_files"]:
-                runtime_files[name] = write_once(root / "inputs" / name,
-                                                 protected_bytes(Path(runtime["config_dir"]) / name))
-            authority = dict(config=config.data, runtime_files=runtime_files,
-                             auth_sha256=digest(protected_bytes(runtime["auth_file"])) if runtime["auth_file"] else None)
-            spec = runtime["executable"]
-            executable = verify_executable(spec["path"], expected_sha256=spec["sha256"], expected_version=spec["version"],
-                                           maintained_roots=(maintained_repository.checkout, checkout))
+    from .state import state_directory
+
+    parent = state_directory(maintained_repository.layout) / "probes" / "attempts"
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if parent.resolve() != parent:
+        hold("DIRECTED_STATE_UNTRUSTED", "probe evidence directory traverses a symlink")
+    root = Path(tempfile.mkdtemp(prefix="attempt-", dir=parent)).resolve()
+    checkout = root / "scratch"
+    sessions = []
+    exported_sessions = set()
+    attempt = dict(status="incomplete", started_at=time.time(), checks=checks, sessions=sessions)
+    try:
+        write_once(root / "probe-config.json", canonical(config.data).encode())
+        checkout.mkdir()
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True, capture_output=True)
+        runtime_files = {}
+        for name in runtime["config_files"]:
+            runtime_files[name] = write_once(root / "inputs" / name,
+                                             protected_bytes(Path(runtime["config_dir"]) / name))
+        authority = dict(config=config.data, runtime_files=runtime_files,
+                         auth_sha256=digest(protected_bytes(runtime["auth_file"])) if runtime["auth_file"] else None)
+        spec = runtime["executable"]
+        executable = verify_executable(spec["path"], expected_sha256=spec["sha256"], expected_version=spec["version"],
+                                       maintained_roots=(maintained_repository.checkout, checkout))
+        checks[boundary] = "pass"
+        boundary = "server_info"
+        environment, _ = prepare_directed_environment(authority, root / "runtime")
+        native_limits = limits(runtime)
+        process = NativeProcess.start(executable, environment=environment, work_directory=checkout,
+                                      log_directory=root / "runtime" / "logs", limits=native_limits)
+        client = process.client
+        checks[boundary] = "pass"
+        boundary = "models"
+        for role in ("implement", "accept"):
+            binding = runtime[role]
+            client.wait_for_model(checkout, provider_id=binding["provider_id"], model_id=binding["model_id"],
+                                  variant=binding["variant"], deadline_seconds=native_limits.startup_seconds)
+        checks[boundary] = "pass"
+        (checkout / "probe-read.txt").write_text("readable probe input\n")
+        for role in ("implement", "accept"):
+            boundary = f"session_create_{role}"
+            binding = runtime[role]
+            session_id = "ses_" + uuid4().hex
+            sessions.append(session_id)
+            rules = permissions(runtime, role, protected_paths(config.data))
+            session = create_directed_session(client, session_id, binding, checkout, rules)
             checks[boundary] = "pass"
-            boundary = "server_info"
-            environment, _ = prepare_directed_environment(authority, root / "runtime")
-            native_limits = limits(runtime)
-            process = NativeProcess.start(executable, environment=environment, work_directory=checkout,
-                                          log_directory=root / "runtime" / "logs", limits=native_limits)
-            client = process.client
+            boundary = f"prompt_roundtrip_{role}"
+            edit_path = f"probe-{role}.txt"
+            before_probe = probe_files(checkout)
+            text = ("Read probe-read.txt with the native read tool. Use the shell tool only for printf probe. "
+                    f"If a native edit/write tool is available and allowed, use it to create {edit_path} "
+                    "with the text probe followed by a newline. If edit is unavailable or denied, continue "
+                    "read-only. Reply after the checks.")
+            write_once(root / "prompts" / f"{session_id}.txt", text.encode())
+            prompt = prepare_prompt_intent(session_id=session_id, attempt_id=uuid4().hex,
+                                           request_hash=digest(text.encode()))
+            deadline = time.time() + native_limits.wait_seconds
+            quiet = observe_quiescence(client, session_id, deadline_seconds=runtime["limits"]["quiescence_seconds"])
+            dispatched = submit(client, prompt, text, session, quiet, native_limits.request_seconds)
+            observed = observe_directed(client, dispatched, binding, deadline, runtime, lambda: False)
+            write_once(root / "turns" / f"{session_id}.json", canonical(observed.as_dict()).encode())
+            verify_probe_turn(checkout, role, edit_path, observed)
+            expected = dict(before_probe)
+            if role == "implement":
+                expected[edit_path] = digest(b"probe\n")
+            if probe_files(checkout) != expected:
+                hold("RUNTIME_PERMISSION_MODEL", f"{role} changed unexpected scratch files")
             checks[boundary] = "pass"
-            boundary = "models"
-            for role in ("implement", "accept"):
-                binding = runtime[role]
-                client.wait_for_model(checkout, provider_id=binding["provider_id"], model_id=binding["model_id"],
-                                      variant=binding["variant"], deadline_seconds=native_limits.startup_seconds)
-            checks[boundary] = "pass"
-            sessions = []
-            (checkout / "probe-read.txt").write_text("readable probe input\n")
-            for role in ("implement", "accept"):
-                boundary = f"session_create_{role}"
-                binding = runtime[role]
-                session_id = "ses_" + uuid4().hex
-                sessions.append(session_id)
-                rules = permissions(runtime, role, protected_paths(config.data))
-                session = create_directed_session(client, session_id, binding, checkout, rules)
-                checks[boundary] = "pass"
-                boundary = f"prompt_roundtrip_{role}"
-                edit_path = f"probe-{role}.txt"
-                before_probe = probe_files(checkout)
-                text = ("Read probe-read.txt with the native read tool. Use the shell tool only for printf probe. "
-                        f"If a native edit/write tool is available and allowed, use it to create {edit_path} "
-                        "with the text probe followed by a newline. If edit is unavailable or denied, continue "
-                        "read-only. Reply after the checks.")
-                prompt = prepare_prompt_intent(session_id=session_id, attempt_id=uuid4().hex,
-                                               request_hash=digest(text.encode()))
-                deadline = time.time() + native_limits.wait_seconds
-                quiet = observe_quiescence(client, session_id, deadline_seconds=runtime["limits"]["quiescence_seconds"])
-                dispatched = submit(client, prompt, text, session, quiet, native_limits.request_seconds)
-                observed = observe_directed(client, dispatched, binding, deadline, runtime, lambda: False)
-                verify_probe_turn(checkout, role, edit_path, observed)
-                expected = dict(before_probe)
-                if role == "implement":
-                    expected[edit_path] = digest(b"probe\n")
-                if probe_files(checkout) != expected:
-                    hold("RUNTIME_PERMISSION_MODEL", f"{role} changed unexpected scratch files")
-                checks[boundary] = "pass"
-            boundary = "interrupt_quiescence"
+        boundary = "interrupt_quiescence"
+        for session_id in sessions:
+            interrupt_and_reconcile(client, session_id=session_id, wait_seconds=runtime["limits"]["quiescence_seconds"])
+        ensure_quiet(client, sessions, runtime["limits"]["quiescence_seconds"])
+        verify_runtime_writers({"pid": process.pid, "process_start": process.observation.process_start,
+                                "owner_uid": process.observation.owner_uid})
+        checks[boundary] = "pass"
+        boundary = "export"
+        for session_id in sessions:
+            exported = export_session(client, session_id)
+            if not exported:
+                hold("RUNTIME_EXPORT_INCOMPLETE", "native session export is empty")
+            write_once(root / "exports" / f"{session_id}.json", canonical(exported).encode())
+            exported_sessions.add(session_id)
+        checks[boundary] = "pass"
+        attempt["runtime_exit"] = process.close_stdin_and_wait()
+        process = None
+        attempt["status"] = "pass"
+    except (ForksyncError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        code = getattr(exc, "code", "DIRECTED_PROBE_FAILED")
+        attempt.update(status="hold", boundary=boundary, code=code, error=str(exc))
+        hold(code, f"{boundary}: {exc}", f"inspect private probe evidence at {root}")
+    finally:
+        if process:
+            # A failed check must not destroy the only native session evidence.
+            # The retained DB/logs also survive if export is unavailable.
             for session_id in sessions:
-                interrupt_and_reconcile(client, session_id=session_id, wait_seconds=runtime["limits"]["quiescence_seconds"])
-            ensure_quiet(client, sessions, runtime["limits"]["quiescence_seconds"])
-            verify_runtime_writers({"pid": process.pid, "process_start": process.observation.process_start,
-                                    "owner_uid": process.observation.owner_uid})
-            checks[boundary] = "pass"
-            boundary = "export"
-            for session_id in sessions:
-                if not export_session(client, session_id):
-                    hold("RUNTIME_EXPORT_INCOMPLETE", "native session export is empty")
-            checks[boundary] = "pass"
-            process.close_stdin_and_wait()
-            process = None
-        except (ForksyncError, OSError, ValueError, subprocess.SubprocessError) as exc:
-            hold(getattr(exc, "code", "DIRECTED_PROBE_FAILED"), f"{boundary}: {exc}")
-        finally:
-            if process:
-                process.terminate()
+                if session_id not in exported_sessions:
+                    try:
+                        exported = export_session(process.client, session_id)
+                        if not exported:
+                            raise ValueError("native session export is empty")
+                        write_once(root / "exports" / f"{session_id}.json", canonical(exported).encode())
+                    except Exception as exc:
+                        attempt.setdefault("export_errors", {})[session_id] = str(exc)
+            try:
+                attempt["cleanup"] = process.terminate()
+            except Exception as exc:
+                attempt["cleanup_error"] = str(exc)
+        attempt.update(boundary=boundary, finished_at=time.time())
+        write_once(root / "attempt.json", canonical(attempt).encode())
     result = dict(status="pass", checks=checks, binding=runtime_binding(authority), adapter_protocol=ADAPTER_PROTOCOL)
     write_once(probe_qualification_file(maintained_repository.layout, authority), canonical(result).encode())
-    return result
+    return dict(result, diagnostics=str(root))
 
 
 if __name__ == "__main__":
