@@ -30,14 +30,14 @@ unless the only difference is an explicit `--replace-model` amendment.
     "policy": {
       "allow_inherited_preexisting": false,
       "reference_receipts": [
-        {"id": "f0-full", "path": "/abs/f0-archive.zip", "sha256": "<hex>", "candidate_commit": "<F0>", "candidate_tree": "<F0 tree>"},
-        {"id": "e-full", "path": "/abs/e-archive.zip", "sha256": "<hex>", "candidate_commit": "<E>", "candidate_tree": "<E tree>"}
+        {"id": "f0-full", "path": "/abs/f0-archive.zip", "sha256": "<hex>", "candidate_commit": "<F0>", "candidate_tree": "<F0 tree>"}
       ],
-      "qualification": {"accepted_upstream": "<U0>", "accepted_fork": "<F0>", "endpoint": "<E>", "reference_receipt_ids": ["f0-full", "e-full"], "approved_scope": "<operator-approved actual scope and any remaining permitted evidence limits>"}
+      "qualification": {"accepted_upstream": "<U0>", "accepted_fork": "<F0>", "endpoint": "<E>", "reference_receipt_ids": ["f0-full"], "approved_scope": "<operator-approved actual scope and any remaining permitted evidence limits>"}
     }
   },
   "runtime": {
     "executable": {"path": "/abs/opencode", "sha256": "<hex>", "version": "<ver>"},
+    "profile": {"home": "/abs/home", "xdg_data_home": "/abs/home/.local/share", "xdg_cache_home": "/abs/home/.cache", "xdg_state_home": "/abs/home/.local/state", "database": "/abs/home/.local/share/opencode/opencode.db"},
     "config_dir": "/abs/opencode-config",
     "config_files": ["opencode.json"],
     "shell_action": "shell",
@@ -82,20 +82,15 @@ unless the only difference is an explicit `--replace-model` amendment.
   authority and hashed independently — `verify_validation` checks bytes
   against supplied metadata, so the metadata itself is protected by the
   batch hash + controller-originals check (FR-003).
-- Provider authentication belongs to OpenCode. One private native profile per
-  dedicated checkout lives at `.git/forksync-directed/native-profile`.
-  Provision it through the selected OpenCode's native CLI, not through a
-  copied credential file or database. No `auth_file`, provider secret hash,
-  or per-batch credential import. The profile is reserved exclusively for
-  this controller and native provisioning while stopped. Use the same profile
-  for probe, execution and resume. Ordinary native credential updates do not
-  redefine frozen runtime/model/config authority.
+- Provider authentication belongs to OpenCode. `runtime.profile` selects the already authorized native profile using absolute canonical `home`, `xdg_data_home`, `xdg_cache_home`, `xdg_state_home` and `database`. These are public path identities, not credential data; XDG roots are the parents of the native application directories. Obtain the actual paths with the selected executable's `debug paths` (no server needed). Require existing database and directories outside the maintained checkout; reject changed/resolved path identities and `:memory:`. Do not create a missing database/profile or inspect credential contents. Freeze the exact paths and retain them on restart. Use private per-instance config/TMPDIR and generated HTTP password, not the managed service registration/password. OpenCode may update its own profile; do not hash/copy its database. The operator reserves this profile while it may have unresolved writers; close other users of it and exclude pending jobs/automations. Verify observable holders and owned runtime/process identity as in R3. No managed service or authorization transfer is a prerequisite.
+
 - Executable path absolute + outside checkout; `verify_executable` must
   match sha256/version (also re-verified per runtime start).
 - Role bindings use the native OpenCode agent IDs `build` and `plan` for the
-  roles shown. Both roles may use the same model. The probe confirms the
-  configured bindings against the executable. Session creation, recovery and
-  dispatch require exact ordered permission readback.
+  roles shown. Both roles may use the same model. Actual native model and
+  session operations check the configured bindings. Session creation, recovery
+  and dispatch require exact ordered permission readback. Probe PASS is never
+  required for dispatch or promotion.
 - The selected exact instruction pair uses
   `node_modules/.forksync-inputs/batch-state.json`. Use that single locator
   for this pair; verify its parent is ignored, has no tracked/unknown content
@@ -110,7 +105,12 @@ unless the only difference is an explicit `--replace-model` amendment.
   (explicit operator budget, FR-016); `max_active_seconds` optional.
 - The required project-specific inputs are the governing knowledge/validation
   paths, one approved tracked recipe and sufficient applicable native evidence
-  for the selected scope. Existing configuration names and identity records may
+  for the selected scope. A complete F0 receipt and operator-approved scope
+  remain admission prerequisites for OpenCode; E/T receipts are optional at
+  admission when inherited red is forbidden and the authority allows it. The
+  existing opt-in inherited-red path retains applicable endpoint receipts at
+  init. Missing material evidence prevents acceptance; no mutable frozen-config
+  workaround or new amendment workflow in this slice. Existing configuration names and identity records may
   be reused; environment and timeout overrides are optional. Use the existing
   native evidence location convention (OpenCode prints its archive path).
   `allow_inherited_preexisting` defaults to false; enabling it requires frozen

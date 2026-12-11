@@ -54,30 +54,15 @@ Destination advancement occurs only in the explicitly authorized positive
 paths (including A14); every negative case asserts exact unchanged ref.
 Retain original native and Git regression controls.
 
-## B. Live native probe (narrow compatibility gate)
-Requires an operator `directed.json` naming the independent executable and
-both role bindings (e.g. AA41 max). Run:
+## B. Native runtime (optional diagnostics, not admission authority)
 
-Provision the checkout's persistent native profile once with the selected OpenCode's
-native CLI, using the environment returned by `prepare_directed_environment`.
-Use native `auth login` or an explicitly authorized `auth export` / `auth import`
-transfer of a stored API key. Do not transfer a live user database or legacy
-`auth.json`. Keep the Desktop profile separate. The probe must use this same
-native profile, not a fresh credential copy.
+Select the independent executable outside the maintained checkout and the existing authorized native profile. `opencode --tls-ca-mode=bundled debug paths` reports the actual native paths; no managed service is required. Pin the executable hash/version and explicit `runtime.profile` paths. Keep the same native data/state/cache roots (including refresh locks), with private instance config and TMPDIR. Reserve the profile exclusively for ForkSync while in use/unresolved; close other users of the database and ensure no pending jobs or scheduled automations can write. Do not copy credential stores or configure/login to a managed service.
 
-```
-forksync directed probe --config <directed.json> --checkout <scratch-or-real> --json
-```
-Expected: per-boundary JSON (`executable`, `server_info`, `models`,
-`session_create`, `prompt_roundtrip` ×2 roles, `interrupt_quiescence`,
-`export`) all `pass` against the actual executable; any failure is a named
-HOLD code with no fallback to historical synthetic claims. Real-run
-acceptance additionally requires the probe receipt bound to the frozen
-executable/config hashes recorded at batch init.
+Optional `forksync directed probe --config <directed.json> --checkout <path> --json` can diagnose native problems with retained evidence and clean shutdown. Do not run it merely to create a PASS receipt. Actual native session/role/model readback, attributed turn and writer reconciliation apply on real dispatch. The observed standalone-profile turn is recorded in coordination.md; it is not evidence of full product engineering or ACCEPT.
 
 ## C. First real migration (product usefulness, SC-005)
 Prerequisites (operator-owned, not controller development blockers):
-sufficient applicable F0/E evidence and frozen policy for the chosen pair, plus probe pass (B). Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior and account for observed failures.
+sufficient applicable F0 qualification and frozen policy for the chosen pair, and the operator-selected executable/profile (B). No mandatory probe PASS or E/T archive for the initial deny-inherited-red batch. The existing opt-in red path retains applicable endpoint receipts at init. Missing evidence needed for actual acceptance remains blocking. Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior and account for observed failures.
 Keep the maintenance checkout exclusive to the controller and its admitted
 writer, including during HOLD whenever an unresolved operation may still
 write. This premise provides neither OS containment nor detection of an

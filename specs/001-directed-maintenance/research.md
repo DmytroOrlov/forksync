@@ -39,46 +39,29 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   `test_session_protocol.py` behavior for no product gain. (c) Call the HTTP
   client only — rejected: would reimplement `_terminal_turn` attribution.
 
-## R2. Independent-runtime compatibility is probed, never assumed
+## R2. Native compatibility is observed at the actual operation
 
-- **Decision**: Ship `forksync directed probe --config <directed.json>` and
-  gate the first real model dispatch of a batch on a probe receipt bound to
-  {executable sha256/version, runtime config hash, role bindings}. The probe
-  uses a controller-created scratch repository and checks, per boundary:
-  `verify_executable`; `NativeProcess.start` handshake (`/api/info`
-  version/pid/urls, unauthenticated 401, ready URL); `client.models()`
-  contains both role bindings; `create_session` + readback identity
-  (`session_identity`, permissions echoed-or-not recorded); one minimal
-  prompt per role completing with current-turn envelope correlation and
-  quiescence; interrupt acknowledgement followed by observed quiescence;
-  `export_session` returns data. Synthetic tests inject a fake client and do
-  not satisfy the probe.
-- **Rationale**: User instruction: verify compatibility with the independent
-  OpenCode runtime used for the next real run; do not infer it from historical
-  synthetic tests. `NativeProcess.start` argv
-  (`--tls-ca-mode=bundled serve --stdio --hostname 127.0.0.1 --port 0`,
-  `native.py:1304`), the `/api/experimental/session/.../wait|export` paths,
-  and permission-action semantics are executable-specific.
-- **Alternatives**: Documenting endpoints as compatible — rejected as
-  unsupported. A full runtime qualification program — rejected as
-  disproportionate; the probe is limited to the exact calls the controller makes.
+- **Decision**: `directed probe` is optional diagnostics, with retained outcomes and positive writer reconciliation. Remove its PASS prerequisite from dispatch, resume, model replacement, invocation manifests and promotion. Actual verified executable, native model availability, exact session and permission readback, current-turn observation and positive writer quiescence remain mandatory. Retire synthetic probe receipt fabrication and tests of that gate.
+- **Evidence and rationale**: The standalone-profile observation in [coordination.md](../../docs/v0.2-experiment/coordination.md#standalone-profile-observation-and-delivery-correction-2026-12-11) recorded a successful attributed real model turn using the existing native profile. A prior diagnostic falsely blocked on `opencode-go` connection count; its native provider mapped to integration `opencode`. `ModelResolver.prepare` selects `provider.integrationID ?? providerID`; configured provider/model settings may also authorize inference. A scratch PASS cannot prove present authorization. Do not replace it with another readiness token or impose per-provider credential counting. Keep optional probe diagnostics and unresolved-writer interlock, not proof of acceptance.
 
-## R3. OpenCode owns its persistent native profile
+## R3. OpenCode owns the selected native profile; ForkSync owns its server
 
-- **Decision**: Run the selected independent OpenCode executable with one native profile per dedicated ordinary checkout, at `.git/forksync-directed/native-profile`. Use the supported native HOME/XDG and `OPENCODE_DB` settings. Probes and subsequent batches reuse that profile; fresh sessions and per-instance launch records remain separate. Retain existing frozen operator-selected configuration files. The generated local HTTP password is not a provider credential.
-- **Authentication**: Provision the profile once through OpenCode's own CLI (`auth login`, or an explicitly authorized native `auth export`/`auth import` transfer). OpenCode owns credential storage, account selection and refresh. ForkSync neither reads nor copies legacy `auth.json`, provider tokens, or SQLite credential records, nor freezes credential bytes or their hashes. Normal credential updates do not change the executable/model/config binding. Do not launch a second server against an unreconciled profile, or use the working Desktop's database as this independent profile.
-- **Recovery**: The operator reserves this profile exclusively for the same controller and its native CLI provisioning while stopped. Keep the existing repository lock, launch intent, exact owned-process reconciliation, session attribution and durable session database. Before a new probe, reconcile the current effect and stop any verified quiescent batch runtime using its existing stop path. Retain each probe's original evidence and require positive shutdown before profile reuse. Enable native stderr logging (`OPENCODE_PRINT_LOGS=1`), preserving the existing per-launch stream files even when OpenCode compacts its own native log. Old probe attempts and old batches are not converted to the new profile. No credential adapter or new auth protocol.
+- **Decision**: Use the verified existing profile with native HOME and XDG data/cache/state roots and absolute existing database, recorded as `runtime.profile`. Freeze those public path identities and selected configuration file bytes; use private instance config and TMPDIR plus a generated HTTP password. The successful experiment used exactly this separation. Keep the existing `NativeProcess.start` argv and `start_client`/`_supervise` journal, exact process identity, session attribution and retained database. Never create a fresh empty database to recover an unresolved turn. No managed service, Desktop attachment, credential store copying, parsing, hashing or provisioning logic. Ordinary native credential refresh is not configuration drift.
+- **Ownership limit**: OpenCode starts automations even in standalone mode; shared database support is not proof of safe concurrent product use. Managed servers run orphan-claim restart recovery; unregistered servers do not. `credential.ts` uses shared state-root refresh locks; do not isolate that root while sharing the database. This first delivery assumes the operator reserves the selected profile and has no pending jobs or enabled scheduled work that could write during the batch. On macOS inspect actual database/sidecar holders with `lsof` before opening the profile and when establishing writer quiescence: refuse observed foreign holders or inconclusive observations, never terminate them. The owned server must open the exact database. Preserve positive shutdown and no old unresolved probe/instance writers. These checks do not establish OS containment, a general multi-controller lease or absence of hidden background work. Do not introduce a concurrent-profile orchestration design.
+- **Implementation boundary**: Resolve/validate public paths at configuration admission, retain the same identities through resume, use existing write-once instance config/password and bounded owned-process checks. No second profile implementation or automatic migration of obsolete active batch state. Keep private logs and session exports; never collect the entire user database. The successful diagnostic did not establish full engineering permissions or a real migration; exercise the actual directed path next.
 
 ## R4. Session permissions: mechanical gates are authoritative
 
 - **Decision**: Directed permission rules: deny-all base; `read **` allow
   (minus `.git/**`); IMPLEMENT only: `edit **` allow, then deny
   `.git/**`, the agent-inputs directory, and the validation recipe path;
-  ACCEPT: no edit allow; both roles: bash-action allow (config
-  `runtime.bash_action`, default `bash`) so project-native validation can run.
-  The probe records whether the runtime echoes permissions and whether a
-  harmless bash command actually executes; also verify actual ACCEPT edit denial and ordinary IMPLEMENT edit permission in the scratch repo, without claiming bash is sandboxed. A mismatch is
-  `RUNTIME_PERMISSION_MODEL` HOLD, not silent adoption.
+  ACCEPT: explicit edit denial; both roles: native `shell` action allowed so
+  project-native validation can run.
+  Require exact ordered session permission readback at creation, recovery and
+  dispatch. Optional diagnostics may exercise tools; actual read-only ACCEPT
+  and attributable IMPLEMENT behavior are established by native observations
+  and protected-state checks. A mismatch is `RUNTIME_PERMISSION_MODEL` HOLD.
+  No claim of shell sandboxing.
 - **Rationale**: Legacy `canonical_permissions` denies `execute/shell/bash/...`
   (`authority.py:421`, `DENIED_ACTIONS`), which would block the mandatory
   native validation the product requires. Under the cooperative-agent trust

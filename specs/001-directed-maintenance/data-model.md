@@ -18,7 +18,7 @@ product tree or in the legacy v0.1 store.
 | `authority_sha256` | Hash of `authority_json`; re-verified on every entry |
 | `destination_branch`, `destination_expected` | Destination ref and its F0 tip for the promotion CAS |
 | `work_branch` | Checked-out engineering branch |
-| `next_operation`, `runtime_identity_json` | Durable next operation and checkout-owned native profile/database, batch-owned instance directory, verified process identity and launch/connection evidence (private credential reference, not secret bytes in logs); survive controller restart |
+| `next_operation`, `runtime_identity_json` | Durable next operation and operator-selected frozen native profile/database, batch-owned instance directory, verified process identity and launch/connection evidence (private credential reference, not secret bytes in logs); survive controller restart |
 | `draft_commit`, `draft_tree` | Provisional net-delta commit (parent = E) |
 | `current_checkpoint_commit/tree` | Latest attributable checkpoint on the work branch |
 | `final_candidate_commit/tree` | Shaped endpoint-parent candidate under review (null until shaped) |
@@ -50,7 +50,7 @@ Per-kind intent/observation:
   recovered durable matching prompt is observed without replay. If the old
   admission path could still run, or durable absence cannot be established,
   HOLD; do not mint a new prompt ID to bypass ambiguity.
-- `runtime_start`/`session_create`: intent binds the checkout-owned native profile/database and batch-owned private instance
+- `runtime_start`/`session_create`: intent binds the operator-selected frozen native profile/database and batch-owned private instance
   directory, frozen config/executable and exact expected session
   identity. Preserve PID/start/UID/process-group and actual returned identity.
   Reuse that instance's durable session history across resume. Never replace
@@ -94,7 +94,7 @@ endpoint-parent commit only.
 `created_at`. Retain actual invocation and native execution facts through these
 receipts. Incomplete execution cannot promote; unresolved writers keep the
 original effect pending. Reference evidence is retained once by hash and exact
-source identity in frozen authority, with operator-approved applicability.
+source identity in frozen authority, with operator-approved applicability. F0 is required at admission under the selected authority; no unconditional E/T receipt for deny-inherited-red batches. No late-reference amendment in this slice.
 The exact independent ACCEPT turn contains the red assessment, when needed,
 bound to its candidate and evidence manifest; no new disposition table,
 per-test coverage registry or full derived inventory is required. Historical

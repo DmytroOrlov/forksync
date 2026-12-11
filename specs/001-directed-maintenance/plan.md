@@ -2,7 +2,7 @@
 
 **Branch**: `main` (active feature directory `001-directed-maintenance`) | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md) | **Research**: [research.md](research.md) | **Data model**: [data-model.md](data-model.md) | **Contracts**: [contracts/](contracts/cli.md) | **Quickstart**: [quickstart.md](quickstart.md)
 
-**Input**: [Active specification](spec.md), `docs/v0.2-design.md`, and the operator-selected thin-controller correction (2026-12-11). The original product transition remains historical reuse evidence. No new planning phase is needed.
+**Input**: [Active specification](spec.md), `docs/v0.2-design.md`, and the operator-selected thin-controller and standalone-profile corrections (2026-12-11). The original product transition remains historical reuse evidence. No new planning phase is needed.
 
 ## Summary
 
@@ -103,8 +103,11 @@ manager exposing `.client` + role bindings — production factory starts
    actual recipe metadata and instructions from F0. Ensure the destination at
    F0 by recorded CAS if absent, prepare/retain draft and provisional commit,
    record/activate work branch. The starting source branch remains untouched.
-3. Verify/probe actual independent runtime and role bindings before real
-   dispatch. Reuse the checkout-owned native profile and persist batch-owned launch/session intent.
+3. Verify the independent executable and actual native role bindings at the
+   operation. Reuse the explicitly selected persistent native profile, not a
+   managed service; persist batch-owned launch/session intent. An optional
+   scratch probe has no dispatch or promotion authority. Reconcile earlier
+   probe writers before admitting work.
    Prepare protected input copies and exact current prompt intent before POST;
    observe actual current turn and quiescence under the single deadline.
    Checkpoint all completed attributable unprotected changes, including
@@ -142,7 +145,7 @@ reconciles only that exact recorded effect.
 Recover from the durable next operation and one pending external effect,
 including init, native launch/session creation, checkpoint/shape, validation
 and return checkout. Observe actual retained identities before a dependent
-write. Retain the checkout-owned native profile/session database and batch-owned process records. A lost POST
+write. Retain the selected native profile/session database and batch-owned process records. A lost POST
 is not known unaccepted from absence in one history read plus idle; recover
 exact durable turn or positive non-admission, otherwise HOLD. Reattach only
 to a verified owned runtime; a fresh instance cannot prove old-writer
@@ -153,16 +156,16 @@ crash-after-CAS outcomes follow the data-model contract. Consumption and
 prior evidence never reset.
 
 ### Contradictions & prerequisites (precise; none reopen product decisions)
-1. **Native runtime ownership** — use the independent executable, operator-selected configuration and persistent checkout-owned native profile (R1/R3). OpenCode provisions and manages its own authentication using native CLI; ForkSync does not import private storage formats or freeze provider credentials. Probe the actual bindings before real dispatch.
-2. **Permission model vs validation** — legacy rules deny shell; directed requires it. Resolution: R4 (bash allow; mechanical gates authoritative; probe verifies action semantics/echo).
+1. **Native runtime ownership** — use the independent pinned executable, frozen operator-selected configuration and explicitly selected existing native profile (R1/R3). Use the proven `serve --stdio` lease, independent HTTP password, private per-instance config/TMPDIR and exact native HOME/data/cache/state/database. Preserve the actual state/refresh-lock domain. The profile is reserved while in use or unresolved; check observable database holders on macOS before launch and at writer-reconciliation boundaries without claiming OS containment. Do not touch managed service settings, attach to Desktop, copy credentials or require login/probe success. Actual model and session operations establish compatibility.
+2. **Permission model vs validation** — legacy rules deny shell; directed requires it. R4: preserve actual ordered permission readback (including recovery/dispatch), native shell action and mechanical gates. Scratch-tool choreography is optional diagnostics, not an authority token.
 3. **Legacy validation defaults vs spec** — 600s cap / 64 KiB cap / all-zero rule conflict with FR-010–012. Resolution: new directed runner; legacy untouched.
 4. **Legacy promotion predicate** — `_evidence_blockers` cannot distinguish intermediate/final. Resolution: new single gate (R9); legacy store unused by directed path.
 5. **Prompt bodies lack a result schema** — resolution: controller envelope footer (R5); exact body hashes frozen, full dispatch is a new effective prompt version. Models ignoring the footer produce incomplete results; preserve attributable work and do not accept.
 6. **Native evidence boundary** — delete `recipe_profile()`/derived profile from `freeze()`, framework parsers, per-test/coverage inventories and both disposition arrays. Retain only raw source-bound evidence and the existing recipe's operational completion/cleanup facts. For OpenCode use the restored unmodified recipe. No extra project protocol or generic parser/adapter framework. Verify the real retained archive as an execution-evidence witness, not as qualification of a different source.
-7. **Real-pair qualification** — the actual starting pair, relevant reference evidence and policy remain required for acceptance. Reuse sufficient applicable evidence and obtain only missing material observations. F04 and live runtime qualification remain distinct; no unrelated upstream cleanup prerequisite.
+7. **Real-pair qualification** — retain F0 pre-migration qualification under the selected OpenCode authority. Omit unconditional E/T archive admission for deny-inherited-red batches; retain the existing frozen applicable E/T receipt requirement for the opt-in red path in this first slice. Relevant endpoint claims require supporting evidence, not a green-count assumption. No new late-evidence ingestion workflow until needed. F04 and actual product delivery remain distinct.
 8. **Destination branch** must be at F0 or creatable by the recorded init effect; existing branch at any other commit = init HOLD (operator action).
 9. The working tree is on `main`; use the existing active feature directory without renaming history. Setup-plan's feature name is not authority to switch Git branches.
 
 ## Correction scope and stopping rule
 
-One vertical change from freeze to final gate. Reuse the existing directed path; delete the rejected machinery and update the affected result/state/fixture contracts together. Do not keep a second compatibility implementation, migrate obsolete unaccepted operational state, add a new framework, or reopen unrelated tasks. Historical evidence stays intact. After targeted controls and one applicable final regression gate, proceed to the actual native probe and wanted migration. A specific observed blocker, not a conceivable scenario, justifies subsequent work. This document is a scope decision, not an implementation PASS.
+One vertical change from freeze to final gate. Reuse the existing directed path; delete the rejected machinery and update the affected result/state/fixture contracts together. Do not keep a second compatibility implementation, migrate obsolete unaccepted operational state, add a new framework, or reopen unrelated tasks. Historical evidence stays intact. After targeted controls and one applicable final regression gate, proceed to the wanted migration once the actual F0 qualification and operator binding are established. No mandatory scratch probe. A specific observed blocker, not a conceivable scenario, justifies subsequent work. This document is a scope decision, not an implementation PASS.
