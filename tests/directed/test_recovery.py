@@ -125,6 +125,8 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(len(fixture.batch()["details"]["checkpoints"]), 1)
 
     def test_crash_after_cas_and_exact_old_or_third_ref(self):
+        from forksync.directed.state import state_directory, write_once
+
         update = GitRepository.update_ref_cas
         for observed in ("new", "old", "third"):
             with self.subTest(observed=observed), DirectedFixture(conflict=False, skip=True) as fixture:
@@ -149,6 +151,9 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(fixture.destination(), new if observed == "new" else old)
                 if observed == "third":
                     fixture.repository.git("update-ref", "refs/heads/destination", fixture.target, old)
+                if observed == "new":
+                    layout = GitRepository.open(fixture.repository.path).layout
+                    write_once(state_directory(layout) / "probes" / "attempts" / "later" / "profile-start.json", b"{}")
 
                 def record(repository, lock, ref, new_commit, expected_old, **kwargs):
                     if ref == "refs/heads/destination":
@@ -335,19 +340,10 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual((fixture.repository.path / "feature.txt").read_bytes(), b"review wrote this\n")
 
     def test_interrupted_before_post_charges_one_turn_and_uses_new_session_after_amendment(self):
-        from copy import deepcopy
         from forksync.directed.state import DirectedStore
 
         with DirectedFixture() as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            amended = deepcopy(fixture.config)
-            amended["runtime"]["implement"]["model_id"] = "new-editor"
-            qualified = fixture.root / "amended.json"
-            from forksync.directed.config import DirectedConfig
-            from forksync.directed.state import canonical
-            qualified.write_text(canonical(amended))
-            config = DirectedConfig.load(qualified, GitRepository.open(fixture.repository.path))
-            fixture.qualify_runtime(config.data)
             begin = DirectedStore.begin
 
             def interrupt_at_intent(store, batch, kind, intent):
@@ -455,6 +451,10 @@ class RecoveryTests(unittest.TestCase):
         from tests.support.directed_fixture import ScriptedNative
 
         with DirectedFixture(conflict=False, skip=True) as fixture:
+            database = fixture.root / "session-history.db"
+            database.touch()
+            fixture.config["runtime"]["profile"]["database"] = str(database)
+            fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
             fixture.native.steps.append(review)
             fixture.native.ack_loss = "admitted"
@@ -464,8 +464,7 @@ class RecoveryTests(unittest.TestCase):
             batch = fixture.batch()
             old = batch["details"]["runtime"]
             sessions = batch["details"]["session_history"]
-            database = Path(old["database"])
-            database.parent.mkdir(parents=True, exist_ok=True)
+            self.assertEqual(Path(old["database"]), database)
             with closing(sqlite3.connect(database)) as connection:
                 with connection:
                     connection.execute("CREATE TABLE original_session (session TEXT, history TEXT)")

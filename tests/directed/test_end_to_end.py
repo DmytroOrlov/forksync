@@ -1,19 +1,48 @@
 import unittest
+from unittest.mock import patch
 
+from forksync.directed.state import state_directory
+from forksync.git_engine import GitRepository
 from tests.support.directed_fixture import DirectedFixture, implement, review
 
 
 class DirectedEndToEnd(unittest.TestCase):
     def test_conflicted_batch_and_second_batch_leave_original_branch_at_f0(self):
         with DirectedFixture() as fixture:
+            policy = fixture.config["validation"]["policy"]
+            policy.pop("allow_inherited_preexisting")
+            policy["reference_receipts"] = [ref for ref in policy["reference_receipts"] if ref["id"] == "f0"]
+            fixture.write_config()
             code, initialized = fixture.command("init")
             self.assertEqual(code, 1, initialized)
             self.assertEqual(fixture.destination(), fixture.f0)
             self.assertFalse(fixture.batch()["details"]["draft"]["clean"])
-            fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"resolved\n"}), review])
-            code, result = fixture.command("run")
+            def final_review(state):
+                self.assertEqual(fixture.destination(), fixture.f0)
+                return review(state)
+
+            fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"resolved\n"}), final_review])
+            update = GitRepository.update_ref_cas
+            promotions = []
+
+            def record_cas(repository, lock, ref, new_commit, expected_old, **kwargs):
+                if ref == "refs/heads/destination":
+                    promotions.append((expected_old, new_commit))
+                return update(repository, lock, ref, new_commit, expected_old, **kwargs)
+
+            with patch.object(GitRepository, "update_ref_cas", record_cas):
+                code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             final = fixture.destination()
+            self.assertEqual(promotions, [(fixture.f0, final)])
+            batch = fixture.batch()
+            self.assertEqual(set(batch["authority"]["references"]), {"f0"})
+            implement_turn, accept_turn = batch["details"]["turns"]
+            self.assertNotEqual(implement_turn["session_id"], accept_turn["session_id"])
+            self.assertEqual(accept_turn["purpose"], "final")
+            for turn in (implement_turn, accept_turn):
+                self.assertNotIn("probe_sha256", turn["manifest"])
+            self.assertFalse((state_directory(GitRepository.open(fixture.repository.path).layout) / "probes").exists())
             self.assertNotEqual(final, fixture.f0)
             self.assertEqual(fixture.repository.rev_parse(final + "^"), fixture.endpoint)
             self.assertEqual(fixture.repository.rev_parse(final + "^{tree}"), result["last_validation"]["candidate_tree"])

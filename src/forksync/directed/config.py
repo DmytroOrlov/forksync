@@ -5,6 +5,7 @@ from importlib.resources import files
 import math
 from pathlib import Path, PurePosixPath
 import re
+import stat
 
 from ..outcomes import ForksyncError
 from ..project_inputs import Limits
@@ -75,6 +76,24 @@ def external(value, checkout, *, directory=False, frozen=None):
     else:
         protected_bytes(resolved)
     return str(resolved)
+
+
+def profile_paths(profile, checkout, *, frozen=None):
+    """Resolve public path identities without opening the native database."""
+    shape(profile, "home xdg_data_home xdg_cache_home xdg_state_home database")
+    paths = {}
+    for name, value in profile.items():
+        path = Path(string(value))
+        resolved = path.resolve(strict=True)
+        if not path.is_absolute() or path.is_relative_to(checkout) or resolved.is_relative_to(checkout):
+            raise ValueError(f"runtime.profile.{name} must be absolute and outside the checkout")
+        if frozen is not None and str(resolved) != frozen[name]:
+            raise ValueError(f"runtime.profile.{name} differs from the frozen path")
+        expected = stat.S_ISREG if name == "database" else stat.S_ISDIR
+        if not expected(resolved.stat().st_mode):
+            raise ValueError(f"runtime.profile.{name} is not an existing {'regular file' if name == 'database' else 'directory'}")
+        paths[name] = str(resolved)
+    return paths
 
 
 @dataclass(frozen=True)
@@ -160,12 +179,17 @@ def _load(path, repository, accepted, frozen):
     if not set(applicable) <= {entry["id"] for entry in policy["reference_receipts"]
                               if entry["candidate_commit"] == data["ultimate_target"]}:
         raise ValueError("endpoint applicability must identify qualified target receipts")
-    runtime = shape(data["runtime"], "executable config_dir config_files implement accept limits", "shell_action")
+    runtime = shape(data["runtime"], "executable profile config_dir config_files implement accept limits", "shell_action")
     exe = shape(runtime["executable"], "path sha256 version")
     exe["path"] = external(exe["path"], checkout)
     string(exe["sha256"], SHA256)
     string(exe["version"])
     prior_runtime = frozen["runtime"] if frozen else {}
+    prior_profile = prior_runtime.get("profile")
+    # Recheck the filesystem at effect admission. An exact frozen config can
+    # still reconcile a CAS that already happened before a profile path moved.
+    if prior_profile is None or runtime["profile"] != prior_profile:
+        runtime["profile"] = profile_paths(runtime["profile"], checkout, frozen=prior_profile)
     runtime["config_dir"] = external(runtime["config_dir"], checkout, directory=True,
                                      frozen=prior_runtime.get("config_dir"))
     for name in strings(runtime["config_files"]):
@@ -252,7 +276,8 @@ def freeze(config, repository, path):
             raise ValueError("qualified reference source identity does not match Git")
         archive = read_evidence(reference)
         observed = extract_archive(archive, commit, tree, recipe["sha256"])
-        if observed["gaps"] or not observed["execution_complete"] or reference["id"] in references:
+        if (observed["gaps"] or not observed["execution_complete"] or not observed["cleanup_verified"]
+                or reference["id"] in references):
             raise ValueError("qualified reference is incomplete or duplicated")
         references[reference["id"]] = dict(
             id=reference["id"], candidate_commit=commit, candidate_tree=tree,
@@ -260,9 +285,12 @@ def freeze(config, repository, path):
             cleanup_verified=observed["cleanup_verified"],
             archive=write_once(path / f"reference-{index}.zip", archive))
         reference_sources.add(commit)
-    applicable = values["validation"]["policy"]["qualification"].get("endpoint_applicable_reference_ids", [])
-    if fork not in reference_sources or (values["endpoint"] not in reference_sources and not applicable):
-        raise ValueError("qualification requires complete F0 and applicable endpoint evidence")
+    policy = values["validation"]["policy"]
+    applicable = policy["qualification"].get("endpoint_applicable_reference_ids", [])
+    if fork not in reference_sources:
+        raise ValueError("qualification requires complete F0 evidence")
+    if policy["allow_inherited_preexisting"] and values["endpoint"] not in reference_sources and not applicable:
+        raise ValueError("inherited-red policy requires complete applicable endpoint evidence")
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, references=references)

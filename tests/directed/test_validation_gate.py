@@ -9,6 +9,41 @@ ASSESSMENT = ("Observed failures match the applicable executed reference evidenc
 
 
 class ValidationGateTests(unittest.TestCase):
+    def test_deny_red_admission_still_requires_valid_complete_f0(self):
+        import json
+        from pathlib import Path
+        from zipfile import ZipFile
+
+        from forksync.directed.state import digest
+
+        for scenario in ("missing", "incomplete", "wrong_source"):
+            with self.subTest(scenario=scenario), DirectedFixture() as fixture:
+                policy = fixture.config["validation"]["policy"]
+                policy["allow_inherited_preexisting"] = False
+                f0, endpoint = policy["reference_receipts"]
+                if scenario == "missing":
+                    policy["reference_receipts"] = [endpoint]
+                elif scenario == "wrong_source":
+                    policy["reference_receipts"] = [dict(f0, path=endpoint["path"], sha256=endpoint["sha256"])]
+                else:
+                    partial = fixture.root / "partial-f0.zip"
+                    with ZipFile(f0["path"]) as original, ZipFile(partial, "w") as amended:
+                        for name in original.namelist():
+                            data = original.read(name)
+                            if Path(name).name == "receipt.json":
+                                receipt = json.loads(data)
+                                receipt["pending"] = ["unfinished-lane"]
+                                data = json.dumps(receipt)
+                            amended.writestr(name, data)
+                    policy["reference_receipts"] = [dict(f0, path=str(partial), sha256=digest(partial.read_bytes()))]
+                fixture.write_config()
+                before = fixture.repository.text("show-ref")
+                code, result = fixture.command("init")
+                self.assertEqual(code, 3, result)
+                self.assertEqual(result["blocker"]["code"], "DIRECTED_FREEZE_FAILED")
+                self.assertEqual(fixture.repository.text("show-ref"), before)
+                self.assertEqual(fixture.native_processes, {})
+
     def test_missing_red_assessment_can_be_corrected_without_revalidation(self):
         first = CASE_IDENTITIES[0]
         with DirectedFixture(conflict=False, skip=True) as fixture:
@@ -47,6 +82,10 @@ class ValidationGateTests(unittest.TestCase):
                 if not allow:
                     fixture.config["validation"]["policy"]["allow_inherited_preexisting"] = False
                 fixture.reference(*reference)
+                if not allow:
+                    policy = fixture.config["validation"]["policy"]
+                    policy["reference_receipts"] = [ref for ref in policy["reference_receipts"] if ref["id"] == "f0"]
+                    fixture.write_config()
                 fixture.write_profile(failures=[second])
                 self.assertEqual(fixture.command("init")[0], 1)
                 fixture.native.steps.append(
@@ -169,11 +208,6 @@ class ValidationGateTests(unittest.TestCase):
             self.assertEqual(fixture.command("init")[0], 1)
 
     def test_missing_assessment_can_be_corrected_by_replacement_accept_without_revalidation(self):
-        from copy import deepcopy
-        from forksync.directed.config import DirectedConfig
-        from forksync.directed.state import canonical
-        from forksync.git_engine import GitRepository
-
         with DirectedFixture(conflict=False, skip=True) as fixture:
             fixture.reference(CASE_IDENTITIES[0])
             fixture.write_profile(failures=[CASE_IDENTITIES[0]])
@@ -184,13 +218,6 @@ class ValidationGateTests(unittest.TestCase):
             self.assertEqual(rejected["blocker"]["code"], "DIRECTED_VALIDATION_ASSESSMENT_MISSING")
             self.assertEqual(fixture.batch()["next_operation"], "accept")
             self.assertEqual(fixture.destination(), fixture.f0)
-
-            amended = deepcopy(fixture.config)
-            amended["runtime"]["accept"]["model_id"] = "replacement-reviewer"
-            probe_config = fixture.root / "probe-replacement.json"
-            probe_config.write_text(canonical(amended))
-            config = DirectedConfig.load(probe_config, GitRepository.open(fixture.repository.path))
-            fixture.qualify_runtime(config.data)
 
             def corrected(state):
                 self.assertEqual(fixture.destination(), fixture.f0)

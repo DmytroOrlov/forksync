@@ -55,6 +55,7 @@ def init_batch(checkout, config_path, *, check_legacy=None):
         else:
             check_legacy(lock, repository)
         with DirectedStore(lock.layout, lock=lock) as store:
+            native.require_probe_cleanup(repository.layout)
             config, previous = _config_for_init(config_path, repository, store)
             values = config.data
             fork, upstream = values["accepted_fork"], values["accepted_upstream"]
@@ -127,6 +128,9 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=()):
         if batch is None or batch["batch_id"] != latest["batch_id"]:
             hold("DIRECTED_BATCH_UNKNOWN", "the requested batch is not the current batch")
         frozen = batch["authority"]["config"]
+        if "profile" not in frozen["runtime"] and batch["status"] != "accepted":
+            hold("DIRECTED_PROFILE_BINDING_MISSING", "the active batch predates explicit native profile binding",
+                 "retain the original batch and reconcile its recorded runtime and effects with the operator")
         pair = {key: frozen[key] for key in ("accepted_upstream", "accepted_fork")}
         config = DirectedConfig.load(config_path, repository, pair, frozen=frozen)
         controller = Controller(repository, lock, store, batch, interrupted)
@@ -287,16 +291,11 @@ class Controller:
         return self.client
 
     def require_quiet(self):
+        native.verify_profile(self.config)
         client = self.connect()
         if client:
             native.ensure_quiet(client, self.details["session_history"], self.runtime["limits"]["quiescence_seconds"])
             native.verify_runtime_writers(self.details["runtime"])
-
-    def verify_configured_probe(self):
-        # Each distinct effective role pair must be compatible with the frozen runtime.
-        authority = dict(self.authority, config=dict(self.config, runtime=dict(self.runtime,
-                         implement=self.binding("implement"), accept=self.binding("accept"))))
-        return native.verify_probe(self.repository.layout, authority)
 
     def ensure_runtime(self, role, pending):
         next_operation = self.batch["next_operation"]
@@ -308,9 +307,8 @@ class Controller:
         elif not prior or recovering_launch or stopped:
             fresh = pending is None
             if fresh:
-                self.verify_configured_probe()
                 root = self.store.root / "inputs" / self.batch["batch_id"] / "instance"
-                pending = self.store.begin(self.batch, "runtime_start", dict(root=str(root), database=str(native.native_database(self.config)),
+                pending = self.store.begin(self.batch, "runtime_start", dict(root=str(root), database=self.runtime["profile"]["database"],
                                            binding=native.runtime_binding(self.authority), previous_runtime=prior))
             self.client, record = native.start_client(self, pending, recover=not fresh)
             if prior:
@@ -322,7 +320,6 @@ class Controller:
         if role in self.details["sessions"]:
             return
         binding = self.binding(role)
-        self.verify_configured_probe()
         self.require_quiet()
         rules = native.permissions(self.runtime, role, self.protected_paths)
         if pending is None:
@@ -362,6 +359,7 @@ class Controller:
         if "reopen" not in intent:
             self.store.amend_intent(pending, dict(intent, reopen={
                 "root": prior["root"], "database": prior["database"], "generation": uuid4().hex,
+                "binding": native.runtime_binding(self.authority),
                 "previous_runtime": prior,
             }))
         client, record = native.start_client(self, pending, recover=True)
@@ -372,9 +370,10 @@ class Controller:
         return client
 
     def prompt(self, role, pending):
+        native.require_probe_cleanup(self.repository.layout)
+        native.verify_profile(self.config)
         if pending is None or pending["kind"] != "prompt":
             self.budget("turns")
-            self.verify_configured_probe()
             self.ensure_runtime(role, pending)
             remaining = self.budget("turns")
             self.require_quiet()
@@ -433,7 +432,6 @@ class Controller:
             intent = dict(intent, acknowledgement=dispatched.acknowledgement)
             self.store.amend_intent(pending, intent)
         else:
-            self.verify_configured_probe()
             from ..runtime.session import Quiescence
             value = intent["admission"]
             quiet = Quiescence(tuple(value["active_sessions"]), value["inbox_items"], value["pending_approvals"])
@@ -619,7 +617,7 @@ class Controller:
         self.budget()
         verify_originals(self.authority)
         check_locator(self.repository, self.details["visible"])
-        probe_hash = self.verify_configured_probe()
+        native.require_probe_cleanup(self.repository.layout)
         self.require_quiet()
         review = self.details.get("final_review")
         candidate = self.details["final_candidate"]
@@ -655,7 +653,6 @@ class Controller:
                 or manifest["references"] != self.authority["references"]
                 or manifest["knowledge"] != self.details["candidate_knowledge"]
                 or manifest.get("review_followup") != self.details.get("review_followup")
-                or manifest["probe_sha256"] != probe_hash
                 or manifest["findings"] != self.details["findings"]):
             hold("DIRECTED_EVIDENCE_STALE", "the final review evidence manifest changed")
         for key in ("prompt", "report", "export", "observation"):
@@ -717,7 +714,7 @@ class Controller:
         if not open_blocking <= set(result["resolved_finding_ids"]):
             hold("DIRECTED_FINDINGS_OPEN", "the independent final review omitted explicit finding closure")
         return dict(candidate=candidate, review=review["turn_id"], proof=review["manifest_sha256"],
-                    probe=probe_hash, validation=receipt["receipt_id"], knowledge=knowledge,
+                    validation=receipt["receipt_id"], knowledge=knowledge,
                     closed=result["resolved_finding_ids"],
                     validation_assessment=result.get("validation_assessment"))
 
@@ -805,6 +802,9 @@ class Controller:
                 if initializing and operation not in INIT_OPERATIONS:
                     break
                 if operation in GIT_OPERATIONS:
+                    if operation in INIT_OPERATIONS:
+                        native.require_probe_cleanup(self.repository.layout)
+                        native.verify_profile(self.config)
                     if self.interrupted() and pending is None:
                         hold("DIRECTED_INTERRUPTED", "controller interrupted before the next Git effect")
                     git_step(self, operation)

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from forksync import cli
 from forksync.directed import native, results
-from forksync.directed.config import DirectedConfig, LOCATOR
+from forksync.directed.config import LOCATOR
 from forksync.directed.state import canonical, digest, identity, write_once
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
@@ -157,7 +157,7 @@ def review(state, **changes):
 
 
 class DirectedFixture:
-    def __init__(self, *, conflict=True, skip=False, agents=True):
+    def __init__(self, *, conflict=True, skip=False, agents=True, observe_database=False):
         self.repository = DisposableRepository()
         self.stack = ExitStack()
         self.stack.callback(self.repository.close)
@@ -167,6 +167,17 @@ class DirectedFixture:
         self.native_processes = {}
         self.root = self.repository.root
         self.profile = self.root / "profile.json"
+        selected_profile = self.root / "selected-native-profile"
+        selected_profile.mkdir()
+        native_profile = {key: str(selected_profile / name) for key, name in (
+            ("home", "home"), ("xdg_data_home", "data"), ("xdg_cache_home", "cache"),
+            ("xdg_state_home", "state"), ("database", "native.db"),
+        )}
+        for key, path in native_profile.items():
+            if key == "database":
+                Path(path).write_bytes(b"opaque native state\n")
+            else:
+                Path(path).mkdir()
         self.config_path = self.root / "directed.json"
         self.executable = self.root / "fake-native"
         self.executable.write_text("#!/bin/sh\nprintf '9.8.7\\n'\n")
@@ -179,6 +190,7 @@ class DirectedFixture:
                             environment={"FIXTURE_PROFILE": str(self.profile)}, timeout_seconds=20,
                             policy=dict(allow_inherited_preexisting=True, reference_receipts=[], qualification={})),
             runtime=dict(executable=dict(path=str(self.executable), sha256=digest(self.executable.read_bytes()), version="9.8.7"),
+                         profile=native_profile,
                          config_dir=str(self.root), config_files=[], shell_action="shell",
                          implement=dict(agent="build", provider_id="fixture", model_id="editor", variant="max"),
                          accept=dict(agent="plan", provider_id="fixture", model_id="reviewer", variant="max"),
@@ -191,6 +203,8 @@ class DirectedFixture:
         self.stack.enter_context(patch.object(native, "start_client", side_effect=self.start_client))
         self.stack.enter_context(patch.object(native, "reattach", return_value=self.native))
         self.stack.enter_context(patch.object(native, "stop_client", side_effect=self.stop_client))
+        if not observe_database:
+            self.stack.enter_context(patch.object(native, "lsof_fields", return_value=[]))
         self.stack.enter_context(patch.dict(os.environ, {"FORKSYNC_STATE": str(self.root / "legacy.db")}))
 
     def __enter__(self):
@@ -205,6 +219,7 @@ class DirectedFixture:
         intent = enclosing["reopen"] if nested else enclosing
         if "runtime" in intent:
             return self.native, intent["runtime"]
+        native.verify_database_holders(intent["database"])
         process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
@@ -253,20 +268,6 @@ class DirectedFixture:
              "reference_receipt_ids": [item["id"] for item in args["validation"]["policy"]["reference_receipts"]]}
         output = {key: value for key, value in args.items() if not omit_pair or key not in ("accepted_upstream", "accepted_fork")}
         self.config_path.write_text(canonical(output))
-        repository = GitRepository.open(self.repository.path)
-        config = DirectedConfig.load(self.config_path, repository, args if omit_pair else None)
-        self.qualify_runtime(config.data)
-
-    def qualify_runtime(self, config):
-        repository = GitRepository.open(self.repository.path)
-        authority = dict(config=config, runtime_files={})
-        checks = {name: "pass" for name in (
-            "executable", "server_info", "models", "session_create_implement", "session_create_accept",
-            "prompt_roundtrip_implement", "prompt_roundtrip_accept", "interrupt_quiescence", "export",
-        )}
-        receipt = dict(status="pass", checks=checks, binding=native.runtime_binding(authority),
-                       adapter_protocol=native.ADAPTER_PROTOCOL)
-        write_once(native.probe_qualification_file(repository.layout, authority), canonical(receipt).encode())
 
     def command(self, name, *args):
         stdout = StringIO()

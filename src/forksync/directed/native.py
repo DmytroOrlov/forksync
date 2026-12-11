@@ -3,7 +3,9 @@
 from dataclasses import asdict
 import os
 from pathlib import Path
+import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,8 +21,11 @@ from ..runtime.session import (
     PromptDispatch, canonical_directory, export_session, interrupt_and_reconcile,
     observe_quiescence, observe_turn, prepare_prompt_intent, session_identity,
 )
-from .config import LOCATOR
+from .config import LOCATOR, profile_paths
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
+
+
+_LSOF_FILE_FIELD = re.compile(rb"f(?:[0-9]+|cwd|rtd|txt|mem|mmap|DEL)")
 
 
 def limits(runtime):
@@ -34,9 +39,6 @@ def model(binding):
 def execution_identity(binding):
     return {"provider": binding["provider_id"], "model": binding["model_id"],
             "variant": binding["variant"], "agent": binding["agent"]}
-
-
-ADAPTER_PROTOCOL = "forksync-directed/opencode-native-profile/2"
 
 
 def protected_paths(config):
@@ -60,40 +62,89 @@ def permissions(runtime, role, protected):
     return rules
 
 
-def native_profile(config):
-    """The native profile belongs to the dedicated checkout, not to a batch."""
-    return Path(config["checkout"]) / ".git" / "forksync-directed" / "native-profile"
+def verify_profile(config):
+    profile = config["runtime"]["profile"]
+    try:
+        profile_paths(profile, Path(config["checkout"]), frozen=profile)
+    except (OSError, ValueError, RuntimeError) as exc:
+        hold("DIRECTED_PROFILE_CHANGED", str(exc), "restore the selected native profile paths")
+    return profile
 
 
-def native_database(config):
-    return native_profile(config) / "data" / "opencode" / "opencode.db"
+def lsof_fields(*args, allow_empty=False):
+    try:
+        result = subprocess.run(["/usr/sbin/lsof", "-nP", *args], capture_output=True,
+                                timeout=5, env={"PATH": MINIMAL_PATH, "LANG": "C"})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        hold("DIRECTED_DB_OBSERVATION_UNKNOWN", f"lsof failed: {exc}")
+    if allow_empty and result.returncode == 1 and not result.stdout and not result.stderr:
+        return []
+    if result.returncode != 0 or result.stderr or not result.stdout.endswith(b"\n"):
+        hold("DIRECTED_DB_OBSERVATION_UNKNOWN",
+             f"lsof exit {result.returncode}: {os.fsdecode(result.stderr).strip()}")
+    return result.stdout.removesuffix(b"\n").split(b"\n")
+
+
+def verify_database_holders(database, *, owned_pid=None, require_open=False):
+    """Check exact DB ownership at launch, writer quiescence and shutdown."""
+    holders = set()
+    for path in (database, database + "-wal", database + "-shm"):
+        file = Path(path)
+        try:
+            mode = file.lstat().st_mode
+        except FileNotFoundError:
+            if path == database:
+                hold("DIRECTED_PROFILE_CHANGED", "the selected native database is missing")
+            continue
+        except OSError as exc:
+            hold("DIRECTED_DB_OBSERVATION_UNKNOWN", f"cannot inspect native database paths: {exc}")
+        if not stat.S_ISREG(mode) or file.resolve() != file:
+            hold("DIRECTED_PROFILE_CHANGED", "a native database path is no longer a canonical regular file")
+        fields = lsof_fields("-Fp", path, allow_empty=True)
+        # macOS lsof includes file-descriptor fields even when only "p"
+        # is requested. They belong to the preceding process record.
+        pid = None
+        for field in fields:
+            if re.fullmatch(rb"p[1-9][0-9]*", field):
+                pid = int(field[1:])
+                holders.add(pid)
+            elif pid is None or _LSOF_FILE_FIELD.fullmatch(field) is None:
+                hold("DIRECTED_DB_OBSERVATION_UNKNOWN", "lsof returned malformed database holder records")
+    foreign = holders - {owned_pid}
+    if foreign:
+        hold("DIRECTED_DB_FOREIGN_HOLDER", f"native database or sidecar has other holders: {sorted(foreign)}",
+             "release other native profile users before continuing")
+    if require_open:
+        fields = lsof_fields("-a", "-p", str(owned_pid), "-Fn")
+        if (fields[0] != f"p{owned_pid}".encode()
+                or any(not (_LSOF_FILE_FIELD.fullmatch(field)
+                            or (field.startswith(b"n") and len(field) > 1 and _LSOF_FILE_FIELD.fullmatch(previous)))
+                       for previous, field in zip(fields, fields[1:]))):
+            hold("DIRECTED_DB_OBSERVATION_UNKNOWN", "lsof returned malformed owned process file records")
+        if holders != {owned_pid} or b"n" + os.fsencode(database) not in fields[1:]:
+            hold("DIRECTED_DB_NOT_OWNED", "the verified native server does not hold the exact selected database")
 
 
 def prepare_directed_environment(authority, root):
-    profile = native_profile(authority["config"])
+    profile = verify_profile(authority["config"])
     if root.resolve() != root:
         hold("DIRECTED_RUNTIME_UNTRUSTED", "instance directory traverses a symlink")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for directory in (profile, *(profile / name for name in ("home", "data", "cache", "state", "tmp")),
-                      profile / "data" / "opencode", root / "config"):
+    for directory in (root / "config", root / "config" / "opencode", root / "tmp"):
         if directory.resolve() != directory:
             hold("DIRECTED_RUNTIME_UNTRUSTED", "native profile or instance input traverses a symlink")
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    database = native_database(authority["config"])
-    if database.resolve() != database:
-        hold("DIRECTED_RUNTIME_UNTRUSTED", "native database traverses a symlink")
     config_dir = root / "config" / "opencode"
-    config_dir.mkdir(mode=0o700, exist_ok=True)
     for name, source in authority["runtime_files"].items():
         write_once(config_dir / name, read_evidence(source))
     password_path = root / "password"
     password = protected_bytes(password_path).decode() if password_path.exists() else secrets.token_urlsafe(32)
     password_ref = write_once(password_path, password.encode())
     environment = {
-        "HOME": str(profile / "home"), "XDG_CONFIG_HOME": str(root / "config"),
-        "XDG_DATA_HOME": str(profile / "data"), "XDG_CACHE_HOME": str(profile / "cache"),
-        "XDG_STATE_HOME": str(profile / "state"), "TMPDIR": str(profile / "tmp"),
-        "OPENCODE_CONFIG_DIR": str(config_dir), "OPENCODE_DB": str(database),
+        "HOME": profile["home"], "XDG_CONFIG_HOME": str(root / "config"),
+        "XDG_DATA_HOME": profile["xdg_data_home"], "XDG_CACHE_HOME": profile["xdg_cache_home"],
+        "XDG_STATE_HOME": profile["xdg_state_home"], "TMPDIR": str(root / "tmp"),
+        "OPENCODE_CONFIG_DIR": str(config_dir), "OPENCODE_DB": profile["database"],
         "OPENCODE_PRINT_LOGS": "1",
         "OPENCODE_PASSWORD": password, "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
         "OPENCODE_DISABLE_CLAUDE_CODE": "1", "PATH": MINIMAL_PATH, "TZ": "UTC", "LANG": "C.UTF-8",
@@ -105,10 +156,7 @@ def runtime_binding(authority):
     runtime = authority["config"]["runtime"]
     return identity({"executable": runtime["executable"], "config": {
         name: item["sha256"] for name, item in authority["runtime_files"].items()},
-        "native_profile": str(native_profile(authority["config"])), "adapter_protocol": ADAPTER_PROTOCOL,
-        "permissions": {role: permissions(runtime, role, protected_paths(authority["config"]))
-                        for role in ("implement", "accept")}, "limits": runtime["limits"],
-        **{role: runtime[role] for role in ("implement", "accept")}})
+        "profile": runtime["profile"], "limits": runtime["limits"]})
 
 
 def verify_session(client, session_id, binding, checkout, rules, *, deadline_seconds=None):
@@ -154,6 +202,7 @@ def verify_runtime_writers(record):
     members, children = observe_process_family(pid)
     if members - {pid} or children:
         hold("DIRECTED_WRITER_ACTIVE", "owned runtime still has a child process after native quiescence")
+    verify_database_holders(record["database"], owned_pid=pid)
 
 
 def submit(client, prompt, text, session, quiescence, seconds):
@@ -209,7 +258,8 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
 
 def start_client(controller, effect, *, recover):
     """Start once or reattach to a generation of the retained instance."""
-    runtime = controller.batch["authority"]["config"]["runtime"]
+    authority = controller.batch["authority"]
+    runtime = authority["config"]["runtime"]
     native_limits = limits(runtime)
     nested = "reopen" in effect["intent"]
     intent = effect["intent"]["reopen"] if nested else effect["intent"]
@@ -217,25 +267,51 @@ def start_client(controller, effect, *, recover):
     def record_intent(value):
         controller.store.amend_intent(effect, dict(effect["intent"], reopen=value) if nested else value)
 
+    def not_started(outcome):
+        if nested:
+            # Keep the outer effect and the old generation's files. Only the
+            # proved non-launch may be retried with a new generation.
+            retry = {key: value for key, value in intent.items() if key not in {"launch", "launch_requested"}}
+            record_intent(dict(retry, generation=uuid4().hex))
+        else:
+            controller.store.complete(controller.batch, effect, outcome, abandoned=True)
+
+    try:
+        require_probe_cleanup(controller.repository.layout)
+        profile = verify_profile(authority["config"])
+        if intent["database"] != profile["database"] or intent["binding"] != runtime_binding(authority):
+            hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "runtime intent differs from the frozen launch binding")
+    except (ForksyncError, OSError, ValueError) as exc:
+        if not intent.get("launch_requested") and not intent.get("runtime"):
+            not_started({"status": "not_started", "error": str(exc)})
+        raise
     root = Path(intent["root"])
     directory = root / intent.get("generation", effect["effect_id"])
     record = intent.get("runtime")
     if record:
         return reattach(record, native_limits), record
     if not intent.get("launch_requested"):
-        launch = write_once(directory / "launch.json", canonical({
-            "authority": controller.batch["authority"], "authority_sha256": controller.batch["authority_sha256"],
-            "checkout": str(controller.repository.checkout), "instance_root": str(root),
-        }).encode())
-        # After this journal write, only this generation can supply readiness.
-        intent = dict(intent, launch_requested=time.time(), launch=launch)
-        record_intent(intent)
-        with (directory / "supervisor.log").open("xb") as log:
-            subprocess.Popen(
-                [sys.executable, "-P", "-m", "forksync.directed.native", str(directory), launch["sha256"]],
-                cwd=directory, env={"PATH": MINIMAL_PATH, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
-                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-            )
+        spawned = False
+        try:
+            verify_database_holders(profile["database"])
+            launch = write_once(directory / "launch.json", canonical({
+                "authority": authority, "authority_sha256": controller.batch["authority_sha256"],
+                "checkout": str(controller.repository.checkout), "instance_root": str(root),
+            }).encode())
+            with (directory / "supervisor.log").open("xb") as log:
+                # After this journal write, only this generation can supply readiness.
+                intent = dict(intent, launch_requested=time.time(), launch=launch)
+                record_intent(intent)
+                subprocess.Popen(
+                    [sys.executable, "-P", "-m", "forksync.directed.native", str(directory), launch["sha256"]],
+                    cwd=directory, env={"PATH": MINIMAL_PATH, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                )
+                spawned = True
+        except (ForksyncError, OSError, ValueError) as exc:
+            if not spawned:
+                not_started({"status": "not_started", "error": str(exc)})
+            raise
     deadline = intent["launch_requested"] + native_limits.startup_seconds + 15
     while True:
         ready = directory / "ready.json"
@@ -247,7 +323,16 @@ def start_client(controller, effect, *, recover):
             client = reattach(record, native_limits)
             record_intent(dict(intent, runtime=record))
             return client, record
-        if (directory / "stopped.json").exists() or time.time() >= deadline:
+        stopped = directory / "stopped.json"
+        if stopped.exists():
+            outcome = unique_json(protected_bytes(stopped))
+            if outcome.get("launch_sha256") == intent["launch"]["sha256"]:
+                if outcome.get("status") == "not_started":
+                    not_started(outcome)
+                hold(outcome.get("code", "DIRECTED_RUNTIME_START_UNKNOWN"),
+                     outcome.get("error", "native launch produced no verified runtime record"),
+                     f"inspect the retained runtime at {directory}")
+        if time.time() >= deadline or stopped.exists():
             hold("DIRECTED_RUNTIME_START_UNKNOWN", "native launch produced no verified runtime record",
                  "reconcile the retained instance and its writers before resuming")
         time.sleep(0.1)
@@ -265,12 +350,16 @@ def _supervise(directory, launch_sha256):
     if directory.parent != root:
         raise ValueError("runtime launch is outside the retained instance")
     process = None
-    result = {"status": "unreconciled", "launch_sha256": launch_sha256}
+    result = {"status": "not_started", "launch_sha256": launch_sha256}
     try:
         environment, credential = prepare_directed_environment(authority, root)
         executable = runtime["executable"]
         verified = verify_executable(executable["path"], expected_sha256=executable["sha256"],
                                      expected_version=executable["version"], maintained_roots=(checkout,))
+        verify_database_holders(environment["OPENCODE_DB"])
+        # NativeProcess.start can raise after spawning. From here, only
+        # positive runtime observations can reconcile this generation.
+        result["status"] = "unreconciled"
         process = NativeProcess.start(verified, environment=environment, work_directory=checkout,
                                       log_directory=directory / "logs", limits=limits(runtime))
         record = asdict(process.observation)
@@ -278,6 +367,7 @@ def _supervise(directory, launch_sha256):
         record.update(port=process.endpoint.port, credential=credential, root=str(root),
                       database=environment["OPENCODE_DB"], version=verified.version, launch_sha256=launch_sha256,
                       launch_directory=str(directory))
+        verify_database_holders(record["database"], owned_pid=process.pid, require_open=True)
         write_once(directory / "ready.json", canonical(record).encode())
         while process.popen.poll() is None:
             stop = directory / "stop.json"
@@ -289,9 +379,7 @@ def _supervise(directory, launch_sha256):
                     raise ValueError("untrusted native stop request")
                 ensure_quiet(process.client, request["sessions"], runtime["limits"]["quiescence_seconds"])
                 verify_runtime_writers(record)
-                exit_code = process.close_stdin_and_wait()
-                if not process_group_absent(process.pid):
-                    hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "native process group survived shutdown")
+                exit_code = close_owned_runtime(process, record["database"])
                 result.update(status="closed", exit_code=exit_code, pid=process.pid,
                               process_start=record["process_start"], sessions=request["sessions"])
                 break
@@ -299,10 +387,16 @@ def _supervise(directory, launch_sha256):
         else:
             result["exit_code"] = process.popen.returncode
     except (ForksyncError, OSError, ValueError) as exc:
-        result["code"] = getattr(exc, "code", type(exc).__name__)
+        result.update(code=getattr(exc, "code", "DIRECTED_RUNTIME_START_UNKNOWN"), error=str(exc))
     finally:
         if process and process.popen.poll() is None:
-            process.terminate()
+            try:
+                process.verify_owned()
+                result["cleanup"] = process.terminate()
+            except (ForksyncError, OSError, ValueError) as exc:
+                result["cleanup_error"] = str(exc)
+        if process:
+            result["exit_code"] = process.popen.poll()
         write_once(directory / "stopped.json", canonical(result).encode())
 
 
@@ -314,6 +408,15 @@ def process_group_absent(pid):
     except PermissionError:
         pass
     return False
+
+
+def close_owned_runtime(process, database):
+    process.verify_owned()
+    exit_code = process.close_stdin_and_wait()
+    if not process_group_absent(process.pid):
+        hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "native process group survived shutdown")
+    verify_database_holders(database)
+    return exit_code
 
 
 def runtime_stopped(record, sessions):
@@ -330,14 +433,20 @@ def runtime_stopped(record, sessions):
             or request.get("launch_sha256") != record["launch_sha256"]
             or not set(sessions) <= set(outcome["sessions"]) or not process_group_absent(record["pid"])):
         hold("DIRECTED_RUNTIME_UNRECONCILED", "the old runtime stopped without verified writer reconciliation",
-             "reconcile the recorded runtime and its native writers before reopening the retained database")
+             f"inspect the retained shutdown evidence at {directory}")
+    verify_database_holders(record["database"])
     return True
 
 
 def stop_client(record, native_limits, sessions=()):
     directory = Path(record.get("launch_directory", record["root"]))
     request = {"launch_sha256": record["launch_sha256"], "pid": record["pid"], "sessions": sorted(set(sessions))}
-    write_once(directory / "stop.json", canonical(request).encode())
+    if runtime_stopped(record, sessions):
+        return
+    stop = directory / "stop.json"
+    if not stop.exists():
+        reattach(record, native_limits)
+    write_once(stop, canonical(request).encode())
     deadline = time.monotonic() + native_limits.shutdown_seconds + 5
     while time.monotonic() < deadline:
         if runtime_stopped(record, sessions):
@@ -348,6 +457,14 @@ def stop_client(record, native_limits, sessions=()):
 
 def reattach(record, native_limits):
     try:
+        directory = Path(record["launch_directory"])
+        launch = unique_json(read_evidence({"path": str(directory / "launch.json"), "sha256": record["launch_sha256"]}))
+        profile = verify_profile(launch["authority"]["config"])
+        if (record["root"] != launch["instance_root"] or directory.parent != Path(record["root"])
+                or record["database"] != profile["database"]
+                or record["credential"]["path"] != str(directory.parent / "password")
+                or record["version"] != launch["authority"]["config"]["runtime"]["executable"]["version"]):
+            hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "native readiness differs from the retained launch")
         current = asdict(observe_process(record["pid"]))
         current["executable_realpath"] = str(current["executable_realpath"])
         if any(record[key] != value for key, value in current.items()):
@@ -359,16 +476,14 @@ def reattach(record, native_limits):
         info = client.info()
         if info.pid != record["pid"] or info.version != record["version"]:
             hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "the reattached runtime reports a different identity")
+        verify_database_holders(record["database"], owned_pid=record["pid"], require_open=True)
         return client
-    except (ForksyncError, OSError, ValueError) as exc:
-        hold("DIRECTED_RUNTIME_UNRECONCILED", f"cannot establish the retained runtime identity ({getattr(exc, 'code', type(exc).__name__)})",
-             "reconcile the original runtime and database without starting a replacement writer")
-
-
-def probe_qualification_file(layout, authority):
-    from .state import state_directory
-
-    return state_directory(layout) / "probes" / f"{runtime_binding(authority)}.json"
+    except (ForksyncError, OSError, ValueError, KeyError) as exc:
+        code = getattr(exc, "code", type(exc).__name__)
+        if code.startswith("DIRECTED_DB_") or code == "DIRECTED_PROFILE_CHANGED":
+            raise
+        hold("DIRECTED_RUNTIME_UNRECONCILED", f"cannot establish the retained runtime identity ({code})",
+             f"inspect the retained launch evidence at {record.get('launch_directory', record['root'])}")
 
 
 def require_probe_cleanup(layout):
@@ -380,24 +495,6 @@ def require_probe_cleanup(layout):
         if not outcome.is_file() or unique_json(protected_bytes(outcome)).get("profile_reconciled") is not True:
             hold("DIRECTED_PROBE_WRITER_UNKNOWN", "an earlier probe has no verified native shutdown",
                  f"reconcile the retained probe at {marker.parent}")
-
-
-def verify_probe(layout, authority):
-    require_probe_cleanup(layout)
-    path = probe_qualification_file(layout, authority)
-    if not path.exists():
-        hold("DIRECTED_PROBE_REQUIRED", "the frozen runtime has no live compatibility receipt",
-             "run the directed probe with the selected executable and role bindings")
-    result = unique_json(protected_bytes(path))
-    if (result.get("binding") != runtime_binding(authority) or result.get("status") != "pass"
-            or result.get("adapter_protocol") != ADAPTER_PROTOCOL):
-        hold("DIRECTED_PROBE_REQUIRED", "the compatibility receipt is not bound to the frozen runtime")
-    if set(result.get("checks", {})) != {
-        "executable", "server_info", "models", "session_create_implement", "session_create_accept",
-        "prompt_roundtrip_implement", "prompt_roundtrip_accept", "interrupt_quiescence", "export",
-    } or not all(value == "pass" for value in result["checks"].values()):
-        hold("DIRECTED_PROBE_REQUIRED", "the compatibility receipt is incomplete")
-    return identity(result)
 
 
 def probe_files(checkout):
@@ -447,8 +544,11 @@ def probe_runtime(config, maintained_repository):
             batch = store.batch()
             if store.pending():
                 hold("DIRECTED_PENDING_EFFECT", "reconcile the current effect before probing the native profile")
-            if batch and (record := batch["details"].get("runtime")):
+            if batch and batch["next_operation"] != "done" and (record := batch["details"].get("runtime")):
                 old_runtime = batch["authority"]["config"]["runtime"]
+                if "profile" not in old_runtime:
+                    hold("DIRECTED_PROFILE_BINDING_MISSING", "the retained runtime predates explicit native profile binding",
+                         "reconcile its recorded writers before probing the selected profile")
                 sessions = batch["details"]["session_history"]
                 if not runtime_stopped(record, sessions):
                     client = reattach(record, limits(old_runtime))
@@ -481,11 +581,15 @@ def probe_runtime(config, maintained_repository):
         boundary = "server_info"
         environment, _ = prepare_directed_environment(authority, root / "runtime")
         native_limits = limits(runtime)
-        write_once(root / "profile-start.json", canonical({"database": environment["OPENCODE_DB"]}).encode())
+        database = environment["OPENCODE_DB"]
+        verify_database_holders(database)
+        write_once(root / "profile-start.json", canonical({"database": database}).encode())
         attempt["profile_reconciled"] = False
         process = NativeProcess.start(executable, environment=environment, work_directory=checkout,
                                       log_directory=root / "runtime" / "logs", limits=native_limits)
         client = process.client
+        record = dict(asdict(process.observation), database=database)
+        verify_database_holders(database, owned_pid=process.pid, require_open=True)
         checks[boundary] = "pass"
         boundary = "models"
         for role in ("implement", "accept"):
@@ -514,6 +618,7 @@ def probe_runtime(config, maintained_repository):
                                            request_hash=digest(text.encode()))
             deadline = time.time() + native_limits.wait_seconds
             quiet = observe_quiescence(client, session_id, deadline_seconds=runtime["limits"]["quiescence_seconds"])
+            verify_runtime_writers(record)
             dispatched = submit(client, prompt, text, session, quiet, native_limits.request_seconds)
             observed = observe_directed(client, dispatched, binding, deadline, runtime, lambda: False)
             write_once(root / "turns" / f"{session_id}.json", canonical(observed.as_dict()).encode())
@@ -528,8 +633,7 @@ def probe_runtime(config, maintained_repository):
         for session_id in sessions:
             interrupt_and_reconcile(client, session_id=session_id, wait_seconds=runtime["limits"]["quiescence_seconds"])
         ensure_quiet(client, sessions, runtime["limits"]["quiescence_seconds"])
-        verify_runtime_writers({"pid": process.pid, "process_start": process.observation.process_start,
-                                "owner_uid": process.observation.owner_uid})
+        verify_runtime_writers(record)
         checks[boundary] = "pass"
         boundary = "export"
         for session_id in sessions:
@@ -539,9 +643,7 @@ def probe_runtime(config, maintained_repository):
             write_once(root / "exports" / f"{session_id}.json", canonical(exported).encode())
             exported_sessions.add(session_id)
         checks[boundary] = "pass"
-        attempt["runtime_exit"] = process.close_stdin_and_wait()
-        if not process_group_absent(process.pid):
-            hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "probe process group survived shutdown")
+        attempt["runtime_exit"] = close_owned_runtime(process, database)
         attempt["profile_reconciled"] = True
         process = None
         attempt["status"] = "pass"
@@ -564,21 +666,21 @@ def probe_runtime(config, maintained_repository):
                         attempt.setdefault("export_errors", {})[session_id] = str(exc)
             try:
                 ensure_quiet(process.client, sessions, runtime["limits"]["quiescence_seconds"])
-                verify_runtime_writers({"pid": process.pid, "process_start": process.observation.process_start,
-                                        "owner_uid": process.observation.owner_uid})
-                attempt["runtime_exit"] = process.close_stdin_and_wait()
-                attempt["profile_reconciled"] = process_group_absent(process.pid)
+                verify_runtime_writers(record)
+                attempt["runtime_exit"] = close_owned_runtime(process, database)
+                attempt["profile_reconciled"] = True
             except Exception as exc:
                 attempt["cleanup_error"] = str(exc)
                 try:
-                    attempt["cleanup"] = process.terminate()
+                    if process.popen.poll() is None:
+                        process.verify_owned()
+                        attempt["cleanup"] = process.terminate()
                 except Exception as termination_error:
                     attempt["termination_error"] = str(termination_error)
+                attempt["runtime_exit"] = process.popen.poll()
         attempt.update(boundary=boundary, finished_at=time.time())
         write_once(root / "attempt.json", canonical(attempt).encode())
-    result = dict(status="pass", checks=checks, binding=runtime_binding(authority), adapter_protocol=ADAPTER_PROTOCOL)
-    write_once(probe_qualification_file(maintained_repository.layout, authority), canonical(result).encode())
-    return dict(result, diagnostics=str(root))
+    return dict(status="pass", checks=checks, diagnostics=str(root))
 
 
 if __name__ == "__main__":

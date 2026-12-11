@@ -175,8 +175,7 @@ def build_invocation(controller, role, turn_id, binding):
                 "validation": details.get("validation_ref"), "references": authority["references"],
                 "authority_sha256": batch["authority_sha256"], "findings": details["findings"],
                 "knowledge": details.get("candidate_knowledge"), "binding": binding,
-                "review_followup": details.get("review_followup"),
-                "probe_sha256": controller.verify_configured_probe()}
+                "review_followup": details.get("review_followup")}
     manifest_hash = identity(manifest)
     directory = controller.repository.checkout / LOCATOR.parent
     visible = details.get("visible", {}).copy()
