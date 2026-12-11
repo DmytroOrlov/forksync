@@ -34,10 +34,12 @@ def read_profile(authority):
     if not all(isinstance(profile[key], list) for key in ("exclusions", "profile_exclusions")):
         raise ValueError("invalid exclusion inventory")
     for command in commands.values():
-        if not isinstance(command, dict) or set(command) != {"kind", "skips"}:
+        if not isinstance(command, dict) or set(command) not in ({"kind", "skips"}, {"kind", "skips", "strict_success"}):
             raise ValueError("invalid qualified lane")
         if command["kind"] not in {"bun", "playwright", "indivisible"} or not isinstance(command["skips"], list):
             raise ValueError("invalid qualified lane kind or skips")
+        if "strict_success" in command and type(command["strict_success"]) is not bool:
+            raise ValueError("invalid qualified lane strict_success")
     return profile
 
 
@@ -168,15 +170,49 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
                     continue
                 result["selected_commands"].append(lane)
                 lane_failures = [item for item in failures.values() if item["command_id"] == lane]
-                discovery = inventory["discovery"][lane]
-                check_raw(discovery["member"], discovery["sha256"])
-                discovered = load(discovery["member"])
-                if discovered["source"] != receipt["source"] or discovered["command_id"] != lane:
-                    raise ValueError(f"{lane}: native discovery belongs to a different source or lane")
+                # A lane has exactly one selection basis: a genuine independent
+                # discovery record, or an explicit native-report basis bound to
+                # a hashed raw report. The latter is accounting over the actual
+                # execution report, never a manufactured discovery record.
+                discovery_map = inventory.get("discovery")
+                report_map = inventory.get("native_reports", {})
+                if not isinstance(discovery_map, dict) or not isinstance(report_map, dict):
+                    raise ValueError("missing factual discovery/native-report inventory")
+                if lane in discovery_map and lane in report_map:
+                    raise ValueError(f"{lane}: both native discovery and native-report basis supplied")
+                if lane in discovery_map:
+                    discovery = discovery_map[lane]
+                    check_raw(discovery["member"], discovery["sha256"])
+                    discovered_doc = load(discovery["member"])
+                    if discovered_doc["source"] != receipt["source"] or discovered_doc["command_id"] != lane:
+                        raise ValueError(f"{lane}: native discovery belongs to a different source or lane")
+                    discovered, report_basis = discovered_doc["identities"], None
+                elif lane in report_map:
+                    report_basis = report_map[lane]
+                    if (not isinstance(report_basis, dict) or set(report_basis) != {"basis", "member", "sha256"}
+                            or report_basis["basis"] != "native-report"):
+                        raise ValueError(f"{lane}: native-report basis is not explicit")
+                    check_raw(report_basis["member"], report_basis["sha256"])
+                    discovered = None
+                else:
+                    raise ValueError(f"{lane}: missing native discovery or native-report basis")
+                approved_filtered = set()
+                if selected["kind"] == "bun":
+                    for item in profile["exclusions"]:
+                        if "test_identity" in item and item.get("command_id") == lane:
+                            approved_filtered.add(identity(item["test_identity"]))
+                        elif item.get("lane") == lane and "path" in item and "titles" in item:
+                            approved_filtered.add(identity(
+                                {"file": item["path"], "name": " > ".join(item["titles"])}))
                 result["selection"][lane] = _check_lane(
-                    archive, members, command, selected, discovered["identities"], lane_failures, gaps, check_raw)
-            if set(inventory["discovery"]) != set(expected_lanes):
-                gaps.append("native discovery lanes differ from the approved profile")
+                    archive, members, command, selected, discovered, lane_failures, gaps, check_raw,
+                    report_basis=report_basis, approved_filtered=approved_filtered)
+            discovery_map = inventory.get("discovery")
+            report_map = inventory.get("native_reports", {})
+            if (not isinstance(discovery_map, dict) or not isinstance(report_map, dict)
+                    or set(discovery_map) & set(report_map)
+                    or set(discovery_map) | set(report_map) != set(expected_lanes)):
+                gaps.append("native discovery/native-report lanes differ from the approved profile")
             if seen != expected_commands:
                 gaps.append("native command selection is incomplete or unexpected")
             if ((code == 0) != (not failures)
@@ -188,17 +224,48 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
     return result
 
 
-def _check_lane(archive, members, command, approved, discovered, failures, gaps, check_raw):
+def _check_lane(archive, members, command, approved, discovered, failures, gaps, check_raw,
+                *, report_basis=None, approved_filtered=frozenset()):
     lane = command["id"]
     kind = command["kind"]
     selection = command["selection"]
-    expected = identity_set(discovered, kind)
     identities = identity_set(selection["identities"], kind)
+    # With a genuine discovery record the executed inventory must match it
+    # exactly. Without one (report_basis), the executed inventory is the
+    # report-derived inventory and is validated against counts, exit, the
+    # approved invocation and the frozen profile below; it is not compared
+    # against a discovery record that does not exist.
+    expected = identity_set(discovered, kind) if discovered is not None else identities
+    basis_ok = True
+    if discovered is None:
+        report = command.get("report")
+        if kind == "bun":
+            basis_ok = (
+                isinstance(report_basis, dict) and report_basis.get("basis") == "native-report"
+                and isinstance(report, dict)
+                and report.get("member") == report_basis.get("member")
+                and report.get("sha256") == report_basis.get("sha256")
+                and "--reporter=junit" in command["argv"]
+                and any(arg.startswith("--reporter-outfile=") for arg in command["argv"]))
+            if isinstance(report, dict) and report.get("member") == (report_basis or {}).get("member"):
+                check_raw(report["member"], report["sha256"])
+        elif kind == "playwright":
+            basis_ok = (
+                isinstance(report_basis, dict) and report_basis.get("basis") == "native-report"
+                and isinstance(report, dict)
+                and report.get("member") == report_basis.get("member")
+                and report.get("sha256") == report_basis.get("sha256"))
+        elif kind == "indivisible":
+            basis_ok = (
+                isinstance(report_basis, dict) and report_basis.get("basis") == "native-report"
+                and identities == {identity({"command": lane})}
+                and (report_basis or {}).get("member") == command["log"]
+                and (report_basis or {}).get("sha256") == command["sha256"])
     failure_ids = [item["id"] for item in failures]
     failed_tests = [identity(item["test_identity"]) for item in failures]
     skipped_tests = [identity(item.get("test_identity", item)) for item in command["skips"]]
     raw_locations = {(item["raw_member"], identity(item["raw_locator"])) for item in failures}
-    if (kind != approved["kind"] or not expected or identities != expected
+    if (kind != approved["kind"] or not expected or identities != expected or not basis_ok
             or selection["missing"] or selection["unexpected"] or selection.get("error")
             or not set(failed_tests + skipped_tests) <= identities
             or set(failed_tests) & set(skipped_tests)
@@ -207,11 +274,27 @@ def _check_lane(archive, members, command, approved, discovered, failures, gaps,
             or sorted(command["failure_ids"]) != sorted(failure_ids)):
         gaps.append(f"{lane}: selection, skips, or failure inventory differs")
     zero_exit_with_observed_failure = False
+    filtered = _count(command["counts"].get("filtered", 0)) if kind == "bun" and isinstance(command.get("counts"), dict) else 0
+    filtered_tests = selection.get("filtered", [])
+    if filtered or filtered_tests:
+        # Filtering removes cases from the executed inventory. Only the exact
+        # positively established approved exclusions, with a matching native
+        # filtered count, may be removed; any other filtering is a gap.
+        filtered_ids = identity_set(filtered_tests, kind) if filtered_tests else set()
+        if (kind != "bun" or filtered != len(filtered_tests) or not filtered_ids
+                or filtered_ids & identities or filtered_ids != set(approved_filtered)):
+            gaps.append(f"{lane}: native filtering is not accounted for by an approved exclusion")
     if kind == "bun":
         counts = command["counts"]
-        observed = _count(counts["pass"]) + _count(counts["fail"]) + _count(counts.get("skip", 0))
+        if isinstance(command.get("report"), dict):
+            check_raw(command["report"]["member"], command["report"]["sha256"])
+        todo = _count(counts.get("todo", 0))
+        observed = (_count(counts["pass"]) + _count(counts["fail"])
+                    + _count(counts.get("skip", 0)) + todo)
         failed = counts["fail"]
-        skipped = counts.get("skip", 0)
+        # Skips and todos are both selected-but-not-executed; the recipe
+        # preserves which is which in each skips entry's outcome.
+        skipped = counts.get("skip", 0) + todo
     elif kind == "playwright":
         report = command["report"]
         check_raw(report["member"], report["sha256"])
@@ -246,11 +329,16 @@ def _check_lane(archive, members, command, approved, discovered, failures, gaps,
         raw_members = {command["log"]}
         if kind == "playwright":
             raw_members.add(command["report"]["member"])
+        elif kind == "bun" and isinstance(command.get("report"), dict):
+            # Bun failure evidence may reference its verified JUnit report
+            # (hash-checked above) as well as the console log.
+            raw_members.add(command["report"]["member"])
         if set(failure["test_identity"]) != expected or failure["raw_member"] not in raw_members:
             gaps.append(f"{lane}: failed observation lacks exact native identity or evidence")
 
 
     return {"discovered": discovered, "executed": selection["identities"], "skipped": command["skips"],
+            "basis": "discovery" if discovered is not None else "native-report",
             "passed": [item for item in selection["identities"] if identity(item) not in failed_tests + skipped_tests]}
 
 
@@ -272,20 +360,30 @@ def applicable_references(authority):
             if ref["candidate_commit"] in {config["accepted_fork"], config["endpoint"]} or key in qualified}
 
 
+def _executed_inventory(facts):
+    # Compare actual executed inventories. A native-report lane has no
+    # discovery record to compare; its executed (report-derived) inventory is
+    # the factual present set. Older stored selections may carry only
+    # "discovered", which equalled executed under a discovery basis.
+    return facts.get("executed") or facts.get("discovered") or []
+
+
 def coverage_changes(selection, authority):
     """Compare source-specific factual inventories. ACCEPT judges equivalence."""
     changes = {}
     for lane, facts in selection.items():
-        present = {identity(test) for test in facts["discovered"]}
+        present = {identity(test) for test in _executed_inventory(facts)}
         skipped = {identity(test.get("test_identity", test)): test.get("test_identity", test)
                    for test in facts["skipped"]}
         approved_skips = {identity(test.get("test_identity", test))
                           for test in authority["profile"]["commands"][lane]["skips"]}
         known = {}
+        reference_skipped = set()
         for reference_id, reference in applicable_references(authority).items():
             reference_lane = reference["selection"][lane]
             reference_skips = {identity(test.get("test_identity", test)) for test in reference_lane["skipped"]}
-            for test in reference_lane["discovered"]:
+            reference_skipped |= reference_skips
+            for test in _executed_inventory(reference_lane):
                 test_id = identity(test)
                 if test_id not in reference_skips:
                     entry = known.setdefault(test_id, (test, []))
@@ -295,7 +393,11 @@ def coverage_changes(selection, authority):
                 changes[f"{lane}:{test_id}"] = dict(kind="removed", command_id=lane, test_identity=test,
                                                     reference_receipt_ids=references)
         for test_id, test in skipped.items():
-            if test_id in known or test_id not in approved_skips:
+            # A skip is new only if the test actually executed in a reference,
+            # or was neither skipped in a reference nor approved in the
+            # profile. A test skipped in the reference itself and still
+            # skipped is not newly skipped coverage.
+            if test_id in known or (test_id not in approved_skips and test_id not in reference_skipped):
                 changes[f"{lane}:{test_id}"] = dict(kind="new_skip", command_id=lane, test_identity=test,
                                                     reference_receipt_ids=known.get(test_id, (None, []))[1])
     return changes
@@ -353,7 +455,9 @@ def validate_dispositions(receipt, dispositions, authority):
         failed = item["observation_id"]
         reference = references.get(item["reference_receipt_id"], {})
         match = reference.get("failures", {}).get(item["reference_observation_id"])
-        if (not policy["allow_inherited_preexisting"] or item["kind"] != "inherited_preexisting"
+        strict = bool(failed in failures and authority.get("profile", {}).get("commands", {})
+                      .get(failures[failed]["command_id"], {}).get("strict_success"))
+        if (strict or not policy["allow_inherited_preexisting"] or item["kind"] != "inherited_preexisting"
                 or item["receipt_id"] != receipt["receipt_id"] or failed not in failures
                 or failed in accounted or match is None or any(
                     match[key] != failures[failed][key] for key in ("command_id", "test_identity")

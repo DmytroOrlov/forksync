@@ -229,8 +229,12 @@ def freeze(config, repository, path):
                       expected_version=executable["version"], maintained_roots=(repository.checkout,))
     fork = values["accepted_fork"]
     files_to_freeze = {name: values["knowledge"][key] for key, name in AUTHORITY_FILES.items()}
-    files_to_freeze.update({"validation-authority.md": values["validation"]["authority"],
-                            "constitution.md": ".specify/memory/constitution.md", "AGENTS.md": "AGENTS.md"})
+    files_to_freeze.update({
+        "validation-authority.md": values["validation"]["authority"],
+        "constitution.md": ".specify/memory/constitution.md",
+    })
+    if repository.run(["ls-tree", "-z", fork, "--", "AGENTS.md"]).stdout:
+        files_to_freeze["AGENTS.md"] = "AGENTS.md"
     documents = {name: write_once(path / name, tracked_text(repository, fork, source))
                  for name, source in files_to_freeze.items()}
     profile = read_profile(read_evidence(documents["validation-authority.md"]))

@@ -25,16 +25,17 @@ APPROVED_EXCLUSIONS = [{"id": "excluded-native", "command_id": "unit",
 RETIREMENT_AUTHORITY = "The upstream legacy adapter and its third test may retire when the adapter is removed."
 
 
-def build_directed_repository(repository: DisposableRepository, *, conflict=True):
+def build_directed_repository(repository: DisposableRepository, *, conflict=True, agents=True, profile_skips=()):
     repository.write(".gitignore", b"node_modules/\n")
     repository.write("feature.txt", b"base\n")
     for name in ("contract", "keepers", "seams", "validation"):
         repository.write(f"docs/{name}.md", f"# Fixture {name}\n".encode())
     repository.write("docs/contract.md", f"# Fixture contract\n{RETIREMENT_AUTHORITY}\n".encode())
-    profile = dict(commands={"unit": dict(kind="bun", skips=[])}, setup=[], exclusions=APPROVED_EXCLUSIONS, tools={})
+    profile = dict(commands={"unit": dict(kind="bun", skips=list(profile_skips))}, setup=[], exclusions=APPROVED_EXCLUSIONS, tools={})
     repository.write("docs/validation.md", ("# Fixture validation\n```forksync-validation-profile\n"
                      + canonical(profile) + "\n```\n").encode())
-    repository.write("AGENTS.md", b"# Fixture instructions\n")
+    if agents:
+        repository.write("AGENTS.md", b"# Fixture instructions\n")
     repository.write(".specify/memory/constitution.md", b"# Fixture constitution\n")
     repository.write("validation.py", Path(__file__).with_name("directed_recipe.py").read_bytes())
     upstream = repository.commit("accepted upstream")
@@ -160,11 +161,12 @@ def review(state, **changes):
 
 
 class DirectedFixture:
-    def __init__(self, *, conflict=True, skip=False):
+    def __init__(self, *, conflict=True, skip=False, agents=True, profile_skips=()):
         self.repository = DisposableRepository()
         self.stack = ExitStack()
         self.stack.callback(self.repository.close)
-        self.u0, self.f0, self.endpoint, self.target = build_directed_repository(self.repository, conflict=conflict)
+        self.u0, self.f0, self.endpoint, self.target = build_directed_repository(
+            self.repository, conflict=conflict, agents=agents, profile_skips=profile_skips)
         self.native = ScriptedNative(self.repository)
         self.native_processes = {}
         self.root = self.repository.root
@@ -287,7 +289,7 @@ class DirectedFixture:
         with DirectedStore(GitRepository.open(self.repository.path).layout) as store:
             return store.batch()
 
-    def frozen_references(self, *failures, selections=None):
+    def frozen_references(self, *failures, selections=None, skips=None):
         prior = self.repository.text("branch", "--show-current")
         references = []
         try:
@@ -296,7 +298,8 @@ class DirectedFixture:
                 sources.append(("target", "ultimate_target"))
             for name, key in sources:
                 source = self.config[key]
-                self.write_profile(failures=failures, identities=selections[name] if selections else CASE_IDENTITIES)
+                self.write_profile(failures=failures, identities=selections[name] if selections else CASE_IDENTITIES,
+                                   **({"skips": skips} if skips is not None else {}))
                 self.repository.git("switch", "--detach", source)
                 # The project-run authority comes from F0, where the fixture recipe is tracked.
                 recipe = self.root / "reference-recipe.py"

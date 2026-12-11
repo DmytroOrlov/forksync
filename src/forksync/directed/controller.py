@@ -211,6 +211,13 @@ class Controller:
                 if name not in {"fork-keepers.md", "fork-seams.md"} and checksum != self.authority["documents"][name]["sha256"]:
                     hold("DIRECTED_PROTECTED_PATH", f"candidate changes frozen authority at {path}")
                 hashes[name] = checksum
+            # An intentionally absent root instruction file at F0 stays absent:
+            # a candidate addition is an unauthorized authority document, not a
+            # placeholder to freeze retroactively. An existing file is handled
+            # by the loop above (including deletion via tracked_text).
+            if ("AGENTS.md" not in self.authority["sources"]
+                    and self.repository.run(["ls-tree", "-z", commit, "--", "AGENTS.md"]).stdout):
+                hold("DIRECTED_PROTECTED_PATH", "candidate adds unauthorized root AGENTS.md absent at the accepted fork")
             recipe = self.authority["recipe"]
             source = self.repository.run(["ls-tree", "-z", commit, "--", recipe["recipe"]]).stdout
             if not any(source.startswith(mode + b" blob " + recipe["blob"].encode() + b"\t")

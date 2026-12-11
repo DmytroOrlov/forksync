@@ -51,6 +51,27 @@ class PromotionGateTests(unittest.TestCase):
                 self.assertEqual(fixture.repository.rev_parse("refs/heads/destination"), fixture.f0)
                 self.assertEqual(fixture.batch()["details"]["consumption"]["validation_runs"], 0)
 
+    def test_absent_root_agents_at_accepted_fork_freezes_and_cannot_be_added(self):
+        # The accepted fork intentionally has no root AGENTS.md; freezing must
+        # not manufacture one, and the Constitution stays mandatory.
+        with DirectedFixture(conflict=False, skip=True, agents=False) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(review)
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+            # No placeholder authority document was created or promised.
+            self.assertNotIn("AGENTS.md", fixture.batch()["authority"]["sources"])
+            self.assertIn("constitution.md", fixture.batch()["details"]["candidate_knowledge"])
+            self.assertNotIn("AGENTS.md", fixture.batch()["details"]["candidate_knowledge"])
+
+        with DirectedFixture(conflict=False, agents=False) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(lambda state: implement(
+                state, changes={"AGENTS.md": b"# unauthorized instructions\n"}))
+            self.assert_held(fixture, "DIRECTED_PROTECTED_PATH")
+            self.assertEqual(fixture.batch()["details"]["consumption"]["validation_runs"], 0)
+
     def test_controller_recipe_tamper_before_promotion_is_not_waived(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)

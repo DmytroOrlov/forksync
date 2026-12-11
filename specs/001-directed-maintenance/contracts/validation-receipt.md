@@ -61,6 +61,19 @@ not a claim of equivalent behavior. Retain the original archive and inventory.
 The first controller fixture emits this same factual interface; absence of
 qualified real output is a real-run HOLD, not a development blocker.
 
+Where the runner offers a genuine independent pre-execution listing, retain
+it hashed in `observations.json.discovery` and reconcile it exactly with
+execution. Where it does not — Bun 1.4.4 has no established independent
+listing that does not execute test bodies — the lane instead carries an
+explicit `observations.json.native_reports[<lane>] = {basis:
+"native-report", member, sha256}` entry bound to its hashed raw native
+report, and the executed inventory is derived from that report. This
+native-report accounting is **not** proof of an independently enumerated
+pre-execution inventory, and no discovery record may be manufactured by
+copying execution results into one. Unknown or unapproved filtering of report
+cases is a gap; only an exact approved exclusion, with a matching native
+filtered count, may be removed from the selected inventory.
+
 For a controller invocation, the recipe emits `receipt.json.native_finalization`
 only after all launched native execution processes and their writers are
 accounted for and stopped. Include `commands_sha256` for the exact
@@ -97,8 +110,11 @@ correlation. An excluded/skipped test cannot serve as a failed reference.
 An invalid or changed test requires equivalent approved evidence or repair;
 no model may grant itself an exclusion or waive a mandatory requirement.
 
-Coverage differences compare discovered and skipped identities against F0 and
-applicable E references. T contributes only where independently qualified for E.
+Coverage differences compare the actual source-specific executed inventories
+(and their skipped/todo identities) against F0 and applicable E references.
+For lanes with genuine discovery the executed inventory is first reconciled
+against that discovery; for native-report lanes the report-derived executed
+inventory is the compared set. T contributes only where independently qualified for E.
 For each difference, cite the exact `receipt_id`, `coverage_id` and
 `command_id`. To establish equivalent coverage, give a `replacement` native
 test identity that passed in the named candidate lane and explain equivalence
@@ -125,22 +141,33 @@ validation-authority document at F0. It contains a JSON object with
 prerequisite command IDs), `exclusions` (the exact approved baseline exclusions),
 optional `profile_exclusions`, and `tools` (the exact approved native tool
 identities). Each command entry contains `kind` (`bun`, `playwright` or
-`indivisible`) and `skips`. Independently discover and retain the factual
-selection per source and lane in the hashed `observations.json.discovery`
-records. Reconcile discovery with each source's native execution. For Bun the
-structured identity is `{"file":"…","name":"…"}`. Playwright uses
-`{"project":"…","file":"…","title_path":["…"]}`. An indivisible lane uses
-`{"command":"…"}`. The inventory is qualified outside the batch and frozen
-from F0. A candidate archive cannot supply or rewrite it.
+`indivisible`) and `skips`, plus optional `strict_success` for a mandatory
+command obligation whose failure cannot be dispositioned as inherited
+preexisting. Where a runner provides an independent listing, retain the
+factual selection per source and lane in hashed
+`observations.json.discovery` records and reconcile discovery with execution
+exactly. Where it does not (Bun 1.4.4, qualified as such), retain instead the
+explicit native-report selection basis above; the controller validates the
+report-derived inventory, native counts (preserving pass/fail/skip/todo and
+filtered-out distinctions), failures, skips and exit against the approved
+invocation (for Bun, the native JUnit reporter arguments) and this frozen
+profile. For Bun the structured identity is `{"file":"…","name":"…"}` with
+the full nested test name. Playwright uses
+`{"project":"…","file":"…","title_path":["…"]}` with a repository-relative
+file. A genuinely indivisible lane uses its actual `{"command":"…"}` identity.
+The inventory is qualified outside the batch and frozen from F0. A candidate
+archive cannot supply or rewrite it, and candidate results cannot redefine
+required lanes, approved invocation or exclusions.
 
 The native command records carry factual `source` (head and tree),
 `argv`, `cwd`, `environment`, `kind`, `exit`, `cleanup_errors`,
 `log` and its `sha256`. Selected lanes additionally carry
 `selection` with `identities`, `missing` and `unexpected`, the
-recorded `skips` and `failure_ids`. Bun includes native `counts`;
-Playwright includes native `stats` and the raw `report` member and hash.
-The controller compares these records with `observations.json`, the raw
-members and the independent inventory. These are factual additions to the
-project's receipt output. The observed native exits and tests stay as invoked
-by the project. Qualification identifies complete F0 and applicable E
-reference evidence.
+recorded `skips` and `failure_ids`. Bun includes native `counts` and the raw
+JUnit `report` member+hash; Bun failure evidence may reference that verified
+report as well as the log. Playwright includes native `stats` and the raw
+`report` member and hash. The controller compares these records with
+`observations.json`, the raw members and, where present, the independent
+discovery inventory. These are factual additions to the project's receipt
+output. The observed native exits and tests stay as invoked by the project.
+Qualification identifies complete F0 and applicable E reference evidence.

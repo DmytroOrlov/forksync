@@ -67,8 +67,12 @@ unless the only difference is an explicit `--replace-model` amendment.
 - Knowledge and validation-authority paths are repo-relative, tracked at F0,
   regular UTF-8 files; snapshots taken from F0 blobs, hashed, frozen. Include
   applicable Constitution and repository instructions as accepted authority;
-  preserve the actual governing candidate instructions separately. Missing or
-  ambiguous required authority = HOLD. The maintained checkout and destination
+  preserve the actual governing candidate instructions separately. The
+  Constitution is mandatory. A root `AGENTS.md` present at F0 is frozen and
+  protected exactly; a root `AGENTS.md` intentionally absent at F0 stays
+  absent — no placeholder authority document is manufactured, and a candidate
+  addition is an unauthorized protected-path change. Missing or ambiguous
+  required authority = HOLD. The maintained checkout and destination
   must initially identify F0; after acceptance use the recorded accepted pair
   (explicit values must agree), not the historical original branch.
 - `validation.recipe` rules are those of `prepare_validation` (regular
