@@ -291,11 +291,13 @@ class Controller:
         return self.client
 
     def require_quiet(self):
-        native.verify_profile(self.config)
+        profile = native.verify_profile(self.config)
         client = self.connect()
         if client:
             native.ensure_quiet(client, self.details["session_history"], self.runtime["limits"]["quiescence_seconds"])
             native.verify_runtime_writers(self.details["runtime"])
+        else:
+            native.verify_database_holders(profile["database"])
 
     def ensure_runtime(self, role, pending):
         next_operation = self.batch["next_operation"]

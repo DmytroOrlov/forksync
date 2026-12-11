@@ -489,9 +489,32 @@ class RecoveryTests(unittest.TestCase):
                 reopened.history[session] = json.loads(history)
                 return reopened, record
 
-            with patch.object(native, "start_client", side_effect=recover):
-                code, accepted = fixture.command("resume")
+            # The successor can already hold the selected DB when the controller
+            # dies after its readiness was journaled, before replacing the old
+            # runtime record. Historical stop proof must not mean no DB holder now.
+            def holder_fields(*args, **kwargs):
+                return [f"p{pid}".encode() for pid, process in fixture.native_processes.items()
+                        if process.poll() is None]
+
+            def crash_after_ready(current, effect, *, recover):
+                fixture.start_client(current, effect, recover=recover)
+                raise InjectedCrash("after successor readiness, before adopting its identity")
+
+            with patch.object(native, "lsof_fields", side_effect=holder_fields):
+                with patch.object(native, "start_client", side_effect=crash_after_ready):
+                    code, crashed = fixture.command("resume")
+                self.assertEqual(code, 6, crashed)
+                self.assertEqual(fixture.destination(), fixture.f0)
+                self.assertEqual(fixture.batch()["details"]["runtime"], old)
+                with DirectedStore(GitRepository.open(fixture.repository.path).layout) as store:
+                    successor = store.pending()["intent"]["reopen"]["runtime"]
+                self.assertNotEqual(successor["pid"], old["pid"])
+                self.assertIsNone(fixture.native_processes[successor["pid"]].poll())
+                with patch.object(native, "start_client", side_effect=recover):
+                    code, accepted = fixture.command("resume")
             self.assertEqual(code, 0, accepted)
+            self.assertEqual(len(fixture.native_processes), 2)
+            self.assertEqual(fixture.batch()["details"]["runtime"], successor)
             self.assertIsNone(accepted["pending_effect"])
             self.assertNotEqual(fixture.destination(), fixture.f0)
             self.assertEqual(len(fixture.native.calls), 1)

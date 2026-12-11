@@ -420,6 +420,12 @@ def close_owned_runtime(process, database):
 
 
 def runtime_stopped(record, sessions):
+    """Verify historical shutdown, not the profile's current availability.
+
+    A journaled successor may already hold the same database after a controller
+    crash. Current holders are checked before new launch, on reattach and at
+    actual writer/stop boundaries, not when reading the old stop record.
+    """
     directory = Path(record.get("launch_directory", record["root"]))
     outcome_file = directory / "stopped.json"
     if not outcome_file.exists():
@@ -434,7 +440,6 @@ def runtime_stopped(record, sessions):
             or not set(sessions) <= set(outcome["sessions"]) or not process_group_absent(record["pid"])):
         hold("DIRECTED_RUNTIME_UNRECONCILED", "the old runtime stopped without verified writer reconciliation",
              f"inspect the retained shutdown evidence at {directory}")
-    verify_database_holders(record["database"])
     return True
 
 
@@ -442,6 +447,7 @@ def stop_client(record, native_limits, sessions=()):
     directory = Path(record.get("launch_directory", record["root"]))
     request = {"launch_sha256": record["launch_sha256"], "pid": record["pid"], "sessions": sorted(set(sessions))}
     if runtime_stopped(record, sessions):
+        verify_database_holders(record["database"])
         return
     stop = directory / "stop.json"
     if not stop.exists():
@@ -450,6 +456,7 @@ def stop_client(record, native_limits, sessions=()):
     deadline = time.monotonic() + native_limits.shutdown_seconds + 5
     while time.monotonic() < deadline:
         if runtime_stopped(record, sessions):
+            verify_database_holders(record["database"])
             return
         time.sleep(0.1)
     hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "the owned runtime has no observed clean shutdown")

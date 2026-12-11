@@ -263,24 +263,27 @@ class NativeProbeTests(unittest.TestCase):
         from tests.support.directed_fixture import DirectedFixture, review
 
         gate = Controller.evaluate_promotion_gate
-        with DirectedFixture(conflict=False, skip=True, observe_database=True) as fixture:
-            self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
-            database = Path(fixture.config["runtime"]["profile"]["database"])
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped), DirectedFixture(conflict=False, skip=True, observe_database=True) as fixture:
+                self.assertEqual(fixture.command("init")[0], 1)
+                fixture.native.steps.append(review)
+                database = Path(fixture.config["runtime"]["profile"]["database"])
 
-            def evaluate(controller):
-                with database.open("rb"):
-                    return gate(controller)
+                def evaluate(controller):
+                    if stopped:
+                        fixture.stop_client(controller.details["runtime"], None, controller.details["session_history"])
+                    with database.open("rb"):
+                        return gate(controller)
 
-            with patch.object(Controller, "evaluate_promotion_gate", evaluate):
-                code, rejected = fixture.command("run")
-            self.assertEqual(code, 3, rejected)
-            self.assertEqual(rejected["blocker"]["code"], "DIRECTED_DB_FOREIGN_HOLDER")
-            self.assertEqual(fixture.destination(), fixture.f0)
-            self.assertTrue(all(child.poll() is None for child in fixture.native_processes.values()))
-            code, accepted = fixture.command("resume")
-            self.assertEqual(code, 0, accepted)
-            self.assertEqual(len(fixture.native.calls), 1)
+                with patch.object(Controller, "evaluate_promotion_gate", evaluate):
+                    code, rejected = fixture.command("run")
+                self.assertEqual(code, 3, rejected)
+                self.assertEqual(rejected["blocker"]["code"], "DIRECTED_DB_FOREIGN_HOLDER")
+                self.assertEqual(fixture.destination(), fixture.f0)
+                self.assertTrue(all((child.poll() is not None) == stopped for child in fixture.native_processes.values()))
+                code, accepted = fixture.command("resume")
+                self.assertEqual(code, 0, accepted)
+                self.assertEqual(len(fixture.native.calls), 1)
 
     def test_supervisor_launch_reattach_and_shutdown_with_local_process(self):
         from pathlib import Path
