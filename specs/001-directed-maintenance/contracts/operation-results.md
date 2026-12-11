@@ -8,7 +8,7 @@ Batch: <batch_id>  Role: implement|accept  Purpose: implement|final|final_follow
 Current checkpoint: <commit> (tree <tree>)        [implement]
 Final candidate: <commit> (tree <tree>, parent <E>) [accept]
 Batch state: <actual instruction-pair locator> (contains verbatim outstanding findings and evidence references)
-<ACCEPT only: coverage evidence and authorized disposition guidance>
+<ACCEPT only: actual full-run exit, applicable raw evidence references and frozen exception policy>
 Respond normally, then end with exactly one fenced JSON object
 <<<IMPLEMENT_RESULT_SCHEMA or ACCEPT_RESULT_SCHEMA>>>. No text after it.
 ```
@@ -20,12 +20,12 @@ body names. Keep verbatim ACCEPT findings once there and complete reports by
 reference, rather than duplicating findings in a potentially oversized prompt.
 The controller supplies the authoritative review purpose/scope and exact
 required evidence IDs; the agent echoes them, never chooses a narrower scope.
-The ACCEPT footer additionally requires addressing material validation and
-coverage uncertainties (including lanes whose native evidence is incomplete
-by runner design, recorded as limitations) and forbids inventing test
-identities. This footer change is part of the effective prompt hash above;
-historical prompt experiments did not establish the reliability of any
-changed footer, and no such claim is made.
+ACCEPT reads the native evidence, addresses all observed failures and material
+coverage uncertainties, and explains any policy-permitted inherited red against
+applicable reference evidence. No generated observation/coverage IDs or arrays.
+Keep full evidence in protected referenced files, not embedded inventories.
+The revised footer/result envelope has its own effective prompt identity;
+the historical instruction bodies remain unchanged and do not prove its reliability.
 
 ## Batch-state (at the instruction-pair locator, generated `batch-state.json`)
 ```json
@@ -46,8 +46,8 @@ changed footer, and no such claim is made.
   },
   "validation_recipe": {"path": "<absolute frozen n.py>", "argv_prefix": ["<python>", "<absolute frozen n.py>"], "command": "...", "environment": {}, "sha256": "..."},
   "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}},
-  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 1, "execution_complete": true, "failure_observation_ids": ["unit-failure-0"], "coverage_changes": ["<difference ID>"], "limitations": ["<per-lane evidence limitation, if any>"], "observations_ref": "<absolute controller-derived observations path>", "raw_receipt_ref": "<absolute archive path>", "coverage_ref": "<absolute selection, failures, exclusions and difference details path>"},
-  "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "exit_code": 1, "failure_observation_ids": ["unit-failure-0"], "failures": [{"id": "unit-failure-0", "command_id": "unit", "test_identity": {"file": "...", "name": "..."}, "outcome": "failed"}], "archive": "<absolute archive path>"}},
+  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 1, "execution_complete": true, "writers_reconciled": true, "raw_receipt_ref": "<absolute archive path>", "stdout_ref": "<absolute path>", "stderr_ref": "<absolute path>"},
+  "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "archive": "<absolute protected archive path>"}},
   "review_followup": {"rejected_turn_id": "...", "code": "...", "message": "..."},
   "previous_implementation": "reports/<turn>.md",
   "previous_review": "reports/<review-turn>.md",
@@ -85,16 +85,15 @@ findings. A `succeeded` native turn with no valid envelope, or `ready`
 with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete* (HOLD), never acceptance. A repair claim is not closure; retain the finding until independent verification.
 No file changes + `continue` with no new premise/useful remaining work = no-progress HOLD. Completed attributable changes are checkpointed even if the envelope is incomplete; the operation then remains HOLD.
 
-## ACCEPT result (`forksync-accept-result/1`)
+## ACCEPT result (`forksync-accept-result/2`)
 ```json
-{"schema_version": "forksync-accept-result/1", "verdict": "pass|findings|hold",
+{"schema_version": "forksync-accept-result/2", "verdict": "pass|findings|hold",
  "purpose": "final|final_followup|intermediate",
  "candidate_commit": "<shaped final>", "candidate_tree": "<tree>",
  "scope": "non-empty", "findings": [{"id": "F1", "requirement": "...", "owner": "...",
     "evidence": "...", "required_outcome": "...", "decisive_verification": "...", "blocking": true}],
  "missing_evidence": ["..."], "resolved_finding_ids": ["<controller-assigned prior finding id>"],
- "validation_dispositions": [{"receipt_id": "...", "observation_id": "...", "kind": "inherited_preexisting", "reference_receipt_id": "...", "reference_observation_id": "..."}],
- "coverage_dispositions": [{"receipt_id": "...", "coverage_id": "...", "command_id": "...", "replacement": {"file": "...", "name": "..."}, "assessment": "..."}],
+ "validation_assessment": "<evidence-linked explanation; required for nonzero PASS, otherwise optional or null>",
  "knowledge_proposals": {"keepers": "...", "seams": "..."}}
 ```
 Controller mechanical checks (semantic judgment remains ACCEPT's): exact
@@ -109,12 +108,17 @@ controller identity. `findings` requires at least one actionable blocking
 finding; reviewer session is distinct from all IMPLEMENT sessions. Bind the
 result to its actual current turn, candidate, frozen authority and evidence
 manifest; reject duplicate/malformed envelopes. The controller checks exact
-references, not the correctness of prose. PASS never overrides the validation
-gate: missing dispositions or unresolved gaps produce HOLD. See the validation
-receipt contract for equivalent coverage and qualified retirement or
-nonapplicability. Before a CAS intent exists, missing or invalid dispositions
-and omitted finding closure keep the rejected result in history and set the
-next operation to ACCEPT with the exact gate blocker. If an ACCEPT
-needs a new in-scope focused check, retain its raw observation; no source
-edits by ACCEPT. Knowledge proposals after shaping remain pending unless
-applied, reshaped and accepted as part of the exact candidate.
+identity and permission, not the correctness or exhaustive enumeration of
+semantic claims. For nonzero PASS, require a complete reconciled run, frozen
+inherited-red permission, applicable executed reference evidence and a nonempty
+`validation_assessment` explaining the observed failures, reference evidence
+and preservation of required behavior. ACCEPT must address each observed
+failure and material gap; do not parse the prose or require synthetic IDs.
+An explicitly unresolved mandatory obligation blocks PASS; a lost exit or
+incomplete execution is never an inherited-red exception. Correctable review
+evidence/closure omissions before CAS preserve the rejected result and return
+to ACCEPT with the exact blocker, reusing sufficient unchanged evidence.
+Do not dispatch another turn on an unchanged unsuccessful premise. Focused
+native observations remain raw turn evidence. Knowledge proposals after shaping
+remain pending unless applied, reshaped and independently accepted on the exact
+candidate. This is a result-format change, not a claim of verified reviewer quality.

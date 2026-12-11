@@ -1,4 +1,4 @@
-- Prefer the simplest complete working product path. Keep the primary flow readable and protected operations unable to bypass mandatory checks.
+- Follow the active Constitution. Prefer the simplest complete working product path; retain necessary mechanical guarantees, not every historical enforcement mechanism. Do not expand or repeatedly repair scaffolding whose practical need has not been established.
 - Use meaningful domain names. Explain non-obvious values, composite types, critical invariants and persistence ordering. Avoid unnecessary abstractions.
-- Keep tests readable as behavioral scenarios and preserve decisive assertions.
+- Keep tests readable as behavioral scenarios. Preserve decisive guarantees; replace tests of retired implementation details instead of preserving their machinery.
 - Apply these principles within the task scope. Do not introduce enforcement tooling or unrelated refactors.

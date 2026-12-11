@@ -6,22 +6,17 @@ native evidence are always reported separately (FR-018).
 
 ## Prerequisites
 - Python ≥ 3.15 (`pyproject.toml`), git ≥ 2.40. The controller uses the standard library.
-- The offline wheel check uses locally available setuptools ≥ 68 and pip.
-- Run tests: `PYTHONPATH=src:. python3 -m unittest discover -s tests -v`
-  (unittest; no pytest dependency).
-- Retained-mechanism suites must stay green throughout:
-  `tests.git.test_draft_engine`, `tests.unit.test_validation_recipe`,
-  `tests.runtime.test_session_protocol`.
+- Use local packaging tools only where their behavior changed; retain sufficient installed-package evidence for unchanged instruction resources.
+- Target changed public-path controls, then run `PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -v` once with live opt-ins disabled. Include affected reused-mechanism tests; preserve existing baseline outcomes and skips. Unrelated legacy environment/runtime pins are not a delivery gate.
 
 ## A. Synthetic public-path scenarios (`tests/directed/`, fake native client)
 Fixture: real git repo with U0/F0/E/T and a textual conflict
 (`tests.support.git_fixture` pattern + `tests/support/directed_fixture.py`),
 real `RepositoryLock`/SQLite/receipts, scripted fake native client whose
 IMPLEMENT turn actually edits files and whose ACCEPT turn returns scripted
-envelopes. A tiny fake Python recipe emits a fixture archive in the
-project's original native shape (`receipt.json`/`commands.json` plus a Bun
-log), as specified in the validation contract.
-
+envelopes. A tiny fake recipe emits raw native-shaped execution receipts,
+logs and actual exits, with no mandatory framework test grammar, AST declaration
+shape or per-test inventory.
 | # | Scenario | Decisive assertion |
 |---|---|---|
 | A1 | Happy path, conflicted draft | destination CAS F0→final, parent==E, tree==tested==reviewed; `accepted_state` updated; next init defaults to the new pair |
@@ -38,9 +33,9 @@ log), as specified in the validation contract.
 | A12 | Ref observations old / intended / third | retry-without-claim / complete / HOLD-preserved (ports of the three M2 recovery cases) |
 | A13 | Cumulative consumption | abandoned attempt + resume + model replacement keep counters; budget exhaustion = HOLD before dispatch |
 | A14 | Validation green | complete exit 0 promotes (with all other gates) |
-| A15 | Inherited red, complete | actual matching executed failure + policy + exact independent disposition permits promotion with exit 1; different failed test in the same lane or a reference exclusion does not |
-| A16 | Candidate red, undispositioned | two failures in one lane, only one disposition, or new failed test in a historically red lane: zero advancement; PASS cannot override |
-| A17 | Zero-selection / lost exit / stale receipt / recipe drift | setup/cleanup failure, receipt HOLD/error, missing lane/report, selection gap, invalidated exclusion, missing exact failure inventory and lost exit all block; none can be waived as inherited test failure |
+| A15 | Complete permitted inherited red | frozen permission + exact independent supported red assessment with applicable reference evidence permits promotion with exit still 1 |
+| A16 | Forbidden or unresolved red | policy off, absent red assessment, inapplicable/missing reference or reviewer-reported missing mandatory evidence/failure: zero advancement; corrected review of unchanged candidate may reuse its sufficient receipt |
+| A17 | Incomplete execution / unknown cleanup / lost exit / drift | missing or contradictory operational records, empty/missing pending accounting, unresolved child/server cleanup, incomplete required invocation or stale source/recipe block; no replay while writer unresolved |
 | A18 | Protected-path edit by IMPLEMENT | checkpoint HOLD; protected bytes unchanged in product tree |
 
 Add controls to A1/A11/A12: a second real synthetic batch starts from the
@@ -74,7 +69,7 @@ executable/config hashes recorded at batch init.
 
 ## C. First real migration (product usefulness, SC-005)
 Prerequisites (operator-owned, not controller development blockers):
-qualified F0/E reference evidence for the chosen pair, exact observation inventory and approved disposition policy, probe pass (B).
+sufficient applicable F0/E evidence and frozen policy for the chosen pair, plus probe pass (B). Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior and account for observed failures.
 Keep the maintenance checkout exclusive to the controller and its admitted
 writer, including during HOLD whenever an unresolved operation may still
 write. This premise provides neither OS containment nor detection of an

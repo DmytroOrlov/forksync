@@ -89,27 +89,16 @@ endpoint-parent commit only.
 `recipe_sha256`, `recipe_metadata_sha256` (frozen prepared metadata),
 `exit_code` (int, or null = lost/incomplete), `execution_complete` (bool),
 `writers_reconciled` (bool, independent of test completion),
-`selected_commands` (count), `archive_ref/sha256`, `stdout_ref/sha256`,
-`stderr_ref/sha256`, `workspace_before/after` observation hashes,
-`failures_json` (exact observation IDs and raw evidence references), `gaps_json`, `exclusions_json`, `created_at`.
-Incomplete receipts retain observed execution without satisfying the promotion
-gate. A receipt with unresolved writers keeps its validation effect pending.
-
-### Disposition (`validation_dispositions`)
-`receipt_id`, `observation_id`, `kind` (`inherited_preexisting`),
-`reference_receipt_id`, `reference_observation_id`, `accept_turn_id`,
-`policy_ref`. Written only from exact current ACCEPT, against actual executed
-observations on both sides. Python validates identity and permission;
-ACCEPT judges applicability (FR-012). Exclusions are separate recorded facts,
-not dispositions for executed failures.
-
-### Coverage dispositions
-
-Each entry binds `coverage_id`, `receipt_id`, `command_id` and `assessment`
-to the final review. It identifies a passing equivalent replacement or
-quotes frozen authority for upstream-only retirement or nonapplicability.
-Selection and coverage details are available through protected evidence
-references. The promotion gate records the accepted dispositions.
+`archive_ref/sha256`, `stdout_ref/sha256`, `stderr_ref/sha256`,
+`workspace_before/after` observation hashes, operational blockers/limitations,
+`created_at`. Retain actual invocation and native execution facts through these
+receipts. Incomplete execution cannot promote; unresolved writers keep the
+original effect pending. Reference evidence is retained once by hash and exact
+source identity in frozen authority, with operator-approved applicability.
+The exact independent ACCEPT turn contains the red assessment, when needed,
+bound to its candidate and evidence manifest; no new disposition table,
+per-test coverage registry or full derived inventory is required. Historical
+receipts remain unchanged; no automatic migration of obsolete active batch state.
 
 ### Finding (`findings`)
 `finding_id` (controller identity namespaced by ACCEPT turn and local ID),
@@ -119,7 +108,7 @@ verification, blocking flag), `created_at`, `addressed_by_turn_id`,
 `closed_by_accept_turn_id`. IMPLEMENT can record addressed, never close.
 Only explicit independent verification of the finding on the current final
 candidate closes it; omission from a later report cannot close it. Retain
-all historical results and reopen dispositions on changed material premises.
+all historical results and reopen affected review when material premises change.
 
 ### Accepted state (`accepted_state`, single row per repository)
 `project_id`, `accepted_upstream=E`, `accepted_fork=final_commit`,

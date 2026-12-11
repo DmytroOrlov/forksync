@@ -28,7 +28,7 @@ unless the only difference is an explicit `--replace-model` amendment.
     "environment": {"BASH_BIN": "/abs/bash"},
     "timeout_seconds": 7200,
     "policy": {
-      "allow_inherited_preexisting": true,
+      "allow_inherited_preexisting": false,
       "reference_receipts": [
         {"id": "f0-full", "path": "/abs/f0-archive.zip", "sha256": "<hex>", "candidate_commit": "<F0>", "candidate_tree": "<F0 tree>"},
         {"id": "e-full", "path": "/abs/e-archive.zip", "sha256": "<hex>", "candidate_commit": "<E>", "candidate_tree": "<E tree>"}
@@ -101,19 +101,24 @@ unless the only difference is an explicit `--replace-model` amendment.
   equals the configured value.
 - Limits are positive; `max_model_turns`/`max_validation_runs` are required
   (explicit operator budget, FR-016); `max_active_seconds` optional.
-- Reference receipts: regular files, hashes and exact candidate commit/tree
-  verified at init, in the recipe's original native shape. Required lanes
-  and exclusions are derived at freeze from the frozen recipe's own
-  declarations; approved tool identities are taken from the qualified F0
-  reference receipt. They are correlation inputs only, never waivers.
-  Operator qualification must bind the actual starting pair, E and applicable
-  references/approved scope; absent material qualification blocks a real
-  dispatch or promotion. Exact unchanged exclusions remain in frozen recipe,
-  authority and receipt, not a second lane blacklist in config.
-  A target receipt is future context unless the operator independently
-  qualifies its inventory for E and lists its ID under the optional
-  `qualification.endpoint_applicable_reference_ids`. F0 and applicable
-  endpoint evidence are required even when other target receipts are supplied.
+- The required project-specific inputs are the governing knowledge/validation
+  paths, one approved tracked recipe and sufficient applicable native evidence
+  for the selected scope. Existing configuration names and identity records may
+  be reused; environment and timeout overrides are optional. Use the existing
+  native evidence location convention (OpenCode prints its archive path).
+  `allow_inherited_preexisting` defaults to false; enabling it requires frozen
+  guidance and applicable executed reference evidence.
+- Retain original reference files with verified digests, exact source identities
+  and operator-approved applicability to the actual pair/E. Existing explicit
+  reference identities/qualification may be retained; do not add a duplicated
+  inventory or require users to hand-transcribe facts already verified from raw
+  evidence. A target reference is future context unless independently qualified
+  for E. Obtain only missing material evidence, not mandatory new full runs.
+  Scope and evidence are authority, not waivers. Freeze the resolved invocation,
+  documents and raw references. Do not derive a profile from private recipe
+  declarations, configure an AST/parser language, parse framework reports or
+  require a new project output protocol. The existing approved recipe owns its
+  native entrypoints and exclusions.
 - Map the native limits to existing `project_inputs.Limits` by its actual field
   names; `quiescence_seconds` is a separate directed observation bound. The
   turn deadline and budget are cumulative, never renewed by observation chunks.

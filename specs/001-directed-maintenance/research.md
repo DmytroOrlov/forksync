@@ -121,7 +121,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   a controller invocation block carrying factual identities (batch, role,
   purpose, checkpoint/candidate, findings verbatim, budget) + the requirement
   to end with exactly one fenced JSON result object
-  (`forksync-implement-result/1` / `forksync-accept-result/1`, see
+  (`forksync-implement-result/1` / `forksync-accept-result/2`, see
   `contracts/operation-results.md`). Missing, malformed, stale, or
   contradictory envelopes are *incomplete*, never success. ACCEPT `pass`
   requires purpose `final|final_followup`, candidate commit+tree equal to the
@@ -157,33 +157,11 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   (two copies of a safety check). Ban the legacy methods — rejected
   (retained legacy tests still cover them).
 
-## R7. Exact validation observation correlation
+## R7. Thin native execution evidence (superseding inventory correlation)
 
-- **Decision**: Follow `contracts/validation-receipt.md`. The project recipe
-  produces the compact exact observation inventory alongside existing native
-  logs/reports and command receipts. The controller verifies identity,
-  completeness, counts and policy; ACCEPT decides behavioral equivalence.
-  Extend the OpenCode recipe output only as needed before a real run; validate
-  extraction against the retained native archive first. No new runner or
-  generic test-language abstraction.
-- **Evidence**: `next-baseline/baseline-comparison-native.zip` in the H5
-  closeout archive (same retained fork-comparison native receipt): 56 command
-  records, 47 selected lanes, three failed lanes, eight failed tests. U0 and
-  fork each had four E2E failures, but only one shared identity. Existing
-  `commands.json` contains aggregate counts, `cleanup_errors`, native report
-  selection metadata and log hashes. The actual test-level failures are in
-  Bun logs and Playwright JSON; the existing compact pre-feature reference
-  already records exact per-test identities, test blobs and failure messages.
-  The old lane-only plan would permit a new E2E failure to borrow a different
-  reference failure, and even a reference exclusion to substitute for an
-  executed failure. Both contradict FR-012. An observed failed setup,
-  cleanup failure, missing/zero selection, invalidated exclusion or receipt
-  HOLD/error is not an inherited test failure.
-- **Alternative rejected**: lane-wide red waiver, all-zero-only acceptance,
-  parsing semantic test meaning in Python, or a duplicate test registry.
-  Freeze actual reference observations and the operator's permitted
-  disposition policy. For the first slice accept inherited red only by
-  exact failure observation plus independent assessment, never by lane match.
+- **Decision**: Preserve the exact approved native invocation, true exit, source identity and raw evidence. The project owns execution; ACCEPT reads native reports and explains actual failures and material gaps. Python only establishes operational completion, intact evidence, positive writer reconciliation, frozen policy and current final acceptance binding. No mandatory AST/profile extraction, test-framework readers, passing inventory or per-test/coverage disposition registry. Use the original OpenCode receipt and command records for the small operational check; do not modify OpenCode for a ForkSync protocol.
+- **Evidence**: The historical `81a59663` native archive contains 56 command records, 47 selected lanes, exit 1, eight failures in three lanes. U0 and fork each had four E2E failures, only one shared identity. The native records support independent comparison; omitted passing identities are a limitation, not a reason to invent an inventory. Prior synthetic completeness and AST-based replacements incurred substantial complexity without establishing migration usefulness.
+- **Risk and tradeoff**: Exact machine enumeration of all failed tests is retired. ACCEPT must account for observed failures with applicable reference evidence and establish required behavior. Python does not grant a waiver based on a red lane, identity match or exclusion and cannot verify semantic completeness of a review. An incomplete run, lost exit or unresolved writer remains blocking. Inherited red is opt-in; actual nonzero exits remain nonzero. Retain the original archives and all historical observations. No fresh full-profile rerun solely for serialization or inventory collection.
 
 ## R8. Durable state: compact per-repository SQLite + refs + immutable files
 
@@ -204,7 +182,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
 
 - **Decision**: One function `evaluate_promotion_gate` in
   `directed/controller.py` collects blockers (identities, purpose, validation
-  completeness + dispositions, open findings, destinations, protected state,
+  completion and policy-permitted red assessment, open findings, destination/protected state,
   writer quiescence, budget/authority). Normal promotion and resume share it
   for any *new* ref mutation. Recovery of an already-performed CAS completes
   only that exact recorded effect (obs == intended) without re-promoting.

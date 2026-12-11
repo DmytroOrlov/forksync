@@ -8,7 +8,7 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-v0.2 is entering directed-maintenance product planning. See [the first feature specification](specs/001-directed-maintenance/spec.md) and [the product transition decision](docs/v0.2-experiment/coordination.md#product-transition-2026-12-10). Controller implementation remains subject to operator approval of the plan. Another manual migration is not a prerequisite for development.
+v0.2 has a directed controller implementation. The active [feature specification](specs/001-directed-maintenance/spec.md) and [thin-controller correction decision](docs/v0.2-experiment/coordination.md#thin-controller-correction-2026-12-11) define the remaining work. The next wanted real migration is the delivery test; no further preparatory architecture or calibration program is required.
 
 The design baseline records the established product intent,
 maintenance loops, engineering principles, and open questions.
@@ -18,9 +18,7 @@ The [pilot observations](docs/v0.2-experiment/pilot-63-results.md), [confirmed t
 
 ## Existing implementation
 
-Except for the standalone validation-recipe preparation primitive and its tests, the existing source and tests belong to the previous v0.1 implementation. They are retained for engineering reference and selective reuse. The new primitive is used to prepare current experiments; it does not implement the v0.2 maintenance controller.
-
-They do not define the v0.2 architecture or implementation scope.
+The directed entry path reuses selected native Git, runtime, lock and validation-recipe mechanisms. The current correction removes unneeded validation-specific machinery while retaining execution, independent acceptance and recovery guarantees. Historical v0.1 orchestration and its tests are retained as reference and for applicable reused behavior, not as additional v0.2 delivery requirements. A prior synthetic regression result is not real migration acceptance.
 
 ## Design history
 

@@ -34,5 +34,5 @@ a one-line summary. Return actionable errors; unexpected failures retain private
 ultimate_target, destination_branch, destination_tip, destination_expected,
 work_branch, current_checkpoint{commit,tree}, final_candidate{commit,tree,parent}|null,
 pending_effect{kind,effect_id}|null, open_findings, last_validation{receipt_id,
-candidate_commit, exit_code, execution_complete, failures[]}|null,
+candidate_commit, exit_code, execution_complete, writers_reconciled, raw_receipt_ref}|null,
 consumption{turns, validation_runs, active_seconds}, blocker|null, next_action`.

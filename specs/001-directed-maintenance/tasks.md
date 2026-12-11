@@ -6,7 +6,7 @@
 
 **Tests**: Included — required by spec FR-017/SC-001–SC-004 and quickstart §A. Synthetic tests use a scripted fake native client; they never count as live-runtime evidence (FR-018).
 
-**Organization**: Grouped by user story for traceability. **All four P1 stories together are the initial usable product**; no story or phase is an independently deliverable MVP. The first coherent implementation run executes T001–T026 as one slice; phase checkpoints are validation gates, not delivery stops.
+**Organization**: Four user stories define one directed product. This is the bounded thin-controller correction of an existing implementation, not a restart of T001–T026. Completed unaffected work and sufficient evidence stay closed.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -25,7 +25,7 @@
 **Purpose**: Package skeleton and exact frozen instruction resources.
 
 - [x] T001 [P] Create `src/forksync/directed/__init__.py` and byte-exact packaged resources `src/forksync/directed/instructions/implement-v3.md` + `accept-alternative.md` (copied from `docs/v0.2-experiment/forksync.{implement,accept}.md`, sha256 `382b5714…`/`e4fb4fbb…` per contracts/config.md) and declare them package data in `pyproject.toml`. Accept: hashes match contracts/config.md; `importlib.resources` read works from a built/installed package (asserted in T009).
-- [x] T002 [P] Create test support `tests/support/directed_fixture.py` (real-git U0/F0/E/T builder reusing `tests/support/git_fixture.py` pattern; scripted fake native client implementing the `NativeHTTPClient` subset used by `directed/native.py` with hooks for lost-ack, delayed admission, active-writer, and scripted file edits/verdicts; fixture recipe emitting the original native `receipt.json`/`commands.json` plus native log) and `tests/directed/__init__.py`. Accept: fixture builds a conflicted merge repo and a green fake turn end-to-end in a smoke test inside T009.
+- [ ] T002 [P] Update the affected fixture recipe in `tests/support/directed_fixture.py` / `tests/support/directed_recipe.py` to emit native execution records, raw evidence and real exits without required AST shape, framework report grammar or per-test registry. Retain the actual Git/fake-native public-path harness. (FR-010, FR-012, FR-017)
 
 ---
 
@@ -33,12 +33,12 @@
 
 **Purpose**: Shared mechanisms every story needs. Completing this phase alone delivers nothing usable; continue into US1–US4 in the same run.
 
-- [x] T003 [P] Implement `src/forksync/directed/config.py`: `DirectedConfig` load/validate/freeze per contracts/config.md (unknown fields rejected; exact OIDs; accepted pair defaulted from `AcceptedState` with explicit values required to agree; qualification binding; single instruction-pair locator `node_modules/.forksync-inputs/batch-state.json`; `Limits` mapped by actual `project_inputs.Limits` field names with `quiescence_seconds` separate; `skip_implement` only for explicitly requested initially-clean draft). Persists `` data-model.md Batch.authority_json `` and `` data-model.md Batch.authority_sha256 ``. Accept: invalid/ambiguous config, wrong-pair, and drifted-resume configs fail closed with HOLD codes in T009 tests. (FR-001, FR-003, FR-011, FR-016)
+- [ ] T003 [P] Narrow `src/forksync/directed/config.py` freeze to approved recipe/invocation, governing documents, applicable source-bound raw evidence and frozen operator policy (default deny inherited red). Delete `recipe_profile()` use, derived profile and reference inventory extraction. Preserve existing authority, identity and optional root AGENTS.md checks; no new parser configuration. (`Batch.authority_json`, `Batch.authority_sha256`; FR-003, FR-011–012)
 - [x] T004 Implement `src/forksync/directed/state.py`: `DirectedStore` SQLite schema + transactions enforcing one non-terminal batch and ≤1 `pending` effect; batch transition `active→hold→active→accepted`; fields `` data-model.md Batch.batch_id ``, `` data-model.md Batch.project_id ``, `` data-model.md Batch.status ``, `` data-model.md Batch.destination_branch ``, `` data-model.md Batch.work_branch ``, `` data-model.md Batch.next_operation ``, `` data-model.md Batch.runtime_identity_json ``, `` data-model.md Batch.consumption_json ``, `` data-model.md Batch.amendments_json ``, `` data-model.md Batch.blocker_json ``; effects fields `` data-model.md Effect.effect_id ``, `` data-model.md Effect.batch_id ``, `` data-model.md Effect.kind `` (all kinds in data-model.md), `` data-model.md Effect.status ``, `` data-model.md Effect.intent_json ``, `` data-model.md Effect.observed_json ``, `` data-model.md Effect.created_at ``/`` data-model.md Effect.completed_at ``; write-once sha256 receipt files. Accept: second pending effect and second non-terminal batch are transactionally refused; intent persisted before effect completion is testable via T017 hooks. (FR-002, FR-008, FR-016)
 - [x] T005 [P] Extract attributable staging in `src/forksync/git_engine.py`: add `inspect_workspace_changes`/`stage_workspace_changes` carrying the existing clean-index, unchanged-snapshot, unsafe-path, staged==observed, written-tree, and checkpoint-parent assertions **without** `path_is_authorized` scope; reimplement `inspect_assignment`/`stage_assignment` as scope-checking wrappers. Records `` data-model.md Checkpoint.checkpoint_id ``, `` data-model.md Checkpoint.batch_id ``, `` data-model.md Checkpoint.seq ``, `` data-model.md Checkpoint.commit ``, `` data-model.md Checkpoint.tree ``, `` data-model.md Checkpoint.parent ``, `` data-model.md Checkpoint.kind ``, `` data-model.md Checkpoint.source_turn_id ``, retained ref name in `` data-model.md Checkpoint ``. Accept: existing assignment/draft suites stay green unchanged (`tests/git/test_draft_engine.py`, assignment integration tests); new directed checkpoint (T011) uses the scope-free path. (FR-007, FR-017)
-- [x] T006 Implement `src/forksync/directed/results.py`: dispatch assembly (frozen body + controller footer; full submitted text hashed as the new effective prompt version), per-turn `batch-state.json`/`history.json` generation at the single locator, IMPLEMENT/ACCEPT envelope parsing with controller-dispatched purpose/scope echo checks (agent never chooses narrower scope or purpose). Fields `` data-model.md Turn.role ``, `` data-model.md Turn.purpose ``, `` data-model.md Turn.status ``, `` data-model.md Turn.request_hash ``, result-envelope JSON in `` data-model.md Turn ``. Accept: malformed/duplicate/stale envelopes parse as incomplete, never success, in T014 tests. (FR-005, FR-014)
+- [ ] T006 Update `src/forksync/directed/results.py`: preserve exact instruction bodies/current-turn purpose/scope and history; expose compact raw evidence references and observed exit. Delete both disposition arrays, generated coverage/failure IDs and embedded derived inventories. Use the minimal revised ACCEPT envelope and explicit red assessment bound to the actual invocation/evidence. Preserve finding closure. (FR-005, FR-014)
 - [x] T007 Implement `src/forksync/directed/native.py`: `prepare_directed_environment` + batch-owned instance retained across restart (reattach only to verified owned runtime; fresh instance cannot prove old-writer quiescence); `runtime_start`/`session_create`/`prompt` effects; exact ordered native permission readback at session creation, recovery and dispatch; mini-dispatch (admission quiescence → `client.prompt` → ack identity check → `PromptDispatch`); single absolute turn deadline across chunked `observe_turn` calls; `interrupt_and_reconcile`; `export_session`; `probe_runtime` per research R2/R4. Fields `` data-model.md Batch.runtime_identity_json ``, `` data-model.md Batch.implement_session_id ``, `` data-model.md Batch.accept_session_id ``, `` data-model.md Turn.turn_id ``, `` data-model.md Turn.batch_id ``, `` data-model.md Turn.effect_id ``, `` data-model.md Turn.session_id ``, `` data-model.md Turn.prompt_message_id ``, `` data-model.md Turn.attempt_id ``, actual binding `{provider, model, variant, agent}` in `` data-model.md Turn ``, `` data-model.md Turn.tool_event_count `` retained via export. Accept: fake-client round-trip in T002/T009; live behaviour only via probe (T025). (FR-006, FR-009)
-- [x] T008 Implement `src/forksync/directed/validation.py` core runner: verify clean exact candidate before/after, verify recipe bytes **and** independently hashed invocation metadata, run frozen argv directly (file-backed streams, real child exit, process/cleanup outcome, no retry replacing results, exactly one stdout archive path), then extract/cross-check the native `receipt.json`+`commands.json` records (native logs/Playwright reports) against the recipe-derived frozen inventory; cleanup from the recipe's own per-command records, no project ForkSync protocol. Fields `` data-model.md ValidationReceipt.receipt_id ``, `` data-model.md ValidationReceipt.batch_id ``, `` data-model.md ValidationReceipt.candidate_commit/tree `` (`` data-model.md ValidationReceipt.candidate_commit ``/`` data-model.md ValidationReceipt.candidate_tree ``), `` data-model.md ValidationReceipt.parent ``, `` data-model.md ValidationReceipt.recipe_sha256 ``, `` data-model.md ValidationReceipt.recipe_metadata_sha256 ``, `` data-model.md ValidationReceipt.exit_code ``, `` data-model.md ValidationReceipt.execution_complete ``, `` data-model.md ValidationReceipt.selected_commands ``, archive/stdout/stderr refs+sha256 in `` data-model.md ValidationReceipt ``, workspace before/after hashes in `` data-model.md ValidationReceipt ``, `` data-model.md ValidationReceipt.failures_json ``, `` data-model.md ValidationReceipt.gaps_json ``, `` data-model.md ValidationReceipt.exclusions_json ``, `` data-model.md ValidationReceipt.created_at ``. Accept: fixture archive round-trip in T009/T021; incomplete ≠ complete-red distinguished in status. (FR-010, FR-012)
+- [ ] T008 Narrow `src/forksync/directed/validation.py` to actual frozen invocation, raw streams/archive, source and recipe identity, true child exit, before/after workspace and affirmative operational completion/cleanup. Keep `ValidationReceipt` fields per data-model.md. Reuse the existing OpenCode receipt shape; no AST, extra receipt protocol or framework readers. A missing/empty command record or absent/nonempty pending list never proves cleanup. Unknown writer keeps the effect pending. (FR-010, FR-012)
 
 **Checkpoint**: Foundation mechanisms exist and are unit/fixture-tested — not a deliverable; proceed directly to US1 in the same run.
 
@@ -58,10 +58,10 @@
 ### Implementation for User Story 1
 
 - [x] T011 [US1] Implement `src/forksync/directed/gitsteps.py`: init sequencing (verify identities/ancestry/cleanliness before any ref mutation; `destination_init` effect to ensure destination at F0; `prepare_draft`+provisional+`retain_draft_objects`/`retain_stage_objects`/`retain_provisional`; `activate` effect + work-branch activation; freeze knowledge/validation-authority/instructions/recipe metadata from F0; refuse unaccounted legacy writer/pending effect) and shaping (`shape` effect: `create_provisional_commit` parent=E, `retain_candidate`, adopt with exact old/new work-ref recorded). Fields `` data-model.md Batch.destination_expected ``, `` data-model.md Batch.draft_commit ``, `` data-model.md Batch.draft_tree ``, `` data-model.md Batch.current_checkpoint_commit ``/`` data-model.md Batch.current_checkpoint_tree `` (as `` data-model.md Batch.current_checkpoint_commit/tree ``), `` data-model.md Batch.final_candidate_commit ``/`` data-model.md Batch.final_candidate_tree `` (as `` data-model.md Batch.final_candidate_commit/tree ``), `` data-model.md Effect.kind `` values `destination_init|draft|activate|shape`. Accept: T009/T010 pass; destination untouched during engineering. (FR-001–FR-004, FR-013)
-- [x] T012 [US1] Implement `src/forksync/directed/controller.py` core loop `drive_batch` + `init_batch`: lock, authority/originals verification, next-operation execution, IMPLEMENT (or explicit initial skip) → checkpoint → shape → validation (T008) → fresh final ACCEPT → single `evaluate_promotion_gate` → `promotion` effect (persist intent incl. gate hash, CAS via `update_ref_cas`, observe) → complete effect writing `` data-model.md AcceptedState.project_id ``, `` data-model.md AcceptedState.accepted_upstream ``, `` data-model.md AcceptedState.accepted_fork ``, `` data-model.md AcceptedState.batch_id ``, final-tree contract/keepers/seams hashes in `` data-model.md AcceptedState ``, `` data-model.md AcceptedState.updated_at `` → recorded `return_checkout` effect (switch with `--no-overwrite-ignore` to actual post-CAS tip). Accept: T009 green incl. second batch; T010 negatives move zero refs. (FR-013–FR-015)
+- [ ] T012 [US1] Retain `src/forksync/directed/controller.py` directed loop and single normal/recovery promotion gate. Wire the narrow raw validation receipt and independent final review assessment through the existing protected CAS. Exact candidate/authority/turn, finding closure, completion, writer reconciliation, exception policy and expected ref remain mandatory. Preserve accepted-state reconciliation and next-batch behavior. (FR-013–015)
 - [x] T013 [US1] Implement `src/forksync/directed/cli.py` and register `directed` subcommands in `src/forksync/cli.py` (`probe/init/run/resume/status/interrupt`; run≡resume core; status payload per contracts/cli.md; exit-code semantics incl. “exit 0 ≠ accepted”); in the same change, legacy **mutating** entry points (`onboard/run/resume/recover` handlers in `src/forksync/cli.py`) refuse a directed-owned repository under the canonical lock while read-only legacy commands and all legacy behavior on other repositories stay unchanged. Accept: CLI tests in T009 use only the directed commands; legacy-refusal asserted in T010; existing CLI suites stay green. (FR-008, FR-015)
 
-**Checkpoint**: US1 synthetic path works through the real final gate — still not deliverable alone; US2–US4 continue in the same run. Co-implement the gate and its validation prerequisites (T008/T012/T022/T023, with T020/T021 tests as needed) rather than temporarily weakening the gate to obtain US1 PASS. A not-yet-supported gate condition must fail closed. No test-only promotion bypass.
+**Checkpoint**: Retain US1's established public path. Co-implement the affected validation and promotion changes; no temporary bypass or rebuilding of already working phases.
 
 ---
 
@@ -101,19 +101,19 @@
 
 ## Phase 6: User Story 4 — Accept based on real evidence, not green counts (Priority: P1)
 
-**Goal**: Exact per-observation validation accounting; complete nonzero exits preserved when every failure has a valid policy-permitted independent disposition; gaps/incomplete/missing evidence block. (FR-010–FR-012; SC-004)
+**Goal**: Preserve native execution facts and adequate independent semantic acceptance without deterministic test-level accounting. Complete permitted red remains nonzero; incomplete execution, forbidden red, unresolved mandatory evidence and unknown writers block. (FR-010–012, SC-004)
 
 **Independent Test**: quickstart A14–A17 through the final gate, plus offline extractor validation against retained archives (no baseline rerun).
 
 ### Tests for User Story 4
 
-- [x] T020 [P] [US4] Write `tests/directed/test_validation_gate.py`: A15 exact executed inherited failure permits promotion with exit still 1; different failed test in same historically-red lane, reference exclusion substituted for executed failure, A16 two-failures-one-disposition and candidate-red block; A17 setup/cleanup failure, receipt HOLD/error, missing lane/report, zero selection, selection gap, invalidated exclusion, missing inventory, lost exit, stale receipt, recipe/metadata drift all block as incomplete/gap — none waivable as inherited. Assert status distinguishes complete-nonzero from incomplete. (SC-002, SC-004)
-- [x] T021 [P] [US4] Write `tests/unit/test_validation_observations.py`: extractor unit tests over native-shape fixture archives and the retained real archive (exact Bun/Playwright failure identities from native logs/reports, counts reconcile, limitations recorded; duplicate/unsafe zip members and hash mismatches rejected). No live OpenCode baseline run required. (FR-012, FR-017)
+- [ ] T020 [P] [US4] Adapt `tests/directed/test_validation_gate.py` to quickstart A15–A17: complete permitted red with exact independent explanation and applicable executed reference preserves exit 1; forbidden red, absent explanation, stale review, reported unresolved evidence and incomplete execution advance zero refs. Preserve reference/identity/cleanup negative controls and reuse of sufficient unchanged receipt. No tests prescribing per-test extraction or generated IDs. (SC-002, SC-004)
+- [ ] T021 [P] [US4] Narrow `tests/unit/test_validation_observations.py` to actual execution receipt/evidence integrity and cleanup. Exercise retained original OpenCode archive as an offline witness, not as proof of current baseline qualification. Verify lost exit, empty/partial command records, absent/nonempty pending, corrupt evidence and unresolved stability-server cleanup cannot prove completion or writer reconciliation. Delete obsolete parser/AST/inventory fixtures. (FR-012, FR-017)
 
 ### Implementation for User Story 4
 
-- [x] T022 [US4] Extend `src/forksync/directed/validation.py` accounting: exact lane sets derived from the frozen recipe declarations, available selection from native logs/reports at each source (with explicit limitations where the runner suppresses identities), and coverage differences against applicable F0/E evidence; per-observation failure records (whole-command identity only for genuinely indivisible checks, per-rule identities for ast-grep suites); setup/build/cleanup/pending/exclusion-partition/count mismatches recorded as gaps in `` data-model.md ValidationReceipt.gaps_json `` (never inherited failures); failures in `` data-model.md ValidationReceipt.failures_json `` keyed by receipt-local observation id, exclusions kept separate in `` data-model.md ValidationReceipt.exclusions_json ``. Accept: T020/T021 pass; Python performs no semantic test interpretation. (FR-010–FR-012)
-- [x] T023 [US4] Implement disposition validity + gate wiring in `src/forksync/directed/validation.py`/`controller.py`: each failed observation needs a unique disposition (`` data-model.md Disposition.receipt_id ``, `` data-model.md Disposition.observation_id ``, `` data-model.md Disposition.kind `` = `inherited_preexisting`, `` data-model.md Disposition.reference_receipt_id ``, `` data-model.md Disposition.reference_observation_id ``, `` data-model.md Disposition.accept_turn_id ``, `` data-model.md Disposition.policy_ref ``) citing an *actual executed* matching reference observation, permitted by frozen policy+qualification, and listed by the exact current ACCEPT. Account for coverage differences through independently assessed equivalence or frozen-authority support for upstream-only retirement or nonapplicability. Before CAS, correctable omissions return to ACCEPT on the same receipt. Exclusions are separate and PASS cannot override missing accounting. Accept: T020 A15/A16/A17 decisive cases pass; real nonzero exit preserved in receipt and status. (FR-011, FR-012, FR-014, FR-015)
+- [ ] T022 [US4] Delete `recipe_profile`, framework-specific parsing, derived passing/coverage inventories and coverage-difference logic from `src/forksync/directed/validation.py`. Preserve only operational evidence facts and safe archive capture. Do not move removed code into another adapter. (FR-010–012)
+- [ ] T023 [US4] Replace both validation/coverage disposition validators in `src/forksync/directed/validation.py`, `controller.py` and `results.py` with the single existing promotion gate over actual complete execution, frozen permission and bound independent assessment. Nonzero is denied by default, and any allowed red retains its true exit; semantic sufficiency belongs to ACCEPT. Correctable review omission before CAS returns to ACCEPT on unchanged evidence. No per-test machine-completeness claim. (FR-011–015)
 
 ---
 
@@ -121,80 +121,32 @@
 
 **Purpose**: Retained regressions, live-evidence separation, final verification. Synthetic completion does not claim qualification (FR-018) or SC-005.
 
-- [x] T024 [P] Run retained mechanism suites unchanged — `tests/git/test_draft_engine.py`, `tests/unit/test_validation_recipe.py`, `tests/runtime/test_session_protocol.py`, plus assignment/M2 suites covering the T005 refactor — via `PYTHONPATH=src:. python3 -m unittest discover -s tests -v` (excluding live-gated probe tests), and fix regressions introduced by this slice, without unrelated repairs or weakened assertions. Preserve exact pre-existing failures if encountered; report unresolved applicable gates rather than claiming green. Accept: retained regression guarantees supported; record actual exit and any unresolved blockers.
+- [ ] T024 [P] Reuse sufficient evidence for unchanged Git, recipe, session, assignment/M2 mechanisms; run only affected retained behavioral controls. Preserve actual failures and skips. Do not repair unrelated legacy tests, change runtime pins or rerun full historical suites merely for green counts. (FR-017)
 - [ ] T025 [P] Add live-gated `tests/directed/test_native_probe.py` (skips unless operator env supplies executable/config; exercises T007 `probe_runtime` per-boundary checks incl. ACCEPT edit-denial and IMPLEMENT edit in scratch repo) and record in its module docstring that probe/qualification/first-real-migration are distinct delivery evidence, never satisfied by T009–T023 synthetic results. Accept: skipped-with-reason locally; fails closed (named HOLD code) when env is supplied but boundaries mismatch.
-- [x] T026 Final verification in `specs/001-directed-maintenance/quickstart.md` terms: full `tests/directed` discovery selects a nonzero number of tests and exits 0 with A1–A18 passing and destination movement only in authorized positive cases; grep confirms directed code manufactures no legacy records (no imports of `maintenance`/`assignment_plan`/`Store` schema from `src/forksync/directed/`); installed-package instruction read re-verified. Accept: evidence reported with synthetic vs live clearly separated; SC-005 left explicitly to the first real migration.
+- [ ] T026 Final bounded verification: one applicable directed regression gate (`PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -v`, live opt-ins disabled) plus missing affected controls in T024. Exercise the actual shared gate; record real selected count, outcomes, skips, exits and source identity, not a historical fixed count. Reuse unchanged packaging and other sufficient evidence. Resolve only actual regressions in the active path; preserve a specific HOLD if a material blocker remains. Stop correction when the minimal path is operational and proceed to real native probe and wanted interval. (FR-017–018, SC-005)
 
 The residual verification logs are under `evidence/directed-development/residual-08e03f7/`. Discovery ran 233 tests with two directed fixture failures and three skips (exit 1). Both corrected fixtures passed targeted reruns. The retained regression suites passed their applicable cases. T026 remains open under its aggregate exit criterion. The opted-out live probes and the historical indistinguishable concurrent-writer control retain their skip evidence.
 
 ---
 
-## Dependencies & Execution Order
+## Correction execution order
 
-### Phase Dependencies
+One deletion-oriented change across T003/T006/T008/T012/T022/T023 and the affected fixtures and controls T002/T020/T021. Keep the working controller and unchanged closed tasks; no new Spec Kit phases, mandatory pre-implementation review or general research. Verify targeted behavioral controls as needed, then one applicable final gate (T024/T026). The live probe (T025), actual pair qualification and first wanted migration are delivery evidence, not a reason to extend synthetic infrastructure. Any concrete unresolved material blocker is reported with preserved evidence instead of another indefinite correction cycle.
 
-- **Setup (Phase 1)**: no dependencies.
-- **Foundational (Phase 2)**: depends on Setup; blocks all stories. Not a deliverable checkpoint.
-- **User Stories (Phases 3–6)**: all depend on Foundational and, in the single implementation run, on the preceding story's controller work (US2 findings loop and US3 recovery build on US1's loop; US4 gate hardening builds on US1's gate). Execute sequentially US1 → US2 → US3 → US4 within the run; do not stop after any single story.
-- **Polish (Phase 7)**: depends on US1–US4.
-
-### User Story Dependencies
-
-- **US1 (P1)**: after Foundational; establishes init/loop/promotion spine.
-- **US2 (P1)**: after US1 loop exists; independently testable via T014 once T015/T016 land.
-- **US3 (P1)**: after US1; T018/T019 harden the same controller/native paths.
-- **US4 (P1)**: after US1 gate + T008 runner; T022/T023 complete exact accounting.
-
-### Within Each User Story
-
-- Tests written first and failing (template rule), then implementation; each story's checkpoint is a validation gate inside the single run, not a shipping boundary.
-
-### Parallel Opportunities
-
-- T001 ∥ T002 (disjoint files); T003 ∥ T005 (config vs git_engine); per-story test pairs T009∥T010, T020∥T021, and T024∥T025 across stories once their fixtures/core exist. Controller/state/native/validation implementation tasks are sequential (shared files).
-
----
-
-## Parallel Example: User Story 4
-
-```bash
-# Launch together (disjoint test files, after T008 fixture exists):
-Task: "T020 [P] [US4] Write tests/directed/test_validation_gate.py (A14–A17)"
-Task: "T021 [P] [US4] Write tests/unit/test_validation_observations.py (extractor units)"
-```
-
----
-
-## Implementation Strategy
-
-### One coherent run (authoritative for this feature)
-
-1. Complete Phase 1 (Setup) + Phase 2 (Foundational).
-2. Continue **without stopping** through US1 → US2 → US3 → US4 to Phase 7.
-3. Validate at each phase checkpoint using that story's quickstart scenarios; a checkpoint failure returns work to that story's implementation tasks, it does not ship a partial product.
-
-**Suggested MVP scope**: none smaller than the full slice — template “MVP = US1 only” is explicitly superseded by the feature direction (all four P1 stories constitute the initial usable product; US1 alone lacks findings correction, recovery hardening, and exact accounting).
-
-### Incremental validation (not delivery)
-
-1. Setup + Foundational → fixture/unit mechanisms exercised by T009 scaffolding.
-2. US1 → A1/A2/A14 + second-batch + gate negatives (T009/T010).
-3. US2 → A5/A6 findings loop (T014).
-4. US3 → A8–A13 recovery (T017).
-5. US4 → A15–A17 exact accounting (T020/T021).
-6. Polish → retained regressions + synthetic/live separation (T024–T026); SC-005 only via a later real migration.
+**MVP boundary**: the existing minimal directed loop, exact final evidence/acceptance, safe recovery and protected local advancement. No speculative expansion, duplicate compatibility path, or mandatory test-report reader. Further work is driven by an observed material failure of actual use.
 
 ---
 
 ## Notes
 
 - [P] tasks = different files, no dependencies on incomplete tasks. [USn] tasks are traceability groupings inside one run, not separate releases.
-- Requirement traceability: each implementation task cites its FRs; each test task cites its SC/quickstart scenarios. Field constraints are cited to data-model.md by `Entity.field`; tasks add narrowing only where stated (e.g. T018 positive-non-admission rule restates the canonical `` data-model.md Effect.status `` constraint for `abandoned_not_dispatched`).
-- Avoid: legacy record manufacturing, second validation runner/DSL, lane-level waivers, self-reported purpose/scope, prompt-id reminting to bypass ambiguity, moving an obsolete original branch for later batches.
-- Keep all development changes in the working tree; the operator owns Git staging, commits, history and push. Verify new behavioral tests fail for the intended reason before the corresponding fix, where applicable.
+- Traceability identifies the required behavior, not a mandate to preserve obsolete fields or historical implementation details. The active Constitution, specification and contracts supersede removed requirements.
+- The operator owns Git staging, commits, history and push. Preserve original evidence and decisive behavioral assertions; no broad repair for unrelated failures or new enforcement tooling.
 
 <!-- DIRECTED-REGRESSION-52a74d61 -->
 ### Final exact-source regression (2026-12-11)
 
 Controller source `52a74d6146dc5c8542b5b91d90cffe0a7d650fa1`, tree `378868ea32193823ac8ecf750492ca2aa3707999`, clean before and after. Python 3.15.2 on macOS, complete unittest discovery: **234 selected, 231 passed, 3 skipped, 0 failures/errors; actual exit 0**. Installed-wheel instruction verification and directed recovery/promotion controls passed. The original gate wrapper returned `REGRESSION_HOLD` solely because it expected the earlier 233-test count; do not reinterpret this as a test failure or overwrite the original receipt. All three skips retain their original reasons: live directed probe not opted in, historical indistinguishable concurrent-writer control outside the approved exclusive-writer premise, and legacy live M1 profile not provisioned. T026's regression evidence is closed; T025/live runtime qualification, real OpenCode receipt qualification, SC-005 and F04 remain separate. The raw bundle SHA256 is `19c99d45a1a4dd1c504afa522e9119704d08768a1485173ddfdfd658bc010e7f`, log SHA256 `267f214f3782a49254b141e82f22c9822bcc32fc46901dce1e9c952e3623be57`, retained under `evidence/directed-development/final-gate-52a74d61/`. No full profile rerun is required to repair the count guard.
 
+
+The preceding regression adjudication remains valid for its recorded source only. The thin-controller correction reopens only the affected task markers above; T025 and T026 do not establish live acceptance or current regression success by themselves.
