@@ -1,9 +1,9 @@
 """Synthetic project-native validation recipe, copied into disposable Git fixtures.
 
 Emits the maintained project's original native receipt shape only:
-``receipt.json`` + ``commands.json`` + a Bun-style native log. The lane and
-exclusion inventory are declared below exactly as the real recipe declares
-them, so ForkSync derives its frozen profile from this file's declarations.
+``receipt.json`` + ``commands.json`` + a Bun-style native log. No special
+declaration structure: the controller checks only operational completion
+and cleanup from these records.
 """
 
 import hashlib
@@ -13,12 +13,6 @@ from pathlib import Path
 import subprocess
 import sys
 import zipfile
-
-PLAN = [{'id': 'unit', 'cwd': '.', 'argv': ['bun', 'run', 'test'], 'kind': 'bun'}]
-EXCLUSIONS = []
-BASELINE_EXCLUSIONS = [{'lane': 'unit', 'path': 'excluded.test.ts',
-                        'blob': '0000000000000000000000000000000000000000',
-                        'titles': ['approved exclusion'], 'reason': 'fixture approved exclusion'}]
 
 
 def main():
@@ -72,8 +66,8 @@ def main():
     if profile.get("command_patch") and commands:
         commands[0].update(profile["command_patch"])
     receipt = dict(status="NATIVE_PROFILE_RESULTS_COLLECTED", pending=["unit"] if profile.get("stop_before_lanes") else [],
-                   source=source, exit=exit_code, tools={}, exclusions=EXCLUSIONS,
-                   baseline_exclusions=BASELINE_EXCLUSIONS, invalidated_exclusions=[],
+                   source=source, exit=exit_code, tools={}, exclusions=[],
+                   baseline_exclusions=[], invalidated_exclusions=[],
                    all_selected_commands_green=not failures and not profile.get("stop_before_lanes"),
                    recipe_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     receipt.update(profile.get("receipt_patch", {}))

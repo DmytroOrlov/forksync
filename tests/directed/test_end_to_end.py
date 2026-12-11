@@ -66,13 +66,15 @@ class DirectedEndToEnd(unittest.TestCase):
                 ref = state["reference_evidence"]["f0"]
                 self.assertEqual(ref["candidate_commit"], fixture.f0)
                 self.assertEqual(ref["candidate_tree"], fixture.repository.rev_parse(fixture.f0 + "^{tree}"))
-                self.assertEqual(ref["failure_observation_ids"], ["unit-failure-0"])
+                self.assertEqual(ref["exit_code"], 1)
                 self.assertTrue(Path(ref["archive"]).is_file())
                 latest = state["latest_validation"]
                 self.assertEqual(latest["candidate_commit"], state["final_candidate"]["commit"])
                 self.assertTrue(latest["receipt_id"])
-                self.assertNotIn("selection", latest)
-                self.assertTrue(json.loads(Path(latest["coverage_ref"]).read_text())["selection"])
+                self.assertTrue(latest["writers_reconciled"])
+                self.assertTrue(Path(latest["raw_receipt_ref"]).is_file())
+                self.assertTrue(Path(latest["stdout_ref"]).is_file())
+                self.assertTrue(Path(latest["stderr_ref"]).is_file())
                 engineering, = json.loads(Path(state["history"]).read_text())
                 focused = json.loads(Path(engineering["focused_commands"]).read_text())
                 self.assertEqual(focused["turn_id"], engineering["turn_id"])

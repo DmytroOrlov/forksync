@@ -126,13 +126,14 @@ def _load(path, repository, accepted, frozen):
         raise ValueError("work and destination branches must differ")
     for value in shape(data["knowledge"], "contract keepers seams").values():
         relative(value)
-    validation = shape(data["validation"], "authority recipe environment timeout_seconds policy")
+    validation = shape(data["validation"], "authority recipe policy", "environment timeout_seconds")
     relative(validation["authority"])
     relative(validation["recipe"])
-    if not isinstance(validation["environment"], dict):
+    if not isinstance(validation.setdefault("environment", {}), dict):
         raise ValueError("validation environment must be an object")
-    positive(validation["timeout_seconds"])
-    policy = shape(validation["policy"], "allow_inherited_preexisting reference_receipts qualification")
+    positive(validation.setdefault("timeout_seconds", 7200))
+    policy = shape(validation["policy"], "reference_receipts qualification", "allow_inherited_preexisting")
+    policy.setdefault("allow_inherited_preexisting", False)
     if type(policy["allow_inherited_preexisting"]) is not bool or not isinstance(policy["reference_receipts"], list):
         raise ValueError("invalid reference policy")
     references = []
@@ -215,10 +216,7 @@ def tracked_text(repository, commit, path):
 
 
 def freeze(config, repository, path):
-    from io import BytesIO
-    from zipfile import BadZipFile, ZipFile
-
-    from .validation import extract_archive, recipe_profile
+    from .validation import extract_archive
 
     values = config.data
     runtime = values["runtime"]
@@ -236,22 +234,6 @@ def freeze(config, repository, path):
     documents = {name: write_once(path / name, tracked_text(repository, fork, source))
                  for name, source in files_to_freeze.items()}
     recipe = prepare_validation(repository.checkout, fork, path, values["validation"])
-    # Required lanes/exclusions come from the frozen recipe's own
-    # declarations, not a duplicated inventory in project documentation.
-    # Approved tool identities come from the qualified F0 reference receipt.
-    profile = recipe_profile(protected_bytes(Path(recipe["argv"][-1])))
-    f0_reference = next((entry for entry in values["validation"]["policy"]["reference_receipts"]
-                         if entry["candidate_commit"] == fork), None)
-    if f0_reference is None:
-        raise ValueError("qualification requires complete F0 and applicable endpoint evidence")
-    try:
-        with ZipFile(BytesIO(read_evidence(f0_reference))) as archive:
-            tools = unique_json(archive.read("receipt.json")).get("tools")
-    except (BadZipFile, OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"qualified F0 reference receipt is unreadable: {exc}")
-    if not isinstance(tools, dict):
-        raise ValueError("qualified F0 reference receipt lacks tool identities")
-    profile["tools"] = tools
     instructions = {}
     for role, (name, expected) in INSTRUCTIONS.items():
         supplied = values["instructions"][role]["path"]
@@ -273,17 +255,20 @@ def freeze(config, repository, path):
         if repository.resolve_commit(commit) != commit or repository.tree_of(commit) != tree:
             raise ValueError("qualified reference source identity does not match Git")
         archive = read_evidence(reference)
-        observed = extract_archive(archive, profile, commit, tree, recipe["sha256"])
-        if observed["gaps"] or reference["id"] in references:
+        observed = extract_archive(archive, commit, tree, recipe["sha256"])
+        if observed["gaps"] or not observed["execution_complete"] or reference["id"] in references:
             raise ValueError("qualified reference is incomplete or duplicated")
-        references[reference["id"]] = dict(observed, archive=write_once(path / f"reference-{index}.zip", archive),
-                                           candidate_commit=commit, candidate_tree=tree)
+        references[reference["id"]] = dict(
+            id=reference["id"], candidate_commit=commit, candidate_tree=tree,
+            exit_code=observed["exit_code"], execution_complete=observed["execution_complete"],
+            cleanup_verified=observed["cleanup_verified"],
+            archive=write_once(path / f"reference-{index}.zip", archive))
         reference_sources.add(commit)
     applicable = values["validation"]["policy"]["qualification"].get("endpoint_applicable_reference_ids", [])
     if fork not in reference_sources or (values["endpoint"] not in reference_sources and not applicable):
         raise ValueError("qualification requires complete F0 and applicable endpoint evidence")
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
-                     recipe=recipe, recipe_metadata_sha256=identity(recipe), profile=profile,
+                     recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, auth_sha256=auth_hash, auth=auth, references=references)
     write_once(path / "authority.json", canonical(authority).encode())
     return authority

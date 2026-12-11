@@ -15,18 +15,14 @@ IMPLEMENT = {
     "blockers": [], "knowledge_proposals": {},
 }
 ACCEPT = {
-    "schema_version": "forksync-accept-result/1", "verdict": "pass|findings|hold",
+    "schema_version": "forksync-accept-result/2", "verdict": "pass|findings|hold",
     "purpose": "echo dispatched purpose", "candidate_commit": "echo exact candidate",
     "candidate_tree": "echo exact tree", "scope": "echo entire dispatched scope", "findings": [{
         "id": "F1", "requirement": "...", "owner": "...", "evidence": "...", "required_outcome": "...",
         "decisive_verification": "...", "blocking": True,
-    }], "missing_evidence": [], "resolved_finding_ids": [], "validation_dispositions": [{
-        "receipt_id": "...", "observation_id": "...", "kind": "inherited_preexisting",
-        "reference_receipt_id": "...", "reference_observation_id": "...",
-    }], "coverage_dispositions": [{
-        "receipt_id": "...", "coverage_id": "...", "command_id": "...",
-        "replacement": {"file": "...", "name": "..."}, "assessment": "equivalent or stronger decisive coverage",
-    }], "knowledge_proposals": {},
+    }], "missing_evidence": [], "resolved_finding_ids": [],
+    "validation_assessment": "evidence-linked explanation or null",
+    "knowledge_proposals": {},
 }
 
 
@@ -39,9 +35,6 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
         value = unique_json(matches[0][2])
         role = invocation["role"]
         schema = IMPLEMENT if role == "implement" else ACCEPT
-        # Previously recorded complete envelopes remain usable when there is no coverage change.
-        if role == "accept":
-            value.setdefault("coverage_dispositions", [])
         shape(value, " ".join(schema))
         if value["schema_version"] != schema["schema_version"]:
             raise ValueError("result schema version differs")
@@ -72,8 +65,10 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
             strings(value["missing_evidence"])
             if not set(strings(value["resolved_finding_ids"])) <= open_ids:
                 raise ValueError("review cites unknown findings")
-            if not all(isinstance(value[key], list) for key in ("findings", "validation_dispositions", "coverage_dispositions")):
-                raise ValueError("review inventories must be lists")
+            if not isinstance(value["findings"], list):
+                raise ValueError("review findings must be a list")
+            if value["validation_assessment"] is not None and not isinstance(value["validation_assessment"], str):
+                raise ValueError("validation_assessment must be a string or null")
             ids = set()
             blocking = False
             for finding in value["findings"]:
@@ -217,19 +212,15 @@ def build_invocation(controller, role, turn_id, binding):
     references = {}
     applicable = applicable_references(authority)
     for reference_id, reference in authority["references"].items():
-        entry = {key: reference[key] for key in ("candidate_commit", "candidate_tree")}
-        entry["applicable"] = reference_id in applicable
-        entry["exit_code"] = reference.get("exit_code")
-        entry["failure_observation_ids"] = sorted(reference["failures"])
-        entry["failures"] = [dict(id=failure_id, command_id=obs["command_id"],
-                                  test_identity=obs["test_identity"], outcome=obs["outcome"])
-                             for failure_id, obs in sorted(reference["failures"].items())]
-        for field, suffix in (("archive", "zip"), ("inventory", "json")):
-            artifact = reference.get(field)
-            if artifact:
-                name = f"reference-{artifact['sha256']}.{suffix}"
-                visible[name] = artifact
-                entry[field] = str(directory / name)
+        entry = {"id": reference_id, "candidate_commit": reference["candidate_commit"],
+                 "candidate_tree": reference["candidate_tree"],
+                 "applicable": reference_id in applicable,
+                 "exit_code": reference.get("exit_code")}
+        artifact = reference.get("archive")
+        if artifact:
+            name = f"reference-{artifact['sha256']}.zip"
+            visible[name] = artifact
+            entry["archive"] = str(directory / name)
         references[reference_id] = entry
     state = dict(schema_version=1, batch_id=batch["batch_id"], role=role, repository=config["checkout"],
                  work_branch=details["work_branch"], review_scope=scope, review_purpose=purpose if candidate else None,
@@ -252,39 +243,30 @@ def build_invocation(controller, role, turn_id, binding):
     if receipt:
         evidence = {}
         for source, key, suffix in (("archive", "raw_receipt_ref", "zip"),
-                                    ("observations_ref", "observations_ref", "json")):
+                                    ("stdout", "stdout_ref", "log"),
+                                    ("stderr", "stderr_ref", "log")):
             artifact = receipt.get(source)
             if artifact:
                 name = f"validation-{artifact['sha256']}.{suffix}"
                 visible[name] = artifact
                 evidence[key] = str(directory / name)
-        evidence["coverage_ref"] = save("validation-coverage.json", canonical({
-            "selection": receipt["selection"], "coverage_changes": receipt["coverage_changes"],
-            "failures": receipt["failures"], "exclusions": receipt["exclusions"],
-            "exit_code": receipt["exit_code"],
-        }).encode())
-        limitations = sorted({limitation for facts in receipt["selection"].values()
-                                for limitation in facts.get("limitations", [])})
         state["latest_validation"] = {
-            key: receipt[key] for key in ("receipt_id", "candidate_commit", "candidate_tree", "exit_code", "execution_complete")
-        } | dict(coverage_changes=sorted(receipt["coverage_changes"]),
-                 failure_observation_ids=sorted(receipt["failures"]),
-                 limitations=limitations) | evidence
+            key: receipt[key] for key in ("receipt_id", "candidate_commit", "candidate_tree",
+                                          "exit_code", "execution_complete", "writers_reconciled")
+        } | evidence
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     schema = canonical(IMPLEMENT if role == "implement" else ACCEPT)
     coverage_guidance = ""
     if role == "accept":
         coverage_guidance = (
-            "Use latest_validation.coverage_ref for coverage details. For removed upstream-only coverage "
-            "whose retirement or nonapplicability is consistent with frozen authority, replace the replacement "
-            "field with kind (retired or nonapplicable), authority_document (the batch-state authority key), "
-            "and authority_excerpt (verbatim). Explain why it applies in assessment. "
-            "Address material validation and coverage uncertainties in findings or missing_evidence: lanes "
-            "marked incomplete in coverage_ref carry limitations (their native log does not list every passing "
-            "test), and aggregate counts alone are not semantic proof, so examine material test, fixture and "
-            "entrypoint changes for those lanes. Dispositions cite exact failure identities from coverage_ref; "
-            "never invent test identities.\n"
+            "Assess the actual native validation evidence and applicable reference receipts. "
+            "Account for every observed failure and material missing or changed coverage. "
+            "Do not infer equivalence from matching names, counts or historically red lanes. "
+            "For a nonzero final PASS, validation_assessment must explain the observed "
+            "failures against applicable executed reference evidence, why frozen policy "
+            "permits them, and why required behavior remains established. "
+            "Report unresolved mandatory evidence instead of PASS.\n"
         )
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"
             f"{candidate_name}\nBatch state: {LOCATOR}\n"

@@ -20,8 +20,6 @@ from tests.support.git_fixture import DisposableRepository
 
 
 CASE_IDENTITIES = [{"file": "unit.test.ts", "name": name} for name in ("first", "second", "third")]
-APPROVED_EXCLUSIONS = [{"lane": "unit", "path": "excluded.test.ts", "blob": "0" * 40,
-                       "titles": ["approved exclusion"], "reason": "fixture approved exclusion"}]
 RETIREMENT_AUTHORITY = "The upstream legacy adapter and its third test may retire when the adapter is removed."
 
 
@@ -31,9 +29,7 @@ def build_directed_repository(repository: DisposableRepository, *, conflict=True
     for name in ("contract", "keepers", "seams", "validation"):
         repository.write(f"docs/{name}.md", f"# Fixture {name}\n".encode())
     repository.write("docs/contract.md", f"# Fixture contract\n{RETIREMENT_AUTHORITY}\n".encode())
-    # No fenced inventory: ForkSync derives lanes/exclusions from the frozen
-    # recipe's own PLAN/BASELINE_EXCLUSIONS declarations.
-    repository.write("docs/validation.md", b"# Fixture validation\nNative recipe declares its lanes.\n")
+    repository.write("docs/validation.md", b"# Fixture validation\nNative recipe owns its lanes.\n")
     if agents:
         repository.write("AGENTS.md", b"# Fixture instructions\n")
     repository.write(".specify/memory/constitution.md", b"# Fixture constitution\n")
@@ -157,7 +153,7 @@ def review(state, **changes):
     candidate = state["final_candidate"]
     return dict(results.ACCEPT, purpose=state["review_purpose"], scope=state["review_scope"],
                 verdict="pass", candidate_commit=candidate["commit"], candidate_tree=candidate["tree"],
-                findings=[], validation_dispositions=[], coverage_dispositions=[]) | changes
+                findings=[], validation_assessment=None) | changes
 
 
 class DirectedFixture:
@@ -289,7 +285,7 @@ class DirectedFixture:
         with DirectedStore(GitRepository.open(self.repository.path).layout) as store:
             return store.batch()
 
-    def frozen_references(self, *failures, selections=None, skips=None):
+    def frozen_references(self, *failures, selections=None):
         prior = self.repository.text("branch", "--show-current")
         references = []
         try:
@@ -298,8 +294,7 @@ class DirectedFixture:
                 sources.append(("target", "ultimate_target"))
             for name, key in sources:
                 source = self.config[key]
-                self.write_profile(failures=failures, identities=selections[name] if selections else CASE_IDENTITIES,
-                                   **({"skips": skips} if skips is not None else {}))
+                self.write_profile(failures=failures, identities=selections[name] if selections else CASE_IDENTITIES)
                 self.repository.git("switch", "--detach", source)
                 # The project-run authority comes from F0, where the fixture recipe is tracked.
                 recipe = self.root / "reference-recipe.py"

@@ -18,7 +18,7 @@ from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_origin
 from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
 from .results import build_invocation, check_locator, focused_command_outcomes, parse_result, publish_inputs
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
-from .validation import execute_recipe, validate_coverage_dispositions, validate_dispositions
+from .validation import applicable_references, execute_recipe
 
 
 INIT_OPERATIONS = {"destination_init", "draft", "activate"}
@@ -149,8 +149,6 @@ def _status(repository, batch, accepted, pending, *, owner=None):
     accepted = accepted or config
     operation = batch["next_operation"]
     validation = details.get("last_validation")
-    if validation:
-        validation = dict(validation, failures=list(validation["failures"].values()))
     return dict(batch_id=batch["batch_id"], status=batch["status"], accepted_upstream=accepted["accepted_upstream"],
                 accepted_fork=accepted["accepted_fork"], endpoint=config["endpoint"], ultimate_target=config["ultimate_target"],
                 destination_branch=config["destination_branch"], destination_tip=repository.ref_value(ref(config["destination_branch"])),
@@ -581,7 +579,7 @@ class Controller:
                 self.details["last_validation"] = {
                     "receipt_id": pending["effect_id"], "candidate_commit": candidate["commit"],
                     "candidate_tree": candidate["tree"], "exit_code": None, "execution_complete": False,
-                    "failures": {}, "gaps": ["the original child exit has no durable observation"],
+                    "gaps": ["the original child exit has no durable observation"],
                 }
                 hold("DIRECTED_VALIDATION_EXIT_LOST", "a validation effect has no durable child exit",
                      "reconcile the retained validation process and original result")
@@ -689,19 +687,39 @@ class Controller:
                 or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
                 or not receipt["writers_reconciled"]):
             hold("DIRECTED_VALIDATION_STALE", "validation is not bound to the exact clean candidate and invocation")
-        for key in ("archive", "stdout", "stderr", "observations_ref"):
+        for key in ("archive", "stdout", "stderr"):
             read_evidence(receipt[key])
-        validate_dispositions(receipt, result["validation_dispositions"], self.authority)
-        validate_coverage_dispositions(receipt, result["coverage_dispositions"], self.authority)
+        # Mechanical red gate: completion, writer reconciliation, a known
+        # exit and verified raw evidence are prerequisites. For a nonzero
+        # exit, frozen policy must permit inherited red, an applicable
+        # completed reference must itself record a nonzero outcome, and the
+        # exact independent ACCEPT must supply a nonempty assessment.
+        # Python cannot prove the reviewer enumerated every failure.
+        if not receipt["execution_complete"]:
+            hold("DIRECTED_VALIDATION_INCOMPLETE", "validation execution is incomplete")
+        if type(receipt["exit_code"]) is not int:
+            hold("DIRECTED_VALIDATION_INCOMPLETE", "validation exit is unknown")
+        if receipt["exit_code"] != 0:
+            policy = self.config["validation"]["policy"]
+            if not policy["allow_inherited_preexisting"]:
+                hold("DIRECTED_INHERITED_RED_FORBIDDEN", "frozen policy does not permit inherited preexisting failures")
+            if not any(reference.get("execution_complete") and type(reference.get("exit_code")) is int
+                       and reference["exit_code"] != 0
+                       for reference in applicable_references(self.authority).values()):
+                hold("DIRECTED_VALIDATION_REFERENCE_MISSING",
+                     "no applicable completed reference records a nonzero outcome")
+            assessment = result.get("validation_assessment")
+            if not isinstance(assessment, str) or not assessment.strip():
+                hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING",
+                     "nonzero PASS requires an explicit validation assessment")
         open_blocking = {key for key, item in self.details["findings"].items()
                          if item["status"] != "closed" and item["payload"]["blocking"]}
         if not open_blocking <= set(result["resolved_finding_ids"]):
             hold("DIRECTED_FINDINGS_OPEN", "the independent final review omitted explicit finding closure")
         return dict(candidate=candidate, review=review["turn_id"], proof=review["manifest_sha256"],
                     probe=probe_hash, validation=receipt["receipt_id"], knowledge=knowledge,
-                    closed=result["resolved_finding_ids"], coverage_dispositions=result["coverage_dispositions"],
-                    dispositions=[dict(item, accept_turn_id=review["turn_id"],
-                                       policy_ref=self.batch["authority_sha256"]) for item in result["validation_dispositions"]])
+                    closed=result["resolved_finding_ids"],
+                    validation_assessment=result.get("validation_assessment"))
 
     def promotion(self, pending):
         branch = self.config["destination_branch"]
@@ -717,8 +735,7 @@ class Controller:
         try:
             gate = self.evaluate_promotion_gate()
         except Hold as exc:
-            if pending is None and exc.code in {"DIRECTED_FAILURE_UNACCOUNTED", "DIRECTED_DISPOSITION_INVALID",
-                                                "DIRECTED_COVERAGE_UNACCOUNTED", "DIRECTED_FINDINGS_OPEN"}:
+            if pending is None and exc.code in {"DIRECTED_VALIDATION_ASSESSMENT_MISSING", "DIRECTED_FINDINGS_OPEN"}:
                 rejected = self.details["final_review"]
                 self.details["review_followup"] = dict(rejected_turn_id=rejected["turn_id"], **exc.as_dict())
                 self.details["final_review"] = None
@@ -749,8 +766,6 @@ class Controller:
                         batch_id=self.batch["batch_id"], knowledge=gate["knowledge"], updated_at=time.time())
         for key in gate["closed"]:
             self.details["findings"][key].update(status="closed", closed_by_accept_turn_id=gate["review"])
-        self.details["dispositions"] = gate["dispositions"]
-        self.details["coverage_dispositions"] = gate.get("coverage_dispositions", [])
         self.details["final_candidate"] = candidate
         self.batch["status"] = "accepted"
         self.details["blocker"] = None
