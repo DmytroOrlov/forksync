@@ -36,7 +36,7 @@ def execution_identity(binding):
             "variant": binding["variant"], "agent": binding["agent"]}
 
 
-ADAPTER_PROTOCOL = "forksync-directed/opencode-shell-path/1"
+ADAPTER_PROTOCOL = "forksync-directed/opencode-native-profile/2"
 
 
 def protected_paths(config):
@@ -60,33 +60,41 @@ def permissions(runtime, role, protected):
     return rules
 
 
+def native_profile(config):
+    """The native profile belongs to the dedicated checkout, not to a batch."""
+    return Path(config["checkout"]) / ".git" / "forksync-directed" / "native-profile"
+
+
+def native_database(config):
+    return native_profile(config) / "data" / "opencode" / "opencode.db"
+
+
 def prepare_directed_environment(authority, root):
-    runtime = authority["config"]["runtime"]
+    profile = native_profile(authority["config"])
     if root.resolve() != root:
         hold("DIRECTED_RUNTIME_UNTRUSTED", "instance directory traverses a symlink")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for name in ("home", "config", "data", "cache", "state", "tmp"):
-        directory = root / name
-        directory.mkdir(mode=0o700, exist_ok=True)
+    for directory in (profile, *(profile / name for name in ("home", "data", "cache", "state", "tmp")),
+                      profile / "data" / "opencode", root / "config"):
         if directory.resolve() != directory:
-            hold("DIRECTED_RUNTIME_UNTRUSTED", "instance input traverses a symlink")
+            hold("DIRECTED_RUNTIME_UNTRUSTED", "native profile or instance input traverses a symlink")
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    database = native_database(authority["config"])
+    if database.resolve() != database:
+        hold("DIRECTED_RUNTIME_UNTRUSTED", "native database traverses a symlink")
     config_dir = root / "config" / "opencode"
     config_dir.mkdir(mode=0o700, exist_ok=True)
     for name, source in authority["runtime_files"].items():
         write_once(config_dir / name, read_evidence(source))
-    if runtime["auth_file"]:
-        data = read_evidence(authority["auth"]) if authority.get("auth") else protected_bytes(runtime["auth_file"])
-        if digest(data) != authority["auth_sha256"]:
-            hold("DIRECTED_RUNTIME_AUTH_CHANGED", "runtime authentication input changed")
-        write_once(root / "data" / "opencode" / "auth.json", data)
     password_path = root / "password"
     password = protected_bytes(password_path).decode() if password_path.exists() else secrets.token_urlsafe(32)
     password_ref = write_once(password_path, password.encode())
     environment = {
-        "HOME": str(root / "home"), "XDG_CONFIG_HOME": str(root / "config"),
-        "XDG_DATA_HOME": str(root / "data"), "XDG_CACHE_HOME": str(root / "cache"),
-        "XDG_STATE_HOME": str(root / "state"), "TMPDIR": str(root / "tmp"),
-        "OPENCODE_CONFIG_DIR": str(config_dir), "OPENCODE_DB": str(root / "state" / "opencode.db"),
+        "HOME": str(profile / "home"), "XDG_CONFIG_HOME": str(root / "config"),
+        "XDG_DATA_HOME": str(profile / "data"), "XDG_CACHE_HOME": str(profile / "cache"),
+        "XDG_STATE_HOME": str(profile / "state"), "TMPDIR": str(profile / "tmp"),
+        "OPENCODE_CONFIG_DIR": str(config_dir), "OPENCODE_DB": str(database),
+        "OPENCODE_PRINT_LOGS": "1",
         "OPENCODE_PASSWORD": password, "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
         "OPENCODE_DISABLE_CLAUDE_CODE": "1", "PATH": MINIMAL_PATH, "TZ": "UTC", "LANG": "C.UTF-8",
     }
@@ -97,7 +105,7 @@ def runtime_binding(authority):
     runtime = authority["config"]["runtime"]
     return identity({"executable": runtime["executable"], "config": {
         name: item["sha256"] for name, item in authority["runtime_files"].items()},
-        "authentication": authority["auth_sha256"], "adapter_protocol": ADAPTER_PROTOCOL,
+        "native_profile": str(native_profile(authority["config"])), "adapter_protocol": ADAPTER_PROTOCOL,
         "permissions": {role: permissions(runtime, role, protected_paths(authority["config"]))
                         for role in ("implement", "accept")}, "limits": runtime["limits"],
         **{role: runtime[role] for role in ("implement", "accept")}})
@@ -363,7 +371,19 @@ def probe_qualification_file(layout, authority):
     return state_directory(layout) / "probes" / f"{runtime_binding(authority)}.json"
 
 
+def require_probe_cleanup(layout):
+    """Do not reuse a shared native profile after an unresolved scratch launch."""
+    from .state import state_directory
+
+    for marker in (state_directory(layout) / "probes" / "attempts").glob("*/profile-start.json"):
+        outcome = marker.parent / "attempt.json"
+        if not outcome.is_file() or unique_json(protected_bytes(outcome)).get("profile_reconciled") is not True:
+            hold("DIRECTED_PROBE_WRITER_UNKNOWN", "an earlier probe has no verified native shutdown",
+                 f"reconcile the retained probe at {marker.parent}")
+
+
 def verify_probe(layout, authority):
+    require_probe_cleanup(layout)
     path = probe_qualification_file(layout, authority)
     if not path.exists():
         hold("DIRECTED_PROBE_REQUIRED", "the frozen runtime has no live compatibility receipt",
@@ -418,9 +438,25 @@ def probe_runtime(config, maintained_repository):
     checks = {}
     process = None
     boundary = "executable"
-    from .state import state_directory
+    from .state import DirectedStore, state_directory
 
-    parent = state_directory(maintained_repository.layout) / "probes" / "attempts"
+    layout = maintained_repository.layout
+    require_probe_cleanup(layout)
+    if (state_directory(layout) / "state.db").exists():
+        with DirectedStore(layout) as store:
+            batch = store.batch()
+            if store.pending():
+                hold("DIRECTED_PENDING_EFFECT", "reconcile the current effect before probing the native profile")
+            if batch and (record := batch["details"].get("runtime")):
+                old_runtime = batch["authority"]["config"]["runtime"]
+                sessions = batch["details"]["session_history"]
+                if not runtime_stopped(record, sessions):
+                    client = reattach(record, limits(old_runtime))
+                    ensure_quiet(client, sessions, old_runtime["limits"]["quiescence_seconds"])
+                    verify_runtime_writers(record)
+                    stop_client(record, limits(old_runtime), sessions)
+
+    parent = state_directory(layout) / "probes" / "attempts"
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if parent.resolve() != parent:
         hold("DIRECTED_STATE_UNTRUSTED", "probe evidence directory traverses a symlink")
@@ -437,8 +473,7 @@ def probe_runtime(config, maintained_repository):
         for name in runtime["config_files"]:
             runtime_files[name] = write_once(root / "inputs" / name,
                                              protected_bytes(Path(runtime["config_dir"]) / name))
-        authority = dict(config=config.data, runtime_files=runtime_files,
-                         auth_sha256=digest(protected_bytes(runtime["auth_file"])) if runtime["auth_file"] else None)
+        authority = dict(config=config.data, runtime_files=runtime_files)
         spec = runtime["executable"]
         executable = verify_executable(spec["path"], expected_sha256=spec["sha256"], expected_version=spec["version"],
                                        maintained_roots=(maintained_repository.checkout, checkout))
@@ -446,6 +481,8 @@ def probe_runtime(config, maintained_repository):
         boundary = "server_info"
         environment, _ = prepare_directed_environment(authority, root / "runtime")
         native_limits = limits(runtime)
+        write_once(root / "profile-start.json", canonical({"database": environment["OPENCODE_DB"]}).encode())
+        attempt["profile_reconciled"] = False
         process = NativeProcess.start(executable, environment=environment, work_directory=checkout,
                                       log_directory=root / "runtime" / "logs", limits=native_limits)
         client = process.client
@@ -503,6 +540,9 @@ def probe_runtime(config, maintained_repository):
             exported_sessions.add(session_id)
         checks[boundary] = "pass"
         attempt["runtime_exit"] = process.close_stdin_and_wait()
+        if not process_group_absent(process.pid):
+            hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "probe process group survived shutdown")
+        attempt["profile_reconciled"] = True
         process = None
         attempt["status"] = "pass"
     except (ForksyncError, OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -523,9 +563,17 @@ def probe_runtime(config, maintained_repository):
                     except Exception as exc:
                         attempt.setdefault("export_errors", {})[session_id] = str(exc)
             try:
-                attempt["cleanup"] = process.terminate()
+                ensure_quiet(process.client, sessions, runtime["limits"]["quiescence_seconds"])
+                verify_runtime_writers({"pid": process.pid, "process_start": process.observation.process_start,
+                                        "owner_uid": process.observation.owner_uid})
+                attempt["runtime_exit"] = process.close_stdin_and_wait()
+                attempt["profile_reconciled"] = process_group_absent(process.pid)
             except Exception as exc:
                 attempt["cleanup_error"] = str(exc)
+                try:
+                    attempt["cleanup"] = process.terminate()
+                except Exception as termination_error:
+                    attempt["termination_error"] = str(termination_error)
         attempt.update(boundary=boundary, finished_at=time.time())
         write_once(root / "attempt.json", canonical(attempt).encode())
     result = dict(status="pass", checks=checks, binding=runtime_binding(authority), adapter_protocol=ADAPTER_PROTOCOL)

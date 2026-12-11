@@ -61,6 +61,39 @@ class NativeProbeTests(unittest.TestCase):
             verify_probe_turn(checkout, "implement", "probe-accept.txt",
                               SimpleNamespace(succeeded=True, tool_events=completed))
 
+    def test_native_profile_survives_instances_without_credential_copy(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+
+        from forksync.directed import native
+        from forksync.directed.state import canonical, write_once
+        from forksync.outcomes import Hold
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            config = {"checkout": str(root / "checkout")}
+            authority = {"config": config, "runtime_files": {}}
+            first, _ = native.prepare_directed_environment(authority, root / "first")
+            database = Path(first["OPENCODE_DB"])
+            database.write_bytes(b"opaque native state")
+            second, _ = native.prepare_directed_environment(authority, root / "second")
+            self.assertEqual(first["OPENCODE_DB"], second["OPENCODE_DB"])
+            self.assertEqual(first["HOME"], second["HOME"])
+            self.assertEqual(first["XDG_DATA_HOME"], second["XDG_DATA_HOME"])
+            self.assertNotEqual(first["OPENCODE_CONFIG_DIR"], second["OPENCODE_CONFIG_DIR"])
+            self.assertEqual(database.read_bytes(), b"opaque native state")
+            self.assertFalse((database.parent / "auth.json").exists())
+            layout = SimpleNamespace(common_dir=Path(config["checkout"]) / ".git")
+            native.require_probe_cleanup(layout)
+            attempt = native.native_profile(config).parent / "probes" / "attempts" / "attempt-test"
+            write_once(attempt / "profile-start.json", canonical({"database": str(database)}).encode())
+            with self.assertRaises(Hold) as unresolved:
+                native.require_probe_cleanup(layout)
+            self.assertEqual(unresolved.exception.code, "DIRECTED_PROBE_WRITER_UNKNOWN")
+            write_once(attempt / "attempt.json", canonical({"profile_reconciled": True}).encode())
+            native.require_probe_cleanup(layout)
+
     def test_supervisor_launch_reattach_and_shutdown_with_local_process(self):
         from pathlib import Path
         import subprocess
@@ -145,7 +178,7 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
                             batch = store.batch()
                             root = store.root / "inputs" / batch["batch_id"] / "process-probe"
                             effect = store.begin(batch, "runtime_start",
-                                                 dict(root=str(root), database=str(root / "state/opencode.db")))
+                                                 dict(root=str(root), database=str(native.native_database(batch["authority"]["config"]))))
                             current = SimpleNamespace(batch=batch, repository=GitRepository.open(fixture.repository.path),
                                                       store=store)
                             client, record = start(current, effect, recover=False)

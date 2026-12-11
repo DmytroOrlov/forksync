@@ -179,7 +179,7 @@ class DirectedFixture:
                             environment={"FIXTURE_PROFILE": str(self.profile)}, timeout_seconds=20,
                             policy=dict(allow_inherited_preexisting=True, reference_receipts=[], qualification={})),
             runtime=dict(executable=dict(path=str(self.executable), sha256=digest(self.executable.read_bytes()), version="9.8.7"),
-                         config_dir=str(self.root), config_files=[], auth_file=None, shell_action="shell",
+                         config_dir=str(self.root), config_files=[], shell_action="shell",
                          implement=dict(agent="build", provider_id="fixture", model_id="editor", variant="max"),
                          accept=dict(agent="plan", provider_id="fixture", model_id="reviewer", variant="max"),
                          limits=dict(quiescence_seconds=0.1, wait_seconds=4, request_seconds=1)),
@@ -259,7 +259,7 @@ class DirectedFixture:
 
     def qualify_runtime(self, config):
         repository = GitRepository.open(self.repository.path)
-        authority = dict(config=config, runtime_files={}, auth_sha256=None)
+        authority = dict(config=config, runtime_files={})
         checks = {name: "pass" for name in (
             "executable", "server_info", "models", "session_create_implement", "session_create_accept",
             "prompt_roundtrip_implement", "prompt_roundtrip_accept", "interrupt_quiescence", "export",

@@ -57,6 +57,14 @@ Retain original native and Git regression controls.
 ## B. Live native probe (narrow compatibility gate)
 Requires an operator `directed.json` naming the independent executable and
 both role bindings (e.g. AA41 max). Run:
+
+Provision the checkout's persistent native profile once with the selected OpenCode's
+native CLI, using the environment returned by `prepare_directed_environment`.
+Use native `auth login` or an explicitly authorized `auth export` / `auth import`
+transfer of a stored API key. Do not transfer a live user database or legacy
+`auth.json`. Keep the Desktop profile separate. The probe must use this same
+native profile, not a fresh credential copy.
+
 ```
 forksync directed probe --config <directed.json> --checkout <scratch-or-real> --json
 ```

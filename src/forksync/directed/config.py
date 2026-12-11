@@ -160,7 +160,7 @@ def _load(path, repository, accepted, frozen):
     if not set(applicable) <= {entry["id"] for entry in policy["reference_receipts"]
                               if entry["candidate_commit"] == data["ultimate_target"]}:
         raise ValueError("endpoint applicability must identify qualified target receipts")
-    runtime = shape(data["runtime"], "executable config_dir config_files auth_file implement accept limits", "shell_action")
+    runtime = shape(data["runtime"], "executable config_dir config_files implement accept limits", "shell_action")
     exe = shape(runtime["executable"], "path sha256 version")
     exe["path"] = external(exe["path"], checkout)
     string(exe["sha256"], SHA256)
@@ -170,8 +170,6 @@ def _load(path, repository, accepted, frozen):
                                      frozen=prior_runtime.get("config_dir"))
     for name in strings(runtime["config_files"]):
         relative(name)
-    if runtime["auth_file"] is not None:
-        runtime["auth_file"] = external(runtime["auth_file"], checkout, frozen=prior_runtime.get("auth_file"))
     if runtime.setdefault("shell_action", "shell") != "shell":
         raise ValueError("directed OpenCode requires the shell permission action")
     for role in INSTRUCTIONS:
@@ -245,8 +243,6 @@ def freeze(config, repository, path):
     for name in runtime["config_files"]:
         data = protected_bytes(Path(runtime["config_dir"]) / name)
         runtime_files[name] = write_once(path / "runtime-config" / name, data)
-    auth = write_once(path / "runtime-auth", protected_bytes(runtime["auth_file"])) if runtime["auth_file"] else None
-    auth_hash = auth["sha256"] if auth else None
     references = {}
     reference_sources = set()
     for index, reference in enumerate(values["validation"]["policy"]["reference_receipts"]):
@@ -269,7 +265,7 @@ def freeze(config, repository, path):
         raise ValueError("qualification requires complete F0 and applicable endpoint evidence")
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      recipe=recipe, recipe_metadata_sha256=identity(recipe),
-                     runtime_files=runtime_files, auth_sha256=auth_hash, auth=auth, references=references)
+                     runtime_files=runtime_files, references=references)
     write_once(path / "authority.json", canonical(authority).encode())
     return authority
 
@@ -286,8 +282,6 @@ def verify_originals(authority):
         for name in ("documents", "instructions", "runtime_files"):
             for ref in authority[name].values():
                 read_evidence(ref)
-        if authority.get("auth"):
-            read_evidence(authority["auth"])
         for reference in authority["references"].values():
             read_evidence(reference["archive"])
     except (OSError, ValueError) as exc:

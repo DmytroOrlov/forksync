@@ -104,7 +104,7 @@ manager exposing `.client` + role bindings — production factory starts
    F0 by recorded CAS if absent, prepare/retain draft and provisional commit,
    record/activate work branch. The starting source branch remains untouched.
 3. Verify/probe actual independent runtime and role bindings before real
-   dispatch. Persist batch-owned instance/database and launch/session intent.
+   dispatch. Reuse the checkout-owned native profile and persist batch-owned launch/session intent.
    Prepare protected input copies and exact current prompt intent before POST;
    observe actual current turn and quiescence under the single deadline.
    Checkpoint all completed attributable unprotected changes, including
@@ -142,7 +142,7 @@ reconciles only that exact recorded effect.
 Recover from the durable next operation and one pending external effect,
 including init, native launch/session creation, checkpoint/shape, validation
 and return checkout. Observe actual retained identities before a dependent
-write. Retain the batch-owned native instance/session database. A lost POST
+write. Retain the checkout-owned native profile/session database and batch-owned process records. A lost POST
 is not known unaccepted from absence in one history read plus idle; recover
 exact durable turn or positive non-admission, otherwise HOLD. Reattach only
 to a verified owned runtime; a fresh instance cannot prove old-writer
@@ -153,7 +153,7 @@ crash-after-CAS outcomes follow the data-model contract. Consumption and
 prior evidence never reset.
 
 ### Contradictions & prerequisites (precise; none reopen product decisions)
-1. **Legacy native profile vs directed runtime** — `NativeProfile` demands 3 roles + loopback provider + reconstructed settings; incompatible by design. Resolution: R1/R3 adapter + explicit operator config. *Prerequisite for real runs:* operator supplies `config_dir`+`config_files` (+`auth_file` if needed) such that the imported executable resolves and can call both bindings — established by the probe, not assumed.
+1. **Native runtime ownership** — use the independent executable, operator-selected configuration and persistent checkout-owned native profile (R1/R3). OpenCode provisions and manages its own authentication using native CLI; ForkSync does not import private storage formats or freeze provider credentials. Probe the actual bindings before real dispatch.
 2. **Permission model vs validation** — legacy rules deny shell; directed requires it. Resolution: R4 (bash allow; mechanical gates authoritative; probe verifies action semantics/echo).
 3. **Legacy validation defaults vs spec** — 600s cap / 64 KiB cap / all-zero rule conflict with FR-010–012. Resolution: new directed runner; legacy untouched.
 4. **Legacy promotion predicate** — `_evidence_blockers` cannot distinguish intermediate/final. Resolution: new single gate (R9); legacy store unused by directed path.

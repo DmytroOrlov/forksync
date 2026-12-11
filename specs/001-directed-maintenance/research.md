@@ -63,36 +63,11 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   unsupported. A full runtime qualification program — rejected as
   disproportionate; the probe is limited to the exact calls the controller makes.
 
-## R3. Directed native environment (no provider reconstruction)
+## R3. OpenCode owns its persistent native profile
 
-- **Decision**: `prepare_directed_environment` creates a fresh private
-  batch-owned instance root (0700: home/config/data/cache/state/tmp/work/logs), retained across restart, copies
-  only operator-named regular config files (`runtime.config_files`, e.g.
-  `opencode.json`) from an explicit `runtime.config_dir` outside the checkout
-  into the instance config dir (0600, sha256 recorded; symlinks/non-regular
-  files rejected), and sets instance-private `HOME`, XDG dirs,
-  `OPENCODE_CONFIG_DIR`, `OPENCODE_DB`, `TMPDIR`, generated
-  `OPENCODE_PASSWORD`, minimal explicit public tool `PATH`, no ambient proxy
-  variables. Do not carry legacy disabling flags forward by assumption; check
-  their actual effect and preserve applicable repository instructions, required
-  tools and ordinary native validation. Use only approved isolation settings. If the operator names
-  `runtime.auth_file`, it is copied opaque (0600, hash only recorded, content
-  never logged) to the location the probe confirms. `trusted_config_document`
-  and `prepare_native_environment` are not used.
-- **Rationale**: OpenCode owns provider credentials/configuration
-  (coordination §10); the controller must not rebuild provider settings or
-  read ambient credentials implicitly. Explicit config files + optional
-  explicit auth file make the frozen runtime identity auditable. Persist the
-  batch instance, private connection reference and observed process identity
-  before dispatch. Resume may reattach only to a verified matching owned
-  runtime; otherwise establish old runtime/process-group and relevant writer
-  quiescence before reopening the same durable session database. Unknown
-  writer/launch outcome is HOLD. Use the existing process ownership checks;
-  a session-level idle record is not proof that a different session or an
-  unaccounted validation child cannot write.
-- **Alternatives**: Reuse `prepare_native_environment` — rejected (requires
-  `NativeProfile`, reconstructs provider). Ambient `~/.config/opencode` —
-  rejected (unfrozen, mutable, unrecorded).
+- **Decision**: Run the selected independent OpenCode executable with one native profile per dedicated ordinary checkout, at `.git/forksync-directed/native-profile`. Use the supported native HOME/XDG and `OPENCODE_DB` settings. Probes and subsequent batches reuse that profile; fresh sessions and per-instance launch records remain separate. Retain existing frozen operator-selected configuration files. The generated local HTTP password is not a provider credential.
+- **Authentication**: Provision the profile once through OpenCode's own CLI (`auth login`, or an explicitly authorized native `auth export`/`auth import` transfer). OpenCode owns credential storage, account selection and refresh. ForkSync neither reads nor copies legacy `auth.json`, provider tokens, or SQLite credential records, nor freezes credential bytes or their hashes. Normal credential updates do not change the executable/model/config binding. Do not launch a second server against an unreconciled profile, or use the working Desktop's database as this independent profile.
+- **Recovery**: The operator reserves this profile exclusively for the same controller and its native CLI provisioning while stopped. Keep the existing repository lock, launch intent, exact owned-process reconciliation, session attribution and durable session database. Before a new probe, reconcile the current effect and stop any verified quiescent batch runtime using its existing stop path. Retain each probe's original evidence and require positive shutdown before profile reuse. Enable native stderr logging (`OPENCODE_PRINT_LOGS=1`), preserving the existing per-launch stream files even when OpenCode compacts its own native log. Old probe attempts and old batches are not converted to the new profile. No credential adapter or new auth protocol.
 
 ## R4. Session permissions: mechanical gates are authoritative
 

@@ -310,7 +310,7 @@ class Controller:
             if fresh:
                 self.verify_configured_probe()
                 root = self.store.root / "inputs" / self.batch["batch_id"] / "instance"
-                pending = self.store.begin(self.batch, "runtime_start", dict(root=str(root), database=str(root / "state/opencode.db"),
+                pending = self.store.begin(self.batch, "runtime_start", dict(root=str(root), database=str(native.native_database(self.config)),
                                            binding=native.runtime_binding(self.authority), previous_runtime=prior))
             self.client, record = native.start_client(self, pending, recover=not fresh)
             if prior:

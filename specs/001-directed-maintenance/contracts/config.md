@@ -40,7 +40,6 @@ unless the only difference is an explicit `--replace-model` amendment.
     "executable": {"path": "/abs/opencode", "sha256": "<hex>", "version": "<ver>"},
     "config_dir": "/abs/opencode-config",
     "config_files": ["opencode.json"],
-    "auth_file": null,
     "shell_action": "shell",
     "implement": {"agent": "build", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
     "accept": {"agent": "plan", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
@@ -83,6 +82,14 @@ unless the only difference is an explicit `--replace-model` amendment.
   authority and hashed independently — `verify_validation` checks bytes
   against supplied metadata, so the metadata itself is protected by the
   batch hash + controller-originals check (FR-003).
+- Provider authentication belongs to OpenCode. One private native profile per
+  dedicated checkout lives at `.git/forksync-directed/native-profile`.
+  Provision it through the selected OpenCode's native CLI, not through a
+  copied credential file or database. No `auth_file`, provider secret hash,
+  or per-batch credential import. The profile is reserved exclusively for
+  this controller and native provisioning while stopped. Use the same profile
+  for probe, execution and resume. Ordinary native credential updates do not
+  redefine frozen runtime/model/config authority.
 - Executable path absolute + outside checkout; `verify_executable` must
   match sha256/version (also re-verified per runtime start).
 - Role bindings use the native OpenCode agent IDs `build` and `plan` for the

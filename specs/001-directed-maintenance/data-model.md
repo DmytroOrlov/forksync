@@ -18,7 +18,7 @@ product tree or in the legacy v0.1 store.
 | `authority_sha256` | Hash of `authority_json`; re-verified on every entry |
 | `destination_branch`, `destination_expected` | Destination ref and its F0 tip for the promotion CAS |
 | `work_branch` | Checked-out engineering branch |
-| `next_operation`, `runtime_identity_json` | Durable next operation and batch-owned native instance directory/database, verified process identity and launch/connection evidence (private credential reference, not secret bytes in logs); survive controller restart |
+| `next_operation`, `runtime_identity_json` | Durable next operation and checkout-owned native profile/database, batch-owned instance directory, verified process identity and launch/connection evidence (private credential reference, not secret bytes in logs); survive controller restart |
 | `draft_commit`, `draft_tree` | Provisional net-delta commit (parent = E) |
 | `current_checkpoint_commit/tree` | Latest attributable checkpoint on the work branch |
 | `final_candidate_commit/tree` | Shaped endpoint-parent candidate under review (null until shaped) |
@@ -50,8 +50,8 @@ Per-kind intent/observation:
   recovered durable matching prompt is observed without replay. If the old
   admission path could still run, or durable absence cannot be established,
   HOLD; do not mint a new prompt ID to bypass ambiguity.
-- `runtime_start`/`session_create`: intent binds the batch-owned private instance
-  directory/database, frozen config/executable and exact expected session
+- `runtime_start`/`session_create`: intent binds the checkout-owned native profile/database and batch-owned private instance
+  directory, frozen config/executable and exact expected session
   identity. Preserve PID/start/UID/process-group and actual returned identity.
   Reuse that instance's durable session history across resume. Never replace
   it with a fresh empty database while an old turn may be pending.
