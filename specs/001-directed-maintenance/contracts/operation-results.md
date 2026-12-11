@@ -20,6 +20,12 @@ body names. Keep verbatim ACCEPT findings once there and complete reports by
 reference, rather than duplicating findings in a potentially oversized prompt.
 The controller supplies the authoritative review purpose/scope and exact
 required evidence IDs; the agent echoes them, never chooses a narrower scope.
+The ACCEPT footer additionally requires addressing material validation and
+coverage uncertainties (including lanes whose native evidence is incomplete
+by runner design, recorded as limitations) and forbids inventing test
+identities. This footer change is part of the effective prompt hash above;
+historical prompt experiments did not establish the reliability of any
+changed footer, and no such claim is made.
 
 ## Batch-state (at the instruction-pair locator, generated `batch-state.json`)
 ```json
@@ -40,8 +46,8 @@ required evidence IDs; the agent echoes them, never chooses a narrower scope.
   },
   "validation_recipe": {"path": "<absolute frozen n.py>", "argv_prefix": ["<python>", "<absolute frozen n.py>"], "command": "...", "environment": {}, "sha256": "..."},
   "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}},
-  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 1, "execution_complete": true, "failure_observation_ids": ["failure-0"], "coverage_changes": ["<difference ID>"], "observations_ref": "<absolute inventory path>", "raw_receipt_ref": "<absolute archive path>", "coverage_ref": "<absolute selection and difference details path>"},
-  "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "failure_observation_ids": ["failure-0"], "archive": "<absolute archive path>", "inventory": "<absolute separate inventory path if present>"}},
+  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 1, "execution_complete": true, "failure_observation_ids": ["unit-failure-0"], "coverage_changes": ["<difference ID>"], "limitations": ["<per-lane evidence limitation, if any>"], "observations_ref": "<absolute controller-derived observations path>", "raw_receipt_ref": "<absolute archive path>", "coverage_ref": "<absolute selection, failures, exclusions and difference details path>"},
+  "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "exit_code": 1, "failure_observation_ids": ["unit-failure-0"], "failures": [{"id": "unit-failure-0", "command_id": "unit", "test_identity": {"file": "...", "name": "..."}, "outcome": "failed"}], "archive": "<absolute archive path>"}},
   "review_followup": {"rejected_turn_id": "...", "code": "...", "message": "..."},
   "previous_implementation": "reports/<turn>.md",
   "previous_review": "reports/<review-turn>.md",

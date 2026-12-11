@@ -219,9 +219,13 @@ def build_invocation(controller, role, turn_id, binding):
     for reference_id, reference in authority["references"].items():
         entry = {key: reference[key] for key in ("candidate_commit", "candidate_tree")}
         entry["applicable"] = reference_id in applicable
+        entry["exit_code"] = reference.get("exit_code")
         entry["failure_observation_ids"] = sorted(reference["failures"])
+        entry["failures"] = [dict(id=failure_id, command_id=obs["command_id"],
+                                  test_identity=obs["test_identity"], outcome=obs["outcome"])
+                             for failure_id, obs in sorted(reference["failures"].items())]
         for field, suffix in (("archive", "zip"), ("inventory", "json")):
-            artifact = reference[field]
+            artifact = reference.get(field)
             if artifact:
                 name = f"reference-{artifact['sha256']}.{suffix}"
                 visible[name] = artifact
@@ -255,12 +259,17 @@ def build_invocation(controller, role, turn_id, binding):
                 visible[name] = artifact
                 evidence[key] = str(directory / name)
         evidence["coverage_ref"] = save("validation-coverage.json", canonical({
-            key: receipt[key] for key in ("selection", "coverage_changes")
+            "selection": receipt["selection"], "coverage_changes": receipt["coverage_changes"],
+            "failures": receipt["failures"], "exclusions": receipt["exclusions"],
+            "exit_code": receipt["exit_code"],
         }).encode())
+        limitations = sorted({limitation for facts in receipt["selection"].values()
+                                for limitation in facts.get("limitations", [])})
         state["latest_validation"] = {
             key: receipt[key] for key in ("receipt_id", "candidate_commit", "candidate_tree", "exit_code", "execution_complete")
         } | dict(coverage_changes=sorted(receipt["coverage_changes"]),
-                 failure_observation_ids=sorted(receipt["failures"])) | evidence
+                 failure_observation_ids=sorted(receipt["failures"]),
+                 limitations=limitations) | evidence
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     schema = canonical(IMPLEMENT if role == "implement" else ACCEPT)
@@ -270,7 +279,12 @@ def build_invocation(controller, role, turn_id, binding):
             "Use latest_validation.coverage_ref for coverage details. For removed upstream-only coverage "
             "whose retirement or nonapplicability is consistent with frozen authority, replace the replacement "
             "field with kind (retired or nonapplicable), authority_document (the batch-state authority key), "
-            "and authority_excerpt (verbatim). Explain why it applies in assessment.\n"
+            "and authority_excerpt (verbatim). Explain why it applies in assessment. "
+            "Address material validation and coverage uncertainties in findings or missing_evidence: lanes "
+            "marked incomplete in coverage_ref carry limitations (their native log does not list every passing "
+            "test), and aggregate counts alone are not semantic proof, so examine material test, fixture and "
+            "entrypoint changes for those lanes. Dispositions cite exact failure identities from coverage_ref; "
+            "never invent test identities.\n"
         )
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"
             f"{candidate_name}\nBatch state: {LOCATOR}\n"

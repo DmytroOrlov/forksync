@@ -20,20 +20,20 @@ from tests.support.git_fixture import DisposableRepository
 
 
 CASE_IDENTITIES = [{"file": "unit.test.ts", "name": name} for name in ("first", "second", "third")]
-APPROVED_EXCLUSIONS = [{"id": "excluded-native", "command_id": "unit",
-                        "test_identity": {"file": "excluded.test.ts", "name": "approved exclusion"}}]
+APPROVED_EXCLUSIONS = [{"lane": "unit", "path": "excluded.test.ts", "blob": "0" * 40,
+                       "titles": ["approved exclusion"], "reason": "fixture approved exclusion"}]
 RETIREMENT_AUTHORITY = "The upstream legacy adapter and its third test may retire when the adapter is removed."
 
 
-def build_directed_repository(repository: DisposableRepository, *, conflict=True, agents=True, profile_skips=()):
+def build_directed_repository(repository: DisposableRepository, *, conflict=True, agents=True):
     repository.write(".gitignore", b"node_modules/\n")
     repository.write("feature.txt", b"base\n")
     for name in ("contract", "keepers", "seams", "validation"):
         repository.write(f"docs/{name}.md", f"# Fixture {name}\n".encode())
     repository.write("docs/contract.md", f"# Fixture contract\n{RETIREMENT_AUTHORITY}\n".encode())
-    profile = dict(commands={"unit": dict(kind="bun", skips=list(profile_skips))}, setup=[], exclusions=APPROVED_EXCLUSIONS, tools={})
-    repository.write("docs/validation.md", ("# Fixture validation\n```forksync-validation-profile\n"
-                     + canonical(profile) + "\n```\n").encode())
+    # No fenced inventory: ForkSync derives lanes/exclusions from the frozen
+    # recipe's own PLAN/BASELINE_EXCLUSIONS declarations.
+    repository.write("docs/validation.md", b"# Fixture validation\nNative recipe declares its lanes.\n")
     if agents:
         repository.write("AGENTS.md", b"# Fixture instructions\n")
     repository.write(".specify/memory/constitution.md", b"# Fixture constitution\n")
@@ -161,12 +161,12 @@ def review(state, **changes):
 
 
 class DirectedFixture:
-    def __init__(self, *, conflict=True, skip=False, agents=True, profile_skips=()):
+    def __init__(self, *, conflict=True, skip=False, agents=True):
         self.repository = DisposableRepository()
         self.stack = ExitStack()
         self.stack.callback(self.repository.close)
         self.u0, self.f0, self.endpoint, self.target = build_directed_repository(
-            self.repository, conflict=conflict, agents=agents, profile_skips=profile_skips)
+            self.repository, conflict=conflict, agents=agents)
         self.native = ScriptedNative(self.repository)
         self.native_processes = {}
         self.root = self.repository.root
@@ -247,7 +247,7 @@ class DirectedFixture:
             )).encode())
 
     def write_profile(self, **patches):
-        self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES, exclusions=APPROVED_EXCLUSIONS) | patches))
+        self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES) | patches))
 
     def write_config(self, *, omit_pair=False):
         args = self.config

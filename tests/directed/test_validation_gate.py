@@ -1,16 +1,15 @@
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from forksync.directed import controller
-from forksync.directed.validation import read_profile, validate_dispositions
-from forksync.directed.state import canonical
-from forksync.outcomes import Hold
+from forksync.directed.validation import recipe_profile
 from tests.support.directed_fixture import (
     APPROVED_EXCLUSIONS, CASE_IDENTITIES, RETIREMENT_AUTHORITY, DirectedFixture, review,
 )
 
 
-def disposition(state, *, observed="failure-0", reference="failure-0"):
+def disposition(state, *, observed="unit-failure-0", reference="unit-failure-0"):
     return dict(receipt_id=state["latest_validation"]["receipt_id"], observation_id=observed,
                 kind="inherited_preexisting", reference_receipt_id="f0", reference_observation_id=reference)
 
@@ -66,7 +65,7 @@ class ValidationGateTests(unittest.TestCase):
                 fixture.write_profile(failures=candidate)
                 code, result = fixture.command("init")
                 self.assertEqual(code, 1, result)
-                reference_observation = "failure-0" if reference else "excluded-native"
+                reference_observation = "unit-failure-0" if reference else "excluded-native"
                 fixture.native.steps.append(lambda state: review(
                     state, validation_dispositions=[disposition(state, reference=reference_observation)]))
                 code, result = fixture.command("run")
@@ -90,13 +89,12 @@ class ValidationGateTests(unittest.TestCase):
     def test_profile_gaps_are_not_eligible_for_review_waivers(self):
         for patches in (
             {"receipt_patch": {"status": "HOLD", "error": "setup failed"}},
-            {"receipt_patch": {"invalidated_exclusions": ["no longer applicable"]}},
+            {"receipt_patch": {"baseline_exclusions": [], "invalidated_exclusions": []}},
             {"omit_commands": True},
             {"stop_before_lanes": True},
-            {"omit_members": ["observations"]},
-            {"command_patch": {"selection": {"identities": [], "missing": [], "unexpected": []}}},
-            {"command_patch": {"selection": {"identities": CASE_IDENTITIES, "missing": ["first"], "unexpected": []}}},
-            {"command_patch": {"failure_ids": []}, "failures": [CASE_IDENTITIES[0]]},
+            {"command_patch": {"counts": {"pass": 99, "fail": 0, "skip": 0}}},
+            {"omit_identity_lines": [CASE_IDENTITIES[1]]},
+            {"failures": [CASE_IDENTITIES[0]], "hide_failure_lines": True},
             {"actual_exit": 1},
             {"receipt_patch": {"recipe_sha256": "a" * 64}},
             {"receipt_patch": {"source": {"head": "a" * 40, "tree": "b" * 40}}},
@@ -107,7 +105,7 @@ class ValidationGateTests(unittest.TestCase):
                 code, result = fixture.command("run")
                 self.assertEqual(code, 3, result)
                 receipt_patch = patches.get("receipt_patch", {})
-                unknown = patches.get("omit_commands") or {"source", "recipe_sha256"} & receipt_patch.keys()
+                unknown = patches.get("omit_commands") or "source" in receipt_patch
                 self.assertEqual(result["blocker"]["code"],
                                  "DIRECTED_VALIDATION_WRITER_UNKNOWN" if unknown else "DIRECTED_VALIDATION_INCOMPLETE")
                 self.assertEqual(fixture.destination(), fixture.f0)
@@ -145,7 +143,7 @@ class ValidationGateTests(unittest.TestCase):
             {"command_patch": {"cleanup_errors": ["native lane group still active"]}},
             {"receipt_patch": {"stability_server": {"cleanup_errors": ["server group still active"]}}},
             {"omit_commands": True},
-            {"finalization_patch": {"commands_sha256": "0" * 64}},
+            {"command_patch": {"sha256": "0" * 64}},
             {"corrupt_command_log": True},
         ):
             with self.subTest(patches=patches), DirectedFixture(conflict=False, skip=True) as fixture:
@@ -168,7 +166,7 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertEqual(resumed["consumption"]["validation_runs"], 1)
                 self.assertEqual(fixture.destination(), fixture.f0)
 
-    def test_source_specific_discovery_preserves_fork_and_upstream_coverage(self):
+    def test_source_specific_native_coverage_preserves_fork_and_upstream_coverage(self):
         a, b, c = CASE_IDENTITIES
         for scenario in ("union", "lost", "skipped", "unexecuted", "equivalent"):
             with self.subTest(scenario=scenario), DirectedFixture(conflict=False, skip=True) as fixture:
@@ -180,7 +178,7 @@ class ValidationGateTests(unittest.TestCase):
                     "union": {"identities": [a, b, c]},
                     "lost": {"identities": [a, c]},
                     "skipped": {"identities": [a, b, c], "skips": [b]},
-                    "unexecuted": {"identities": [a, b, c], "executed_identities": [a, c]},
+                    "unexecuted": {"identities": [a, b, c], "omit_identity_lines": [b]},
                     "equivalent": {"identities": [a, c, replacement]},
                 }[scenario])
 
@@ -203,25 +201,22 @@ class ValidationGateTests(unittest.TestCase):
                                      if scenario == "unexecuted" else "DIRECTED_COVERAGE_UNACCOUNTED")
                 self.assertEqual(result["last_validation"]["exit_code"], 0)
 
-    def test_native_report_basis_without_independent_discovery(self):
-        # A lane whose runner has no independent pre-execution listing (Bun)
-        # is accounted from its hashed native report. That is not discovery:
-        # the internal selection records no discovered inventory for it.
+    def test_native_log_selection_completeness_and_limitations(self):
+        # A Bun lane whose log lists every result supports exact coverage
+        # accounting. A suppressed-pass log (as with --only-failures) keeps
+        # exact failures and counts but records the limitation explicitly
+        # instead of inventing passing identities.
         a, b, c = CASE_IDENTITIES
         for scenario, patches, expected_code, blocker in (
-            ("complete", {"basis": "native-report"}, 0, None),
-            ("missing_report", {"basis": "native-report", "omit_report_member": True}, 3, "DIRECTED_VALIDATION_INCOMPLETE"),
-            ("corrupt_report", {"basis": "native-report", "corrupt_report": True}, 3, "DIRECTED_VALIDATION_INCOMPLETE"),
-            ("omitted_report", {"basis": "native-report", "omit_report": True}, 3, "DIRECTED_VALIDATION_INCOMPLETE"),
-            ("unaccounted_filtering", {"basis": "native-report",
-                                       "identities": [*CASE_IDENTITIES, {"file": "filtered.test.ts", "name": "unknown"}],
-                                       "failures": []}, 3, "DIRECTED_VALIDATION_INCOMPLETE"),
+            ("complete", {}, 0, None),
+            ("suppressed_passes", {"suppress_pass_lines": True}, 0, None),
+            ("missing_log", {"omit_log_member": True}, 3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"),
+            ("unidentified_failure", {"failures": [a], "hide_failure_lines": True},
+             3, "DIRECTED_VALIDATION_INCOMPLETE"),
+            ("lost_coverage", {"identities": [a, c]}, 3, "DIRECTED_COVERAGE_UNACCOUNTED"),
         ):
             with self.subTest(scenario=scenario), DirectedFixture(conflict=False, skip=True) as fixture:
-                if scenario == "unaccounted_filtering":
-                    unknown = patches["identities"][-1]
-                    patches = dict(patches, filtered_identities=[unknown])
-                fixture.write_profile(**{"identities": CASE_IDENTITIES} | patches)
+                fixture.write_profile(**({"identities": CASE_IDENTITIES} | patches))
                 self.assertEqual(fixture.command("init")[0], 1)
                 fixture.native.steps.append(review)
                 code, result = fixture.command("run")
@@ -229,64 +224,67 @@ class ValidationGateTests(unittest.TestCase):
                 if blocker:
                     self.assertEqual(result["blocker"]["code"], blocker, result)
                     self.assertEqual(fixture.destination(), fixture.f0)
-                    self.assertFalse(result["last_validation"]["execution_complete"])
-                    self.assertTrue(result["last_validation"]["gaps"])
-                    if scenario in ("missing_report", "corrupt_report"):
-                        # Incomplete but stopped: cleanup is established.
+                    if scenario == "lost_coverage":
+                        # Execution is complete; the missing identity is a
+                        # coverage difference for ACCEPT to account for.
+                        self.assertTrue(result["last_validation"]["execution_complete"])
+                        self.assertEqual(list(result["last_validation"]["coverage_changes"].values())[0]["kind"], "removed")
+                    else:
+                        self.assertFalse(result["last_validation"]["execution_complete"])
+                    self.assertTrue(result["last_validation"]["gaps"] or result["last_validation"]["coverage_changes"])
+                    if scenario == "unidentified_failure":
                         self.assertTrue(result["last_validation"]["writers_reconciled"])
+                        self.assertTrue(any("identified Bun failures" in gap
+                                            for gap in result["last_validation"]["gaps"]))
                 else:
                     self.assertNotEqual(fixture.destination(), fixture.f0)
                     self.assertTrue(result["last_validation"]["execution_complete"], result["last_validation"])
                     selection = result["last_validation"]["selection"]["unit"]
-                    self.assertEqual(selection["basis"], "native-report")
-                    self.assertIsNone(selection["discovered"])
+                    if scenario == "complete":
+                        self.assertTrue(selection["complete"])
+                        self.assertEqual(selection["limitations"], [])
+                        self.assertEqual(selection["executed"], CASE_IDENTITIES)
+                    else:
+                        self.assertFalse(selection["complete"])
+                        self.assertTrue(selection["limitations"])
+                        self.assertIsNone(selection["discovered"])
                     self.assertEqual(result["last_validation"]["coverage_changes"], {})
 
-    def test_native_report_failure_evidence_and_lost_reference_coverage(self):
-        first, second, third = CASE_IDENTITIES
+    def test_native_log_failure_evidence_is_exact(self):
+        first = CASE_IDENTITIES[0]
         with DirectedFixture(conflict=False, skip=True) as fixture:
             fixture.reference(first)
-            fixture.write_profile(basis="native-report", failures=[first], failure_evidence="report")
+            fixture.write_profile(failures=[first])
             self.assertEqual(fixture.command("init")[0], 1)
             fixture.native.steps.append(lambda state: review(
                 state, validation_dispositions=[disposition(state)]))
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             failures = result["last_validation"]["failures"]
-            failure = failures[0] if isinstance(failures, list) else failures["failure-0"]
-            self.assertEqual(failure["raw_member"], "native-report.xml")
+            failure = failures[0] if isinstance(failures, list) else failures["unit-failure-0"]
+            self.assertEqual(failure["raw_member"], "logs/unit.log")
             self.assertEqual(failure["test_identity"], first)
 
+    def test_changed_exclusion_blob_reactivates_coverage_without_a_gap(self):
+        # Active exclusion subsets may differ per source: an entry whose blob
+        # changed is invalidated (eligible again), not an execution gap, as
+        # long as active+invalidated still partition the recipe policy.
         with DirectedFixture(conflict=False, skip=True) as fixture:
-            fixture.write_profile(basis="native-report", identities=[first, third])
-            self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
-            code, result = fixture.command("run")
-            self.assertEqual(code, 3, result)
-            self.assertEqual(result["blocker"]["code"], "DIRECTED_COVERAGE_UNACCOUNTED")
-            self.assertTrue(result["last_validation"]["execution_complete"])
-            self.assertEqual(list(result["last_validation"]["coverage_changes"].values())[0]["kind"], "removed")
-            self.assertEqual(fixture.destination(), fixture.f0)
-
-    def test_native_report_filtering_requires_exact_approved_exclusion(self):
-        approved = APPROVED_EXCLUSIONS[0]["test_identity"]
-        with DirectedFixture(conflict=False, skip=True) as fixture:
-            fixture.write_profile(basis="native-report", identities=[*CASE_IDENTITIES, approved],
-                                  filtered_identities=[approved])
+            fixture.write_profile(receipt_patch={"baseline_exclusions": [],
+                                                 "invalidated_exclusions": APPROVED_EXCLUSIONS})
             self.assertEqual(fixture.command("init")[0], 1)
             fixture.native.steps.append(review)
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             self.assertTrue(result["last_validation"]["execution_complete"], result["last_validation"]["gaps"])
-            self.assertNotIn(approved, result["last_validation"]["selection"]["unit"]["executed"])
 
-    def test_native_report_todo_is_preserved_and_needs_approved_skip(self):
+    def test_native_log_todo_is_preserved_and_not_new_when_reference_skipped_it(self):
         _, second, _ = CASE_IDENTITIES
         todo_skip = {"test_identity": second, "outcome": "todo"}
-        with DirectedFixture(conflict=False, skip=True, profile_skips=[second]) as fixture:
+        with DirectedFixture(conflict=False, skip=True) as fixture:
             fixture.frozen_references(skips=[todo_skip])
             fixture.write_config()
-            fixture.write_profile(basis="native-report", skips=[todo_skip])
+            fixture.write_profile(skips=[todo_skip])
             self.assertEqual(fixture.command("init")[0], 1)
             fixture.native.steps.append(review)
             code, result = fixture.command("run")
@@ -295,39 +293,17 @@ class ValidationGateTests(unittest.TestCase):
             self.assertEqual(unit["skipped"], [todo_skip])
             self.assertIn(second, unit["executed"])
             self.assertNotIn(second, unit["passed"])
-
-        # The same todo was already skipped in the reference inventory, so it
-        # is not newly skipped coverage even where the historically derived
-        # approved-skips list does not name it.
-        with DirectedFixture(conflict=False, skip=True) as fixture:
-            fixture.frozen_references(skips=[{"test_identity": second, "outcome": "todo"}])
-            fixture.write_config()
-            fixture.write_profile(basis="native-report",
-                                  skips=[{"test_identity": second, "outcome": "todo"}])
-            self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
-            code, result = fixture.command("run")
-            self.assertEqual(code, 0, result)
             self.assertEqual(result["last_validation"]["coverage_changes"], {})
 
-    def test_strict_success_lane_failure_cannot_be_inherited_waived(self):
-        profile = dict(commands={"lint": dict(kind="indivisible", skips=[], strict_success=True)},
-                       setup=[], exclusions=[], tools={})
-        parsed = read_profile(b"```forksync-validation-profile\n" + canonical(profile).encode() + b"\n```\n")
-        self.assertTrue(parsed["commands"]["lint"]["strict_success"])
-        failure = dict(command_id="lint", test_identity={"command": "lint"})
-        receipt = dict(receipt_id="receipt", execution_complete=True, gaps=[], failures={"failure-0": failure})
-        authority = dict(
-            config=dict(accepted_fork="f" * 40, endpoint="e" * 40,
-                        validation=dict(policy=dict(allow_inherited_preexisting=True, qualification={}))),
-            profile=parsed,
-            references={"f0": dict(candidate_commit="f" * 40, failures={"failure-0": failure})},
-        )
-        with self.assertRaises(Hold) as raised:
-            validate_dispositions(receipt, [dict(
-                receipt_id="receipt", observation_id="failure-0", kind="inherited_preexisting",
-                reference_receipt_id="f0", reference_observation_id="failure-0")], authority)
-        self.assertEqual(raised.exception.code, "DIRECTED_DISPOSITION_INVALID")
+    def test_recipe_profile_derives_inventory_from_recipe_declarations(self):
+        source = (Path(__file__).parents[1] / "support" / "directed_recipe.py").read_bytes()
+        profile = recipe_profile(source)
+        self.assertEqual(profile["commands"], {"unit": {"kind": "bun", "cwd": ".", "skips": []}})
+        self.assertEqual(profile["exclusions"], APPROVED_EXCLUSIONS)
+        self.assertEqual(profile["profile_exclusions"], [])
+        self.assertEqual(profile["setup"], [])
+        with self.assertRaises(ValueError):
+            recipe_profile(b"PLAN = [{'id': 'x'}]\n")
 
     def test_future_only_coverage_is_not_required_at_endpoint(self):
         a, b, c = CASE_IDENTITIES

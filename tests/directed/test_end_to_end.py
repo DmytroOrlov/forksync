@@ -66,7 +66,7 @@ class DirectedEndToEnd(unittest.TestCase):
                 ref = state["reference_evidence"]["f0"]
                 self.assertEqual(ref["candidate_commit"], fixture.f0)
                 self.assertEqual(ref["candidate_tree"], fixture.repository.rev_parse(fixture.f0 + "^{tree}"))
-                self.assertEqual(ref["failure_observation_ids"], ["failure-0"])
+                self.assertEqual(ref["failure_observation_ids"], ["unit-failure-0"])
                 self.assertTrue(Path(ref["archive"]).is_file())
                 latest = state["latest_validation"]
                 self.assertEqual(latest["candidate_commit"], state["final_candidate"]["commit"])

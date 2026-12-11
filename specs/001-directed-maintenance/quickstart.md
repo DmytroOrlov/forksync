@@ -18,8 +18,9 @@ Fixture: real git repo with U0/F0/E/T and a textual conflict
 (`tests.support.git_fixture` pattern + `tests/support/directed_fixture.py`),
 real `RepositoryLock`/SQLite/receipts, scripted fake native client whose
 IMPLEMENT turn actually edits files and whose ACCEPT turn returns scripted
-envelopes. A tiny fake Python recipe emits a fixture archive
-(`receipt.json`/`commands.json` and exact `observations.json`, as specified in the validation contract).
+envelopes. A tiny fake Python recipe emits a fixture archive in the
+project's original native shape (`receipt.json`/`commands.json` plus a Bun
+log), as specified in the validation contract.
 
 | # | Scenario | Decisive assertion |
 |---|---|---|

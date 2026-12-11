@@ -102,9 +102,10 @@ unless the only difference is an explicit `--replace-model` amendment.
 - Limits are positive; `max_model_turns`/`max_validation_runs` are required
   (explicit operator budget, FR-016); `max_active_seconds` optional.
 - Reference receipts: regular files, hashes and exact candidate commit/tree
-  verified at init. `observations_path`/hash are both null when observations
-  are in the archive; otherwise the separate project-generated inventory must
-  bind to that exact archive. They are correlation inputs only, never waivers.
+  verified at init, in the recipe's original native shape. Required lanes
+  and exclusions are derived at freeze from the frozen recipe's own
+  declarations; approved tool identities are taken from the qualified F0
+  reference receipt. They are correlation inputs only, never waivers.
   Operator qualification must bind the actual starting pair, E and applicable
   references/approved scope; absent material qualification blocks a real
   dispatch or promotion. Exact unchanged exclusions remain in frozen recipe,

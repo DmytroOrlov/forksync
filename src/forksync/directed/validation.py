@@ -1,8 +1,22 @@
-"""Execute the approved recipe and correlate factual native observations."""
+"""Execute the approved recipe and correlate factual native observations.
+
+The maintained project owns execution and its native receipt shape
+(``receipt.json``/``commands.json``, native logs and Playwright reports).
+ForkSync derives the required lane inventory from the frozen recipe's own
+declarations and extracts only factual observations — exact failures,
+native counts, and whatever selection identities the native records
+actually carry. Where a runner's log suppresses passing identities (Bun
+``--only-failures``), that limitation is recorded explicitly; ForkSync never
+invents an inventory, runs tests a second time, or requires the project to
+implement a ForkSync-specific protocol. Semantic adequacy of the available
+evidence belongs to independent ACCEPT.
+"""
 
 from io import BytesIO
+import ast
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import signal
 import stat
@@ -15,32 +29,67 @@ from ..runtime.native import observe_process
 from .state import canonical, digest, hold, identity, read_evidence, unique_json
 
 
-def read_profile(authority):
-    blocks = re.findall(rb"^\x60\x60\x60forksync-validation-profile\n(.*?)^\x60\x60\x60[ \t]*$", authority, re.M | re.S)
-    if len(blocks) != 1:
-        raise ValueError("validation authority must contain one qualified forksync-validation-profile inventory")
-    profile = unique_json(blocks[0])
-    required = {"commands", "setup", "exclusions", "tools"}
-    if not isinstance(profile, dict) or not required <= set(profile) <= required | {"profile_exclusions"}:
-        raise ValueError("invalid qualified validation profile policy")
-    profile.setdefault("profile_exclusions", [])
-    commands = profile["commands"]
-    if not isinstance(commands, dict) or not commands or not isinstance(profile["tools"], dict):
-        raise ValueError("missing independently qualified commands or tools")
-    if not isinstance(profile["setup"], list) or any(not isinstance(key, str) or not key for key in profile["setup"]):
-        raise ValueError("invalid setup inventory")
-    if len(set(profile["setup"])) != len(profile["setup"]) or set(profile["setup"]) & commands.keys():
-        raise ValueError("duplicate qualified commands")
-    if not all(isinstance(profile[key], list) for key in ("exclusions", "profile_exclusions")):
-        raise ValueError("invalid exclusion inventory")
-    for command in commands.values():
-        if not isinstance(command, dict) or set(command) not in ({"kind", "skips"}, {"kind", "skips", "strict_success"}):
-            raise ValueError("invalid qualified lane")
-        if command["kind"] not in {"bun", "playwright", "indivisible"} or not isinstance(command["skips"], list):
-            raise ValueError("invalid qualified lane kind or skips")
-        if "strict_success" in command and type(command["strict_success"]) is not bool:
-            raise ValueError("invalid qualified lane strict_success")
-    return profile
+def recipe_profile(recipe_bytes):
+    """Derive the required inventory from the frozen recipe's declarations.
+
+    ``PLAN``/``EXCLUSIONS``/``BASELINE_EXCLUSIONS`` are literal declarations
+    in the project-owned recipe; setup IDs are the literal ``run()`` labels
+    in its full-mode driver plus ``<lane>-inventory`` setups for Playwright
+    lanes carrying baseline exclusions. The frozen bytes are parsed, never
+    imported or executed. ``tools`` is filled in by ``freeze()`` from the
+    qualified F0 reference receipt.
+    """
+    try:
+        tree = ast.parse(recipe_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, SyntaxError) as exc:
+        raise ValueError(f"frozen recipe declarations are not parseable: {exc}")
+    declarations = {}
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in {"PLAN", "EXCLUSIONS", "BASELINE_EXCLUSIONS"}):
+            try:
+                declarations[node.targets[0].id] = ast.literal_eval(node.value)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"frozen recipe declaration {node.targets[0].id} is not literal: {exc}")
+    plan = declarations.get("PLAN")
+    exclusions = declarations.get("EXCLUSIONS")
+    baseline = declarations.get("BASELINE_EXCLUSIONS")
+    if not isinstance(plan, list) or not plan or not isinstance(exclusions, list) or not isinstance(baseline, list):
+        raise ValueError("frozen recipe must declare PLAN, EXCLUSIONS and BASELINE_EXCLUSIONS")
+    commands = {}
+    for lane in plan:
+        if not isinstance(lane, dict) or not {"id", "cwd", "argv", "kind"} <= set(lane):
+            raise ValueError("frozen recipe PLAN lane is malformed")
+        if (not isinstance(lane["id"], str) or not lane["id"] or lane["id"] in commands
+                or not isinstance(lane["cwd"], str) or not isinstance(lane["argv"], list)
+                or lane["kind"] not in {"bun", "playwright", "generated", "rule-tests"}):
+            raise ValueError("frozen recipe PLAN lane is malformed")
+        commands[lane["id"]] = {"kind": lane["kind"], "cwd": lane["cwd"], "skips": []}
+    for entry in baseline:
+        if (not isinstance(entry, dict) or not {"lane", "path", "blob", "titles"} <= set(entry)
+                or entry["lane"] not in commands):
+            raise ValueError("frozen recipe BASELINE_EXCLUSIONS entry is malformed")
+    setup = []
+    full = next((node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "full"), None)
+    if full is not None:
+        for node in ast.walk(full):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "run"
+                    and node.args and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str) and node.args[0].value not in setup):
+                setup.append(node.args[0].value)
+            if isinstance(node, ast.For) and isinstance(node.iter, (ast.List, ast.Tuple)):
+                for item in node.iter.elts:
+                    if (isinstance(item, ast.Tuple) and item.elts and isinstance(item.elts[0], ast.Constant)
+                            and isinstance(item.elts[0].value, str) and item.elts[0].value not in setup):
+                        setup.append(item.elts[0].value)
+    for lane_id, lane in commands.items():
+        if lane["kind"] == "playwright" and any(entry["lane"] == lane_id for entry in baseline):
+            inventory = f"{lane_id}-inventory"
+            if inventory not in setup:
+                setup.append(inventory)
+    return {"commands": commands, "setup": setup, "exclusions": baseline,
+            "profile_exclusions": exclusions, "tools": {}}
 
 
 def _members(archive):
@@ -62,11 +111,114 @@ def _count(value):
     return value
 
 
-def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None, observations=None):
-    """Cross-check receipt-layer inventories against the frozen profile and native records."""
+def _bun_results(text, lane_cwd):
+    """(identity, outcome) per printed Bun result line, in log order.
+
+    Header lines name the current file; the trailing ``N tests reached/skipped``
+    recap sections repeat names without file attribution and are ignored.
+    """
+    results = []
+    current = None
+    recap = False
+    for line in text.splitlines():
+        if re.match(r"^\d+ tests (failed|skipped):\s*$", line):
+            recap = True
+            continue
+        if recap:
+            continue
+        header = re.match(r"^(\S+\.(?:ts|tsx|js|jsx|mts|cts|mjs|cjs)):\s*$", line)
+        if header:
+            current = header.group(1)
+            continue
+        result = re.match(r"^\((pass|fail|skip|todo)\)\s+(.+?)(?:\s+\[[^\]]*\])?\s*$", line)
+        if result and current:
+            joined = posixpath.normpath(posixpath.join(lane_cwd, current)) if lane_cwd not in ("", ".") \
+                else posixpath.normpath(current)
+            outcome = {"pass": "passed", "fail": "failed", "skip": "skipped", "todo": "todo"}[result.group(1)]
+            results.append(({"file": joined.removeprefix("./"), "name": result.group(2)}, outcome))
+    return results
+
+
+def _playwright_results(report, lane_cwd):
+    """(internal key, identity, outcome, detail) per test in a native JSON report."""
+    results = []
+    root_dir = report.get("config", {}).get("rootDir")
+
+    def repo_file(spec_file):
+        if not root_dir:
+            raise ValueError("native Playwright report lacks rootDir")
+        candidate = Path(root_dir) / spec_file
+        for ancestor in [Path(root_dir), *Path(root_dir).parents]:
+            try:
+                relative = candidate.relative_to(ancestor).as_posix()
+            except ValueError:
+                continue
+            if lane_cwd in ("", ".") or relative == lane_cwd or relative.startswith(lane_cwd.rstrip("/") + "/"):
+                return relative
+        raise ValueError("native Playwright report file is outside the lane checkout")
+
+    def visit(suite, titles=()):
+        for spec in suite.get("specs", []):
+            for test in spec["tests"]:
+                key = (test["projectName"], spec["file"], (*titles, spec["title"]))
+                ident = {"project": test["projectName"], "file": repo_file(spec["file"]),
+                         "title_path": [*titles, spec["title"]]}
+                outcome = {"expected": "passed", "skipped": "skipped", "flaky": "flaky",
+                           "unexpected": "failed"}.get(test.get("status"))
+                if outcome is None:
+                    raise ValueError("native Playwright report has an unknown test status")
+                detail = ""
+                if outcome in ("failed", "flaky"):
+                    messages = []
+                    for item in test.get("results", []):
+                        for error in item.get("errors", []):
+                            if error.get("message"):
+                                messages.append(error["message"])
+                        if item.get("error", {}).get("message"):
+                            messages.append(item["error"]["message"])
+                    detail = "\n".join(messages).strip()
+                results.append((key, ident, outcome, detail))
+        for child in suite.get("suites", []):
+            visit(child, (*titles, child["title"]))
+
+    for suite in report["suites"]:
+        visit(suite)
+    return results
+
+
+def _rule_records(text):
+    rules = [{"name": match.group(2), "outcome": "passed" if match.group(1) == "PASS" else "failed"}
+             for match in re.finditer(r"^(PASS|FAIL)\s+(\S+)", text, re.M)]
+    aggregate = re.search(r"test result:\s*\w+\.\s*(\d+) passed;\s*(\d+) failed;", text)
+    counts = None
+    if aggregate:
+        counts = {"passed": int(aggregate.group(1)), "failed": int(aggregate.group(2))}
+    return rules, counts
+
+
+def _report_member(command, members):
+    raw = (command.get("environment") or {}).get("PLAYWRIGHT_JSON_OUTPUT_FILE")
+    if not raw:
+        return None
+    base = PurePosixPath(raw).name
+    direct = f"reports/{base}"
+    if direct in members:
+        return direct
+    matches = [name for name in members if name.endswith("/" + base)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None):
+    """Extract factual observations from one project-native receipt archive.
+
+    The archive carries only the recipe's existing records; ForkSync derives
+    failures, available selection and counts from those native logs/reports
+    and cross-checks them against the recipe-derived frozen inventory.
+    """
     gaps = []
     failures = {}
-    result = dict(failures=failures, gaps=gaps, exclusions=[], selected_commands=[], exit_code=exit_code, cleanup_verified=False, selection={})
+    result = dict(failures=failures, gaps=gaps, exclusions=[], selected_commands=[],
+                  exit_code=exit_code, cleanup_verified=False, selection={})
     try:
         with ZipFile(BytesIO(raw)) as archive:
             members = _members(archive)
@@ -79,272 +231,283 @@ def extract_archive(raw, profile, commit, tree, recipe_sha256, *, exit_code=None
                     raise ValueError(f"raw record hash differs for {name}")
 
             receipt = load("receipt.json")
-            command_bytes = archive.read(members["commands.json"])
-            commands = unique_json(command_bytes)
-            # The outer wrapper and its native lanes can own different groups.
-            # Only the approved recipe can attest cleanup of the lanes it launched.
-            stability = receipt.get("stability_server")
-            finalization = receipt.get("native_finalization")
-            expected_commands = set(profile["commands"]) | set(profile["setup"])
-            recorded_ids = [command["id"] for command in commands] if isinstance(commands, list) else []
-            finalized = (
-                isinstance(commands, list)
-                and isinstance(finalization, dict)
-                and finalization == {"commands_sha256": digest(command_bytes),
-                                     "stability_server_launched": stability is not None,
-                                     "not_launched": sorted(expected_commands - set(recorded_ids))}
-                and finalization["stability_server_launched"] is (stability is not None)
-                and receipt.get("source") == {"head": commit, "tree": tree}
-                and receipt.get("recipe_sha256") == recipe_sha256
-                and receipt.get("cleanup_errors", []) == []
-                and (stability is None or stability.get("cleanup_errors") == [])
-                and all(command.get("cleanup_errors") == [] and command.get("source") == receipt["source"]
-                        for command in commands)
-            )
-            if finalized:
-                if archive.testzip() is not None:
-                    raise ValueError("archive member failed ZIP integrity verification")
-                if len(set(recorded_ids)) != len(recorded_ids):
-                    raise ValueError("duplicate native command in finalization")
-                for command in commands:
-                    check_raw(command["log"], command["sha256"])
-                result["cleanup_verified"] = True
-            inventory = observations if observations is not None else load("observations.json")
-            result["observations"] = inventory
+            commands = unique_json(archive.read(members["commands.json"]))
+            if not isinstance(commands, list):
+                raise ValueError("missing native command records")
+            if archive.testzip() is not None:
+                raise ValueError("archive member failed ZIP integrity verification")
             expected_lanes = profile["commands"]
-            reported = inventory["expected_commands"]
-            if not isinstance(reported, list) or sorted(reported) != sorted(expected_lanes):
-                gaps.append("reported lanes differ from approved profile")
-            if not isinstance(inventory["gaps"], list):
-                raise ValueError("missing factual gap inventory")
-            gaps.extend(inventory["gaps"])
             code = receipt["exit"]
             if result["exit_code"] is None:
                 result["exit_code"] = code
             if (type(code) is not int or code < 0 or (exit_code is not None and exit_code != code)
-                    or receipt["source"] != {"head": commit, "tree": tree}
-                    or receipt["recipe_sha256"] != recipe_sha256
-                    or receipt["status"] != "NATIVE_PROFILE_RESULTS_COLLECTED"
-                    or receipt["pending"] != [] or receipt.get("error")
-                    or receipt.get("invalidated_exclusions") or receipt.get("cleanup_errors")
-                    or receipt.get("stability_server", {}).get("cleanup_errors")
-                    or receipt.get("tools") != profile["tools"]):
+                    or receipt.get("source") != {"head": commit, "tree": tree}
+                    or receipt.get("recipe_sha256") != recipe_sha256
+                    or receipt.get("status") != "NATIVE_PROFILE_RESULTS_COLLECTED"
+                    or receipt.get("pending") != [] or receipt.get("error")
+                    or receipt.get("tools") != profile.get("tools", {})):
                 gaps.append("receipt identity, native completion, or tool identity differs")
-            exclusions = receipt["baseline_exclusions"]
+            baseline = receipt.get("baseline_exclusions")
+            invalidated = receipt.get("invalidated_exclusions", [])
             profile_exclusions = receipt.get("exclusions", [])
-            result["exclusions"] = {"baseline": exclusions, "profile": profile_exclusions}
-            if exclusions != profile["exclusions"] or profile_exclusions != profile.get("profile_exclusions", []):
-                gaps.append("excluded coverage differs from the qualified profile")
-            for item in inventory["failures"]:
-                if (not isinstance(item["id"], str) or not item["id"] or item["id"] in failures
-                        or item["command_id"] not in expected_lanes
-                        or not isinstance(item["test_identity"], dict) or not item["test_identity"]
-                        or item["outcome"] not in {"failed", "unexpected", "flaky"}
-                        or not item["detail"] or not item["raw_locator"]):
-                    raise ValueError("invalid failed observation")
-                check_raw(item["raw_member"], item["raw_sha256"])
-                failures[item["id"]] = item
-            if not isinstance(commands, list):
-                raise ValueError("missing native command records")
+            result["exclusions"] = {"baseline": baseline, "invalidated": invalidated,
+                                    "profile": profile_exclusions}
+            canon = lambda items: sorted(canonical(item) for item in items) if isinstance(items, list) else None
+            if (not isinstance(baseline, list) or not isinstance(invalidated, list)
+                    or canon(baseline + invalidated) != canon(profile["exclusions"])
+                    or len({canonical(item) for item in baseline} & {canonical(item) for item in invalidated})
+                    or profile_exclusions != profile.get("profile_exclusions", [])):
+                gaps.append("excluded coverage differs from the recipe-declared policy")
+            active_lanes = ({item["lane"] for item in baseline if isinstance(item, dict) and "lane" in item}
+                            if isinstance(baseline, list) else set())
+            by_id = {}
             seen = set()
+
+            def add_failure(lane, ident, outcome, detail, member, locator):
+                index = sum(1 for item in failures.values() if item["command_id"] == lane)
+                failures[f"{lane}-failure-{index}"] = {
+                    "id": f"{lane}-failure-{index}", "command_id": lane, "test_identity": ident,
+                    "outcome": outcome, "detail": detail or outcome, "raw_member": member,
+                    "raw_locator": locator, "raw_sha256": digest(archive.read(members[member]))}
+
+            def lane_facts(kind, complete, limitations, executed, discovered, skipped, passed, counts):
+                return {"kind": kind, "complete": complete, "limitations": limitations,
+                        "executed": executed, "discovered": discovered, "skipped": skipped,
+                        "passed": passed, "failed": [item["test_identity"] for item in failures.values()
+                                                     if item["command_id"] == current_lane],
+                        "counts": counts}
+
             for command in commands:
                 lane = command["id"]
-                if lane in seen:
-                    raise ValueError("duplicate native command")
+                if not isinstance(lane, str) or not lane or lane in seen:
+                    raise ValueError("duplicate or malformed native command")
                 seen.add(lane)
-                selected = expected_lanes.get(lane)
-                if command["source"] != receipt["source"]:
+                by_id[lane] = command
+                if command.get("source") != receipt.get("source"):
                     gaps.append(f"{lane}: native command source differs")
-                if (not isinstance(command["argv"], list) or not command["argv"]
-                        or not all(isinstance(arg, str) for arg in command["argv"])
-                        or not isinstance(command["cwd"], str) or not command["cwd"].startswith("/")
-                        or not isinstance(command["environment"], dict)
-                        or command["cleanup_errors"] != [] or command.get("timeout") or command.get("error")
-                        or type(command["exit"]) is not int or command["exit"] < 0):
+                sane = (isinstance(command.get("argv"), list) and bool(command["argv"])
+                        and all(isinstance(arg, str) for arg in command["argv"])
+                        and isinstance(command.get("cwd"), str) and command["cwd"].startswith("/")
+                        and isinstance(command.get("environment"), dict)
+                        and command.get("cleanup_errors") == [] and not command.get("timeout")
+                        and not command.get("error")
+                        and type(command.get("exit")) is int and command["exit"] >= 0)
+                if not sane:
                     gaps.append(f"{lane}: execution or cleanup incomplete")
                 check_raw(command["log"], command["sha256"])
-                if selected is None:
-                    if (lane not in profile["setup"] or command["kind"] != "setup" or command["exit"] != 0
-                            or command.get("ok") is not True or command.get("test_ok") is not True):
+                approved = expected_lanes.get(lane)
+                if approved is None:
+                    if (lane not in profile["setup"] or command.get("kind") != "setup"
+                            or command.get("exit") != 0 or command.get("ok") is not True
+                            or command.get("test_ok") is not True):
                         gaps.append(f"{lane}: unexpected or unsuccessful prerequisite")
                     continue
                 result["selected_commands"].append(lane)
-                lane_failures = [item for item in failures.values() if item["command_id"] == lane]
-                # A lane has exactly one selection basis: a genuine independent
-                # discovery record, or an explicit native-report basis bound to
-                # a hashed raw report. The latter is accounting over the actual
-                # execution report, never a manufactured discovery record.
-                discovery_map = inventory.get("discovery")
-                report_map = inventory.get("native_reports", {})
-                if not isinstance(discovery_map, dict) or not isinstance(report_map, dict):
-                    raise ValueError("missing factual discovery/native-report inventory")
-                if lane in discovery_map and lane in report_map:
-                    raise ValueError(f"{lane}: both native discovery and native-report basis supplied")
-                if lane in discovery_map:
-                    discovery = discovery_map[lane]
-                    check_raw(discovery["member"], discovery["sha256"])
-                    discovered_doc = load(discovery["member"])
-                    if discovered_doc["source"] != receipt["source"] or discovered_doc["command_id"] != lane:
-                        raise ValueError(f"{lane}: native discovery belongs to a different source or lane")
-                    discovered, report_basis = discovered_doc["identities"], None
-                elif lane in report_map:
-                    report_basis = report_map[lane]
-                    if (not isinstance(report_basis, dict) or set(report_basis) != {"basis", "member", "sha256"}
-                            or report_basis["basis"] != "native-report"):
-                        raise ValueError(f"{lane}: native-report basis is not explicit")
-                    check_raw(report_basis["member"], report_basis["sha256"])
-                    discovered = None
+                current_lane = lane
+                kind = approved["kind"]
+                gaps_before = len(gaps)
+                if command.get("kind") != kind:
+                    gaps.append(f"{lane}: native command kind differs from the recipe declaration")
+                log_text = archive.read(members[command["log"]]).decode(errors="replace")
+                if kind == "bun":
+                    parsed = _bun_results(log_text, approved["cwd"])
+                    counts = command.get("counts") if isinstance(command.get("counts"), dict) else {}
+                    cpass, cfail = _count(counts.get("pass", 0)), _count(counts.get("fail", 0))
+                    cskip, ctodo = _count(counts.get("skip", 0)), _count(counts.get("todo", 0))
+                    by_outcome = {name: [item for item, outcome in parsed if outcome == name]
+                                  for name in ("passed", "failed", "skipped", "todo")}
+                    if cfail != len(by_outcome["failed"]):
+                        gaps.append(f"{lane}: identified Bun failures do not account for the native fail count")
+                    if len(by_outcome["skipped"]) > cskip or len(by_outcome["todo"]) > ctodo:
+                        gaps.append(f"{lane}: Bun skip/todo lines exceed native counts")
+                    complete = len(by_outcome["passed"]) == cpass
+                    if by_outcome["passed"] and not complete:
+                        gaps.append(f"{lane}: Bun passing lines do not account for the native pass count")
+                    limitations = [] if complete else [
+                        f"passing identities unavailable: log lists {len(by_outcome['passed'])} of "
+                        f"{cpass} passing tests (runner suppression such as --only-failures)"]
+                    for ident in by_outcome["failed"]:
+                        add_failure(lane, ident, "failed", f"Bun failure: {ident['name']}",
+                                    command["log"], f"{ident['file']}::{ident['name']}")
+                    if (command.get("exit") != 0) != (cfail > 0):
+                        gaps.append(f"{lane}: Bun exit disagrees with native fail count")
+                    if not by_outcome["passed"] and cpass == 0 and cfail == 0 and not by_outcome["skipped"]:
+                        gaps.append(f"{lane}: zero Bun selection accounted")
+                    skipped = ([{"test_identity": item, "outcome": "skipped"} for item in by_outcome["skipped"]]
+                               + [{"test_identity": item, "outcome": "todo"} for item in by_outcome["todo"]])
+                    facts = lane_facts(kind, complete, limitations, [item for item, _ in parsed],
+                                       [item for item, _ in parsed] if complete else None,
+                                       skipped, by_outcome["passed"] if complete else [],
+                                       {"pass": cpass, "fail": cfail, "skip": cskip, "todo": ctodo})
+                elif kind == "playwright":
+                    lane_active = [item for item in baseline if isinstance(item, dict)
+                                   and item.get("lane") == lane] if isinstance(baseline, list) else []
+                    facts = _playwright_lane(archive, members, command, lane, approved, gaps,
+                                             by_id, lane_active, add_failure)
+                elif kind == "generated":
+                    ident = {"command": lane}
+                    if command.get("exit") != 0:
+                        add_failure(lane, ident, "failed", log_text[-2000:].strip() or f"{lane} exited {command['exit']}",
+                                    command["log"], lane)
+                    facts = lane_facts(kind, True, [], [ident], [ident], [], [], {"command": 1})
+                elif kind == "rule-tests":
+                    rules, aggregate = _rule_records(log_text)
+                    parsed_failed = [rule for rule in rules if rule["outcome"] == "failed"]
+                    complete = (aggregate is not None and aggregate["passed"] == len(rules) - len(parsed_failed)
+                                and aggregate["failed"] == len(parsed_failed) and bool(rules))
+                    if aggregate is None:
+                        gaps.append(f"{lane}: ast-grep aggregate counts are missing")
+                    elif not complete:
+                        gaps.append(f"{lane}: ast-grep rule records disagree with aggregate counts")
+                    if (command.get("exit") != 0) != bool(parsed_failed):
+                        gaps.append(f"{lane}: ast-grep exit disagrees with failed rules")
+                    for rule in parsed_failed:
+                        add_failure(lane, {"command": f"{lane}:{rule['name']}"}, "failed",
+                                    f"ast-grep rule failed: {rule['name']}", command["log"], f"{lane}:{rule['name']}")
+                    identities = [{"command": f"{lane}:{rule['name']}"} for rule in rules]
+                    facts = lane_facts(kind, complete, [] if complete else ["ast-grep rule inventory incomplete"],
+                                       identities, identities, [],
+                                       [{"command": f"{lane}:{rule['name']}"} for rule in rules
+                                        if rule["outcome"] == "passed"],
+                                       {"pass": aggregate["passed"] if aggregate else 0,
+                                        "fail": aggregate["failed"] if aggregate else 0})
                 else:
-                    raise ValueError(f"{lane}: missing native discovery or native-report basis")
-                approved_filtered = set()
-                if selected["kind"] == "bun":
-                    for item in profile["exclusions"]:
-                        if "test_identity" in item and item.get("command_id") == lane:
-                            approved_filtered.add(identity(item["test_identity"]))
-                        elif item.get("lane") == lane and "path" in item and "titles" in item:
-                            approved_filtered.add(identity(
-                                {"file": item["path"], "name": " > ".join(item["titles"])}))
-                result["selection"][lane] = _check_lane(
-                    archive, members, command, selected, discovered, lane_failures, gaps, check_raw,
-                    report_basis=report_basis, approved_filtered=approved_filtered)
-            discovery_map = inventory.get("discovery")
-            report_map = inventory.get("native_reports", {})
-            if (not isinstance(discovery_map, dict) or not isinstance(report_map, dict)
-                    or set(discovery_map) & set(report_map)
-                    or set(discovery_map) | set(report_map) != set(expected_lanes)):
-                gaps.append("native discovery/native-report lanes differ from the approved profile")
-            if seen != expected_commands:
-                gaps.append("native command selection is incomplete or unexpected")
+                    raise ValueError("unknown recipe lane kind")
+                lane_failed = any(item["command_id"] == lane for item in failures.values())
+                if kind == "playwright":
+                    exit_matches = (command.get("exit") == 0) == (facts["counts"].get("unexpected", 0) == 0)
+                else:
+                    exit_matches = (command.get("exit") == 0) == (not lane_failed)
+                execution_ok = len(gaps) == gaps_before and exit_matches
+                green = execution_ok and not any(item["command_id"] == lane for item in failures.values())
+                if command.get("ok") is not green or command.get("test_ok") is not green:
+                    gaps.append(f"{lane}: native ok/test_ok disagrees with the extracted execution")
+                result["selection"][lane] = facts
+            missing_lanes = set(expected_lanes) - seen
+            if missing_lanes:
+                gaps.append("native lane selection is incomplete: " + ", ".join(sorted(missing_lanes)))
+            unexpected = seen - set(expected_lanes) - set(profile["setup"])
+            if unexpected:
+                gaps.append("unexpected native commands: " + ", ".join(sorted(unexpected)))
+            required = set()
+            for setup_id in profile["setup"]:
+                base_lane = setup_id.removesuffix("-inventory")
+                if setup_id.endswith("-inventory") and base_lane in expected_lanes:
+                    if base_lane in active_lanes and base_lane in seen:
+                        required.add(setup_id)
+                else:
+                    required.add(setup_id)
+            if receipt.get("pending") == [] and not required <= seen:
+                gaps.append("setup accounting is incomplete: " + ", ".join(sorted(required - seen)))
             if ((code == 0) != (not failures)
                     or "all_selected_commands_green" in receipt
                     and receipt["all_selected_commands_green"] is not (code == 0)):
                 gaps.append("native profile exit disagrees with observed failures")
+            # Cleanup is established from the recipe's own per-command records:
+            # every launched record present, logs intact (checked above), all
+            # cleanup records empty, and any stability server stopped cleanly.
+            # A complete claim (empty pending) additionally requires every
+            # expected lane/setup record; missing records are never proof of
+            # non-launch. An incomplete but stopped run (pending lanes, all
+            # launched records clean) verifies cleanup while still gapping.
+            launched_clean = bool(
+                all(command.get("cleanup_errors") == [] and command.get("source") == receipt.get("source")
+                    for command in commands)
+                and (receipt.get("stability_server") is None
+                     or receipt["stability_server"].get("cleanup_errors") == []))
+            complete_accounting = receipt.get("pending") != [] or (
+                not (set(expected_lanes) - seen) and required <= seen)
+            result["cleanup_verified"] = launched_clean and complete_accounting
+            result["observations"] = {
+                "expected_commands": list(expected_lanes), "failures": list(failures.values()),
+                "gaps": gaps, "exclusions": result["exclusions"], "source": receipt.get("source"),
+                "exit_code": result["exit_code"], "selection": result["selection"]}
     except (BadZipFile, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         gaps.append(f"incomplete native inventory: {exc}")
     return result
 
 
-def _check_lane(archive, members, command, approved, discovered, failures, gaps, check_raw,
-                *, report_basis=None, approved_filtered=frozenset()):
-    lane = command["id"]
-    kind = command["kind"]
-    selection = command["selection"]
-    identities = identity_set(selection["identities"], kind)
-    # With a genuine discovery record the executed inventory must match it
-    # exactly. Without one (report_basis), the executed inventory is the
-    # report-derived inventory and is validated against counts, exit, the
-    # approved invocation and the frozen profile below; it is not compared
-    # against a discovery record that does not exist.
-    expected = identity_set(discovered, kind) if discovered is not None else identities
-    basis_ok = True
-    if discovered is None:
-        report = command.get("report")
-        if kind == "bun":
-            basis_ok = (
-                isinstance(report_basis, dict) and report_basis.get("basis") == "native-report"
-                and isinstance(report, dict)
-                and report.get("member") == report_basis.get("member")
-                and report.get("sha256") == report_basis.get("sha256")
-                and "--reporter=junit" in command["argv"]
-                and any(arg.startswith("--reporter-outfile=") for arg in command["argv"]))
-            if isinstance(report, dict) and report.get("member") == (report_basis or {}).get("member"):
-                check_raw(report["member"], report["sha256"])
-        elif kind == "playwright":
-            basis_ok = (
-                isinstance(report_basis, dict) and report_basis.get("basis") == "native-report"
-                and isinstance(report, dict)
-                and report.get("member") == report_basis.get("member")
-                and report.get("sha256") == report_basis.get("sha256"))
-        elif kind == "indivisible":
-            basis_ok = (
-                isinstance(report_basis, dict) and report_basis.get("basis") == "native-report"
-                and identities == {identity({"command": lane})}
-                and (report_basis or {}).get("member") == command["log"]
-                and (report_basis or {}).get("sha256") == command["sha256"])
-    failure_ids = [item["id"] for item in failures]
-    failed_tests = [identity(item["test_identity"]) for item in failures]
-    skipped_tests = [identity(item.get("test_identity", item)) for item in command["skips"]]
-    raw_locations = {(item["raw_member"], identity(item["raw_locator"])) for item in failures}
-    if (kind != approved["kind"] or not expected or identities != expected or not basis_ok
-            or selection["missing"] or selection["unexpected"] or selection.get("error")
-            or not set(failed_tests + skipped_tests) <= identities
-            or set(failed_tests) & set(skipped_tests)
-            or len(failed_tests) != len(set(failed_tests)) or len(skipped_tests) != len(set(skipped_tests))
-            or len(raw_locations) != len(failures)
-            or sorted(command["failure_ids"]) != sorted(failure_ids)):
-        gaps.append(f"{lane}: selection, skips, or failure inventory differs")
-    zero_exit_with_observed_failure = False
-    filtered = _count(command["counts"].get("filtered", 0)) if kind == "bun" and isinstance(command.get("counts"), dict) else 0
-    filtered_tests = selection.get("filtered", [])
-    if filtered or filtered_tests:
-        # Filtering removes cases from the executed inventory. Only the exact
-        # positively established approved exclusions, with a matching native
-        # filtered count, may be removed; any other filtering is a gap.
-        filtered_ids = identity_set(filtered_tests, kind) if filtered_tests else set()
-        if (kind != "bun" or filtered != len(filtered_tests) or not filtered_ids
-                or filtered_ids & identities or filtered_ids != set(approved_filtered)):
-            gaps.append(f"{lane}: native filtering is not accounted for by an approved exclusion")
-    if kind == "bun":
-        counts = command["counts"]
-        if isinstance(command.get("report"), dict):
-            check_raw(command["report"]["member"], command["report"]["sha256"])
-        todo = _count(counts.get("todo", 0))
-        observed = (_count(counts["pass"]) + _count(counts["fail"])
-                    + _count(counts.get("skip", 0)) + todo)
-        failed = counts["fail"]
-        # Skips and todos are both selected-but-not-executed; the recipe
-        # preserves which is which in each skips entry's outcome.
-        skipped = counts.get("skip", 0) + todo
-    elif kind == "playwright":
-        report = command["report"]
-        check_raw(report["member"], report["sha256"])
-        stats = command["stats"]
-        native = unique_json(archive.read(members[report["member"]]))["stats"]
-        if stats != native:
-            gaps.append(f"{lane}: report and native counts disagree")
-        unexpected = _count(stats["unexpected"])
-        flaky = _count(stats["flaky"])
-        failed = unexpected + flaky
-        # Playwright can report retries as flaky while returning exit zero.
-        zero_exit_with_observed_failure = not unexpected and bool(flaky)
-        skipped = _count(stats["skipped"])
-        observed = _count(stats["expected"]) + failed + skipped
-    elif kind == "indivisible":
-        observed, skipped, failed = 1, 0, int(command["exit"] != 0)
-    else:
-        raise ValueError("unknown native command kind")
-    exit_matches = (command["exit"] != 0) == bool(failed) or (
-        command["exit"] == 0 and zero_exit_with_observed_failure)
-    if (observed != len(identities) or skipped != len(command["skips"]) or failed != len(failures)
-            or observed <= skipped or not exit_matches):
-        gaps.append(f"{lane}: native counts or exit disagree with observation inventory")
-    # An unsuccessful native lane needs its own executed red observations.
-    # An unrelated lane being red cannot explain an unsuccessful lane.
-    green = not failures
-    if command.get("ok") is not green or command.get("test_ok") is not green:
-        gaps.append(f"{lane}: native ok/test_ok disagrees with the accounted execution")
-    for failure in failures:
-        expected = ({"file", "name"} if kind == "bun" else {"project", "file", "title_path"}
-                    if kind == "playwright" else {"command"})
-        raw_members = {command["log"]}
-        if kind == "playwright":
-            raw_members.add(command["report"]["member"])
-        elif kind == "bun" and isinstance(command.get("report"), dict):
-            # Bun failure evidence may reference its verified JUnit report
-            # (hash-checked above) as well as the console log.
-            raw_members.add(command["report"]["member"])
-        if set(failure["test_identity"]) != expected or failure["raw_member"] not in raw_members:
-            gaps.append(f"{lane}: failed observation lacks exact native identity or evidence")
+def _playwright_lane(archive, members, command, lane, approved, gaps, by_id, active_entries, add_failure):
+    def incomplete(limitations):
+        return {"kind": "playwright", "complete": False, "limitations": limitations,
+                "executed": [], "discovered": None, "skipped": [], "passed": [], "failed": [],
+                "counts": {}}
 
-
-    return {"discovered": discovered, "executed": selection["identities"], "skipped": command["skips"],
-            "basis": "discovery" if discovered is not None else "native-report",
-            "passed": [item for item in selection["identities"] if identity(item) not in failed_tests + skipped_tests]}
+    member = _report_member(command, members)
+    if member is None:
+        gaps.append(f"{lane}: missing native Playwright report")
+        return incomplete(["native Playwright report unavailable"])
+    try:
+        report = unique_json(archive.read(members[member]))
+    except (ValueError, KeyError) as exc:
+        gaps.append(f"{lane}: unreadable native Playwright report: {exc}")
+        return incomplete(["native Playwright report unreadable"])
+    stats = command.get("stats")
+    if stats != report.get("stats"):
+        gaps.append(f"{lane}: report and native stats disagree")
+        stats = report.get("stats", {})
+    try:
+        parsed = _playwright_results(report, approved["cwd"])
+    except (ValueError, KeyError, TypeError) as exc:
+        gaps.append(f"{lane}: native Playwright report cannot be inventoried: {exc}")
+        return incomplete(["native Playwright report inventory unavailable"])
+    executed = [ident for _, ident, _, _ in parsed]
+    skipped = [ident for _, ident, outcome, _ in parsed if outcome == "skipped"]
+    passed = [ident for _, ident, outcome, _ in parsed if outcome == "passed"]
+    for _, ident, outcome, detail in parsed:
+        if outcome in ("failed", "flaky"):
+            add_failure(lane, ident, "unexpected" if outcome == "failed" else "flaky", detail,
+                        member, f"{ident['project']}::{ident['file']}::{' > '.join(ident['title_path'])}")
+    try:
+        counts = {"expected": _count(stats.get("expected", 0)), "unexpected": _count(stats.get("unexpected", 0)),
+                  "flaky": _count(stats.get("flaky", 0)), "skipped": _count(stats.get("skipped", 0))}
+    except (ValueError, AttributeError):
+        gaps.append(f"{lane}: native Playwright stats are malformed")
+        return incomplete(["native Playwright stats unavailable"])
+    if len(parsed) != sum(counts.values()) or len(skipped) != counts["skipped"]:
+        gaps.append(f"{lane}: Playwright report counts differ from native stats")
+    if (command.get("exit") != 0) != (counts["unexpected"] > 0):
+        gaps.append(f"{lane}: Playwright exit disagrees with unexpected count")
+    discovered = executed
+    basis = "native-report"
+    inventory_command = by_id.get(f"{lane}-inventory")
+    if active_entries and inventory_command is None:
+        gaps.append(f"{lane}: baseline exclusions require the native inventory setup")
+    elif inventory_command is not None:
+        inventory_member = _report_member(inventory_command, members)
+        if inventory_member is None:
+            gaps.append(f"{lane}: missing native inventory report")
+        else:
+            try:
+                inventory = _playwright_results(unique_json(archive.read(members[inventory_member])),
+                                                 approved["cwd"])
+            except (ValueError, KeyError, TypeError) as exc:
+                gaps.append(f"{lane}: native inventory report cannot be inventoried: {exc}")
+                inventory = None
+            if inventory is not None:
+                # The recipe's genuine --list inventory bounds selection:
+                # expected = inventoried tests minus this lane's active
+                # baseline exclusions, reconciled exactly with execution.
+                active_keys = {(item.get("project"), item.get("file"), tuple(item.get("titles", [])))
+                               for item in active_entries}
+                inventory_keys = {key for key, _, _, _ in inventory}
+                if not active_keys <= inventory_keys:
+                    gaps.append(f"{lane}: baseline exclusion no longer matches the native inventory")
+                selected_keys = inventory_keys - active_keys
+                executed_keys = {key for key, _, _, _ in parsed}
+                if executed_keys != selected_keys:
+                    gaps.append(f"{lane}: executed selection differs from the native inventory")
+                discovered = [ident for key, ident, _, _ in inventory if key in selected_keys]
+                basis = "inventory+report"
+    return {"kind": "playwright", "complete": True, "limitations": [], "executed": executed,
+            "discovered": discovered, "skipped": skipped, "passed": passed,
+            "failed": [ident for _, ident, outcome, _ in parsed if outcome in ("failed", "flaky")],
+            "counts": counts, "basis": basis}
 
 
 def identity_set(records, kind):
     fields = {"bun": {"file", "name"}, "playwright": {"project", "file", "title_path"},
-              "indivisible": {"command"}}[kind]
+              "generated": {"command"}, "rule-tests": {"command"}, "indivisible": {"command"}}[kind]
     if not isinstance(records, list) or any(not isinstance(record, dict) or set(record) != fields for record in records):
         raise ValueError("missing exact native test identities")
     ids = {identity(record) for record in records}
@@ -361,27 +524,44 @@ def applicable_references(authority):
 
 
 def _executed_inventory(facts):
-    # Compare actual executed inventories. A native-report lane has no
-    # discovery record to compare; its executed (report-derived) inventory is
-    # the factual present set. Older stored selections may carry only
-    # "discovered", which equalled executed under a discovery basis.
     return facts.get("executed") or facts.get("discovered") or []
 
 
 def coverage_changes(selection, authority):
-    """Compare source-specific factual inventories. ACCEPT judges equivalence."""
+    """Compare actual source-specific inventories where they are complete.
+
+    Complete lanes (Playwright reports, ast-grep records, Bun logs that list
+    every passing test) support removed/newly-skipped accounting. Bun lanes
+    whose logs suppress passing identities support only the narrower fact
+    that a previously failing identity is now skipped; the remaining
+    limitation is for ACCEPT to examine in test/entrypoint changes.
+    """
     changes = {}
+    commands = authority["profile"]["commands"]
     for lane, facts in selection.items():
-        present = {identity(test) for test in _executed_inventory(facts)}
+        kind = commands.get(lane, {}).get("kind", facts.get("kind"))
         skipped = {identity(test.get("test_identity", test)): test.get("test_identity", test)
-                   for test in facts["skipped"]}
+                   for test in facts.get("skipped", [])}
+        if kind == "bun" and not facts.get("complete", facts.get("discovered") is not None):
+            known_failures = {}
+            for reference_id, reference in applicable_references(authority).items():
+                reference_lane = reference["selection"].get(lane, {})
+                for ident in reference_lane.get("failed", []):
+                    known_failures.setdefault(identity(ident), (ident, []))[1].append(reference_id)
+            for test_id, test in skipped.items():
+                if test_id in known_failures:
+                    changes[f"{lane}:{test_id}"] = dict(kind="new_skip", command_id=lane, test_identity=test,
+                                                        reference_receipt_ids=known_failures[test_id][1])
+            continue
+        present = {identity(test) for test in _executed_inventory(facts)}
         approved_skips = {identity(test.get("test_identity", test))
-                          for test in authority["profile"]["commands"][lane]["skips"]}
+                          for test in commands.get(lane, {}).get("skips", [])}
         known = {}
         reference_skipped = set()
         for reference_id, reference in applicable_references(authority).items():
-            reference_lane = reference["selection"][lane]
-            reference_skips = {identity(test.get("test_identity", test)) for test in reference_lane["skipped"]}
+            reference_lane = reference["selection"].get(lane, {})
+            reference_skips = {identity(test.get("test_identity", test))
+                               for test in reference_lane.get("skipped", [])}
             reference_skipped |= reference_skips
             for test in _executed_inventory(reference_lane):
                 test_id = identity(test)
@@ -393,10 +573,6 @@ def coverage_changes(selection, authority):
                 changes[f"{lane}:{test_id}"] = dict(kind="removed", command_id=lane, test_identity=test,
                                                     reference_receipt_ids=references)
         for test_id, test in skipped.items():
-            # A skip is new only if the test actually executed in a reference,
-            # or was neither skipped in a reference nor approved in the
-            # profile. A test skipped in the reference itself and still
-            # skipped is not newly skipped coverage.
             if test_id in known or (test_id not in approved_skips and test_id not in reference_skipped):
                 changes[f"{lane}:{test_id}"] = dict(kind="new_skip", command_id=lane, test_identity=test,
                                                     reference_receipt_ids=known.get(test_id, (None, []))[1])
@@ -455,9 +631,7 @@ def validate_dispositions(receipt, dispositions, authority):
         failed = item["observation_id"]
         reference = references.get(item["reference_receipt_id"], {})
         match = reference.get("failures", {}).get(item["reference_observation_id"])
-        strict = bool(failed in failures and authority.get("profile", {}).get("commands", {})
-                      .get(failures[failed]["command_id"], {}).get("strict_success"))
-        if (strict or not policy["allow_inherited_preexisting"] or item["kind"] != "inherited_preexisting"
+        if (not policy["allow_inherited_preexisting"] or item["kind"] != "inherited_preexisting"
                 or item["receipt_id"] != receipt["receipt_id"] or failed not in failures
                 or failed in accounted or match is None or any(
                     match[key] != failures[failed][key] for key in ("command_id", "test_identity")

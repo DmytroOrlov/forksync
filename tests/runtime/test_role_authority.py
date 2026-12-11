@@ -35,8 +35,8 @@ from tests.support.runtime_fixture import ScriptedProvider, ToolCall, text_reply
 OPENCODE = Path(
     "/Users/do/git/opencode/packages/cli/dist/cli-darwin-arm64/bin/opencode"
 )
-OPENCODE_SHA256 = "c333302e75b3c4ddc7098871fa78f6becea1cc9800c681b8d7465b6cc308fe40"
-OPENCODE_VERSION = "0.0.0-dev-v2.4.2-202612041351"
+OPENCODE_SHA256 = "3b6dee274f0a2789253c9de13af093ecf1a1c312cbfc0935d13780379d84962d"
+OPENCODE_VERSION = "0.0.0-dev-202612111058"
 MAINTAINED_ROOTS = (
     Path("/Users/do/git/forksync"),
     Path("/Users/do/git/opencode-rebase"),

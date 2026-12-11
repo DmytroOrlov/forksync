@@ -12,89 +12,84 @@ Retain the emitted ZIP and raw streams by hash. Exactly one existing archive
 path on stdout is required. No shell pipeline, evidence truncation or retry
 that replaces the original result.
 
-## Native receipt and complete observation inventory (FR-012)
-The approved project recipe owns test execution **and factual observation
-extraction**. ForkSync consumes a small receipt interface, not a test DSL or
-another runner. For OpenCode the existing `receipt.json`, `commands.json`, raw
-logs and Playwright reports remain authoritative. The recipe adds compact
-`observations.json` and recipe-owned finalization evidence before qualification.
-It derives failures and gaps from the existing native records and preserves
-the selected tests, exclusions and native exits. Freeze the qualified recipe
-for the batch.
-The new output can first be verified offline against retained native archives;
-qualify the approved recipe on the actual pair before relying on it. Old
-reference archives can be used with a separately frozen, project-extracted
-observation inventory bound by hash to the exact original archive. The
-existing compact `reference-observations.json` is an example, not a waiver.
-No need to rerun historical checks solely to change receipt serialization.
+## Native receipt and factual extraction (FR-012)
+The approved project recipe owns test execution and its existing native
+receipt shape. ForkSync consumes sufficient project-native evidence without
+requiring the project to implement a ForkSync-specific protocol: no
+`observations.json`, discovery inventory, reporter arguments or finalization
+attestation are required from the recipe. For OpenCode the existing
+`receipt.json`, `commands.json`, native logs and Playwright JSON reports are
+authoritative; ForkSync derives failures, counts and available selection
+from them and cross-checks against the recipe-derived frozen inventory
+(below). Freeze the qualified recipe for the batch.
+Retained archives in that original shape are verified offline by the same
+extractor; they are correlation inputs for their exact source identity,
+never relabelled to another source and never waivers.
 
-The project-specific recipe supplies one unambiguous `receipt.json`, `commands.json`
-and `observations.json`; reject duplicate/unsafe member names and verify
-referenced raw record hashes. For OpenCode cross-check:
+The recipe supplies one unambiguous `receipt.json` and `commands.json` plus
+native logs/reports; reject duplicate/unsafe member names and verify raw
+log hashes. For OpenCode cross-check:
 - exact source head/tree, recipe SHA and controller child exit; require
-  `status == NATIVE_PROFILE_RESULTS_COLLECTED`, no `error`, empty `pending`;
-- exact unique expected versus executed selected lane IDs from the frozen
-  approved profile (not merely a nonempty list); retain command argv/cwd/environment, source, logs, reports,
-  selected tests, skips, exclusions and tool identities;
-- setup, inventory, build prerequisites and process cleanup must be established.
-  A failed setup, `timeout`, execution error, cleanup error (including the
-  stability server), missing native report, zero selection, missing/unexpected
-  selected cases, unresolved `invalidated_exclusions`, or mismatched counts
-  is an execution/coverage gap, not an inherited test failure;
-- require complete failure accounting for each failed selected command using
-  native outcome counts and records. Keep Bun file + full test name and actual
-  failure, Playwright project + repo-relative file + full title path + actual
-  result/errors, and whole-command identity only for genuinely indivisible
-  checks (not an aggregate test suite). A flaky/unexpected native result is
-  still an observation. If exact failures cannot be accounted for, report a
-  gap. No lane-level blanket disposition.
+  `status == NATIVE_PROFILE_RESULTS_COLLECTED`, no `error`, empty `pending`
+  for a complete run;
+- exact unique expected versus executed selected lane IDs derived from the
+  frozen recipe declarations (not merely a nonempty list); retain command
+  argv/cwd/environment, source, logs, reports, exclusions and tool identities;
+- setup, inventory, build prerequisites and process cleanup must be
+  established from the recipe's own command records. A failed setup,
+  `timeout`, execution error, cleanup error (including the stability
+  server), missing native report, zero accounted selection, missing or
+  unexpected selected cases, or mismatched counts is an execution gap, not
+  an inherited test failure. Active baseline exclusions may legitimately
+  differ per source: active + invalidated must partition the recipe policy,
+  and a changed blob simply becomes eligible for execution again;
+- require exact failure accounting for each failed selected command using
+  native outcome counts and records. Keep Bun repository-relative file +
+  full test name and actual failure line, Playwright project +
+  repository-relative file + full title path + actual result/errors,
+  per-rule identities for ast-grep suites (which report individual rule
+  names), and whole-command identity only for genuinely indivisible checks.
+  A flaky/unexpected native result is still an observation. If a counted
+  failure cannot be identified exactly, report a material gap. No
+  lane-wide inherited-failure waiver exists.
 
-`observations.json` is factual, with `expected_commands` (selected lane IDs),
-`failures` (one record per actual failed observation), and `gaps` (missing or
-unresolved execution/coverage observations). Each failure has a unique
-receipt-local `id`, `command_id`, exact `test_identity` (or an indivisible
-command identity), native outcome, actual failure detail and a raw evidence
-member/locator/digest. Selection/skip/exclusion evidence stays in native
-records. Reconcile failure counts and IDs against those records; do not
-interpret assertion meaning in Python. A normalized identity is a locator,
-not a claim of equivalent behavior. Retain the original archive and inventory.
-The first controller fixture emits this same factual interface; absence of
-qualified real output is a real-run HOLD, not a development blocker.
+ForkSync's derived observations are factual: expected lane IDs, one record
+per actual failed observation (unique receipt-local `id`, `command_id`,
+exact `test_identity`, native outcome, detail, raw member/locator/digest),
+available selection/skip identities, native counts, per-lane completeness
+and explicit limitations, and gaps. A normalized identity is a locator, not
+a claim of equivalent behavior. Retain the original archive.
 
-Where the runner offers a genuine independent pre-execution listing, retain
-it hashed in `observations.json.discovery` and reconcile it exactly with
-execution. Where it does not — Bun 1.4.4 has no established independent
-listing that does not execute test bodies — the lane instead carries an
-explicit `observations.json.native_reports[<lane>] = {basis:
-"native-report", member, sha256}` entry bound to its hashed raw native
-report, and the executed inventory is derived from that report. This
-native-report accounting is **not** proof of an independently enumerated
-pre-execution inventory, and no discovery record may be manufactured by
-copying execution results into one. Unknown or unapproved filtering of report
-cases is a gap; only an exact approved exclusion, with a matching native
-filtered count, may be removed from the selected inventory.
+Project-native evidence determines the attainable factual detail. Bun
+``--only-failures`` logs do not list passing (or necessarily skipped)
+identities; where a lane's log lists no passing lines for a nonzero pass
+count, ForkSync records that limitation and the actual counts instead of
+fabricating identities, requiring impossible discovery, or running tests a
+second time. Independent ACCEPT examines material test, fixture and
+entrypoint changes, missing coverage and decisive witnesses for such lanes;
+aggregate green counts alone do not establish semantic preservation, and
+unknown mandatory evidence remains blocking.
 
-For a controller invocation, the recipe emits `receipt.json.native_finalization`
-only after all launched native execution processes and their writers are
-accounted for and stopped. Include `commands_sha256` for the exact
-`commands.json` bytes, `not_launched` with the sorted IDs of any planned
-setup commands or lanes positively known never to have launched, and
-`stability_server_launched` as a boolean. Keep a cleanup record for each
-launched command and, when launched, the stability server. An absent record
-alone gives no evidence of non-launch. The controller verifies archive
-integrity, command-log hashes, the finalization inventory, the outer
-process exit and outer group quiescence before resolving the pending effect.
-This cleanup evidence is independent of execution completeness or test
-success. An incomplete but stopped run can clear the pending writer effect
-and still hold. Historical reference receipts can establish factual coverage
-and failures without proving cleanup of a current execution.
+Cleanup uses the recipe's established synchronous records: a cleanup record
+per launched command and, when launched, the stability server. For a
+complete run the controller verifies all expected lane/setup records,
+successful cleanup, intact logs, archive integrity, the actual outer exit
+and outer group quiescence. No additional JSON attestation is required
+merely for serialization. For incomplete or interrupted execution, missing
+records are not proof of non-launch: if writer reconciliation is not
+positively established from the launched records present, the original
+pending effect is retained and replay, restore and promotion block. An
+incomplete but stopped run (pending lanes, every launched record clean)
+can clear the writer effect and still hold for incompleteness. Historical
+reference receipts establish factual coverage and failures without proving
+cleanup of a current execution.
 
-A complete red profile has all required observations and no unresolved gaps,
-with the real nonzero exit preserved. Incomplete execution, changed or
-unaccounted coverage, or inconsistent raw evidence blocks promotion. Approved
-unchanged exact exclusions and expected skips are recorded separately; changed
-premises reopen their applicability. An exclusion is never evidence of an
-executed failure.
+A complete red profile has all required lanes accounted for and no
+unresolved gaps, with the real nonzero exit preserved. Incomplete
+execution, changed or unaccounted coverage, or inconsistent raw evidence
+blocks promotion. Approved exact exclusions are recorded separately per
+source; changed premises reopen their applicability. An exclusion is never
+evidence of an executed failure.
 
 ## Disposition validity (mechanical half; ACCEPT owns semantics)
 A disposition `{receipt_id, observation_id, kind, reference_receipt_id,
@@ -110,11 +105,13 @@ correlation. An excluded/skipped test cannot serve as a failed reference.
 An invalid or changed test requires equivalent approved evidence or repair;
 no model may grant itself an exclusion or waive a mandatory requirement.
 
-Coverage differences compare the actual source-specific executed inventories
-(and their skipped/todo identities) against F0 and applicable E references.
-For lanes with genuine discovery the executed inventory is first reconciled
-against that discovery; for native-report lanes the report-derived executed
-inventory is the compared set. T contributes only where independently qualified for E.
+Coverage differences compare actual source-specific inventories against F0
+and applicable E references. Playwright reports, ast-grep records and Bun
+logs that list every result support complete removed/newly-skipped
+accounting; Bun lanes whose logs suppress passing identities support only
+the narrower fact that a previously failing identity is now skipped, with
+the limitation retained for ACCEPT. T contributes only where independently
+qualified for E.
 For each difference, cite the exact `receipt_id`, `coverage_id` and
 `command_id`. To establish equivalent coverage, give a `replacement` native
 test identity that passed in the named candidate lane and explain equivalence
@@ -133,41 +130,34 @@ command exits from correlated current-turn evidence and describe which
 source observations bound the turn. A tool status alone supplies no exit,
 and intermediate source may be unknown.
 
-## Qualified inventory consumed by the controller
+## Recipe-derived inventory consumed by the controller
 
-Store one fenced block tagged `forksync-validation-profile` in the approved
-validation-authority document at F0. It contains a JSON object with
-`commands` (a map keyed by the exact selected lane IDs), `setup` (the exact
-prerequisite command IDs), `exclusions` (the exact approved baseline exclusions),
-optional `profile_exclusions`, and `tools` (the exact approved native tool
-identities). Each command entry contains `kind` (`bun`, `playwright` or
-`indivisible`) and `skips`, plus optional `strict_success` for a mandatory
-command obligation whose failure cannot be dispositioned as inherited
-preexisting. Where a runner provides an independent listing, retain the
-factual selection per source and lane in hashed
-`observations.json.discovery` records and reconcile discovery with execution
-exactly. Where it does not (Bun 1.4.4, qualified as such), retain instead the
-explicit native-report selection basis above; the controller validates the
-report-derived inventory, native counts (preserving pass/fail/skip/todo and
-filtered-out distinctions), failures, skips and exit against the approved
-invocation (for Bun, the native JUnit reporter arguments) and this frozen
-profile. For Bun the structured identity is `{"file":"…","name":"…"}` with
-the full nested test name. Playwright uses
-`{"project":"…","file":"…","title_path":["…"]}` with a repository-relative
-file. A genuinely indivisible lane uses its actual `{"command":"…"}` identity.
-The inventory is qualified outside the batch and frozen from F0. A candidate
-archive cannot supply or rewrite it, and candidate results cannot redefine
-required lanes, approved invocation or exclusions.
+No duplicated fenced inventory is required in project documentation.
+At freeze, ForkSync parses (never imports or executes) the frozen recipe's
+own literal declarations — `PLAN` lanes with id/cwd/kind, `EXCLUSIONS`
+profile exclusions, `BASELINE_EXCLUSIONS` — plus the literal setup labels
+in its full-mode driver and `<lane>-inventory` setups for Playwright lanes
+carrying baseline exclusions. Approved tool identities are taken from the
+qualified F0 reference receipt and frozen into batch authority. The derived
+inventory is kept in existing frozen batch authority, not another
+maintained registry, and frozen from F0. A candidate archive cannot supply
+or rewrite it, and candidate results cannot redefine required lanes,
+approved invocation or exclusions. The recipe's own entrypoint drift
+protection (reviewed manifests/inventory checks in the recipe) is preserved
+unchanged.
 
 The native command records carry factual `source` (head and tree),
 `argv`, `cwd`, `environment`, `kind`, `exit`, `cleanup_errors`,
-`log` and its `sha256`. Selected lanes additionally carry
-`selection` with `identities`, `missing` and `unexpected`, the
-recorded `skips` and `failure_ids`. Bun includes native `counts` and the raw
-JUnit `report` member+hash; Bun failure evidence may reference that verified
-report as well as the log. Playwright includes native `stats` and the raw
-`report` member and hash. The controller compares these records with
-`observations.json`, the raw members and, where present, the independent
-discovery inventory. These are factual additions to the project's receipt
-output. The observed native exits and tests stay as invoked by the project.
-Qualification identifies complete F0 and applicable E reference evidence.
+`log` and its `sha256`. Bun lanes carry native console `counts`;
+Playwright lanes carry native `stats` and their JSON report is a retained
+archive member named by the recorded `PLAYWRIGHT_JSON_OUTPUT_FILE`
+environment entry. ForkSync extracts from those existing records: Bun
+`{"file":"…","name":"…"}` (repository-relative file, full nested name)
+from printed result lines, Playwright
+`{"project":"…","file":"…","title_path":["…"]}` (repository-relative file)
+from the native report — reconciled against the recipe's genuine `--list`
+inventory where baseline exclusions apply — per-rule `{"command":"<lane>:<rule>"}`
+for ast-grep suites, and whole-command `{"command":"…"}` only for genuinely
+indivisible checks. The observed native exits and tests stay as invoked by
+the project. Qualification identifies complete F0 and applicable E
+reference evidence in the original native shape.

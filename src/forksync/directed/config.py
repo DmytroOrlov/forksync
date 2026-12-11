@@ -139,18 +139,13 @@ def _load(path, repository, accepted, frozen):
     frozen_references = {entry["id"]: entry for entry in
                          frozen["validation"]["policy"]["reference_receipts"]} if frozen else {}
     for entry in policy["reference_receipts"]:
-        shape(entry, "id path sha256 candidate_commit candidate_tree", "observations_path observations_sha256")
+        shape(entry, "id path sha256 candidate_commit candidate_tree")
         references.append(string(entry["id"]))
         for key in ("candidate_commit", "candidate_tree"):
             string(entry[key], OID)
         string(entry["sha256"], SHA256)
         known = frozen_references.get(entry["id"], {})
         entry["path"] = external(entry["path"], checkout, frozen=known.get("path"))
-        observation_path = entry.setdefault("observations_path", None)
-        observation_hash = entry.setdefault("observations_sha256", None)
-        if observation_path is not None or observation_hash is not None:
-            entry["observations_path"] = external(observation_path, checkout, frozen=known.get("observations_path"))
-            string(observation_hash, SHA256)
     qualification = shape(policy["qualification"],
                           "accepted_upstream accepted_fork endpoint reference_receipt_ids approved_scope",
                           "endpoint_applicable_reference_ids")
@@ -220,7 +215,10 @@ def tracked_text(repository, commit, path):
 
 
 def freeze(config, repository, path):
-    from .validation import extract_archive, read_profile
+    from io import BytesIO
+    from zipfile import BadZipFile, ZipFile
+
+    from .validation import extract_archive, recipe_profile
 
     values = config.data
     runtime = values["runtime"]
@@ -237,8 +235,23 @@ def freeze(config, repository, path):
         files_to_freeze["AGENTS.md"] = "AGENTS.md"
     documents = {name: write_once(path / name, tracked_text(repository, fork, source))
                  for name, source in files_to_freeze.items()}
-    profile = read_profile(read_evidence(documents["validation-authority.md"]))
     recipe = prepare_validation(repository.checkout, fork, path, values["validation"])
+    # Required lanes/exclusions come from the frozen recipe's own
+    # declarations, not a duplicated inventory in project documentation.
+    # Approved tool identities come from the qualified F0 reference receipt.
+    profile = recipe_profile(protected_bytes(Path(recipe["argv"][-1])))
+    f0_reference = next((entry for entry in values["validation"]["policy"]["reference_receipts"]
+                         if entry["candidate_commit"] == fork), None)
+    if f0_reference is None:
+        raise ValueError("qualification requires complete F0 and applicable endpoint evidence")
+    try:
+        with ZipFile(BytesIO(read_evidence(f0_reference))) as archive:
+            tools = unique_json(archive.read("receipt.json")).get("tools")
+    except (BadZipFile, OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"qualified F0 reference receipt is unreadable: {exc}")
+    if not isinstance(tools, dict):
+        raise ValueError("qualified F0 reference receipt lacks tool identities")
+    profile["tools"] = tools
     instructions = {}
     for role, (name, expected) in INSTRUCTIONS.items():
         supplied = values["instructions"][role]["path"]
@@ -260,19 +273,11 @@ def freeze(config, repository, path):
         if repository.resolve_commit(commit) != commit or repository.tree_of(commit) != tree:
             raise ValueError("qualified reference source identity does not match Git")
         archive = read_evidence(reference)
-        inventory = None
-        separate_ref = None
-        if reference["observations_path"]:
-            raw = read_evidence({"path": reference["observations_path"], "sha256": reference["observations_sha256"]})
-            inventory = unique_json(raw)
-            if inventory.get("archive_sha256") != reference["sha256"]:
-                raise ValueError("reference observation inventory does not bind the exact archive")
-            separate_ref = write_once(path / f"reference-{index}.json", raw)
-        observed = extract_archive(archive, profile, commit, tree, recipe["sha256"], observations=inventory)
+        observed = extract_archive(archive, profile, commit, tree, recipe["sha256"])
         if observed["gaps"] or reference["id"] in references:
             raise ValueError("qualified reference is incomplete or duplicated")
         references[reference["id"]] = dict(observed, archive=write_once(path / f"reference-{index}.zip", archive),
-                                           inventory=separate_ref, candidate_commit=commit, candidate_tree=tree)
+                                           candidate_commit=commit, candidate_tree=tree)
         reference_sources.add(commit)
     applicable = values["validation"]["policy"]["qualification"].get("endpoint_applicable_reference_ids", [])
     if fork not in reference_sources or (values["endpoint"] not in reference_sources and not applicable):
@@ -300,7 +305,5 @@ def verify_originals(authority):
             read_evidence(authority["auth"])
         for reference in authority["references"].values():
             read_evidence(reference["archive"])
-            if reference["inventory"]:
-                read_evidence(reference["inventory"])
     except (OSError, ValueError) as exc:
         hold("DIRECTED_INPUT_CHANGED", str(exc))
