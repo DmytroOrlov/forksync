@@ -22,6 +22,7 @@ from ..runtime.session import (
     observe_quiescence, observe_turn, prepare_prompt_intent, session_identity,
 )
 from .config import LOCATOR, profile_paths
+from .pty_writer import observe_idle_child
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 
 
@@ -193,16 +194,36 @@ def ensure_quiet(client, sessions, seconds):
         hold("DIRECTED_WRITER_ACTIVE", "the runtime reports an active writer")
 
 
-def verify_runtime_writers(record):
-    """Check for remaining children in the verified server's process family or group."""
+def verify_runtime_writers(record, *, profile=None, close_idle=False):
+    """Require actual writer quiescence, including the native persistent shell owner.
+
+    An idle detached opencode-pty is a normal owned service, not an active
+    writer. Never admit it by process name alone. At owned shutdown, close
+    that exact idle helper before allowing the native supervisor to exit.
+    """
     pid = record["pid"]
     current = observe_process(pid)
     if current.process_start != record["process_start"] or current.owner_uid != record["owner_uid"]:
         hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "writer identity changed during quiescence checks")
     members, children = observe_process_family(pid)
-    if members - {pid} or children:
-        hold("DIRECTED_WRITER_ACTIVE", "owned runtime still has a child process after native quiescence")
+    if members != {pid} or len(children) > 1:
+        hold("DIRECTED_WRITER_ACTIVE", f"unreconciled runtime family: members={sorted(members)}, children={sorted(children)}")
     verify_database_holders(record["database"], owned_pid=pid)
+    if children:
+        child = next(iter(children))
+        try:
+            if profile is None:
+                directory = Path(record["launch_directory"])
+                launch = unique_json(read_evidence({"path": str(directory / "launch.json"), "sha256": record["launch_sha256"]}))
+                if identity(launch["authority"]) != launch["authority_sha256"]:
+                    raise ValueError("runtime launch authority differs")
+                profile = verify_profile(launch["authority"]["config"])
+            observe_idle_child(record, child, profile, lsof_fields, close_idle=close_idle)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            hold("DIRECTED_WRITER_ACTIVE", f"owned child {child} could not be reconciled ({type(exc).__name__})")
+        if observe_process(pid) != current:
+            hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "runtime identity changed during native PTY observation")
+        verify_database_holders(record["database"], owned_pid=pid)
 
 
 def submit(client, prompt, text, session, quiescence, seconds):
@@ -378,7 +399,7 @@ def _supervise(directory, launch_sha256):
                         or any(not isinstance(item, str) for item in request["sessions"])):
                     raise ValueError("untrusted native stop request")
                 ensure_quiet(process.client, request["sessions"], runtime["limits"]["quiescence_seconds"])
-                verify_runtime_writers(record)
+                verify_runtime_writers(record, close_idle=True)
                 exit_code = close_owned_runtime(process, record["database"])
                 result.update(status="closed", exit_code=exit_code, pid=process.pid,
                               process_start=record["process_start"], sessions=request["sessions"])
@@ -451,7 +472,11 @@ def stop_client(record, native_limits, sessions=()):
         return
     stop = directory / "stop.json"
     if not stop.exists():
-        reattach(record, native_limits)
+        client = reattach(record, native_limits)
+        ensure_quiet(client, sessions, native_limits.shutdown_seconds)
+        # Reconcile the actual idle helper before publishing the stop request:
+        # a retained supervisor may still run the original strict child gate.
+        verify_runtime_writers(record, close_idle=True)
     write_once(stop, canonical(request).encode())
     deadline = time.monotonic() + native_limits.shutdown_seconds + 5
     while time.monotonic() < deadline:
@@ -625,7 +650,7 @@ def probe_runtime(config, maintained_repository):
                                            request_hash=digest(text.encode()))
             deadline = time.time() + native_limits.wait_seconds
             quiet = observe_quiescence(client, session_id, deadline_seconds=runtime["limits"]["quiescence_seconds"])
-            verify_runtime_writers(record)
+            verify_runtime_writers(record, profile=runtime["profile"])
             dispatched = submit(client, prompt, text, session, quiet, native_limits.request_seconds)
             observed = observe_directed(client, dispatched, binding, deadline, runtime, lambda: False)
             write_once(root / "turns" / f"{session_id}.json", canonical(observed.as_dict()).encode())
@@ -640,7 +665,7 @@ def probe_runtime(config, maintained_repository):
         for session_id in sessions:
             interrupt_and_reconcile(client, session_id=session_id, wait_seconds=runtime["limits"]["quiescence_seconds"])
         ensure_quiet(client, sessions, runtime["limits"]["quiescence_seconds"])
-        verify_runtime_writers(record)
+        verify_runtime_writers(record, profile=runtime["profile"])
         checks[boundary] = "pass"
         boundary = "export"
         for session_id in sessions:
@@ -650,6 +675,7 @@ def probe_runtime(config, maintained_repository):
             write_once(root / "exports" / f"{session_id}.json", canonical(exported).encode())
             exported_sessions.add(session_id)
         checks[boundary] = "pass"
+        verify_runtime_writers(record, profile=runtime["profile"], close_idle=True)
         attempt["runtime_exit"] = close_owned_runtime(process, database)
         attempt["profile_reconciled"] = True
         process = None
@@ -673,7 +699,7 @@ def probe_runtime(config, maintained_repository):
                         attempt.setdefault("export_errors", {})[session_id] = str(exc)
             try:
                 ensure_quiet(process.client, sessions, runtime["limits"]["quiescence_seconds"])
-                verify_runtime_writers(record)
+                verify_runtime_writers(record, profile=runtime["profile"], close_idle=True)
                 attempt["runtime_exit"] = close_owned_runtime(process, database)
                 attempt["profile_reconciled"] = True
             except Exception as exc:

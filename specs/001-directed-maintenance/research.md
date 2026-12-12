@@ -168,3 +168,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   engineering; recurring maintenance must start from its actual newly
   accepted tip. The old three-branch assumption pinned a historical original
   branch to every future F0. Reuse `verify_admission` without that assumption.
+
+## R3 follow-up — observed native shell owner (2026-12-12)
+
+The first actual IMPLEMENT turn reached native idle but exposed a detached, directly owned `opencode-pty` protocol-9 daemon. An empty runtime child inventory is not equivalent to writer quiescence. Retain the exact server/profile and check both native pipe and PTY inventories, daemon registration, process-family identity and actual database holders. An owned idle daemon may remain alive between turns. Unknown children, live processes, unverified inventory or identity drift remain HOLD. At existing owner shutdown, reconcile the idle daemon before publishing the supervisor stop request; this also supports a retained supervisor running the former strict child check. Native shutdown must be observed, not inferred from acknowledgement. This does not establish OS containment or support concurrent users of the native profile. The native shell IPC is a runtime-specific interface, not a maintained-project validation protocol. No new probe or full regression is required solely to repeat sufficient unchanged evidence.
