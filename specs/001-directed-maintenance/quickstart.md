@@ -62,7 +62,7 @@ Optional `forksync directed probe --config <directed.json> --checkout <path> --j
 
 ## C. First real migration (product usefulness, SC-005)
 Prerequisites (operator-owned, not controller development blockers):
-sufficient applicable F0 qualification and frozen policy for the chosen pair, and the operator-selected executable/profile (B). No mandatory probe PASS or E/T archive for the initial deny-inherited-red batch. The existing opt-in red path retains applicable endpoint receipts at init. Missing evidence needed for actual acceptance remains blocking. Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior and account for observed failures.
+complete exact F0 measurement and operator-approved admission scope for the chosen pair, and the operator-selected executable/profile (B). FR-011 permits bounded repair-and-maintenance admission with an explicitly named mandatory F0 repair, never an automatic waiver. No mandatory probe PASS or E/T archive merely because inherited red is permitted. Supply endpoint evidence where the authority or a material claim requires it. Missing evidence needed for actual acceptance remains blocking. Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior, resolve named mandatory work and account for observed failures.
 Keep the maintenance checkout exclusive to the controller and its admitted
 writer, including during HOLD whenever an unresolved operation may still
 write. This premise provides neither OS containment nor detection of an

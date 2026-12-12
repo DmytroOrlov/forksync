@@ -105,11 +105,12 @@ unless the only difference is an explicit `--replace-model` amendment.
   (explicit operator budget, FR-016); `max_active_seconds` optional.
 - The required project-specific inputs are the governing knowledge/validation
   paths, one approved tracked recipe and sufficient applicable native evidence
-  for the selected scope. A complete F0 receipt and operator-approved scope
-  remain admission prerequisites for OpenCode; E/T receipts are optional at
-  admission when inherited red is forbidden and the authority allows it. The
-  existing opt-in inherited-red path retains applicable endpoint receipts at
-  init. Missing material evidence prevents acceptance; no mutable frozen-config
+  for the selected scope. A complete exact F0 receipt and operator-approved scope
+  remain admission prerequisites for OpenCode. Explicit bounded repair-and-maintenance
+  admission may name a measured F0 defect as mandatory work before final ACCEPT, not
+  as an allowed failure. E/T receipts are required when the selected authority or a
+  material claim requires them, not by the inherited-red flag alone. Missing material
+  evidence prevents acceptance; no mutable frozen-config
   workaround or new amendment workflow in this slice. Existing configuration names and identity records may
   be reused; environment and timeout overrides are optional. Use the existing
   native evidence location convention (OpenCode prints its archive path).

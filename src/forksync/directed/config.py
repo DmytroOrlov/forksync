@@ -285,12 +285,11 @@ def freeze(config, repository, path):
             cleanup_verified=observed["cleanup_verified"],
             archive=write_once(path / f"reference-{index}.zip", archive))
         reference_sources.add(commit)
-    policy = values["validation"]["policy"]
-    applicable = policy["qualification"].get("endpoint_applicable_reference_ids", [])
     if fork not in reference_sources:
         raise ValueError("qualification requires complete F0 evidence")
-    if policy["allow_inherited_preexisting"] and values["endpoint"] not in reference_sources and not applicable:
-        raise ValueError("inherited-red policy requires complete applicable endpoint evidence")
+    # Endpoint evidence is required by material claims and project authority,
+    # not by the permission flag alone. The final gate still requires an
+    # applicable complete red reference and the exact independent assessment.
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, references=references)

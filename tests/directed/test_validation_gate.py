@@ -9,17 +9,19 @@ ASSESSMENT = ("Observed failures match the applicable executed reference evidenc
 
 
 class ValidationGateTests(unittest.TestCase):
-    def test_deny_red_admission_still_requires_valid_complete_f0(self):
+    def test_admission_still_requires_valid_complete_f0(self):
         import json
         from pathlib import Path
         from zipfile import ZipFile
 
         from forksync.directed.state import digest
 
-        for scenario in ("missing", "incomplete", "wrong_source"):
-            with self.subTest(scenario=scenario), DirectedFixture() as fixture:
+        from itertools import product
+
+        for allow, scenario in product((False, True), ("missing", "incomplete", "wrong_source")):
+            with self.subTest(allow=allow, scenario=scenario), DirectedFixture() as fixture:
                 policy = fixture.config["validation"]["policy"]
-                policy["allow_inherited_preexisting"] = False
+                policy["allow_inherited_preexisting"] = allow
                 f0, endpoint = policy["reference_receipts"]
                 if scenario == "missing":
                     policy["reference_receipts"] = [endpoint]
@@ -82,12 +84,15 @@ class ValidationGateTests(unittest.TestCase):
                 if not allow:
                     fixture.config["validation"]["policy"]["allow_inherited_preexisting"] = False
                 fixture.reference(*reference)
-                if not allow:
-                    policy = fixture.config["validation"]["policy"]
-                    policy["reference_receipts"] = [ref for ref in policy["reference_receipts"] if ref["id"] == "f0"]
-                    fixture.write_config()
+                # F0 alone can support inherited red. Endpoint evidence is
+                # supplied only for material claims requiring it; the semantic
+                # assessment remains the reviewer's responsibility.
+                policy = fixture.config["validation"]["policy"]
+                policy["reference_receipts"] = [ref for ref in policy["reference_receipts"] if ref["id"] == "f0"]
+                fixture.write_config()
                 fixture.write_profile(failures=[second])
                 self.assertEqual(fixture.command("init")[0], 1)
+                self.assertEqual(set(fixture.batch()["authority"]["references"]), {"f0"})
                 fixture.native.steps.append(
                     lambda state: review(state, validation_assessment=assessment))
                 code, result = fixture.command("run")
@@ -190,22 +195,44 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertEqual(resumed["consumption"]["validation_runs"], 1)
                 self.assertEqual(fixture.destination(), fixture.f0)
 
-    def test_endpoint_evidence_required_unless_target_qualified_at_freeze(self):
-        from forksync.directed.state import canonical
+    def test_target_evidence_is_not_applicable_unless_explicitly_qualified(self):
+        from forksync.directed.state import canonical, read_evidence, write_once
 
-        a, b, _ = CASE_IDENTITIES
-        with DirectedFixture(conflict=False, skip=True) as fixture:
-            fixture.frozen_references(selections={"f0": [a], "endpoint": [a, b], "target": [a, b]})
-            policy = fixture.config["validation"]["policy"]
-            policy["reference_receipts"] = [ref for ref in policy["reference_receipts"] if ref["id"] != "endpoint"]
-            fixture.write_config()
-            code, rejected = fixture.command("init")
-            self.assertEqual(code, 3, rejected)
-            self.assertIn("applicable endpoint evidence", rejected["blocker"]["message"])
+        first, second, _ = CASE_IDENTITIES
+        for qualify in (False, True):
+            with self.subTest(qualify=qualify), DirectedFixture(conflict=False, skip=True) as fixture:
+                policy = fixture.config["validation"]["policy"]
+                green_f0 = next(ref for ref in policy["reference_receipts"] if ref["id"] == "f0")
+                # The synthetic recipe writes <commit>.zip on every run. Preserve the
+                # actual green F0 bytes before generating a red reference for T.
+                green_f0 = green_f0 | write_once(fixture.root / "green-f0.zip", read_evidence(green_f0))
+                fixture.frozen_references(first, selections={"f0": [first], "endpoint": [first, second],
+                                                              "target": [first, second]})
+                red_target = next(ref for ref in policy["reference_receipts"] if ref["id"] == "target")
+                policy["reference_receipts"] = [green_f0, red_target]
+                fixture.write_config()
+                if qualify:
+                    policy["qualification"]["endpoint_applicable_reference_ids"] = ["target"]
+                    fixture.config_path.write_text(canonical(fixture.config))
+                fixture.write_profile(failures=[first])
+                init_code, initialized = fixture.command("init")
+                self.assertEqual(init_code, 1, initialized)
 
-            policy["qualification"]["endpoint_applicable_reference_ids"] = ["target"]
-            fixture.config_path.write_text(canonical(fixture.config))
-            self.assertEqual(fixture.command("init")[0], 1)
+                def assessment(state):
+                    self.assertEqual(state["reference_evidence"]["target"]["applicable"], qualify)
+                    self.assertEqual(state["reference_evidence"]["f0"]["exit_code"], 0)
+                    self.assertEqual(state["reference_evidence"]["target"]["exit_code"], 1)
+                    return review(state, validation_assessment=ASSESSMENT)
+
+                fixture.native.steps.append(assessment)
+                code, result = fixture.command("run")
+                self.assertEqual(code, 0 if qualify else 3, result)
+                self.assertEqual(result["last_validation"]["exit_code"], 1)
+                if qualify:
+                    self.assertNotEqual(fixture.destination(), fixture.f0)
+                else:
+                    self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_REFERENCE_MISSING")
+                    self.assertEqual(fixture.destination(), fixture.f0)
 
     def test_missing_assessment_can_be_corrected_by_replacement_accept_without_revalidation(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:

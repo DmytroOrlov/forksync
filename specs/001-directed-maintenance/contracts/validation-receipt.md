@@ -35,10 +35,11 @@ interrupt and failed runs; no retry that replaces the original evidence.
 ## Acceptance and reference evidence (FR-011–012)
 
 Retain sufficient applicable reference evidence by digest, exact source
-identity and approved applicability. Qualify F0 before migration under the
-selected authority. Obtain E evidence for claims needing it; no unconditional
-E/T receipt for deny-inherited-red admission. Existing opt-in inherited-red
-batches retain applicable E/T receipts at init in this slice. Do not require fresh full runs or new
+identity and approved applicability. Retain the complete exact F0 measurement
+and operator-approved admission disposition under the selected authority. A named
+F0 repair may be mandatory work before ACCEPT under FR-011, not a waived failure.
+Obtain E evidence for claims needing it; no unconditional E/T receipt at init
+for either red policy. Do not require fresh full runs or new
 serialization when retained evidence suffices. T is context unless qualified
 for current E. Reference exclusions are not executed failures. Native logs may
 omit passing identities; preserve that limitation rather than manufacture them.
