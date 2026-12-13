@@ -8,7 +8,9 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-v0.2 has a directed controller and a first real, safely interrupted migration experiment; no real migration has been accepted (SC-005 remains open). The [living design](docs/v0.2-design.md) and [active specification](specs/001-directed-maintenance/spec.md) contain the first-use architectural correction; the [coordination record](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation-2026-12-13) retains evidence, not competing requirements. The correction is proposed and not yet implemented.
+T027–T030 are implemented and reviewed. The [direct-to-target OpenCode update](specs/001-directed-maintenance/research.md#r16-t031-opencode-profile-handoff-2026-12-13) is on HOLD before retirement because OpenCode Desktop also holds the selected profile. The maintenance branch remains at F0. No real update has reached independent acceptance, so SC-005 remains open.
+
+See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [first-use evidence](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation-2026-12-13).
 
 The design baseline records the established product intent,
 maintenance loops, engineering principles, and open questions.
