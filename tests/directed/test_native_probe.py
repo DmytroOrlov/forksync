@@ -301,6 +301,8 @@ class NativeProbeTests(unittest.TestCase):
         start, reattach, stop = native.start_client, native.reattach, native.stop_client
         spawn = subprocess.Popen
         with DirectedFixture(observe_database=True) as fixture:
+            fixture.config["runtime"]["limits"]["wait_seconds"] = None
+            fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
             # Only the wire/listener boundary is substituted. A separate real
             # supervisor owns the synthetic process, its stdin and its records.
@@ -386,6 +388,12 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
                             self.assertFalse((Path(record["launch_directory"]) / "stop.json").exists())
                             transport.return_value.info.side_effect = lambda: SimpleNamespace(
                                 pid=listener.call_args.args[0], version="9.8.7")
+                            client.active_sessions.return_value = {"other": {"type": "busy"}}
+                            with self.assertRaises(Hold) as active:
+                                stop(record, native.limits(fixture.config["runtime"]))
+                            self.assertEqual(active.exception.code, "DIRECTED_WRITER_ACTIVE")
+                            self.assertFalse((Path(record["launch_directory"]) / "stop.json").exists())
+                            client.active_sessions.return_value = {}
                             stop(record, native.limits(fixture.config["runtime"]))
                             self.assertTrue(native.runtime_stopped(record, []))
                             native.verify_database_holders(record["database"])

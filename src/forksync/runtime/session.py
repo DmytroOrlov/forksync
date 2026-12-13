@@ -935,6 +935,7 @@ def observe_turn(
     wait_seconds: float,
     message_bounds: Mapping[str, int] | None = None,
     read_only: bool = False,
+    strict_wait: bool = False,
 ) -> TurnObservation:
     """Observe the terminal turn belonging to one already-dispatched prompt."""
 
@@ -952,8 +953,11 @@ def observe_turn(
         if not read_only:
             try:
                 client.wait(dispatch.session_id, deadline_seconds=min(remaining, 30.0))
-            except Hold:
-                pass
+            except Hold as exc:
+                # Directed polling may have no outer expiry. Only a bounded
+                # long-poll timeout is recoverable there.
+                if strict_wait and exc.code != "RUNTIME_HTTP_DEADLINE":
+                    raise
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise Hold(

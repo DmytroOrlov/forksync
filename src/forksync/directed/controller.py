@@ -245,7 +245,8 @@ class Controller:
         counts, caps = self.details["consumption"], self.config["limits"]
         if caps["max_active_seconds"] is not None and counts["active_seconds"] >= caps["max_active_seconds"]:
             hold("DIRECTED_BUDGET_EXHAUSTED", "the batch active-time budget is exhausted")
-        if key and counts[key] >= caps[{"turns": "max_model_turns", "validation_runs": "max_validation_runs"}[key]]:
+        cap = caps[{"turns": "max_model_turns", "validation_runs": "max_validation_runs"}[key]] if key else None
+        if cap is not None and counts[key] >= cap:
             hold("DIRECTED_BUDGET_EXHAUSTED", f"the batch {key} budget is exhausted")
         remaining = caps["max_active_seconds"]
         return None if remaining is None else remaining - counts["active_seconds"]
@@ -325,6 +326,8 @@ class Controller:
         self.require_quiet()
         rules = native.permissions(self.runtime, role, self.protected_paths)
         if pending is None:
+            # A recovered launch may already have consumed the active budget.
+            self.budget("turns")
             session_id = "ses_" + uuid4().hex
             pending = self.store.begin(self.batch, "session_create", dict(session_id=session_id, role=role,
                                        binding=binding, permissions=rules, location=self.config["checkout"],
@@ -375,9 +378,10 @@ class Controller:
         native.require_probe_cleanup(self.repository.layout)
         native.verify_profile(self.config)
         if pending is None or pending["kind"] != "prompt":
-            self.budget("turns")
+            if pending is None:
+                self.budget("turns")
             self.ensure_runtime(role, pending)
-            remaining = self.budget("turns")
+            self.budget("turns")
             self.require_quiet()
             anchor = self.details["current_checkpoint"]
             base = exact_workspace(self.repository, self.details["work_branch"], anchor["commit"], anchor["tree"])
@@ -385,14 +389,15 @@ class Controller:
             session_id = self.details["sessions"][role]
             prompt = prepare_prompt_intent(session_id=session_id, attempt_id=invocation["turn_id"],
                                            request_hash=invocation["prompt"]["sha256"])
-            turn_seconds = self.runtime["limits"]["wait_seconds"]
-            if remaining is not None:
-                turn_seconds = min(turn_seconds, remaining)
-            start = time.time()
+            remaining = self.budget("turns")
+            start = self.charged_at
+            wait = self.runtime["limits"]["wait_seconds"]
+            duration = min((value for value in (wait, remaining) if value is not None), default=None)
+            deadline = None if duration is None else start + duration
             self.details["consumption"]["turns"] += 1
             pending = self.store.begin(self.batch, "prompt", dict(invocation=invocation, prompt=prompt.as_dict(),
                                        anchor_commit=anchor["commit"], before=base.snapshot(),
-                                       git_before=self.git_identity(), sent=False, started_at=start, deadline=start + turn_seconds))
+                                       git_before=self.git_identity(), sent=False, started_at=start, deadline=deadline))
         intent = pending["intent"]
         invocation = intent["invocation"]
         if role != invocation["role"]:
@@ -408,7 +413,8 @@ class Controller:
         if not intent["sent"]:
             if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
                 hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed before prompt admission")
-            if self.interrupted() or time.time() >= intent["deadline"]:
+            deadline = intent["deadline"]
+            if self.interrupted() or (deadline is not None and time.time() >= deadline):
                 self.charge_time()
                 self.store.complete(self.batch, pending, {"sent": False}, abandoned=True)
                 hold("DIRECTED_PROMPT_NOT_DISPATCHED", "prompt was stopped before dispatch")
@@ -421,16 +427,18 @@ class Controller:
             text = read_evidence(invocation["prompt"]).decode()
             if "\0" in text or len(text.encode()) > self.runtime["limits"]["max_prompt_bytes"]:
                 hold("DIRECTED_PROMPT_TOO_LARGE", "the frozen invocation exceeds the prompt bound")
-            remaining = intent["deadline"] - time.time()
-            if remaining <= 0 or self.interrupted():
+            if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
+                hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed at writer admission")
+            request_seconds = self.runtime["limits"]["request_seconds"]
+            if deadline is not None:
+                request_seconds = min(request_seconds, deadline - time.time())
+            if request_seconds <= 0 or self.interrupted():
                 self.charge_time()
                 self.store.complete(self.batch, pending, {"sent": False}, abandoned=True)
                 hold("DIRECTED_PROMPT_NOT_DISPATCHED", "the turn stopped before prompt admission")
-            if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
-                hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed at writer admission")
             intent = dict(intent, sent=True, admission=quiet.as_dict(), writer_contract="exclusive_checkout")
             self.store.amend_intent(pending, intent)
-            dispatched = native.submit(client, prompt, text, session, quiet, remaining)
+            dispatched = native.submit(client, prompt, text, session, quiet, request_seconds)
             intent = dict(intent, acknowledgement=dispatched.acknowledgement)
             self.store.amend_intent(pending, intent)
         else:
@@ -587,11 +595,12 @@ class Controller:
         else:
             if self.interrupted():
                 hold("DIRECTED_INTERRUPTED", "controller interrupted before validation launch")
-            remaining = self.budget("validation_runs")
+            self.budget("validation_runs")
             self.require_quiet()
             candidate = self.details["final_candidate"]
             before = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
             recipe = self.authority["recipe"]
+            remaining = self.budget("validation_runs")
             self.details["consumption"]["validation_runs"] += 1
             pending = self.store.begin(self.batch, "validation", dict(
                 candidate=candidate, before=before.snapshot(), git_before=self.git_identity(),

@@ -96,14 +96,22 @@ def profile_paths(profile, checkout, *, frozen=None):
     return paths
 
 
+def process_limits(runtime):
+    """Project only mechanical bounds into the legacy process API."""
+    bounds = runtime["limits"]
+    # Limits requires a finite wait >= request. NativeProcess never uses
+    # this field. Only the frozen directed config sets engineering policy.
+    return Limits(wait_seconds=bounds.get("request_seconds", Limits.request_seconds),
+                  **{k: v for k, v in bounds.items() if k not in {"quiescence_seconds", "wait_seconds"}})
+
+
 @dataclass(frozen=True)
 class DirectedConfig:
     data: dict
 
     @property
     def limits(self):
-        return Limits(**{key: value for key, value in self.data["runtime"]["limits"].items()
-                         if key != "quiescence_seconds"})
+        return process_limits(self.data["runtime"])
 
     @classmethod
     def load(cls, path, repository, accepted=None, *, frozen=None):
@@ -116,8 +124,8 @@ class DirectedConfig:
 def _load(path, repository, accepted, frozen):
     checkout = repository.checkout
     data = shape(unique_json(protected_bytes(external(str(Path(path).absolute()), checkout))),
-                 "schema_version project_id checkout endpoint destination_branch knowledge validation runtime limits",
-                 "accepted_upstream accepted_fork ultimate_target work_branch instructions skip_implement")
+                 "schema_version project_id checkout endpoint destination_branch knowledge validation runtime",
+                 "limits accepted_upstream accepted_fork ultimate_target work_branch instructions skip_implement")
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:
         raise ValueError("unsupported directed configuration version")
     string(data["project_id"], r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -201,8 +209,14 @@ def _load(path, repository, accepted, frozen):
             string(value)
     native_keys = {field.name for field in fields(Limits)}
     native_limits = shape(runtime["limits"], "quiescence_seconds", " ".join(native_keys))
+    wait = native_limits.get("wait_seconds")
+    # Before optional caps, omission froze the legacy default numerically.
+    # Only that exact default can match omission. Explicit null still drifts.
+    if frozen and "wait_seconds" not in native_limits and frozen["runtime"]["limits"]["wait_seconds"] == 1800:
+        wait = 1800.0
     runtime["limits"] = {
-        **asdict(Limits(**{key: native_limits[key] for key in native_keys & native_limits.keys()})),
+        **asdict(process_limits(runtime)),
+        "wait_seconds": None if wait is None else positive(wait),
         "quiescence_seconds": positive(native_limits["quiescence_seconds"]),
     }
     supplied = shape(data.setdefault("instructions", {}), "", "implement accept")
@@ -218,11 +232,11 @@ def _load(path, repository, accepted, frozen):
             raise ValueError("instruction version does not match its approved locator")
     if type(data.setdefault("skip_implement", False)) is not bool:
         raise ValueError("skip_implement must be boolean")
-    budget = shape(data["limits"], "max_model_turns max_validation_runs", "max_active_seconds")
-    for key in ("max_model_turns", "max_validation_runs"):
-        positive(budget[key], integer=True)
-    if budget.setdefault("max_active_seconds", None) is not None:
-        positive(budget["max_active_seconds"])
+    caps = ("max_model_turns", "max_validation_runs", "max_active_seconds")
+    budget = shape(data.setdefault("limits", {}), "", " ".join(caps))
+    for key in caps:
+        if budget.setdefault(key, None) is not None:
+            positive(budget[key], integer=key != "max_active_seconds")
     return data
 
 

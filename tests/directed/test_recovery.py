@@ -1,5 +1,6 @@
 import os
 import signal
+import time
 import unittest
 from unittest.mock import patch
 
@@ -14,8 +15,6 @@ class InjectedCrash(RuntimeError):
 
 class RecoveryTests(unittest.TestCase):
     def test_admitted_terminal_turn_can_be_reconciled_after_deadline(self):
-        import time
-
         from forksync.directed.state import DirectedStore
         from forksync.store import RepositoryLock
 
@@ -76,7 +75,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_interrupt_ack_with_active_writer_neither_checkpoints_nor_restores(self):
         with DirectedFixture() as fixture:
-            fixture.config["runtime"]["limits"]["wait_seconds"] = 60
+            fixture.config["runtime"]["limits"]["wait_seconds"] = None
             fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
             fixture.native.steps.append(lambda state: implement(state, changes={"feature.txt": b"interrupted edit\n"}))
@@ -130,6 +129,9 @@ class RecoveryTests(unittest.TestCase):
         update = GitRepository.update_ref_cas
         for observed in ("new", "old", "third"):
             with self.subTest(observed=observed), DirectedFixture(conflict=False, skip=True) as fixture:
+                if observed == "new":
+                    fixture.config["limits"]["max_active_seconds"] = 120
+                    fixture.write_config()
                 self.assertEqual(fixture.command("init")[0], 1)
                 fixture.native.steps.append(review)
                 attempts = []
@@ -161,7 +163,12 @@ class RecoveryTests(unittest.TestCase):
                     return update(repository, lock, ref, new_commit, expected_old, **kwargs)
 
                 with patch.object(GitRepository, "update_ref_cas", record):
-                    code, result = fixture.command("resume")
+                    if observed == "new":
+                        with patch("time.time", return_value=time.time() + 180):
+                            code, result = fixture.command("resume")
+                        self.assertGreater(result["consumption"]["active_seconds"], 120)
+                    else:
+                        code, result = fixture.command("resume")
                 self.assertEqual(code, 3 if observed == "third" else 0, result)
                 self.assertEqual(fixture.destination(), fixture.target if observed == "third" else new)
                 self.assertEqual(len(attempts), 2 if observed == "old" else 1)

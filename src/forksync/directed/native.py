@@ -13,7 +13,6 @@ import time
 from uuid import uuid4
 
 from ..outcomes import ForksyncError, Hold
-from ..project_inputs import Limits
 from ..runtime.native import (
     MINIMAL_PATH, NativeHTTPClient, NativeProcess, observe_process, observe_process_family, verify_executable, verify_listener,
 )
@@ -21,16 +20,12 @@ from ..runtime.session import (
     PromptDispatch, canonical_directory, export_session, interrupt_and_reconcile,
     observe_quiescence, observe_turn, prepare_prompt_intent, session_identity,
 )
-from .config import LOCATOR, profile_paths
+from .config import LOCATOR, process_limits as limits, profile_paths
 from .pty_writer import observe_idle_child
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 
 
 _LSOF_FILE_FIELD = re.compile(rb"f(?:[0-9]+|cwd|rtd|txt|mem|mmap|DEL)")
-
-
-def limits(runtime):
-    return Limits(**{key: value for key, value in runtime["limits"].items() if key != "quiescence_seconds"})
 
 
 def model(binding):
@@ -246,8 +241,14 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
     message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
-    monotonic_deadline = time.monotonic() + max(0, deadline - time.time())
-    while time.monotonic() < monotonic_deadline:
+    if deadline is not None:
+        monotonic_deadline = time.monotonic() + max(0, deadline - time.time())
+    while True:
+        chunk = min(2.0, bounds["request_seconds"])
+        if deadline is not None:
+            chunk = min(chunk, deadline - time.time(), monotonic_deadline - time.monotonic())
+            if chunk <= 0:
+                break
         if interrupted():
             if on_interrupt:
                 on_interrupt()
@@ -255,25 +256,26 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
                                                       wait_seconds=quiescence_seconds)
             if interruption.quiescence.active_sessions:
                 hold("DIRECTED_WRITER_ACTIVE", "interrupt returned while another writer is active")
-        chunk = min(2.0, deadline - time.time(), monotonic_deadline - time.monotonic())
-        if chunk <= 0:
+            # An interrupt is consumed once. Reconcile without waiting
+            # indefinitely for a terminal record after the writer stopped.
             break
         try:
             return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
-                                wait_seconds=chunk, message_bounds=message_bounds)
+                                wait_seconds=chunk, message_bounds=message_bounds, strict_wait=True)
         except Hold as exc:
             if exc.code not in {"AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
                 raise
-    # Expiry closes execution, but a read-only observation can still prove the
+    # After expiry or interruption, a read-only observation can still prove the
     # exact POST already produced a terminal result. No wait/steer or replay.
     try:
         return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
-                            wait_seconds=quiescence_seconds, message_bounds=message_bounds, read_only=True)
+                            wait_seconds=min(quiescence_seconds, bounds["request_seconds"]),
+                            message_bounds=message_bounds, read_only=True)
     except Hold as exc:
         if exc.code not in {"AUTH_CURRENT_TURN_MISSING", "AUTH_TERMINAL_NOT_OBSERVED",
                             "AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
             raise
-        hold("DIRECTED_TURN_UNRESOLVED", "the expired turn has no verified terminal result",
+        hold("DIRECTED_TURN_UNRESOLVED", "the admitted turn has no verified terminal result",
              "preserve the instance and reconcile the exact prompt identity")
 
 
@@ -648,7 +650,9 @@ def probe_runtime(config, maintained_repository):
             write_once(root / "prompts" / f"{session_id}.txt", text.encode())
             prompt = prepare_prompt_intent(session_id=session_id, attempt_id=uuid4().hex,
                                            request_hash=digest(text.encode()))
-            deadline = time.time() + native_limits.wait_seconds
+            # The optional scratch diagnostic has its own finite watchdog.
+            bounds = runtime["limits"]
+            deadline = time.time() + (bounds["wait_seconds"] or bounds["quiescence_seconds"])
             quiet = observe_quiescence(client, session_id, deadline_seconds=runtime["limits"]["quiescence_seconds"])
             verify_runtime_writers(record, profile=runtime["profile"])
             dispatched = submit(client, prompt, text, session, quiet, native_limits.request_seconds)
