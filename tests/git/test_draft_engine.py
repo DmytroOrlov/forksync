@@ -55,6 +55,58 @@ class DraftEngineTests(unittest.TestCase):
             expected_head=self.fixture.fork,
         )
 
+    def test_checkpoint_and_staging_recovery_do_not_walk_ignored_dependencies(self) -> None:
+        from unittest.mock import patch
+
+        checkout = self.fixture.repository
+        (checkout.path / ".git" / "info" / "exclude").write_text("node_modules/\n")
+        checkout.write("node_modules/cache/keep", b"ignored dependency bytes\n")
+        checkout.write("conflict.txt", b"resolved conflict\n")
+        before_refs = checkout.text("show-ref")
+        run = self.repository.run
+
+        def no_ignored_walk(arguments, **kwargs):
+            if arguments[:3] == ["ls-files", "--others", "--ignored"]:
+                self.fail("ordinary checkpoint walked the ignored dependency tree")
+            return run(arguments, **kwargs)
+
+        with patch.object(self.repository, "run", side_effect=no_ignored_walk):
+            expected = self.repository.inspect_workspace_changes(self.lock, self.authority())
+            self.assertEqual(expected.changed_paths, (b"conflict.txt",))
+            prepared = self.repository.stage_workspace_changes(
+                self.lock, self.authority(), expected
+            )
+            # A failed acknowledgement can leave exact staged work. The same
+            # checkpoint observation must recover it without an ignored scan.
+            recovered = self.repository.reconcile_workspace_staging(
+                self.lock, self.authority(), expected.snapshot()
+            )
+        self.assertEqual(recovered.tree, prepared.tree)
+        self.assertEqual(recovered.parent, self.fixture.fork)
+        self.assertEqual(recovered.changed_paths, (b"conflict.txt",))
+        self.assertEqual(checkout.text("show-ref"), before_refs)
+        self.assertEqual((checkout.path / "node_modules/cache/keep").read_bytes(), b"ignored dependency bytes\n")
+        self.assertEqual(checkout.text("show", f"{recovered.commit}:conflict.txt"), "resolved conflict")
+
+    def test_rollback_observes_fresh_ignored_collision_before_restore(self) -> None:
+        checkout = self.fixture.repository
+        (checkout.path / ".git" / "info" / "exclude").write_text("target.txt/\n")
+        before_refs = checkout.text("show-ref")
+        self.assertTrue(self.repository.observe().clean)
+        # This appeared after a normal workspace observation. A restore to
+        # the target would replace the directory with a tracked file.
+        checkout.write("target.txt/unknown", b"unknown ignored bytes\n")
+        with self.assertRaises(Hold) as raised:
+            self.repository.rollback_to_anchor(
+                self.lock, self.authority(), self.fixture.target,
+                (b"clean.txt", b"conflict.txt", b"gone.txt", b"rename-old.txt", b"rename-new.txt",
+                 b"pure-old.txt", b"pure-new.txt", WEIRD_PATH, b"binary.bin", b"mid.txt", b"target.txt"),
+            )
+        self.assertEqual(raised.exception.code, "GIT_IGNORED_WORK_COLLISION")
+        self.assertEqual((checkout.path / "target.txt/unknown").read_bytes(), b"unknown ignored bytes\n")
+        self.assertEqual(checkout.text("show-ref"), before_refs)
+        self.assertTrue(self.repository.observe().clean)
+
     def test_clean_draft_and_sole_endpoint_parent(self) -> None:
         authority = self.authority(
             endpoint=self.fixture.endpoint_clean,

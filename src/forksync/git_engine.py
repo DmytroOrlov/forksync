@@ -292,7 +292,6 @@ class WorkspaceObservation:
     tree: str
     changes: tuple[WorkspaceChange, ...]
     content_identity: tuple[ContentIdentity, ...]
-    ignored_paths: tuple[bytes, ...]
     index_matches_head: bool
     worktree_matches_index: bool
     index_sha256: str
@@ -891,13 +890,6 @@ class GitRepository:
             ]
         ).stdout
         changes = parse_porcelain_status(status_output)
-        ignored_output = self.run(
-            ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
-            max_stdout_bytes=MAX_GIT_STDOUT_BYTES,
-        ).stdout
-        ignored_paths = tuple(
-            sorted(path for path in ignored_output.split(b"\x00") if path)
-        )
         index_matches = (
             self.run(
                 ["diff-index", "--cached", "--quiet", "HEAD", "--"], allowed=(0, 1)
@@ -921,7 +913,6 @@ class GitRepository:
             tree=tree,
             changes=changes,
             content_identity=self._content_identity(changes),
-            ignored_paths=ignored_paths,
             index_matches_head=index_matches,
             worktree_matches_index=worktree_matches,
             index_sha256=hashlib.sha256(index_bytes).hexdigest(),
@@ -932,16 +923,23 @@ class GitRepository:
     def ignored_path_collisions(
         self,
         paths: Sequence[bytes],
-        *,
-        observation: WorkspaceObservation | None = None,
     ) -> tuple[bytes, ...]:
-        """Return ignored paths equal to or nested around requested paths."""
+        """Observe ignored collisions immediately before a destructive restore.
 
-        current = observation or self.observe()
+        Ordinary workspace snapshots do not contain ignored files; avoid
+        walking dependency caches at every observation and checkpoint.
+        """
         requested = set(paths)
+        if not requested:
+            return ()
+        ignored_output = self.run(
+            ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+            max_stdout_bytes=MAX_GIT_STDOUT_BYTES,
+        ).stdout
         collisions = {
             ignored
-            for ignored in current.ignored_paths
+            for ignored in ignored_output.split(b"\x00")
+            if ignored
             if any(
                 ignored == path
                 or ignored.startswith(path + b"/")
@@ -1573,9 +1571,7 @@ class GitRepository:
                 code="GIT_ROLLBACK_UNSUPPORTED_PATH",
                 stage="git",
             )
-        collisions = self.ignored_path_collisions(
-            tuple(affected), observation=observation
-        )
+        collisions = self.ignored_path_collisions(tuple(affected))
         if collisions:
             raise Hold(
                 "rollback would overwrite ignored untracked work: "
