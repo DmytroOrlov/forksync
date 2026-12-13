@@ -2,7 +2,7 @@
 
 This is a v0.2 preparation primitive, not a second test runner or the old v0.1
 orchestration. The project owns its self-contained Python recipe. The controller
-selects the accepted commit and protects the resulting bytes and invocation
+selects an exact baseline or shaped candidate commit and protects the resulting bytes and invocation
 using its existing authority/reconciliation mechanisms.
 """
 from __future__ import annotations
@@ -43,10 +43,27 @@ def prepare_validation(
     `validation` is the operator's existing project validation configuration.
     Its optional `recipe` is a repository-relative Python file. Optional
     `environment` contains nonsecret recipe settings (e.g. explicit tool or
-    cache paths), not runtime credentials. Never choose a candidate's recipe.
+    cache paths), not runtime credentials. Read only the selected commit, never working bytes.
     Both callers use the returned argv from the checkout they intend to test.
     `input_dir` is the existing controller-owned batch input directory.
     """
+    prepared, data = resolve_validation(repository, accepted_commit, input_dir, validation)
+    destination = Path(prepared["argv"][-1])
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink():
+        raise ValueError("prepared recipe may not be a symlink")
+    if destination.exists():
+        if not destination.is_file() or destination.read_bytes() != data:
+            raise ValueError("prepared recipe differs from the frozen authority; use a new input directory")
+    else:
+        with destination.open("xb") as file:
+            file.write(data)
+    return prepared
+
+
+def resolve_validation(repository: Path, accepted_commit: str, input_dir: Path,
+                       validation: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], bytes]:
+    """Derive exact invocation and source without creating or repairing protected files."""
     validation = {} if validation is None else validation
     if not isinstance(validation, Mapping):
         raise ValueError("validation configuration must be an object")
@@ -80,16 +97,7 @@ def prepare_validation(
     data = _git(repository, "cat-file", "blob", oid)
     compile(data, recipe, "exec")
     input_dir = Path(input_dir).resolve()
-    input_dir.mkdir(parents=True, exist_ok=True)
     destination = input_dir / "n.py"
-    if destination.is_symlink():
-        raise ValueError("prepared recipe may not be a symlink")
-    if destination.exists():
-        if not destination.is_file() or destination.read_bytes() != data:
-            raise ValueError("prepared recipe differs from the frozen authority; use a new input directory")
-    else:
-        with destination.open("xb") as file:
-            file.write(data)
     # One native command, shared by Python and the agent. No suite namespace.
     # env is only needed for explicitly configured public settings (POSIX runtime).
     argv = [sys.executable, str(destination)]
@@ -102,7 +110,7 @@ def prepare_validation(
         "sha256": _sha256(data),
         "argv": argv,
         "command": shlex.join(argv),
-    }
+    }, data
 
 
 def verify_validation(prepared: Mapping[str, Any]) -> None:

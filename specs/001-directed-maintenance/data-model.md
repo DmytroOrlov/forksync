@@ -58,8 +58,8 @@ Per-kind intent/observation:
 - `checkpoint`: intent `{anchor_commit, observation_snapshot_sha256, changed_paths, protected_check}`.
   Persist exact written tree/commit and expected/intended refs before a
   dependent ref mutation. A dirty workspace is not itself attribution proof.
-- `shape`: intent `{anchor, tree, parent=E}`; record observed created commit/details and exact old/new work ref before adopting.
-- `validation`: intent `{receipt_id, candidate_commit/tree, recipe_sha256, argv_sha256}`;
+- `shape`: intent `{anchor, tree, parent=E}`; record observed created commit/details and exact old/new work ref before adopting. For new batches persist the content-addressed `candidate_recipe` metadata reference before adoption. Keep the protected copy under the batch inputs by shaped commit.
+- `validation`: intent `{receipt_id, candidate_commit/tree, recipe_sha256, argv_sha256, candidate_recipe (new batches)}`;
   observed = receipt file refs + real exit.
 - `promotion`: intent `{destination_ref, expected_old=F0, new_value=final_commit, gate_sha256, final_tree}`.
   Reconcile: obs==expected_old → not performed (re-gate before issuing);

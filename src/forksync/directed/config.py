@@ -289,14 +289,14 @@ def freeze(config, repository, path):
         if repository.resolve_commit(commit) != commit or repository.tree_of(commit) != tree:
             raise ValueError("qualified reference source identity does not match Git")
         archive = read_evidence(reference)
-        observed = extract_archive(archive, commit, tree, recipe["sha256"])
+        observed = extract_archive(archive, commit, tree, historical=True)
         if (observed["gaps"] or not observed["execution_complete"] or not observed["cleanup_verified"]
                 or reference["id"] in references):
             raise ValueError("qualified reference is incomplete or duplicated")
         references[reference["id"]] = dict(
             id=reference["id"], candidate_commit=commit, candidate_tree=tree,
             exit_code=observed["exit_code"], execution_complete=observed["execution_complete"],
-            cleanup_verified=observed["cleanup_verified"],
+            cleanup_verified=observed["cleanup_verified"], recipe_sha256=observed["recipe_sha256"],
             archive=write_once(path / f"reference-{index}.zip", archive))
         reference_sources.add(commit)
     if fork not in reference_sources:
@@ -305,7 +305,7 @@ def freeze(config, repository, path):
     # not by the permission flag alone. The final gate still requires an
     # applicable complete red reference and the exact independent assessment.
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
-                     recipe=recipe, recipe_metadata_sha256=identity(recipe),
+                     recipe_evolution=True, recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, references=references)
     write_once(path / "authority.json", canonical(authority).encode())
     return authority

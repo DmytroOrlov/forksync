@@ -13,6 +13,7 @@ from ..runtime.native import observe_process
 from ..runtime.session import export_session, observe_quiescence, prepare_prompt_intent
 from ..selected_endpoint import verify_endpoint_interval
 from ..store import RepositoryLock
+from ..validation_recipe import prepare_validation, resolve_validation, verify_validation
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
 from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
@@ -87,7 +88,7 @@ def init_batch(checkout, config_path, *, check_legacy=None):
             repository.verify_admission(lock, starting, require_clean=True)
             try:
                 authority = freeze(config, repository, store.root / "inputs" / batch_id)
-            except (OSError, ValueError, TypeError, KeyError) as exc:
+            except (OSError, ValueError, TypeError, KeyError, SyntaxError) as exc:
                 hold("DIRECTED_FREEZE_FAILED", str(exc))
             details = dict(initial_branch=observation.branch, initial_destination=destination_tip,
                            destination_expected=fork, work_branch=work, visible=visible, findings={}, turns=[],
@@ -193,7 +194,8 @@ class Controller:
         self.client = None
         pending = self.store.pending()
         self.charged_at = (self.details.get("charged_at", time.time()) if pending else time.time())
-        self.protected_paths = native.protected_paths(self.config)
+        self.recipe_evolution = self.authority.get("recipe_evolution") is True
+        self.protected_paths = native.protected_paths(self.config, recipe_evolution=self.recipe_evolution)
 
     @staticmethod
     def json_bytes(value):
@@ -220,6 +222,9 @@ class Controller:
             if ("AGENTS.md" not in self.authority["sources"]
                     and self.repository.run(["ls-tree", "-z", commit, "--", "AGENTS.md"]).stdout):
                 hold("DIRECTED_PROTECTED_PATH", "candidate adds unauthorized root AGENTS.md absent at the accepted fork")
+            if self.recipe_evolution:
+                # Shaping and promotion verify the candidate's own tracked blob.
+                return hashes
             recipe = self.authority["recipe"]
             source = self.repository.run(["ls-tree", "-z", commit, "--", recipe["recipe"]]).stdout
             if not any(source.startswith(mode + b" blob " + recipe["blob"].encode() + b"\t")
@@ -400,6 +405,10 @@ class Controller:
                                        git_before=self.git_identity(), sent=False, started_at=start, deadline=deadline))
         intent = pending["intent"]
         invocation = intent["invocation"]
+        if role == "accept" and self.recipe_evolution and not intent["sent"]:
+            self.shaped_recipe(self.details["final_candidate"])
+            if invocation["manifest"].get("candidate_recipe") != self.details["candidate_recipe"]:
+                hold("DIRECTED_EVIDENCE_STALE", "the review invocation has a different recipe")
         if role != invocation["role"]:
             hold("DIRECTED_PROMPT_ROLE_CHANGED", "the pending prompt belongs to a different role")
         prompt = prepare_prompt_intent(**intent["prompt"])
@@ -513,6 +522,8 @@ class Controller:
         preserve_delta = False
         try:
             verify_originals(self.authority)
+            if self.recipe_evolution and self.details.get("final_candidate"):
+                self.shaped_recipe(self.details["final_candidate"])
             check_locator(self.repository, invocation["visible"])
             if workspace.snapshot() != intent["terminal_workspace"]:
                 hold("DIRECTED_UNKNOWN_WORK", "workspace changed after terminal observation")
@@ -581,6 +592,58 @@ class Controller:
                 addressed_by_turn_id=None, closed_by_accept_turn_id=None,
             )
 
+    def shaped_recipe(self, candidate, *, prepare=False, reference=None):
+        """Only an unbound shape may create inputs. Recovery is strictly read-only."""
+        original = self.authority["recipe"]
+        if not self.recipe_evolution:
+            return original
+        if candidate["parent"] != self.config["endpoint"]:
+            hold("DIRECTED_PARENT_MISMATCH", "candidate must have the exact endpoint as parent")
+        self.check_commit(candidate)
+        commit = candidate["commit"]
+        batch_id = self.batch["batch_id"]
+        directory = self.store.root / "inputs" / batch_id / commit
+        if directory.resolve() != directory:
+            hold("DIRECTED_INPUT_CHANGED", "candidate recipe directory is redirected")
+        args = self.repository.checkout, commit, directory, self.config["validation"]
+        if prepare:
+            recipe = prepare_validation(*args)
+        else:
+            recipe, _ = resolve_validation(*args)
+        if recipe["argv"][:-1] != original["argv"][:-1]:
+            hold("DIRECTED_INPUT_CHANGED", "candidate interpreter or environment differs from F0")
+        if prepare:
+            return self.store.receipt(batch_id, self.json_bytes(recipe))
+
+        if reference is None:
+            reference = self.details.get("candidate_recipe")
+        checksum = identity(recipe)
+        metadata = self.store.root / "receipts" / batch_id / f"{checksum}.json"
+        if reference != {"path": str(metadata), "sha256": checksum} or read_evidence(reference) != self.json_bytes(recipe):
+            hold("DIRECTED_INPUT_CHANGED", "candidate invocation differs from the shaped source")
+        try:
+            verify_validation(recipe)
+        except ValueError as exc:
+            hold("DIRECTED_INPUT_CHANGED", str(exc))
+        return recipe
+
+    def validation_binding(self, intent, receipt=None):
+        verify_originals(self.authority)
+        candidate = self.details["final_candidate"]
+        recipe = self.shaped_recipe(candidate)
+        invocation = dict(argv=recipe["argv"], cwd=self.config["checkout"], recipe_sha256=recipe["sha256"])
+        expected = dict(invocation, candidate=candidate, argv_sha256=identity(recipe["argv"]))
+        if self.recipe_evolution:
+            expected["candidate_recipe"] = self.details["candidate_recipe"]
+        if any(intent.get(key) != value for key, value in expected.items()):
+            hold("DIRECTED_VALIDATION_STALE", "validation intent differs from the shaped invocation")
+        if receipt is not None:
+            actual = dict(invocation, recipe_metadata_sha256=identity(recipe), candidate_commit=candidate["commit"],
+                          candidate_tree=candidate["tree"], parent=candidate["parent"], batch_id=self.batch["batch_id"])
+            if any(receipt.get(key) != value for key, value in actual.items()):
+                hold("DIRECTED_VALIDATION_STALE", "receipt differs from the validation intent")
+        return recipe
+
     def validation(self, pending):
         if pending:
             if "validation_receipt" not in pending["intent"]:
@@ -600,10 +663,11 @@ class Controller:
             self.require_quiet()
             candidate = self.details["final_candidate"]
             before = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
-            recipe = self.authority["recipe"]
+            recipe = self.shaped_recipe(candidate)
             remaining = self.budget("validation_runs")
             self.details["consumption"]["validation_runs"] += 1
             pending = self.store.begin(self.batch, "validation", dict(
+                **({"candidate_recipe": self.details["candidate_recipe"]} if self.recipe_evolution else {}),
                 candidate=candidate, before=before.snapshot(), git_before=self.git_identity(),
                 argv=recipe["argv"], cwd=self.config["checkout"], recipe_sha256=recipe["sha256"], argv_sha256=identity(recipe["argv"]),
             ))
@@ -615,6 +679,9 @@ class Controller:
             self.store.amend_intent(pending, dict(pending["intent"], validation_receipt=evidence))
         self.details["last_validation"] = receipt
         self.details["validation_ref"] = pending["intent"]["validation_receipt"]
+        self.validation_binding(pending["intent"], receipt)
+        if receipt["receipt_id"] != pending["effect_id"]:
+            hold("DIRECTED_VALIDATION_STALE", "receipt belongs to a different effect")
         if not receipt["writers_reconciled"]:
             hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "validation writer or process exit remains unresolved")
         if not receipt["execution_complete"]:
@@ -660,6 +727,7 @@ class Controller:
         manifest = review["manifest"]
         if (identity(manifest) != review["manifest_sha256"] or manifest["candidate"] != candidate
                 or manifest["checkpoint"] != self.details["current_checkpoint"]
+                or (self.recipe_evolution and manifest.get("candidate_recipe") != self.details.get("candidate_recipe"))
                 or manifest["validation"] != self.details["validation_ref"]
                 or manifest["authority_sha256"] != self.batch["authority_sha256"]
                 or manifest["references"] != self.authority["references"]
@@ -687,12 +755,13 @@ class Controller:
         if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
             hold("DIRECTED_DESTINATION_MOVED", "the destination CAS expected tip changed")
         receipt = unique_json(read_evidence(self.details["validation_ref"]))
-        if (receipt != self.details["last_validation"] or receipt["batch_id"] != self.batch["batch_id"]
-                or (receipt["candidate_commit"], receipt["candidate_tree"], receipt["parent"]) !=
-                   (candidate["commit"], candidate["tree"], candidate["parent"])
-                or receipt["recipe_sha256"] != self.authority["recipe"]["sha256"]
-                or receipt["recipe_metadata_sha256"] != self.authority["recipe_metadata_sha256"]
-                or receipt["argv"] != self.authority["recipe"]["argv"] or receipt["cwd"] != self.config["checkout"]
+        validation = self.store.effect(receipt["receipt_id"])
+        if (not validation or validation["kind"] != "validation" or validation["status"] != "completed"
+                or validation["batch_id"] != self.batch["batch_id"]
+                or validation["intent"].get("validation_receipt") != self.details["validation_ref"]):
+            hold("DIRECTED_VALIDATION_STALE", "missing matching completed validation effect")
+        self.validation_binding(validation["intent"], receipt)
+        if (receipt != self.details["last_validation"]
                 or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
                 or not receipt["writers_reconciled"]):
             hold("DIRECTED_VALIDATION_STALE", "validation is not bound to the exact clean candidate and invocation")
@@ -832,7 +901,7 @@ class Controller:
                     self.batch["status"] = "active"
                     self.details["blocker"] = None
                     self.store.save(self.batch)
-        except (ForksyncError, OSError, ValueError) as exc:
+        except (ForksyncError, OSError, ValueError, SyntaxError) as exc:
             blocker = (exc.as_dict() if isinstance(exc, ForksyncError)
                        else {"code": "DIRECTED_IO_ERROR", "message": str(exc)})
             blocker.setdefault("next_action", "reconcile the recorded blocker before resuming")

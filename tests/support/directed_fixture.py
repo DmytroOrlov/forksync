@@ -286,7 +286,7 @@ class DirectedFixture:
         with DirectedStore(GitRepository.open(self.repository.path).layout) as store:
             return store.batch()
 
-    def frozen_references(self, *failures, selections=None):
+    def frozen_references(self, *failures, selections=None, recipe_suffix=b""):
         prior = self.repository.text("branch", "--show-current")
         references = []
         try:
@@ -299,7 +299,7 @@ class DirectedFixture:
                 self.repository.git("switch", "--detach", source)
                 # The project-run authority comes from F0, where the fixture recipe is tracked.
                 recipe = self.root / "reference-recipe.py"
-                recipe.write_bytes(Path(__file__).with_name("directed_recipe.py").read_bytes())
+                recipe.write_bytes(Path(__file__).with_name("directed_recipe.py").read_bytes() + recipe_suffix)
                 run = subprocess.run([sys.executable, str(recipe)], cwd=self.repository.path,
                                      env=dict(os.environ, FIXTURE_PROFILE=str(self.profile)), capture_output=True, text=True)
                 if run.returncode != int(bool(failures)):

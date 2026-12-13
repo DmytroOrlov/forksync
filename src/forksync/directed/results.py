@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shlex
 from uuid import uuid4
 
 from .config import LOCATOR, shape, string, strings
@@ -183,6 +184,8 @@ def build_invocation(controller, role, turn_id, binding):
                 "authority_sha256": batch["authority_sha256"], "findings": details["findings"],
                 "knowledge": details.get("candidate_knowledge"), "binding": binding,
                 "review_followup": details.get("review_followup")}
+    if candidate and controller.recipe_evolution:
+        manifest["candidate_recipe"] = details["candidate_recipe"]
     manifest_hash = identity(manifest)
     directory = controller.repository.checkout / LOCATOR.parent
     visible = details.get("visible", {}).copy()
@@ -199,7 +202,7 @@ def build_invocation(controller, role, turn_id, binding):
         f"Current checkpoint: {details['current_checkpoint']['commit']} (tree {details['current_checkpoint']['tree']})")
     findings = [dict(finding["payload"], id=finding_id, source_turn_id=finding["source_turn_id"])
                 for finding_id, finding in details["findings"].items() if finding["status"] != "closed"]
-    recipe = authority["recipe"]
+    recipe = controller.shaped_recipe(candidate) if candidate else authority["recipe"]
     previous = {}
     index = []
     for turn in details["turns"]:
@@ -222,6 +225,8 @@ def build_invocation(controller, role, turn_id, binding):
                  "candidate_tree": reference["candidate_tree"],
                  "applicable": reference_id in applicable,
                  "exit_code": reference.get("exit_code")}
+        if controller.recipe_evolution:
+            entry["recipe_sha256"] = reference["recipe_sha256"]
         artifact = reference.get("archive")
         if artifact:
             name = f"reference-{artifact['sha256']}.zip"
@@ -260,15 +265,48 @@ def build_invocation(controller, role, turn_id, binding):
             key: receipt[key] for key in ("receipt_id", "candidate_commit", "candidate_tree",
                                           "exit_code", "execution_complete", "writers_reconciled")
         } | evidence
+    if controller.recipe_evolution:
+        original = authority["recipe"]
+        state["original_recipe"] = dict(original, path=save("original-recipe.py", read_evidence(
+            {"path": original["argv"][-1], "sha256": original["sha256"]})))
+        if candidate:
+            state["validation_recipe"].update(recipe, metadata_sha256=manifest["candidate_recipe"]["sha256"])
+            save("candidate-recipe.py", read_evidence({"path": recipe["argv"][-1], "sha256": recipe["sha256"]}))
+            state["validation_recipe"]["source_copy"] = str(directory / "candidate-recipe.py")
+        else:
+            # Working bytes may change after dispatch, including restoration of a missing recipe.
+            path = str(controller.repository.checkout / original["recipe"])
+            argv = [*original["argv"][:-1], path]
+            state["validation_recipe"] = dict(path=path, argv_prefix=argv, command=shlex.join(argv),
+                                             environment=config["validation"]["environment"])
+            state["validation_environment"] = f"Run the current working recipe from {config['checkout']}."
+        if receipt:
+            for key in ("recipe_sha256", "recipe_metadata_sha256", "argv"):
+                state["latest_validation"][key] = receipt[key]
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     result_schema = IMPLEMENT if role == "implement" else ACCEPT
     schema = canonical(result_schema)
+    qualifier = "authorized" if controller.recipe_evolution else "frozen"
     coverage_guidance = (
-        "Use the frozen validation_recipe argv_prefix and environment for dependency preparation, "
+        f"Use the {qualifier} validation_recipe argv_prefix and environment for dependency preparation, "
         "installation and focused checks. Do not invoke a raw installer that can mutate Git configuration "
         "through lifecycle scripts. Preserve actual command exits. Never change repository refs or config.\n"
     )
+    if controller.recipe_evolution:
+        coverage_guidance += (
+            "The original_recipe is protected F0 evidence. Preserve frozen behavior, assertions, exclusion scope, "
+            "environment and permissions. Historical recipe hashes do not establish equivalence or excuse red. "
+            "Never substitute F0 for missing or invalid candidate source. "
+        )
+        coverage_guidance += (
+            "Adapt validation_recipe at its working path for native project changes. Restore a valid regular "
+            "file there before use. Its working bytes may change during this turn.\n"
+            if role == "implement" else
+            "Use the exact prepared validation_recipe used for full validation. Compare its source_copy to "
+            "original_recipe.path and assess changed procedures, dependencies, assertions, exclusions and "
+            "execution conditions against frozen obligations and each reference's applicability.\n"
+        )
     if role == "implement":
         coverage_guidance += (
             "findings_addressed contains ONLY exact IDs from open_findings; use [] when there are none. "

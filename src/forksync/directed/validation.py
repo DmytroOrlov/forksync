@@ -13,6 +13,7 @@ evidence is semantically sufficient is independent ACCEPT's assessment.
 from io import BytesIO
 import os
 from pathlib import Path, PurePosixPath
+import re
 import signal
 import stat
 import subprocess
@@ -37,11 +38,11 @@ def _members(archive):
     return members
 
 
-def extract_archive(raw, commit, tree, recipe_sha256, *, exit_code=None):
+def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, historical=False):
     """Check one native receipt archive's operational completion and cleanup.
 
-    Returns only ``exit_code``, ``execution_complete``,
-    ``cleanup_verified`` and ``gaps``. Affirmative completion requires the
+    Only digest-pinned historical references supply their own recipe identity.
+    Affirmative completion requires the
     recipe's own completed status, an explicitly empty pending list, no
     receipt error, and genuine command records with intact logs and
     explicit cleanup. A complete native red (nonzero exit) is complete.
@@ -69,7 +70,12 @@ def extract_archive(raw, commit, tree, recipe_sha256, *, exit_code=None):
                 gaps.append("native exit is unknown or disagrees with the actual child exit")
             if receipt.get("source") != {"head": commit, "tree": tree}:
                 gaps.append("receipt source identity differs")
-            if receipt.get("recipe_sha256") != recipe_sha256:
+            actual = receipt.get("recipe_sha256")
+            if historical and recipe_sha256 is None and exit_code is None:
+                result["recipe_sha256"] = recipe_sha256 = actual
+            recipe_matches = (isinstance(actual, str) and re.fullmatch(r"[0-9a-f]{64}", actual)
+                              and actual == recipe_sha256)
+            if not recipe_matches:
                 gaps.append("receipt recipe identity differs")
             pending = receipt.get("pending")
             complete_claim = (receipt.get("status") == "NATIVE_PROFILE_RESULTS_COLLECTED"
@@ -132,7 +138,7 @@ def extract_archive(raw, commit, tree, recipe_sha256, *, exit_code=None):
             result["cleanup_verified"] = bool(
                 records_clean and stability_clean and pending == []
                 and receipt.get("source") == {"head": commit, "tree": tree}
-                and receipt.get("recipe_sha256") == recipe_sha256
+                and recipe_matches
                 and type(code) is int and code >= 0
                 and (exit_code is None or code == exit_code))
             result["execution_complete"] = bool(complete_claim and not gaps)
@@ -195,6 +201,7 @@ def execute_recipe(controller, effect, interrupted, timeout):
     before = repository.observe()
     if before.snapshot() != intent["before"] or controller.git_identity() != intent["git_before"]:
         hold("DIRECTED_VALIDATION_DRIFT", "candidate changed before validation")
+    recipe = controller.validation_binding(intent)
     started = time.monotonic()
     code = None
     error = None
@@ -242,8 +249,7 @@ def execute_recipe(controller, effect, interrupted, timeout):
     retain = lambda data, suffix: store.receipt(batch["batch_id"], data, suffix)
     receipt = dict(receipt_id=effect["effect_id"], batch_id=batch["batch_id"],
                    candidate_commit=candidate["commit"], candidate_tree=candidate["tree"], parent=candidate["parent"],
-                   recipe_sha256=batch["authority"]["recipe"]["sha256"],
-                   recipe_metadata_sha256=batch["authority"]["recipe_metadata_sha256"],
+                   recipe_sha256=recipe["sha256"], recipe_metadata_sha256=identity(recipe),
                    argv=intent["argv"], cwd=intent["cwd"], exit_code=code,
                    process=effect["intent"].get("process"),
                    stdout=retain(stdout_data, "log"), stderr=retain(stderr_data, "log"),

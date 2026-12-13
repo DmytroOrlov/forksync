@@ -136,6 +136,12 @@ def git_step(controller, kind):
             store.amend_intent(effect, intent)
         new = intent["new"]
         controller.check_commit(new)
+        if controller.recipe_evolution:
+            if "candidate_recipe" not in intent:
+                # Pin the protected copy before retaining or adopting the candidate.
+                intent = dict(intent, candidate_recipe=controller.shaped_recipe(new, prepare=True))
+                store.amend_intent(effect, intent)
+            controller.shaped_recipe(new, reference=intent["candidate_recipe"])
         kept = repository.retain_candidate(lock, authority, effect["effect_id"], new["commit"])
         observed_tip = checked_tip(repository, work)
         if observed_tip != new["commit"]:
@@ -143,6 +149,8 @@ def git_step(controller, kind):
                 hold("DIRECTED_WORK_REF_MOVED", "work branch has a third tip during shaping")
             repository.adopt_candidate_commit(lock, authority, new["commit"])
         exact_workspace(repository, work, new["commit"], new["tree"])
+        if controller.recipe_evolution:
+            details["candidate_recipe"] = intent["candidate_recipe"]
         details["final_candidate"] = new
         details["current_checkpoint"] = new
         details["candidate_knowledge"] = controller.candidate_knowledge(new["commit"])

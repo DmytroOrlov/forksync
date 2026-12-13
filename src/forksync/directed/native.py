@@ -37,8 +37,9 @@ def execution_identity(binding):
             "variant": binding["variant"], "agent": binding["agent"]}
 
 
-def protected_paths(config):
-    return [".git/**", f"{LOCATOR.parent}/**", config["validation"]["authority"], config["validation"]["recipe"],
+def protected_paths(config, *, recipe_evolution=True):
+    recipe = [] if recipe_evolution else [config["validation"]["recipe"]]
+    return [".git/**", f"{LOCATOR.parent}/**", config["validation"]["authority"], *recipe,
             config["knowledge"]["contract"], "AGENTS.md", ".specify/memory/constitution.md"]
 
 

@@ -61,6 +61,8 @@ the historical instruction bodies remain unchanged and do not prove its reliabil
   "boundaries": {"protected_paths": [".git/**", "<agent-inputs-dir>/**", "<validation authority>"], "git_mutations": "forbidden", "live_services": "forbidden"}
 }
 ```
+The recipe example shows ACCEPT. For new batches, both roles receive `original_recipe` with F0 metadata and a protected readable copy at `path`. IMPLEMENT receives the configured working path in `validation_recipe`, using the original interpreter and environment. Its bytes may change during engineering, so no dispatch hash represents command-time source. Restore valid regular source before use. ACCEPT receives the pinned invocation with `metadata_sha256` and a readable `source_copy` for comparison. Its manifest includes the exact `candidate_recipe` metadata reference. Each `reference_evidence` entry includes its own recorded `recipe_sha256`. The latest validation retains its own `argv`, `recipe_sha256` and `recipe_metadata_sha256` across repairs. Authorities without the evolution marker retain the original protected project path and F0-only invocation.
+
 Use resolvable paths from the actual checkout, not paths relative to an
 unspecified base. The `authority` and `validation_recipe` maps above follow
 successful pilot inputs; controller-side hashes and canonical metadata remain

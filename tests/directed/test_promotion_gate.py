@@ -116,7 +116,9 @@ class PromotionGateTests(unittest.TestCase):
             parse(old, updated)
 
     def test_protected_path_and_disposable_input_tamper_hold(self):
-        for path, code in (("validation.py", "DIRECTED_PROTECTED_PATH"),
+        for path, code in (("docs/contract.md", "DIRECTED_PROTECTED_PATH"),
+                           ("AGENTS.md", "DIRECTED_PROTECTED_PATH"),
+                           (".specify/memory/constitution.md", "DIRECTED_PROTECTED_PATH"),
                            ("docs/validation.md", "DIRECTED_PROTECTED_PATH"),
                            (str(LOCATOR), "DIRECTED_INPUT_CHANGED")):
             with self.subTest(path=path), DirectedFixture() as fixture:
