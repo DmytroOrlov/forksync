@@ -2,11 +2,11 @@
 
 **Branch**: `main` (active feature directory `001-directed-maintenance`) | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md) | **Research**: [research.md](research.md) | **Data model**: [data-model.md](data-model.md) | **Contracts**: [contracts/](contracts/cli.md) | **Quickstart**: [quickstart.md](quickstart.md)
 
-**Input**: [Active specification](spec.md), `docs/v0.2-design.md`, and the operator-selected thin-controller and standalone-profile corrections (2026-12-11). The original product transition remains historical reuse evidence. No new planning phase is needed.
+**Input**: [Active specification](spec.md), [living v0.2 design](../../docs/v0.2-design.md) and the first-use architecture reconciliation (2026-12-13). Earlier thin-controller and standalone-profile decisions remain verified reuse evidence. No new planning phase.
 
 ## Summary
 
-Retain the existing directed loop: frozen authority, explicit-base net-delta draft, IMPLEMENT and independent ACCEPT, attributable checkpoints, finding-driven correction, full native invocation on the exact shaped result, one protected promotion gate and shared recovery. Remove the rejected validation machinery end-to-end, not just its placement. Reuse Git/lock/runtime/recipe and state primitives at their demonstrated boundaries. Legacy orchestration remains outside the directed path. The next wanted real interval is the delivery test.
+Retain the existing directed loop and demonstrated safety invariants. Default to the wanted target, useful internal slices, complete final native invocation and independent ACCEPT. Correct first-use discrepancies in the existing feature: mandatory experimental cutoffs and frozen recipe evolution, then the observed lifecycle/handoff/progress limitations where needed for real use. No new controller, mandatory planner or validation scheduler. The next wanted update tests usefulness; current code is not yet compliant with these amendments.
 
 ## Technical Context
 
@@ -17,7 +17,7 @@ Retain the existing directed loop: frozen authority, explicit-base net-delta dra
 - **Target Platform**: macOS operator workstation (native macOS OpenCode profile per coordination record); ordinary single checkout, no linked worktrees (`inspect_repository_layout` rejects them).
 - **Project Type**: CLI (`forksync` console entry → additive `directed` subcommands).
 - **Constraints**: One repository lock, ≤1 pending effect; intent before every protected external effect; recovery and normal paths share the promotion gate; preserve real validation exits; no OS-containment claims; no remote publication.
-- **Scale/Scope**: One repo, one batch, one checkout, one endpoint-parent final commit per slice. Deferred explicitly: functional multi-commit packaging, automatic routing/endpoint selection, multi-batch autonomy, dashboards, extra reviewers.
+- **Scale/Scope**: One repo, one batch, one checkout, one endpoint-parent final commit per wanted update, multiple engineering slices as needed. Deferred: moving upstream base in an active batch, automatic routing/endpoint selection, multi-batch autonomy, dashboards, extra reviewers.
 
 ## Constitution Check
 
@@ -26,7 +26,7 @@ Retain the existing directed loop: frozen authority, explicit-base net-delta dra
 | Principle | Design compliance |
 |---|---|
 | I. Working Product, Proportionate Engineering | Single coherent vertical slice; reuses proven Git/lock/recipe/attribution mechanisms at their actual contracts; new code only where interfaces provably do not fit (native profile boundary, promotion predicate, validation defaults). No assignments/feasibility/three-role resurrection, no routing/DSL/speculative layers. |
-| II. Authoritative Owners and Protected Inputs | Operator freezes scope/baseline/endpoint/runtime/models/budgets/policy in `directed.json`; controller owns identity/state/checkpoints/ref CAS; IMPLEMENT owns engineering; independent ACCEPT owns semantics. Protected set = `.git/**`, agent-inputs dir, frozen knowledge/validation authority and recipe path (candidate proposals to *project* knowledge paths are reviewable product changes; Contract delta blocks the gate). Metadata of the prepared validation invocation is hashed into frozen authority independently of `verify_validation`. |
+| II. Authoritative Owners and Protected Inputs | Operator freezes scope, baseline, target/endpoint, runtime/models, optional caps and policy. Controller owns identity/state/ref CAS; IMPLEMENT owns engineering; ACCEPT owns semantic assessment. Protect `.git/**`, operational inputs, governing Contract/validation authority and applicable frozen root AGENTS.md/Constitution and exact original recipe copies/metadata. Candidate recipe source may evolve within authority; prepare/pin its exact final invocation separately. No unapproved policy reduction. |
 | III. Durable, Attributable Effects | Actual `RepositoryLock` class + `GitRepository._require_lock` concrete-type/identity check; intent-before-effect with observed reconciliation for prompt/checkpoint/shape/validation/promotion/draft/destination effects; lost ack ≠ dispatched-and-lost vs absent ambiguity handled per-kind; interrupt ack never treated as quiescence (`observe_quiescence` required). |
 | IV. Evidence Before Acceptance | Frozen native invocation, exact source and raw evidence, actual exits, positive completion/cleanup. Independent ACCEPT judges all observed failures and material gaps; nonzero PASS requires frozen permission and a bound explicit explanation. No machine-completeness claim. |
 | V. Exact Final Result and Safe Continuation | Promotion = CAS `destination: F0 → final` only after the single gate, with exact before/after identities persisted; one endpoint-parent final commit; accepted pair + knowledge hashes reconciled only on completed effect; cumulative consumption across retries/resets/model replacement; local-only advancement. |
@@ -109,15 +109,15 @@ manager exposing `.client` + role bindings — production factory starts
    scratch probe has no dispatch or promotion authority. Reconcile earlier
    probe writers before admitting work.
    Prepare protected input copies and exact current prompt intent before POST;
-   observe actual current turn and quiescence under the single deadline.
+   observe the actual current turn via bounded requests; no whole-turn expiry unless explicitly configured. Preserve exact optional deadlines across restart.
    Checkpoint all completed attributable unprotected changes, including
    incomplete operation results; never attribute arbitrary dirty paths.
-   Readiness goes to shaping; justified continuation goes to IMPLEMENT; HOLD
+   Whole-update readiness goes to shaping; justified continuation (including new attributable evidence) stays in IMPLEMENT without full validation; HOLD
    preserves the checkpoint. Skip the first IMPLEMENT only for an explicitly
    requested clean draft, never after FINDINGS.
 4. Shape one endpoint-parent commit with the adaptation tree and approved
    knowledge updates. Record exact identities before adopting; retain history.
-5. Run the frozen full invocation on the exact candidate; retain raw evidence by identity and establish actual execution completion and writer reconciliation. Incomplete validation cannot promote.
+5. Prepare/pin the candidate recipe using the existing helper, retaining original F0 recipe/metadata and each invocation. Run the exact full invocation at final readiness and retain genuine native evidence/completion/cleanup. ACCEPT checks equivalence against frozen authority. Reference validation checks each receipt's own recipe identity and applicability, not equality with the final recipe. Incomplete execution cannot promote.
 6. Fresh final ACCEPT (targeted final follow-up may retain independent review
    context) with exact purpose/scope, candidate, authority, evidence references
    and outstanding findings. Explicitly close old findings; new actionable
@@ -161,11 +161,11 @@ prior evidence never reset.
 3. **Legacy validation defaults vs spec** — 600s cap / 64 KiB cap / all-zero rule conflict with FR-010–012. Resolution: new directed runner; legacy untouched.
 4. **Legacy promotion predicate** — `_evidence_blockers` cannot distinguish intermediate/final. Resolution: new single gate (R9); legacy store unused by directed path.
 5. **Prompt bodies lack a result schema** — resolution: controller envelope footer (R5); exact body hashes frozen, full dispatch is a new effective prompt version. Models ignoring the footer produce incomplete results; preserve attributable work and do not accept.
-6. **Native evidence boundary** — delete `recipe_profile()`/derived profile from `freeze()`, framework parsers, per-test/coverage inventories and both disposition arrays. Retain only raw source-bound evidence and the existing recipe's operational completion/cleanup facts. For OpenCode use the restored unmodified recipe. No extra project protocol or generic parser/adapter framework. Verify the real retained archive as an execution-evidence witness, not as qualification of a different source.
+6. **Native evidence boundary** — the removed AST, framework readers, inventories and disposition arrays remain removed. Reuse raw native receipts and minimal operational completion/cleanup checks. Adapt OpenCode's existing recipe to material target-native changes; no universal parser, second runner or required new protocol. Retain each actual recipe and receipt identity, independently assess applicability.
 7. **Real-pair qualification** — retain complete exact F0 measurement and the operator-approved admission scope under the selected OpenCode authority. FR-011 permits explicit bounded repair-and-maintenance admission with mandatory closure of a named F0 defect before ACCEPT. Omit the unconditional E/T archive prerequisite for both red policies; require relevant endpoint evidence when the authority or material claims need it. Keep the existing final gate for applicable red reference evidence, independent assessment, complete execution and exact CAS. No new late-evidence ingestion workflow until needed. F04 and actual product delivery remain distinct.
 8. **Destination branch** must be at F0 or creatable by the recorded init effect; existing branch at any other commit = init HOLD (operator action).
 9. The working tree is on `main`; use the existing active feature directory without renaming history. Setup-plan's feature name is not authority to switch Git branches.
 
 ## Correction scope and stopping rule
 
-One vertical change from freeze to final gate. Reuse the existing directed path; delete the rejected machinery and update the affected result/state/fixture contracts together. Do not keep a second compatibility implementation, migrate obsolete unaccepted operational state, add a new framework, or reopen unrelated tasks. Historical evidence stays intact. After targeted controls and one applicable final regression gate, proceed to the wanted migration once the actual F0 qualification and operator binding are established. No mandatory scratch probe. A specific observed blocker, not a conceivable scenario, justifies subsequent work. This document is a scope decision, not an implementation PASS.
+The earlier thin-controller correction remains completed at its recorded source and evidence; do not reopen unrelated work. The first-use amendment is a targeted continuation of this feature, not a restart of T001–T026. Map the next coherent implementation slice to open tasks below; prove affected public behavior and preserve decisive negative/restart controls. Correct mandatory ceilings without changing legacy runtime contracts unnecessarily (an optional directed observation deadline may be distinct from the existing bounded request mechanism). Reuse the native recipe and candidate preparation path, independently assess coverage, and preserve original receipts. Safe retirement and advisory/handoff design are proposed scope, not a mandate for a new subsystem. Decide the minimum needed to exercise the next wanted target. Do not mutate the retained experimental batch's authority or count an assisted rescue as SC-005.

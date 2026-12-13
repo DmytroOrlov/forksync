@@ -13,7 +13,7 @@ product tree or in the legacy v0.1 store.
 |---|---|
 | `batch_id` PK | Operator-independent id, e.g. `b-<date>-<rand>`; safe ref component |
 | `project_id` | Operator project id from directed config |
-| `status` | `active`, `hold`, `accepted` |
+| `status` | `active`, `hold`, `accepted`; proposed `retired` is terminal without acceptance |
 | `authority_json` | Frozen canonical directed config (all of FR-003: U0/F0/E/T, branches, knowledge paths+hashes, recipe metadata, runtime binding, instructions, policy, limits) |
 | `authority_sha256` | Hash of `authority_json`; re-verified on every entry |
 | `destination_branch`, `destination_expected` | Destination ref and its F0 tip for the promotion CAS |
@@ -30,7 +30,7 @@ product tree or in the legacy v0.1 store.
 State transitions: `active -> hold` (any gate/reconciliation block; resumable),
 `hold -> active` (reconciled on resume), `active -> accepted` (promotion effect
 completed). The recorded safe return to destination may still be pending;
-finish/reconcile it before any new batch. `hold` preserves all rows/files.
+finish/reconcile it before any new batch. `hold` preserves all rows/files. Explicit proposed retirement requires reconciled effects/writers, retained checkpoints, unchanged destination/accepted pair and safely reconciled return/cleanup before later init.
 
 ### Pending effect (`effects`; at most one `pending` per repository)
 | Field | Meaning |
@@ -86,7 +86,7 @@ endpoint-parent commit only.
 
 ### Validation receipt (`validation_receipts` + files)
 `receipt_id`, `batch_id`, `candidate_commit/tree`, `parent`,
-`recipe_sha256`, `recipe_metadata_sha256` (frozen prepared metadata),
+`recipe_sha256`, `recipe_metadata_sha256` (exact prepared candidate invocation; preserve original F0 and every evolved invocation),
 `exit_code` (int, or null = lost/incomplete), `execution_complete` (bool),
 `writers_reconciled` (bool, independent of test completion),
 `archive_ref/sha256`, `stdout_ref/sha256`, `stderr_ref/sha256`,
@@ -94,7 +94,7 @@ endpoint-parent commit only.
 `created_at`. Retain actual invocation and native execution facts through these
 receipts. Incomplete execution cannot promote; unresolved writers keep the
 original effect pending. Reference evidence is retained once by hash and exact
-source identity in frozen authority, with operator-approved applicability. F0 is required at admission under the selected authority; no unconditional E/T receipt for deny-inherited-red batches. No late-reference amendment in this slice.
+source and actual recipe identity in frozen authority, with operator-approved applicability. Complete exact F0 remains required; no unconditional E/T receipt for either red policy. Distinct legitimate recipe bytes alone do not invalidate references. No silent authority rewrite.
 The exact independent ACCEPT turn contains the red assessment, when needed,
 bound to its candidate and evidence manifest; no new disposition table,
 per-test coverage registry or full derived inventory is required. Historical

@@ -46,7 +46,7 @@ the historical instruction bodies remain unchanged and do not prove its reliabil
     "validation-authority.md": "<absolute protected input path>",
     "constitution.md": "<absolute protected input path>"
   },
-  "validation_recipe": {"path": "<absolute frozen n.py>", "argv_prefix": ["<python>", "<absolute frozen n.py>"], "command": "...", "environment": {}, "sha256": "..."},
+  "validation_recipe": {"path": "<absolute prepared recipe for this invocation>", "argv_prefix": ["<python>", "<absolute prepared recipe>"], "command": "...", "environment": {}, "sha256": "..."},
   "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}},
   "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 1, "execution_complete": true, "writers_reconciled": true, "raw_receipt_ref": "<absolute archive path>", "stdout_ref": "<absolute path>", "stderr_ref": "<absolute path>"},
   "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "archive": "<absolute protected archive path>"}},
@@ -55,10 +55,10 @@ the historical instruction bodies remain unchanged and do not prove its reliabil
   "previous_review": "reports/<review-turn>.md",
   "open_findings": [],
   "history": "<absolute history index path>",
-  "budget": {"turns_used": 0, "turns_limit": 12, "validation_runs_used": 0},
+  "budget": {"turns": 0, "validation_runs": 0, "active_seconds": 0, "max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null},
   "execution_boundaries": "<explicit operator-owned restrictions>",
   "validation_environment": "<exact native invocation and cwd/environment guidance>",
-  "boundaries": {"protected_paths": [".git/**", "<agent-inputs-dir>/**", "<recipe path>", "<validation authority>"], "git_mutations": "forbidden", "live_services": "forbidden"}
+  "boundaries": {"protected_paths": [".git/**", "<agent-inputs-dir>/**", "<validation authority>"], "git_mutations": "forbidden", "live_services": "forbidden"}
 }
 ```
 Use resolvable paths from the actual checkout, not paths relative to an
@@ -85,7 +85,7 @@ Controller checks: schema exact, status enum, non-empty summary;
 `hold` requires reasons; `findings_addressed` entries must reference open
 findings. A `succeeded` native turn with no valid envelope, or `ready`
 with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete* (HOLD), never acceptance. A repair claim is not closure; retain the finding until independent verification.
-No file changes + `continue` with no new premise/useful remaining work = no-progress HOLD. Completed attributable changes are checkpointed even if the envelope is incomplete; the operation then remains HOLD.
+Use `continue` for justified remaining engineering, including evidenced new knowledge without source edit. No full profile on continuation; `ready_for_acceptance` covers the whole selected update, not isolated green repeats or an untested hypothesis. Retain attributable checkpoints even with incomplete result. Unchanged unsuccessful or unsupported premises HOLD. Handoff relevant retained tool results with provenance, not a cleanup shell's exit as a native child result. Authorized additional engineering facts travel through current invocation inputs, not edited history. Candidate recipe evolution uses exact prepared invocation references and retained original authority/delta; no new semantic result schema or mandatory reviewer.
 
 ## ACCEPT result (`forksync-accept-result/3`)
 ```json

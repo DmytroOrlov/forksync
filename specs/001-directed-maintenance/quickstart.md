@@ -31,7 +31,7 @@ shape or per-test inventory.
 | A10 | Unknown work at rollback | operator file preserved byte-exact; HOLD (port of `test_rollback_restores_attribution_and_holds_unknown_work`) |
 | A11 | Crash after destination CAS (raise after CAS, before record) | restart completes only that promotion effect; ref moved exactly once |
 | A12 | Ref observations old / intended / third | retry-without-claim / complete / HOLD-preserved (ports of the three M2 recovery cases) |
-| A13 | Cumulative consumption | abandoned attempt + resume + model replacement keep counters; budget exhaustion = HOLD before dispatch |
+| A13 | Cumulative consumption | abandoned attempt + resume + model replacement retain counters; measurement-only passes former ceilings; explicit cap exhausts before new dispatch; no lost-effect replay |
 | A14 | Validation green | complete exit 0 promotes (with all other gates) |
 | A15 | Complete permitted inherited red | frozen permission + exact independent supported red assessment with applicable reference evidence permits promotion with exit still 1 |
 | A16 | Forbidden or unresolved red | policy off, absent red assessment, inapplicable/missing reference or reviewer-reported missing mandatory evidence/failure: zero advancement; corrected review of unchanged candidate may reuse its sufficient receipt |
@@ -61,6 +61,8 @@ Select the independent executable outside the maintained checkout and the existi
 Optional `forksync directed probe --config <directed.json> --checkout <path> --json` can diagnose native problems with retained evidence and clean shutdown. Do not run it merely to create a PASS receipt. Actual native session/role/model readback, attributed turn and writer reconciliation apply on real dispatch. The observed standalone-profile turn is recorded in coordination.md; it is not evidence of full product engineering or ACCEPT.
 
 ## C. First real migration (product usefulness, SC-005)
+**First-use correction pending implementation:** use the wanted target as E unless earlier separate acceptance has demonstrated value. Do not run another experimental batch from this amended guide until its affected controls pass. No mandatory semantic budget; any explicit operator caps are separate. Intermediate slices use focused native checks, not full-profile validation. Correct target recipe drift under frozen obligations; retain actual reference and final recipe identities. The existing CLI does not yet implement the proposed retirement operation.
+
 Prerequisites (operator-owned, not controller development blockers):
 complete exact F0 measurement and operator-approved admission scope for the chosen pair, and the operator-selected executable/profile (B). FR-011 permits bounded repair-and-maintenance admission with an explicitly named mandatory F0 repair, never an automatic waiver. No mandatory probe PASS or E/T archive merely because inherited red is permitted. Supply endpoint evidence where the authority or a material claim requires it. Missing evidence needed for actual acceptance remains blocking. Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior, resolve named mandatory work and account for observed failures.
 Keep the maintenance checkout exclusive to the controller and its admitted

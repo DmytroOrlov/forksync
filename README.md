@@ -8,17 +8,17 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-v0.2 has a directed controller implementation. The active [feature specification](specs/001-directed-maintenance/spec.md) and [thin-controller correction decision](docs/v0.2-experiment/coordination.md#thin-controller-correction-2026-12-11) define the remaining work. The next wanted real migration is the delivery test; no further preparatory architecture or calibration program is required.
+v0.2 has a directed controller and a first real, safely interrupted migration experiment; no real migration has been accepted (SC-005 remains open). The [living design](docs/v0.2-design.md) and [active specification](specs/001-directed-maintenance/spec.md) contain the first-use architectural correction; the [coordination record](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation-2026-12-13) retains evidence, not competing requirements. The correction is proposed and not yet implemented.
 
 The design baseline records the established product intent,
 maintenance loops, engineering principles, and open questions.
 
-The completed research series and its limitations are recorded in [quality hypotheses](docs/v0.2-experiment/quality-hypotheses.md#order-of-work-and-boundaries). The next real migration through the directed controller is the delivery experiment.
+The completed research series and its limitations are recorded in [quality hypotheses](docs/v0.2-experiment/quality-hypotheses.md#order-of-work-and-boundaries); it is evidence, not a new prerequisite.
 The [pilot observations](docs/v0.2-experiment/pilot-63-results.md), [confirmed transport reference](docs/v0.2-experiment/post017-comparison.md), and [live 017 observations](docs/v0.2-experiment/live-017-autonomous-convergence.md) retain experimental results and limitations. These are evidence, not migration-agent instructions. Raw native evidence is local under the ignored `evidence/` directory.
 
 ## Existing implementation
 
-The directed entry path reuses selected native Git, runtime, lock and validation-recipe mechanisms. The current correction removes unneeded validation-specific machinery while retaining execution, independent acceptance and recovery guarantees. Historical v0.1 orchestration and its tests are retained as reference and for applicable reused behavior, not as additional v0.2 delivery requirements. A prior synthetic regression result is not real migration acceptance.
+Retain the demonstrated thin Git/runtime/lock/receipt/recovery path. Correct mandatory experimental cutoffs, validation evolution and readiness in place; no second controller or research prerequisite. Historical implementations and tests remain reference evidence except for applicable reused guarantees.
 
 ## Design history
 

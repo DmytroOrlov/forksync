@@ -1,10 +1,6 @@
 # Phase 0 Research: Directed Maintenance (001)
 
-Resolves the concrete implementation questions left open by `spec.md`. Product
-direction, H1–H5 outcomes, prompt choice, and reuse boundaries are established
-inputs and are not reopened. Reviewed source revision:
-`bb9a35a33ad99617adbf589cffd92e6199f0e5aa` (code in `src/` is unchanged
-between that revision and current HEAD; only docs Constitution/spec/prompts differ).
+Historical implementation research at `bb9a35a33ad99617adbf589cffd92e6199f0e5aa`, subsequent targeted corrections and first-use observations. Prior decision text is provenance; the living design and active specification determine current requirements. The first-use amendment supersedes mandatory whole-turn cutoffs and permanently protected candidate recipe source while retaining exact immutable controller originals and mechanical guarantees.
 
 ## R1. Native dispatch boundary without the legacy three-role profile
 
@@ -18,9 +14,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
   The adapter constructs `PromptDispatch` itself after
   session-identity verification + admission quiescence, then calls
   `observe_turn(client, dispatch=..., expected_identity={provider, model, variant, agent})`.
-  Observe under one operator-configured absolute turn deadline, checking
-  interrupts between bounded requests. Reuse current-turn parsing and
-  quiescence rather than renewing the overall deadline on each observation.
+   Observe the exact dispatched turn via bounded native requests, checking interrupts and quiescence. An explicit optional whole-turn deadline is not renewed by observation; measurement-only operation has no mandatory semantic deadline.
   Before dispatch persist exact prompt intent. A lost POST may have been
   admitted; absence from history and idle alone never authorize redispatch.
 - **Rationale**: `dispatch_prompt`, `prompt_and_observe`, and
@@ -54,7 +48,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
 
 - **Decision**: Directed permission rules: deny-all base; `read **` allow
   (minus `.git/**`); IMPLEMENT only: `edit **` allow, then deny
-  `.git/**`, the agent-inputs directory, and the validation recipe path;
+   `.git/**`, agent inputs and frozen governing authority/controller originals; candidate recipe source may evolve within frozen obligations (first-use correction, FR-010);
   ACCEPT: explicit edit denial; both roles: native `shell` action allowed so
   project-native validation can run.
   Require exact ordered session permission readback at creation, recovery and
@@ -109,8 +103,7 @@ between that revision and current HEAD; only docs Constitution/spec/prompts diff
 - **Rationale**: User instruction: extract the behavior, remove the
   predeclared product-path restriction, do not manufacture assignments.
   Protected/unsafe/unknown-work checks remain in the directed path via an
-  explicit protected-path set (agent inputs, `.git`, recipe path) evaluated
-  by the directed checkpoint step.
+   explicit protected-path set (agent inputs, `.git`, frozen governing authority/controller originals) evaluated by the directed checkpoint step. The candidate recipe implementation itself is proposed to become attributable project source, not immutable controller authority.
 - **Alternatives**: Duplicate the logic in the directed package — rejected
   (two copies of a safety check). Ban the legacy methods — rejected
   (retained legacy tests still cover them).
@@ -180,3 +173,11 @@ First live batch `b-1dafc8474bb348139c09a155547684ef`: archive `forksync-native-
 `GitRepository.observe()` enumerated ignored dependency trees even though the serialized workspace identity, cleanliness, exact staging and checkpoint comparison did not consume the list. Only destructive rollback consumed it. Move the identical ignored collision scan and equal/ancestor/descendant check into `ignored_path_collisions()` immediately before rollback; an empty affected set needs no scan. Preserve tracked and untracked status, changed-content identity, index/HEAD checks, protected authority and the native `switch --no-overwrite-ignore` boundary. No change to snapshot schema, existing batch authority, journal, ref mutation or independent acceptance. Do not remove or move ignored dependency directories merely to appease checkpoint. The signal exit establishes interrupted enumeration, not a measured cause or duration of all latency on macOS.
 
 Local Git controls on the exact source blobs: 15 passed (draft engine, two existing ignored collision witnesses and literal-path rollback). New staging/reconciliation witness fails on the old unconditional ignored enumeration. The fresh rollback-collision witness fails when its collision guard is removed in a disposable repo. Both pass after restoring the corrected code. Reuse the existing native PTY and policy evidence; no repeated full controller regression or reference validation. Resume the recorded checkpoint through the public CLI; the expected malformed-result HOLD must preserve that checkpoint before another IMPLEMENT turn. Final candidate validation and independent acceptance remain outstanding.
+
+## R11. First-use architecture reconciliation (2026-12-13; proposed)
+
+Keep the established two-operation direct loop, exact final acceptance and recovery. Source at `2c9de82cf48d8de97752c1b8fb7fdc89e144c8a3` demonstrates the actual discrepancies: mandatory `config.py` budgets and `Limits.wait_seconds=1800`, `controller.py` turn deadline and source-delta-only continuation, `config.freeze` equality of historical receipt recipe with F0 recipe, `native.protected_paths` protection of candidate recipe source, and `init` requiring accepted/done. This conflicts with quality-first design §13, useful evidence-only progress, and the wanted target as product unit.
+
+The next upstream commit after E (`0edead793ce21867354fe50385dd4f853beddb3e`) changes AI devDependencies, not its test script. The project `review_plan` rejects whole-manifest drift. Real target harness changes still need engineering; do not simply disable all review. Proposed owner boundary: freeze obligations/configured entrypoint/environment and original evidence; allow equivalent project recipe adaptation, pin the candidate invocation at shape, bind every receipt to its own actual source/recipe, and independently assess applicability and coverage. Reuse `prepare_validation`/`verify_validation` and native execution. No mandatory reference requalification solely for changed recipe bytes, AST, coverage parser or separate scheduler. Do not treat user authorization as permission to relax required coverage.
+
+See the coordination record for first-use receipts, the three Astra reviews and superseded premises. The next experiment uses direct-to-target slices and normally one final profile; repeated final validation is justified only by material change. No claim that the entire target is already feasible. Proposed lifecycle/feedback/observability changes remain unimplemented. No silent modification of the retained batch or historical evidence.

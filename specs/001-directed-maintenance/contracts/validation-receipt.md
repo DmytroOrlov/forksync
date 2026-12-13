@@ -2,15 +2,7 @@
 
 ## Invocation and evidence (FR-010)
 
-The maintained project owns its validation procedure, native entrypoints,
-exclusions and evidence. The controller resolves and freezes the approved
-tracked recipe and invocation through `prepare_validation`/`verify_validation`.
-Protect invocation metadata independently. Verify clean exact shaped candidate,
-branch, commit/tree and protected state before and after execution. Invoke the
-approved full entrypoint directly with argv, cwd and approved public environment.
-Retain actual child exit, full stdout/stderr, raw native archive and their
-identities. OpenCode already prints the archive path. Use that convention for
-this integration; do not require an additional project protocol.
+Freeze validation authority, authorized recipe path/environment and original F0 recipe. Prepare the exact shaped candidate's tracked recipe and invocation via `prepare_validation`/`verify_validation`, preserving both metadata sets. IMPLEMENT can evolve recipe source, not controller copies or policy. Controller and final ACCEPT use the exact prepared candidate invocation. Verify clean exact candidate and protected state before/after execution. Retain actual child exit, full streams, raw native archive and identities using the project's existing convention. Full execution follows final readiness, not intermediate slices; no repeat for envelope-only recovery.
 
 Use existing native operational records to bind completion and cleanup to the
 actual invocation. For OpenCode this is a narrow read of existing `receipt.json`
@@ -47,6 +39,8 @@ ACCEPT uses raw reports, changed assertions/fixtures/entrypoints and focused
 native checks to establish material coverage and explain every observed failure.
 A matching name, file or historically red lane is not proof of equivalent
 behavior or of a nonblocking inherited failure.
+
+Verify each reference against actual source, archive digest and its own recorded recipe identity; not the final recipe hash. Preserve complete F0 and require evidence of applicability for materially different procedures. ACCEPT reviews changed native entrypoints, coverage and exclusions; no automatic requalification solely for different legitimate recipe bytes and no new parser/inventory. The final receipt must match the exact pinned candidate invocation.
 
 Exit 0 still requires independent final acceptance. Nonzero exit blocks unless
 the run is complete, writers are reconciled, frozen policy expressly permits the

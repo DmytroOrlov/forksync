@@ -43,14 +43,14 @@ unless the only difference is an explicit `--replace-model` amendment.
     "shell_action": "shell",
     "implement": {"agent": "build", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
     "accept": {"agent": "plan", "provider_id": "opencode-go", "model_id": "muse-ember-1.1-free", "variant": "max"},
-    "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": 1800, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
+    "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": null, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
   },
   "instructions": {
     "implement": {"path": "<packaged default>", "sha256": "382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de"},
     "accept": {"path": "<packaged default>", "sha256": "e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73"}
   },
   "skip_implement": false,
-  "limits": {"max_model_turns": 12, "max_validation_runs": 6, "max_active_seconds": null}
+  "limits": {"max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null}
 }
 ```
 
@@ -74,14 +74,7 @@ unless the only difference is an explicit `--replace-model` amendment.
   required authority = HOLD. The maintained checkout and destination
   must initially identify F0; after acceptance use the recorded accepted pair
   (explicit values must agree), not the historical original branch.
-- `validation.recipe` rules are those of `prepare_validation` (regular
-  tracked `.py` at F0; no silent fallback from an explicit invalid path).
-  `environment` keys obey `prepare_validation` restrictions (no PATH/HOME/
-  PYTHON*/GIT_* authority overrides). Prepared **metadata**
-  `{baseline, recipe, blob, sha256, argv, command}` is copied into frozen
-  authority and hashed independently — `verify_validation` checks bytes
-  against supplied metadata, so the metadata itself is protected by the
-  batch hash + controller-originals check (FR-003).
+- Freeze the regular tracked F0 recipe at the authorized path via `prepare_validation`; environment restrictions remain (no PATH/HOME/PYTHON*/GIT_* override). IMPLEMENT may adapt recipe source under frozen validation authority. At shape prepare and protect candidate metadata `{baseline, recipe, blob, sha256, argv, command}` at the same path. Preserve original metadata and each invocation separately. `verify_validation` checks bytes, not semantic sufficiency. No fallback from invalid explicit path; no mutation of controller copies or silent weakening.
 - Provider authentication belongs to OpenCode. `runtime.profile` selects the already authorized native profile using absolute canonical `home`, `xdg_data_home`, `xdg_cache_home`, `xdg_state_home` and `database`. These are public path identities, not credential data; XDG roots are the parents of the native application directories. Obtain the actual paths with the selected executable's `debug paths` (no server needed). Require existing database and directories outside the maintained checkout; reject changed/resolved path identities and `:memory:`. Do not create a missing database/profile or inspect credential contents. Freeze the exact paths and retain them on restart. Use private per-instance config/TMPDIR and generated HTTP password, not the managed service registration/password. OpenCode may update its own profile; do not hash/copy its database. The operator reserves this profile while it may have unresolved writers; close other users of it and exclude pending jobs/automations. Verify observable holders and owned runtime/process identity as in R3. No managed service or authorization transfer is a prerequisite.
 
 - Executable path absolute + outside checkout; `verify_executable` must
@@ -101,8 +94,7 @@ unless the only difference is an explicit `--replace-model` amendment.
 - Instruction paths default to packaged copies (`directed/instructions/`);
   any override must be a regular file outside the product tree whose sha256
   equals the configured value.
-- Limits are positive; `max_model_turns`/`max_validation_runs` are required
-  (explicit operator budget, FR-016); `max_active_seconds` optional.
+- Optional explicit resource limits are positive when set; absent/null means measurement only (FR-016). Existing explicit numeric caps retain their meaning. `runtime.limits.wait_seconds` is an optional whole-turn cap, distinct from request and reconciliation bounds. No silent mutation of retained frozen config.
 - The required project-specific inputs are the governing knowledge/validation
   paths, one approved tracked recipe and sufficient applicable native evidence
   for the selected scope. A complete exact F0 receipt and operator-approved scope
@@ -127,9 +119,7 @@ unless the only difference is an explicit `--replace-model` amendment.
   declarations, configure an AST/parser language, parse framework reports or
   require a new project output protocol. The existing approved recipe owns its
   native entrypoints and exclusions.
-- Map the native limits to existing `project_inputs.Limits` by its actual field
-  names; `quiescence_seconds` is a separate directed observation bound. The
-  turn deadline and budget are cumulative, never renewed by observation chunks.
+- Reuse native mechanical limits, not its mandatory 1800-second whole-turn default. In measurement-only mode use bounded observations without arbitrary whole-turn expiry. Explicit deadlines remain cumulative, not renewed by polling chunks.
 - `skip_implement` applies only to an explicitly requested initially clean
   draft; any FINDINGS must dispatch IMPLEMENT. It never skips final review.
 - Copy the approved packaged instruction resources into frozen inputs; include
