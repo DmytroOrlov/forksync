@@ -1,0 +1,276 @@
+import json
+from pathlib import Path
+import subprocess
+import unittest
+
+from forksync.directed.state import read_evidence
+from tests.directed.test_findings_loop import FINDING
+from tests.directed.test_resources import pending_prompt
+from tests.support.directed_fixture import DirectedFixture, implement, review
+
+
+def observe(fixture, name, inputs, output, **metadata):
+    """Add a native tool part to the current scripted assistant message."""
+    call = fixture.native.calls[-1]
+    parts = fixture.native.history[call["sessionID"]][-2]["content"]
+    parts.insert(0, dict(type="tool", id="check", name=name, state=dict(
+        status="completed", input=inputs, output=output, metadata=metadata)))
+
+
+def investigate(state):
+    result, changes = implement(state, status="continue")
+    result.update(summary="feature.txt still contains the fork behavior. Verify the upstream interaction.",
+                  remaining_obligations=["Exercise the integration path"])
+    return result, changes
+
+
+class ReadinessTests(unittest.TestCase):
+    def test_source_read_between_slices_keeps_checkpoint_and_one_final_profile(self):
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            checkpoints = []
+
+            def slice_one(state):
+                return implement(state, changes={"feature.txt": b"fork behavior\n"}, status="continue")
+
+            def read_source(state):
+                checkpoints.append(state["current_checkpoint"])
+                return investigate(state)
+
+            def record_read():
+                if len(fixture.native.calls) == 2:
+                    observe(fixture, "read", {"filePath": "feature.txt"},
+                            (fixture.repository.path / "feature.txt").read_text())
+
+            def slice_two(state):
+                self.assertEqual(checkpoints, [state["current_checkpoint"]])
+                self.assertEqual(state["budget"]["validation_runs"], 0)
+                return implement(state, changes={"integration.txt": b"connected\n"}, status="continue")
+
+            def ready(state):
+                self.assertNotEqual(checkpoints[0], state["current_checkpoint"])
+                self.assertEqual(state["budget"]["validation_runs"], 0)
+                return implement(state)
+
+            fixture.native.after_post = record_read
+            fixture.native.steps.extend([slice_one, read_source, slice_two, ready, review])
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result.get("blocker"))
+            details = fixture.batch()["details"]
+            self.assertEqual(len(details["checkpoints"]), 3)
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(result["consumption"]["turns"], 5)
+            self.assertEqual(details["final_review"]["candidate"]["commit"], fixture.destination())
+            self.assertEqual(result["last_validation"]["candidate_commit"], fixture.destination())
+
+    def test_missing_witness_can_close_only_by_fresh_review_on_original_receipt(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            original = []
+
+            def missing(state):
+                original.append(state["latest_validation"])
+                return review(state, verdict="findings", findings=[dict(
+                    FINDING, required_outcome="Demonstrate fork text survives")], missing_evidence=["F1"])
+
+            def witness(state):
+                result, changes = implement(state)
+                result["summary"] = "The focused comparison confirmed the fork text on this candidate."
+                return result, changes
+
+            def record_check():
+                if len(fixture.native.calls) == 2:
+                    run = subprocess.run(["grep", "-x", "fork", "feature.txt"], cwd=fixture.repository.path,
+                                         capture_output=True, text=True)
+                    observe(fixture, "shell", {"command": "grep -x fork feature.txt"}, run.stdout, exit=run.returncode)
+
+            def close(state):
+                self.assertEqual(fixture.destination(), fixture.f0)
+                self.assertEqual(original, [state["latest_validation"]])
+                self.assertEqual(state["review_purpose"], "final_followup")
+                self.assertIn("evidence", state["review_followup"])
+                return review(state, resolved_finding_ids=[state["open_findings"][0]["id"]])
+
+            fixture.native.after_post = record_check
+            fixture.native.steps.extend([missing, witness, close])
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result.get("blocker"))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(result["open_findings"], 0)
+            self.assertEqual(len(fixture.native.calls), 3)
+
+    def test_cleanup_does_not_hide_failed_child_across_lost_ack_and_replacement(self):
+        with DirectedFixture(conflict=False) as fixture:
+            fixture.config["runtime"]["limits"]["wait_seconds"] = None
+            fixture.write_config()
+            self.assertEqual(fixture.command("init")[0], 1)
+            command = """sh -c 'echo "keyboard assertion failed" >&2; exit 1'
+child=$?
+echo "lane exit $child"
+true"""
+            run = subprocess.run(["sh", "-c", command], cwd=fixture.repository.path, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual((run.returncode, run.stdout), (0, "keyboard assertion failed\nlane exit 1\n"))
+
+            def diagnostic(state):
+                result, changes = investigate(state)
+                result["summary"] = "Keyboard failure reproduced. Cleanup masked the child exit."
+                return result, changes
+
+            def attach_output():
+                if len(fixture.native.calls) != 1:
+                    return
+                observe(fixture, "shell", {"command": command, "workdir": state_dir}, run.stdout, exit=run.returncode)
+                session = fixture.native.calls[0]["sessionID"]
+                fixture.native.history[session][-2]["content"].append(dict(
+                    type="tool", id="unrelated", name="private", state=dict(status="completed", output="PRIVATE")))
+
+            def inspect(state):
+                history = json.loads(Path(state["history"]).read_text())
+                entry = history[0]
+                evidence = json.loads(Path(entry["focused_commands"]).read_text())
+                self.assertNotIn("PRIVATE", str(evidence))
+                self.assertEqual(evidence["turn_id"], entry["turn_id"])
+                self.assertEqual(evidence["prompt_message_id"], fixture.native.calls[0]["id"])
+                self.assertEqual(evidence["workspace_before_sha256"], evidence["workspace_terminal_sha256"])
+                self.assertIsNone(evidence["source_at_command"])
+                check, = evidence["commands"]
+                self.assertEqual(check["assistant_message_id"], "assistant-" + evidence["prompt_message_id"])
+                self.assertEqual((check["call_id"], check["workdir"]), ("check", state_dir))
+                self.assertEqual((check["exit_scope"], check["exit_code"]), ("shell", 0))
+                self.assertIsNone(check["child_exit_code"])
+                self.assertEqual(check["output"], run.stdout)
+                self.assertIn("Cleanup masked", Path(entry["report"]).read_text())
+                if state["role"] == "implement":
+                    return implement(state, changes={"feature.txt": b"fixture repair\n"})
+                return review(state)
+
+            state_dir = str(fixture.repository.path)
+            fixture.native.steps.extend([diagnostic, inspect, inspect])
+            fixture.native.ack_loss = "immediate"
+            fixture.native.after_post = attach_output
+            code, result = fixture.command("run")
+            self.assertEqual(result["blocker"]["code"], "FIXTURE_LOST_ACK")
+            code, result = fixture.command("resume", "--replace-model", "implement=fixture/new#max")
+            self.assertEqual(code, 0, result.get("blocker"))
+            self.assertEqual(result["consumption"]["turns"], 3)
+            self.assertEqual(len({call["sessionID"] for call in fixture.native.calls}), 3)
+            for turn in fixture.batch()["details"]["turns"]:
+                prompt = read_evidence(turn["prompt"]).decode()
+                for phrase in ("whole selected update", "trusted keyboard", "negative control",
+                               "affected native lane", "lane exit 1", "shell exit 0"):
+                    self.assertIn(phrase, prompt)
+
+    def test_live_status_is_read_only_and_scoped_to_pending_prompt(self):
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.ack_loss = "delayed"
+            fixture.native.steps.append(investigate)
+            self.assertEqual(fixture.command("run")[0], 3)
+            before = fixture.batch()
+            intent = pending_prompt(fixture)
+            self.assertEqual(fixture.command("status")[1]["activity"]["event"], "unknown")
+            fixture.native.delayed()
+            observe(fixture, "shell", {"command": "private text"}, "private output")
+            history = fixture.native.history[fixture.native.calls[0]["sessionID"]]
+            history.pop()  # native idle has not arrived
+            code, result = fixture.command("status")
+            self.assertEqual(code, 0)
+            self.assertEqual((result["operation"], result["role"]), ("implement", "implement"))
+            self.assertEqual(result["activity"]["source"], "native messages")
+            self.assertIn("shell completed", result["detail"])
+            self.assertNotIn("private", str(result))
+            self.assertEqual(result["pending_effect"]["kind"], "prompt")
+            self.assertEqual(result["current_checkpoint"], before["details"]["current_checkpoint"])
+            self.assertEqual(fixture.batch(), before)
+            self.assertEqual(pending_prompt(fixture), intent)
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(len(fixture.native.calls), 1)
+
+    def test_frozen_explicit_and_omitted_defaults_keep_original_prompt_and_authority(self):
+        from unittest.mock import patch
+        from forksync.directed import config
+
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit), DirectedFixture(conflict=False) as fixture:
+                if explicit:
+                    fixture.config["instructions"] = {role: {"sha256": sha}
+                                                      for role, (_, sha) in config.LEGACY_INSTRUCTIONS.items()}
+                    fixture.write_config()
+                fixture.native.ack_loss = "delayed"
+                fixture.native.steps.extend([implement, review])
+                with patch.object(config, "INSTRUCTIONS", config.LEGACY_INSTRUCTIONS):
+                    self.assertEqual(fixture.command("init")[0], 1)
+                    self.assertEqual(fixture.command("run")[0], 3)
+                original = fixture.batch()
+                pending = pending_prompt(fixture)
+                fixture.native.delayed()
+                code, result = fixture.command("resume")
+                self.assertEqual(code, 0, result.get("blocker"))
+                final = fixture.batch()
+                self.assertEqual(final["authority_sha256"], original["authority_sha256"])
+                self.assertEqual(final["authority"], original["authority"])
+                turns = final["details"]["turns"]
+                self.assertEqual(turns[0]["prompt"], pending["invocation"]["prompt"])
+                self.assertEqual(len(fixture.native.calls), 2)
+                for turn in turns:
+                    body = final["authority"]["instructions"][turn["role"]]
+                    self.assertEqual(body["sha256"], config.LEGACY_INSTRUCTIONS[turn["role"]][1])
+                    text = read_evidence(turn["prompt"])
+                    self.assertTrue(text.startswith(read_evidence(body)))
+                    self.assertNotIn(b"trusted keyboard", text)
+
+    def test_repeated_observation_and_unsupported_same_tree_claim_hold(self):
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.extend([investigate, investigate])
+            fixture.native.after_post = lambda: observe(fixture, "read", {"filePath": "feature.txt"}, "same bytes")
+            code, result = fixture.command("run")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+            self.assertEqual(result["consumption"]["turns"], 2)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.extend([lambda state: review(state, verdict="findings", findings=[FINDING]),
+                                         implement])
+            code, result = fixture.command("run")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+            self.assertEqual(result["open_findings"], 1)
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+
+    def test_followup_needs_new_evidence_and_explicit_closure_and_checks_originals(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.extend([
+                lambda state: review(state, verdict="findings", findings=[dict(
+                    FINDING, required_outcome="Show the retained fork line")], missing_evidence=["F1"]),
+                implement,
+            ])
+            code, result = fixture.command("run")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+            self.assertEqual(result["open_findings"], 1)
+            self.assertEqual(fixture.destination(), fixture.f0)
+
+            def inspect_source():
+                if len(fixture.native.calls) == 3:
+                    observe(fixture, "read", {"filePath": "feature.txt"},
+                            (fixture.repository.path / "feature.txt").read_text())
+
+            fixture.native.after_post = inspect_source
+            fixture.native.steps.extend([investigate, implement, review])
+            code, result = fixture.command("resume")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_FINDINGS_OPEN"))
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+
+            def tamper(state):
+                turns = fixture.batch()["details"]["turns"]
+                Path(turns[2]["focused_commands"]["path"]).write_text("{}")
+                return review(state, resolved_finding_ids=[state["open_findings"][0]["id"]])
+
+            fixture.native.steps.append(tamper)
+            code, result = fixture.command("resume")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_EVIDENCE_CHANGED"))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(fixture.destination(), fixture.f0)

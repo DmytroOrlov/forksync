@@ -32,9 +32,18 @@ violation · `6` fatal. Every command emits one JSON object with `--json`
 a one-line summary. Return actionable errors; unexpected failures retain private diagnostics. Exit 0 means command succeeded, not necessarily a migration accepted (status/probe/init distinguish their actual outcomes).
 
 ## Status payload (minimum keys)
-`batch_id, status, accepted_upstream, accepted_fork, endpoint,
+`batch_id, status, operation, role|null, activity, accepted_upstream, accepted_fork, endpoint,
 ultimate_target, destination_branch, destination_tip, destination_expected,
 work_branch, current_checkpoint{commit,tree}, final_candidate{commit,tree,parent}|null,
 pending_effect{kind,effect_id}|null, open_findings, last_validation{receipt_id,
 candidate_commit, exit_code, execution_complete, writers_reconciled, raw_receipt_ref}|null,
 consumption{turns, validation_runs, active_seconds}, blocker|null, next_action`.
+
+For a dispatched prompt, status reads the verified runtime's messages once
+using the existing request and pagination limits. It matches prompt, attempt
+and request hash. `activity` gives the source, event and observation time
+when known. This is a snapshot of the latest message, possibly stale.
+An unavailable observation is unknown. Other operations show the last
+recorded turn when available. Usage is journaled consumption. No prompt,
+command, output or credentials are included in activity. Silence cannot
+establish failure, completion or writer quiescence.

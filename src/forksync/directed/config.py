@@ -13,9 +13,13 @@ from ..validation_recipe import prepare_validation, verify_validation
 from ..runtime.native import verify_executable
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 
-INSTRUCTIONS = {
+LEGACY_INSTRUCTIONS = {
     "implement": ("implement-v3.md", "382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de"),
     "accept": ("accept-alternative.md", "e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73"),
+}
+INSTRUCTIONS = {
+    "implement": ("implement-v4.md", "af3421103382e66838bfe436083c18cc0d41f3ebf5ef5204d42ac0a9ad1fe554"),
+    "accept": ("accept-v2.md", "1a4d24d011b061a46f32d4cf5c2d4533a7f410adf42525fab6c38d0b9cdaf857"),
 }
 LOCATOR = PurePosixPath("node_modules/.forksync-inputs/batch-state.json")
 AUTHORITY_FILES = {"contract": "fork-contract.md", "keepers": "fork-keepers.md", "seams": "fork-seams.md"}
@@ -221,6 +225,9 @@ def _load(path, repository, accepted, frozen):
     }
     supplied = shape(data.setdefault("instructions", {}), "", "implement accept")
     for role, (_, expected) in INSTRUCTIONS.items():
+        # Omitted defaults belong to the original admission, even across upgrades.
+        if frozen:
+            expected = frozen["instructions"][role]["sha256"]
         instruction = shape(supplied.setdefault(role, {"sha256": expected}), "sha256", "path")
         path_value = instruction.setdefault("path", None)
         if path_value not in (None, "<packaged default>"):
@@ -228,7 +235,7 @@ def _load(path, repository, accepted, frozen):
             instruction["path"] = external(path_value, checkout, frozen=prior)
         else:
             instruction["path"] = None
-        if instruction["sha256"] != expected:
+        if instruction["sha256"] not in (INSTRUCTIONS[role][1], LEGACY_INSTRUCTIONS[role][1]):
             raise ValueError("instruction version does not match its approved locator")
     if type(data.setdefault("skip_implement", False)) is not bool:
         raise ValueError("skip_implement must be boolean")
@@ -272,6 +279,8 @@ def freeze(config, repository, path):
     recipe = prepare_validation(repository.checkout, fork, path, values["validation"])
     instructions = {}
     for role, (name, expected) in INSTRUCTIONS.items():
+        if values["instructions"][role]["sha256"] != expected:
+            name, expected = LEGACY_INSTRUCTIONS[role]
         supplied = values["instructions"][role]["path"]
         data = protected_bytes(supplied) if supplied else files("forksync.directed").joinpath("instructions", name).read_bytes()
         if digest(data) != expected:

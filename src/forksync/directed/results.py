@@ -146,7 +146,8 @@ def publish_inputs(repository, previous, desired):
 def focused_command_outcomes(export, observation, shell_action):
     """A native tool status alone says nothing about the command's exit."""
     commands = []
-    calls = {event.call_id: event for event in observation.tool_events if event.name == shell_action}
+    calls = {event.call_id: event for event in observation.tool_events
+             if event.name in {shell_action, "read"} and event.status in {"completed", "error"}}
     messages = export.get("messages")
     for message in messages if isinstance(messages, list) else ():
         if not isinstance(message, dict):
@@ -161,15 +162,55 @@ def focused_command_outcomes(export, observation, shell_action):
             call_id = part.get("callID", part.get("id"))
             event = calls.get(call_id) if isinstance(call_id, str) else None
             state = part.get("state")
-            if event is None or not isinstance(state, dict) or event.status not in {"completed", "error"}:
+            if (event is None or not isinstance(state, dict)
+                    or part.get("tool", part.get("name", event.name)) != event.name
+                    or state.get("status", event.status) != event.status
+                    or state.get("input", event.input) != event.input):
                 continue
+            inputs = event.input or {}
             metadata = state.get("metadata")
-            exit_code = metadata.get("exit") if isinstance(metadata, dict) else None
-            command = (event.input or {}).get("command")
-            if type(exit_code) is int and isinstance(command, str):
-                commands.append(dict(call_id=call_id, assistant_message_id=info["id"],
-                                     command=command, workdir=metadata.get("cwd"), exit_code=exit_code))
+            metadata = metadata if isinstance(metadata, dict) else {}
+            output = state.get("output") or metadata.get("output") or state.get("error")
+            item = dict(call_id=call_id, assistant_message_id=info["id"], tool=event.name)
+            if event.name != shell_action:
+                # Retain attribution without publishing arbitrary file contents.
+                path = inputs.get("filePath", inputs.get("path"))
+                if not path or not output or event.status != "completed":
+                    continue
+                item.update(path=path, output_sha256=identity(output))
+            else:
+                command = inputs.get("command")
+                code = metadata.get("exit")
+                if not isinstance(command, str) or (type(code) is not int and not output):
+                    continue
+                item.update(command=command, workdir=metadata.get("cwd") or inputs.get("workdir"),
+                            exit_scope="shell", exit_code=code if type(code) is int else None,
+                            child_exit_code=None, output=output)
+            commands.append(item)
+            del calls[call_id]
     return commands
+
+
+def new_observations(turn, previous):
+    """Compare observed facts on this checkpoint, ignoring fresh dispatch identifiers."""
+    def facts(record):
+        if not record.get("focused_commands"):
+            return set()
+        evidence = unique_json(read_evidence(record["focused_commands"]))
+        return {identity({k: v for k, v in item.items() if k not in {"call_id", "assistant_message_id"}})
+                for item in evidence["commands"] if item.get("output") or item.get("output_sha256")}
+
+    current = facts(turn)
+    for prior in reversed(previous):
+        if not current:
+            break
+        if prior["manifest"]["checkpoint"] != turn["manifest"]["checkpoint"]:
+            break
+        if (prior["role"] == "implement" and prior["result"]
+                and prior["result"]["summary"] == turn["result"]["summary"]):
+            return False
+        current -= facts(prior)
+    return bool(current)
 
 
 def build_invocation(controller, role, turn_id, binding):

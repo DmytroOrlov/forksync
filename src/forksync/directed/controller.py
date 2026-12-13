@@ -17,7 +17,8 @@ from ..validation_recipe import prepare_validation, resolve_validation, verify_v
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
 from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
-from .results import build_invocation, check_locator, focused_command_outcomes, parse_result, publish_inputs
+from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
+                      parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import applicable_references, execute_recipe
 
@@ -147,14 +148,61 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=()):
         return controller.drive(replacements=replace_model)
 
 
-def _status(repository, batch, accepted, pending, *, owner=None):
+def _prompt_activity(batch, intent):
+    """Best-effort read of the current prompt only. Never establish writer state here."""
+    if not intent["sent"]:
+        return dict(source="journal", event="awaiting dispatch")
+    prompt = intent["prompt"]
+    runtime = batch["authority"]["config"]["runtime"]
+    try:
+        client = native.reattach(batch["details"]["runtime"], native.limits(runtime))
+        messages = client.messages(prompt["session_id"], max_pages=runtime["limits"]["max_message_pages"],
+                                   max_entries=runtime["limits"]["max_message_entries"])
+        activity = None
+        for message in messages:
+            kind = message.get("type")
+            if kind == "user":
+                metadata = message.get("metadata") or {}
+                if (message.get("id") == prompt["prompt_message_id"]
+                        and metadata.get("forksync_attempt_id") == prompt["attempt_id"]
+                        and metadata.get("forksync_request_hash") == prompt["request_hash"]):
+                    activity = "prompt observed"
+                else:
+                    activity = None
+            elif activity and kind == "idle":
+                activity = "idle observed"
+                break
+            elif activity and kind == "assistant":
+                activity = "assistant message"
+                for part in message.get("content") or ():
+                    if part.get("type") == "tool":
+                        name = part.get("name")
+                        label = "shell" if name == runtime["shell_action"] else (
+                            name if name in ("read", "write", "edit", "grep", "glob") else "tool")
+                        status = part["state"]["status"]
+                        activity = label + (" " + status if status in ("completed", "running", "error", "pending") else "")
+        if activity:
+            return dict(source="native messages", event=activity, observed_at=time.time())
+    except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return dict(source="native messages", event="unknown")
+
+
+def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
     if batch is None:
         return {"status": "hold", "detail": "no directed batch", "next_action": "run directed init"}
     details, config = batch["details"], batch["authority"]["config"]
     accepted = accepted or config
     operation = batch["next_operation"]
     validation = details.get("last_validation")
-    return dict(batch_id=batch["batch_id"], status=batch["status"], accepted_upstream=accepted["accepted_upstream"],
+    role = operation if operation in ("implement", "accept") else None
+    if not activity and details["turns"]:
+        last = details["turns"][-1]
+        activity = dict(source="last recorded turn", event=f"{last['role']} {last['status']}",
+                        observed_at=last["finished_at"])
+    activity = activity or dict(source="journal", event="unknown")
+    return dict(operation=operation, role=role, activity=activity,
+                batch_id=batch["batch_id"], status=batch["status"], accepted_upstream=accepted["accepted_upstream"],
                 accepted_fork=accepted["accepted_fork"], endpoint=config["endpoint"], ultimate_target=config["ultimate_target"],
                 destination_branch=config["destination_branch"], destination_tip=repository.ref_value(ref(config["destination_branch"])),
                 destination_expected=details["destination_expected"], work_branch=details["work_branch"],
@@ -177,7 +225,26 @@ def status(checkout):
             batch = store.batch()
             accepted = store.accepted(batch["project_id"]) if batch else None
             pending = store.pending()
-        return _status(repository, batch, accepted, pending, owner=RepositoryLock.read_owner_without_lock(checkout))
+        activity = None
+        if pending and pending["kind"] == "prompt":
+            activity = _prompt_activity(batch, pending["intent"])
+        result = _status(repository, batch, accepted, pending, activity=activity,
+                         owner=RepositoryLock.read_owner_without_lock(checkout))
+        if batch:
+            checkpoint = (result["current_checkpoint"] or {}).get("commit", "none")
+            usage = result["consumption"]
+            activity = result["activity"]
+            next_step = result["next_action"]
+            if result["blocker"]:
+                next_step = f"{result['detail']} → {next_step}"
+            elif pending:
+                next_step = "observe or reconcile the pending effect before resuming"
+            result["detail"] = (
+                f"{result['operation']} | {activity['source']}: {activity['event']} | checkpoint {checkpoint} | "
+                f"pending {pending['kind'] if pending else 'none'} | {usage['turns']} turns, "
+                f"{usage['validation_runs']} validations, {usage['active_seconds']:.1f}s recorded | "
+                f"next {next_step}")
+        return result
 
 
 class Controller:
@@ -550,16 +617,22 @@ class Controller:
             if result["knowledge_proposals"]:
                 self.details["pending_knowledge"].append(dict(turn_id=turn_id, proposals=result["knowledge_proposals"]))
             if role == "implement":
-                for finding_id in result["findings_addressed"]:
-                    self.details["findings"][finding_id].update(status="addressed", addressed_by_turn_id=turn_id)
                 if result["status"] == "ready_for_acceptance":
-                    next_operation = "shape"
-                    if self.details.get("final_candidate") and not preserve_delta:
-                        hold("DIRECTED_NO_PROGRESS", "repair did not change the rejected candidate")
+                    candidate = self.details.get("final_candidate")
+                    if not preserve_delta and candidate and anchor["tree"] == candidate["tree"]:
+                        if anchor != candidate:
+                            hold("DIRECTED_NO_PROGRESS", "repair returned to the rejected tree")
+                        self.evidence_followup(record, blocking_ids, workspace)
+                        next_operation = "accept"
+                    else:
+                        next_operation = "shape"
                 elif result["status"] == "hold":
                     hold("DIRECTED_IMPLEMENT_HOLD", "IMPLEMENT recorded unresolved blockers")
-                elif not preserve_delta:
-                    hold("DIRECTED_NO_PROGRESS", "IMPLEMENT requested continuation without an attributable change")
+                elif not preserve_delta and (not result["remaining_obligations"] or result["blockers"]
+                                             or not new_observations(record, self.details["turns"][:-1])):
+                    hold("DIRECTED_NO_PROGRESS", "continuation needs new observations and remaining obligations")
+                for finding_id in result["findings_addressed"]:
+                    self.details["findings"][finding_id].update(status="addressed", addressed_by_turn_id=turn_id)
             else:
                 verdict = result["verdict"]
                 if verdict == "findings":
@@ -582,6 +655,32 @@ class Controller:
             next_operation = "checkpoint"
         self.complete(effect, next_operation, {"turn_id": turn_id, "observation": observed, "report": report,
                                                "export": native_export})
+
+    def evidence_followup(self, record, blocking_ids, workspace):
+        # Only the reviewer can classify a defect as missing evidence alone.
+        previous = self.details["turns"][:-1]
+        reviews = {turn["turn_id"]: turn for turn in previous if turn["role"] == "accept"}
+        for key in blocking_ids:
+            finding = self.details["findings"][key]
+            review = reviews[finding["source_turn_id"]]
+            if (review["candidate"] != self.details["final_candidate"]
+                    or finding["payload"]["id"] not in review["result"]["missing_evidence"]):
+                hold("DIRECTED_NO_PROGRESS", "a rejected implementation requires a changed candidate")
+        # A prior evidence-only slice since FINDINGS can support the ready report.
+        # Never carry evidence across another review or a source checkpoint.
+        evidence = {}
+        for turn in reversed(self.details["turns"]):
+            if turn["role"] != "implement" or turn["manifest"]["checkpoint"] != self.details["final_candidate"]:
+                break
+            if turn["status"] == "succeeded" and turn.get("focused_commands"):
+                if turn is record and not new_observations(record, previous):
+                    continue
+                evidence[turn["turn_id"]] = turn["focused_commands"]["sha256"]
+        if not blocking_ids or not evidence:
+            hold("DIRECTED_NO_PROGRESS", "unchanged candidate requires new evidence for the finding")
+        self.verified_validation(workspace)
+        self.details["review_followup"] = dict(evidence=evidence, findings=sorted(blocking_ids))
+        self.details["final_review"] = None
 
     def record_findings(self, turn_id, findings):
         for finding in findings:
@@ -691,6 +790,26 @@ class Controller:
         self.complete(pending, "accept" if receipt["execution_complete"] else "validation",
                       {"receipt": self.details["validation_ref"], "exit_code": receipt["exit_code"]})
 
+    def verified_validation(self, workspace):
+        receipt = unique_json(read_evidence(self.details["validation_ref"]))
+        validation = self.store.effect(receipt["receipt_id"])
+        if (not validation or validation["kind"] != "validation" or validation["status"] != "completed"
+                or validation["batch_id"] != self.batch["batch_id"]
+                or validation["intent"].get("validation_receipt") != self.details["validation_ref"]):
+            hold("DIRECTED_VALIDATION_STALE", "missing matching completed validation effect")
+        self.validation_binding(validation["intent"], receipt)
+        if (receipt != self.details["last_validation"]
+                or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
+                or not receipt["writers_reconciled"]):
+            hold("DIRECTED_VALIDATION_STALE", "validation is not bound to the exact clean candidate and invocation")
+        for key in ("archive", "stdout", "stderr"):
+            read_evidence(receipt[key])
+        if not receipt["execution_complete"]:
+            hold("DIRECTED_VALIDATION_INCOMPLETE", "validation execution is incomplete")
+        if type(receipt["exit_code"]) is not int:
+            hold("DIRECTED_VALIDATION_INCOMPLETE", "validation exit is unknown")
+        return receipt
+
     def evaluate_promotion_gate(self):
         self.lock.require_held(self.repository.layout)
         self.budget()
@@ -754,29 +873,11 @@ class Controller:
         workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
         if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
             hold("DIRECTED_DESTINATION_MOVED", "the destination CAS expected tip changed")
-        receipt = unique_json(read_evidence(self.details["validation_ref"]))
-        validation = self.store.effect(receipt["receipt_id"])
-        if (not validation or validation["kind"] != "validation" or validation["status"] != "completed"
-                or validation["batch_id"] != self.batch["batch_id"]
-                or validation["intent"].get("validation_receipt") != self.details["validation_ref"]):
-            hold("DIRECTED_VALIDATION_STALE", "missing matching completed validation effect")
-        self.validation_binding(validation["intent"], receipt)
-        if (receipt != self.details["last_validation"]
-                or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
-                or not receipt["writers_reconciled"]):
-            hold("DIRECTED_VALIDATION_STALE", "validation is not bound to the exact clean candidate and invocation")
-        for key in ("archive", "stdout", "stderr"):
-            read_evidence(receipt[key])
-        # Mechanical red gate: completion, writer reconciliation, a known
-        # exit and verified raw evidence are prerequisites. For a nonzero
-        # exit, frozen policy must permit inherited red, an applicable
-        # completed reference must itself record a nonzero outcome, and the
-        # exact independent ACCEPT must supply a nonempty assessment.
-        # Python cannot prove the reviewer enumerated every failure.
-        if not receipt["execution_complete"]:
-            hold("DIRECTED_VALIDATION_INCOMPLETE", "validation execution is incomplete")
-        if type(receipt["exit_code"]) is not int:
-            hold("DIRECTED_VALIDATION_INCOMPLETE", "validation exit is unknown")
+        receipt = self.verified_validation(workspace)
+        # Recheck the originals behind the reviewed links, even on CAS recovery.
+        for name, evidence in review["visible"].items():
+            if name.startswith(("focused-", "report-")):
+                read_evidence(evidence)
         if receipt["exit_code"] != 0:
             policy = self.config["validation"]["policy"]
             if not policy["allow_inherited_preexisting"]:

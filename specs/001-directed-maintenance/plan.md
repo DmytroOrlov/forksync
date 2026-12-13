@@ -62,7 +62,7 @@ specs/001-directed-maintenance/
 | `__init__.py` | Public surface re-exports (`DirectedConfig`, `drive_batch`, `directed_status`, errors). |
 | `config.py` | `DirectedConfig` load/validate (unknown-field rejection), canonical frozen form + sha256. Consumes `Limits`. Nothing else validates config. |
 | `state.py` | `DirectedStore` (SQLite): batch/next operation, runtime identity, pending effect, turns, checkpoints, raw validation receipts, findings, accepted pair, amendments; immutable receipt helpers. No test inventory or disposition registry. |
-| `instructions/implement-v3.md`, `instructions/accept-alternative.md` | Byte-exact packaged instruction bodies (sha256 in contracts/config.md; test asserts hashes). |
+| `instructions/implement-v4.md`, `instructions/accept-v2.md` and retained v3/Alternative bodies | Byte-exact packaged instruction bodies (sha256 in contracts/config.md; test asserts hashes). |
 | `results.py` | Dispatch-text assembly, `batch-state.json`/`history.json` generation, IMPLEMENT/ACCEPT envelope parsing + mechanical checks (contracts/operation-results.md). No semantics. |
 | `native.py` | `DirectedNativeRuntime`: `prepare_directed_environment`, server start/stop via `NativeProcess`, `wait_for_model` for both bindings, session create/verify (`session_identity`), mini-dispatch (admission quiescence → `client.prompt` → ack check → `PromptDispatch`), chunked `observe_turn`, `interrupt_and_reconcile`, `export_session`, and `probe_runtime`. The *only* directed consumer of `NativeHTTPClient`. |
 | `gitsteps.py` | Directed Git sequencing over existing `GitRepository` ops: init/destination, draft retention, turn checkpoint, shaping (`create_provisional_commit`+adopt), safe restore to anchor with turn-path allowlist. Protected/unsafe checks live here. |
@@ -124,6 +124,9 @@ manager exposing `.client` + role bindings — production factory starts
    findings go verbatim to IMPLEMENT; plan-only, contradictory, stale or
    missing result is incomplete. Keep knowledge proposals pending if not in
    the final reviewed tree. Preserve all rejected candidates and receipts.
+   When only evidence was missing, return directly to fresh final followup
+   with the new observations and the rechecked, still applicable receipt.
+   Changed material premises invalidate affected validation.
 7. Single final promotion gate; persist CAS intent, perform and observe CAS,
    atomically reconcile accepted pair and verified knowledge. Record safe
    return to destination separately; no unrecorded checkout mutation. Next

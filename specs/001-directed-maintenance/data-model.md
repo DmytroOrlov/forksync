@@ -76,6 +76,10 @@ requested binding vs actual `{provider, model, variant, agent}`,
 `status` (`succeeded|failed|interrupted|incomplete`),
 result-envelope JSON (parsed), raw `assistant_text` receipt ref,
 native export receipt ref, tool-event count, started/finished, active seconds.
+The optional protected `focused_commands` receipt links observations to the
+prompt, assistant, call and workspace snapshots. An evidence-only continuation
+adds a turn without a checkpoint. A same-candidate evidence followup binds
+finding IDs and the new turn-to-receipt digest map in the review manifest.
 Cancellation/interrupt acknowledgement alone never sets `succeeded`.
 
 ### Checkpoint (`checkpoints`)

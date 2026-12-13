@@ -12,7 +12,7 @@ Batch state: <actual instruction-pair locator> (contains verbatim outstanding fi
 Respond normally, then end with exactly one fenced JSON object
 <<<IMPLEMENT_RESULT_SCHEMA or ACCEPT_RESULT_SCHEMA>>>. No text after it.
 ```
-The body bytes are frozen IMPLEMENT v3 / Alternative ACCEPT. The invocation
+The body bytes are the frozen versions from the configuration contract. The invocation
 footer, result schema and locator together form a new effective prompt version;
 retain its hash and exact submitted text. Do not claim the full envelope was
 already tested. Regenerate batch-state per turn at the single locator the
@@ -68,10 +68,13 @@ unspecified base. The `authority` and `validation_recipe` maps above follow
 successful pilot inputs; controller-side hashes and canonical metadata remain
 protected in the durable record, not a second authoritative agent map.
 `history.json` indexes retained turns, reports and protected focused-command
-evidence when the current native export supplies an explicit exit for a
-correlated shell call. The evidence identifies the original turn and
-observed admission and terminal workspace. Command-time source remains
-unknown unless measured. Controller originals remain separate from verified disposable
+evidence. Match the terminal assistant and tool call to the current turn.
+Retain available shell diagnostics even without a structured exit. The
+`exit_code` from tool metadata has `exit_scope=shell`. An unobserved
+`child_exit_code` remains null even if output reports a lane failure.
+Use native reports for child results. Source reads link path and output
+digest to the report without copying file contents. Admission checkpoint
+and terminal workspace observations leave `source_at_command` unknown. Controller originals remain separate from verified disposable
 agent-visible copies. Preserve original reports and raw receipts by identity;
 never expose credentials or unrelated private evidence in the agent inputs.
 Exact instructions and compact factual inputs, not preselected engineering
@@ -88,6 +91,20 @@ Controller checks: schema exact, status enum, non-empty summary;
 findings. A `succeeded` native turn with no valid envelope, or `ready`
 with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete* (HOLD), never acceptance. A repair claim is not closure; retain the finding until independent verification.
 Use `continue` for justified remaining engineering, including evidenced new knowledge without source edit. No full profile on continuation; `ready_for_acceptance` covers the whole selected update, not isolated green repeats or an untested hypothesis. Retain attributable checkpoints even with incomplete result. Unchanged unsuccessful or unsupported premises HOLD. Handoff relevant retained tool results with provenance, not a cleanup shell's exit as a native child result. Authorized additional engineering facts travel through current invocation inputs, not edited history. Candidate recipe evolution uses exact prepared invocation references and retained original authority/delta; no new semantic result schema or mandatory reviewer.
+
+Without an edit, explain the changed premise in `summary`, list remaining
+obligations and supply a new correlated observation. Neither a new call ID
+nor a shell exit alone establishes progress. The roles judge relevance.
+
+For a blocking defect limited to missing evidence, ACCEPT includes the local
+finding ID in `missing_evidence` on FINDINGS. IMPLEMENT can provide new
+observations in one or more turns and address the assigned IDs. On the same
+candidate, every blocking finding must qualify. Recheck the complete receipt,
+exact invocation and workspace before reuse. The followup includes `findings`
+and `evidence` keyed by turn ID. Independent final ACCEPT must assess the
+evidence, unchanged material premises and explicit closure. Changes to
+source or procedure require fresh applicable validation. Hold on unresolved
+environment drift. Approval of new red remains outside both roles.
 
 ## ACCEPT result (`forksync-accept-result/3`)
 ```json

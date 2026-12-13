@@ -46,8 +46,8 @@ unless the only difference is an explicit `--replace-model` amendment.
     "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": null, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
   },
   "instructions": {
-    "implement": {"path": "<packaged default>", "sha256": "382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de"},
-    "accept": {"path": "<packaged default>", "sha256": "e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73"}
+    "implement": {"path": "<packaged default>", "sha256": "af3421103382e66838bfe436083c18cc0d41f3ebf5ef5204d42ac0a9ad1fe554"},
+    "accept": {"path": "<packaged default>", "sha256": "1a4d24d011b061a46f32d4cf5c2d4533a7f410adf42525fab6c38d0b9cdaf857"}
   },
   "skip_implement": false,
   "limits": {"max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null}
@@ -91,6 +91,13 @@ unless the only difference is an explicit `--replace-model` amendment.
   different project locator requires an approved matching instruction version,
   not a contradictory second locator in a footer. Do not require this layout
   for every project.
+- New admissions default to IMPLEMENT v4 and ACCEPT v2 above. Explicit
+  version pins may also select the retained IMPLEMENT v3
+  (`382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de`)
+  and Alternative ACCEPT
+  (`e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73`).
+  On resume an omitted version resolves from that batch's original config.
+  Preserve the exact frozen bodies, authority and pending dispatch bytes.
 - Instruction paths default to packaged copies (`directed/instructions/`);
   any override must be a regular file outside the product tree whose sha256
   equals the configured value.
