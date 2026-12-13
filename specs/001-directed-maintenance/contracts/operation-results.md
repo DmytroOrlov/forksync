@@ -19,7 +19,9 @@ already tested. Regenerate batch-state per turn at the single locator the
 body names. Keep verbatim ACCEPT findings once there and complete reports by
 reference, rather than duplicating findings in a potentially oversized prompt.
 The controller supplies the authoritative review purpose/scope and exact
-required evidence IDs; the agent echoes them, never chooses a narrower scope.
+required evidence IDs. ACCEPT must assess the whole dispatched scope, not choose
+or transcribe it into the result. The recorded invocation and frozen authority
+own its identity; the result echoes the exact purpose and candidate.
 ACCEPT reads the native evidence, addresses all observed failures and material
 coverage uncertainties, and explains any policy-permitted inherited red against
 applicable reference evidence. No generated observation/coverage IDs or arrays.
@@ -85,12 +87,12 @@ findings. A `succeeded` native turn with no valid envelope, or `ready`
 with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete* (HOLD), never acceptance. A repair claim is not closure; retain the finding until independent verification.
 No file changes + `continue` with no new premise/useful remaining work = no-progress HOLD. Completed attributable changes are checkpointed even if the envelope is incomplete; the operation then remains HOLD.
 
-## ACCEPT result (`forksync-accept-result/2`)
+## ACCEPT result (`forksync-accept-result/3`)
 ```json
-{"schema_version": "forksync-accept-result/2", "verdict": "pass|findings|hold",
+{"schema_version": "forksync-accept-result/3", "verdict": "pass|findings|hold",
  "purpose": "final|final_followup|intermediate",
  "candidate_commit": "<shaped final>", "candidate_tree": "<tree>",
- "scope": "non-empty", "findings": [{"id": "F1", "requirement": "...", "owner": "...",
+ "findings": [{"id": "F1", "requirement": "...", "owner": "...",
     "evidence": "...", "required_outcome": "...", "decisive_verification": "...", "blocking": true}],
  "missing_evidence": ["..."], "resolved_finding_ids": ["<controller-assigned prior finding id>"],
  "validation_assessment": "<evidence-linked explanation; required for nonzero PASS, otherwise optional or null>",
@@ -98,9 +100,9 @@ No file changes + `continue` with no new premise/useful remaining work = no-prog
 ```
 Controller mechanical checks (semantic judgment remains ACCEPT's): exact
 schema; `candidate_commit/tree` equal the shaped final candidate;
-purpose and scope must equal the controller-dispatched purpose and scope
-(promotion accepts only `final` or `final_followup` covering all mandatory
-obligations); `pass` requires empty blocking findings, empty missing evidence
+purpose must equal the controller-dispatched purpose. The controller's
+recorded invocation scope must equal the frozen approved scope (promotion
+accepts only `final` or `final_followup` covering all mandatory obligations); `pass` requires empty blocking findings, empty missing evidence
 and explicit closure of every previously open blocking finding on the new
 candidate. A missing finding from the response is not closure. Namespace
 new finding IDs by source turn; preserve the verbatim agent finding and
@@ -118,7 +120,16 @@ An explicitly unresolved mandatory obligation blocks PASS; a lost exit or
 incomplete execution is never an inherited-red exception. Correctable review
 evidence/closure omissions before CAS preserve the rejected result and return
 to ACCEPT with the exact blocker, reusing sufficient unchanged evidence.
-Do not dispatch another turn on an unchanged unsuccessful premise. Focused
-native observations remain raw turn evidence. Knowledge proposals after shaping
+Do not dispatch another turn on an unchanged unsuccessful premise. On an
+envelope-only HOLD, reuse sufficient retained review work on the exact same
+candidate and validation; preserve the rejected report and reissue an actual
+independent result, not a fabricated corrected result. New invocations record
+the expected schema version. Retained v2 invocations (without that marker)
+still require their original exact scope echo; no history or frozen authority
+is rewritten. Focused native observations remain raw turn evidence. Knowledge proposals after shaping
 remain pending unless applied, reshaped and independently accepted on the exact
 candidate. This is a result-format change, not a claim of verified reviewer quality.
+
+### First real ACCEPT observation (2026-12-13)
+
+Batch `b-1dafc8474bb348139c09a155547684ef`, archive `forksync-checkpoint-result-t8vyq_wz.zip` SHA256 `7325f81e02c240008b9bf7d61e9c7fc6b8c503cc7beea426ffb0854e55e5b9c1`. Native checkpoint controls passed 2/2; the first implementation delta was retained, its envelope corrected in a subsequent turn, and candidate `71261cda96109604217db71c8840d05eeecbf45d` (tree `e0b31d63e868745faeb64cc8a559d9793c2094de`, parent E) shaped. Full native receipt SHA256 `1c6472e0059951be0d023678247cb7e1595d33831c9b59c498941ce60f4ba5bd`: 57 commands, complete, raw exit 1, writers reconciled, no gaps. ACCEPT returned the correct candidate/tree and a real blocking codemode finding, but abbreviated the full approved scope; v2 rejected the result as `DIRECTED_REVIEW_STALE`. Scope transcription is redundant with the controller-owned dispatch and frozen authority and has now obstructed actual engineering. V3 retires only the redundant echo, not the exact candidate, purpose, independent session, prompt/observation, frozen scope/authority, evidence, findings or final gate checks. A shortened narrative is not permission to narrow obligations. The old report remains incomplete, not an admitted finding or PASS. Resume ACCEPT with the retained candidate and receipt, then continue the established correction loop. No full validation rerun solely for result format, no journal edits, no new reference waiver. The drawer witness and three additional red titles remain to be adjudicated under the original scope; F04 remains open.

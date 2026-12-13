@@ -640,7 +640,7 @@ class Controller:
         result = review["result"]
         if (review["candidate"] != candidate or review["scope"] !=
                 self.config["validation"]["policy"]["qualification"]["approved_scope"]
-                or result["purpose"] != review["purpose"] or result["scope"] != review["scope"]
+                or result["purpose"] != review["purpose"]
                 or result["candidate_commit"] != candidate["commit"] or result["candidate_tree"] != candidate["tree"]
                 or result["verdict"] != "pass" or result["missing_evidence"]
                 or any(finding["blocking"] for finding in result["findings"])):

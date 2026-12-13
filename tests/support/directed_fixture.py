@@ -151,7 +151,7 @@ def implement(state, *, changes=None, addressed=None, status="ready_for_acceptan
 
 def review(state, **changes):
     candidate = state["final_candidate"]
-    return dict(results.ACCEPT, purpose=state["review_purpose"], scope=state["review_scope"],
+    return dict(results.ACCEPT, purpose=state["review_purpose"],
                 verdict="pass", candidate_commit=candidate["commit"], candidate_tree=candidate["tree"],
                 findings=[], validation_assessment=None) | changes
 

@@ -33,11 +33,87 @@ class PromotionGateTests(unittest.TestCase):
                     self.assert_held(fixture, blocker)
 
     def test_stale_candidate_tree_and_narrower_scope_hold(self):
-        for field, wrong in (("candidate_commit", "a" * 40), ("candidate_tree", "b" * 40), ("scope", "one file")):
+        for field, wrong in (("candidate_commit", "a" * 40), ("candidate_tree", "b" * 40)):
             with self.subTest(field=field), DirectedFixture(conflict=False, skip=True) as fixture:
                 self.assertEqual(fixture.command("init")[0], 1)
                 fixture.native.steps.append(lambda state: review(state, **{field: wrong}))
                 self.assert_held(fixture, "DIRECTED_REVIEW_STALE")
+
+        # Scope is supplied by the controller, not transcribed by the model.
+        # A narrowed dispatch still cannot authorize promotion.
+        original = controller.build_invocation
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def narrow(*args):
+                invocation = original(*args)
+                invocation["scope"] = "one file"
+                return invocation
+
+            fixture.native.steps.append(review)
+            with patch.object(controller, "build_invocation", side_effect=narrow):
+                self.assert_held(fixture, "DIRECTED_REVIEW_STALE")
+
+    def test_review_envelope_retry_keeps_full_scope_and_receipt(self):
+        from forksync.directed.state import canonical
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            qualification = fixture.config["validation"]["policy"]["qualification"]
+            scope = "All fixture obligations. " + "Preserve required behavior. " * 140
+            qualification["approved_scope"] = scope
+            fixture.config_path.write_text(canonical(fixture.config))
+            self.assertEqual(fixture.command("init")[0], 1)
+            # An extra model-controlled scope is not a v3 result.
+            fixture.native.steps.append(lambda state: review(state, scope="one file"))
+            self.assert_held(fixture, "DIRECTED_RESULT_INCOMPLETE")
+            rejected = fixture.batch()["details"]
+            self.assertEqual(rejected["turns"][-1]["scope"], scope)
+            self.assertEqual(rejected["consumption"]["validation_runs"], 1)
+            self.assertEqual(rejected["turns"][-1]["status"], "incomplete")
+
+            def corrected(state):
+                self.assertEqual(state["review_scope"], scope)
+                self.assertEqual(state["final_candidate"], rejected["final_candidate"])
+                self.assertEqual(state["latest_validation"]["receipt_id"], rejected["last_validation"]["receipt_id"])
+                self.assertTrue(state["previous_review"])
+                return review(state)
+
+            fixture.native.steps.append(corrected)
+            with patch.object(controller, "execute_recipe", side_effect=AssertionError("unnecessary validation rerun")):
+                code, accepted = fixture.command("resume")
+            self.assertEqual(code, 0, accepted)
+            self.assertEqual(accepted["last_validation"], rejected["last_validation"])
+            self.assertEqual(accepted["consumption"]["validation_runs"], 1)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+            turns = fixture.batch()["details"]["turns"]
+            self.assertEqual(len(turns), 2)
+            self.assertNotEqual(turns[0]["prompt_message_id"], turns[1]["prompt_message_id"])
+            self.assertEqual(turns[1]["scope"], scope)
+            self.assertNotIn("scope", turns[1]["result"])
+
+    def test_retained_v2_scope_and_dispatched_schema_remain_exact(self):
+        from forksync.directed import results
+        from forksync.directed.state import canonical
+        from forksync.outcomes import Hold
+
+        candidate = {"commit": "a" * 40, "tree": "b" * 40}
+        invocation = dict(role="accept", purpose="final", scope="full authority", candidate=candidate)
+        current = review(dict(final_candidate=candidate, review_purpose="final"))
+        old = dict(current, schema_version=results.LEGACY_ACCEPT_VERSION, scope=invocation["scope"])
+
+        def parse(value, dispatched):
+            return results.parse_result("```json\n" + canonical(value) + "\n```", dispatched, set())
+
+        self.assertEqual(parse(old, invocation), old)
+        with self.assertRaises(Hold) as stale:
+            parse(dict(old, scope="one file"), invocation)
+        self.assertEqual(stale.exception.code, "DIRECTED_REVIEW_STALE")
+        with self.assertRaises(Hold):
+            parse(current, invocation)
+        updated = dict(invocation, result_schema_version=results.ACCEPT["schema_version"])
+        self.assertEqual(parse(current, updated), current)
+        with self.assertRaises(Hold):
+            parse(old, updated)
 
     def test_protected_path_and_disposable_input_tamper_hold(self):
         for path, code in (("validation.py", "DIRECTED_PROTECTED_PATH"),

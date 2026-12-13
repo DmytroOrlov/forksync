@@ -707,3 +707,136 @@ Wanted interval unchanged: E `edc7fad96b83c9a7ec1c0f44fee10b0dafea2602`, T `c617
 ## First live batch — terminal turn, native child and indirect Git config mutation (2026-12-12)
 
 Batch `b-1dafc8474bb348139c09a155547684ef`, pending prompt `649a66e86ed24e1f8203998762789777`, checkpoint `f3a8fe8ad94d01b97b8557a0d5f9133257b8cb25`. Original recovery archive SHA256 `5095f8f5988770a554cb0f178099ac4221097108a9bf3016c1e9d9d4e31d80e8`. Real build/Muse Ember max prompt reached succeeded idle with zero active sessions, inbox items or approvals, 74 tool events, one turn, 762.642 active seconds, zero final validation runs; five uncheckpointed files, destination unchanged. The single child was detached `opencode-pty` PID 75365, parent server 75263, same observed service lock and socket before/after. The old no-child gate falsely blocked the legitimate native service. Source: OpenCode `packages/core/src/persistent-pty/daemon.ts`, `packages/process-daemon/src/{protocol,client,service}.rs`; native CLI `list` covers PTY only, not shell pipes. Verify both modes; never kill unknown or active jobs. The raw direct `bun install --frozen-lockfile` (not the approved recipe passthrough) ran `prepare: husky`, installing `core.hooksPath=.husky/_`. The prospective removal digest exactly matched the recorded Git config digest `61fc7955b92434d078c004c3d43ce2bad95608f221d5f4e006df0378bcdca283`; refs unchanged. Restore only that exact attributable key under writer and repository checks; do not broaden Git admission. The terminal JSON also lists prose in `findings_addressed` with no open IDs and puts controller/F04 stages in `remaining_obligations`. Retain the original report and use the existing incomplete-result checkpoint/recovery path, not a fabricated valid result. Clarify the generated invocation footer for future turns (frozen instruction body unchanged). Agent reports component 8/8 and AI promise 32/32 focused; drawer causal claim remains subject to independent review (instrumented output itself did not consistently reproduce the lost Escape). No final acceptance, native repair PASS or SC-005 is claimed by this record.
+
+## First live batch — candidate validation and independent review (2026-12-13)
+
+Batch `b-1dafc8474bb348139c09a155547684ef`. The first live
+IMPLEMENT delta survived the native writer and Git configuration HOLDs.
+The retained checkpoint `82c6a8b53e81efa9d09ab0bf0a4cfde485feaf09`
+was reused by a second IMPLEMENT turn that corrected the terminal
+envelope without new product edits.
+
+The native writer correction at `7b396937` passed four focused macOS
+controls. The subsequent checkpoint interruption exposed unnecessary
+enumeration of ignored dependencies in every workspace observation.
+Move that enumeration to its actual rollback consumer, preserving
+fresh ignored-collision detection before destructive restoration.
+Both affected macOS controls passed in 5.386 seconds.
+
+Evidence: `forksync-checkpoint-result-t8vyq_wz.zip`, SHA256
+`7325f81e02c240008b9bf7d61e9c7fc6b8c503cc7beea426ffb0854e55e5b9c1`.
+
+The controller shaped candidate
+`71261cda96109604217db71c8840d05eeecbf45d`,
+tree `e0b31d63e868745faeb64cc8a559d9793c2094de`,
+with exact parent E `edc7fad96b83c9a7ec1c0f44fee10b0dafea2602`.
+The complete native profile executed 57 commands in 2425.697 seconds,
+raw exit 1, no execution gaps, writers reconciled, workspace preserved.
+Receipt `2b2118640b7b4224b0ef087b0d743774`,
+archive SHA256
+`1c6472e0059951be0d023678247cb7e1595d33831c9b59c498941ce60f4ba5bd`.
+The approved recipe and 47 baseline exclusions were unchanged.
+
+The actual independent ACCEPT found a cross-file fork/upstream
+interaction missed by the mechanical merge: NextSessionTimeline
+omits scriptDiffs while the upstream projection default changed
+from true to false. The mandatory full_codemode component test
+failed both in the complete run and in focused verification.
+This is concrete evidence of the value of semantic independent
+review, not yet a completed correction loop.
+
+The full app-components lane passed 404/404 including the mandatory
+drawer title; CLI-RS plugin-manager lane passed. The drawer causal
+witness still requires adjudication. Two historical iPhone scroll
+failures require applicable evidence; palette and tabs passed focused
+checks but failed in the complete profile. The stability timeout
+remains unresolved; the attempted focused stability rerun lacked
+the required harness. Do not convert these observations into
+additional inherited-red waivers.
+
+ACCEPT v2 correctly rejected its shortened scope echo despite the
+correct candidate and a substantive blocking finding. The duplicated
+3555-character scope transcription was an unsuitable requirement:
+the controller already owns the exact scope, frozen authority,
+invocation and evidence manifest. Retire this echo in v3, preserving
+all candidate, purpose, independence, evidence and promotion gates.
+Retain the rejected v2 report unchanged. The operation-results
+contract records this decision and compatibility boundary.
+
+The operator's subsequent terminal transcript confirms all four
+affected ACCEPT controls passed natively on macOS in 71.807 seconds,
+including stale candidate/narrowed dispatch rejection, retained v2
+schema identity and reuse of validation after envelope rejection.
+The existing batch was resumed; its resulting outcome is not yet
+established by this record.
+
+At the preceding HOLD: three model turns, one complete validation,
+8083.739 recorded active seconds. This counter includes time associated
+with unresolved effects and HOLD and is not pure model inference time.
+Destination remained at measured F0 `93af6051`.
+Do not rerun sufficient evidence on an unchanged candidate.
+
+Product assessment: actual native engineering, validation and
+substantive independent review have now been exercised. SC-004 has
+material live evidence; final inherited-red adjudication remains
+open. SC-005 is not established: correction handoff, independent final
+acceptance and promotion remain to be demonstrated, and this first
+attempt required bespoke operator recovery and controller repairs.
+Record those costs rather than treating them as ordinary product
+operation. F04 remains separate and open.
+
+Complete the current batch before a consolidated Astra review unless
+a new material systemic blocker prevents continuation. Review the
+accumulated changes and negative guarantees, actual operator burden
+and remaining removable mechanisms, not speculative architecture.
+A subsequent routine maintenance interval must demonstrate whether
+the product removes the manual work that motivated it.
+
+
+## First real batch: interrupted correction loop and measured economics — 2026-12-13
+
+### Recorded state, not an acceptance claim
+
+Batch `b-1dafc8474bb348139c09a155547684ef`; U0 `9e65f320a08ceb93528a22d718a4b3504a6a09b5`; measured F0 `93af6051eaedbfd21e82d66cdc6004f1597d5c21`; E `edc7fad96b83c9a7ec1c0f44fee10b0dafea2602`; T `c617e0993708983edb469fef5508c0d023507d25`. The controlled `directed interrupt` targeted the verified active owner of pending IMPLEMENT effect `375e3503d25242cf87b3712a634a86b4`. The final observed CLI exit was 3, status HOLD, `DIRECTED_TURN_INCOMPLETE`, next operation IMPLEMENT, no pending effect and no controller owner. The dedicated checkout is clean on checkpoint `f1379ae5f2e0408f5560fdc3f6a8e4b80d1c3661` (tree `222cdf000b4bca18613e167007bf5269b0089fa9`), child of last fully measured candidate `0938047a7d7bf42d5ce399d978b08b5e01efd63b`. The new checkpoint is not a validated candidate; partial interrupted work was preserved. Destination still equals F0. Five findings are not closed (four addressed, one open); two additional missing-evidence observations in the latest ACCEPT report are not discharged. SC-005 and F04 remain open. No promotion, manual journal rewrite, new init or budget extension is authorized by this record.
+
+ForkSync HEAD observed in both final bundles: `7c01b8897de3f5aa5519b024b85d79d32a428f67`, tree `09640411d953e56d1d89f28a315eed39b67cef3e`. The actual working tree also has the ACCEPT v3 correction (controller/results, fixture/promotion tests, contract) and a modified coordination document; HEAD alone does not identify all executed source. The four native acceptance-envelope controls passed in 71.807s, exit 0. Preserve these exact results; do not repeat them solely because documentation or history changes.
+
+### Actual validation cost and progress
+
+Durations below are journal validation-effect elapsed times, not model latency or operator effort. All three ran different candidate identities. First and third archives were inspected directly: each has 57 commands, raw exit 1, empty pending list, no cleanup errors in commands, and every command log SHA256 verified. The second full run's complete/cleanup result and title dispositions are recorded in retained ACCEPT and journal; the original middle native ZIP is not included in the two latest uploaded bundles and has not been independently rehashed in this review.
+
+| Run | Candidate | Validation effect | Elapsed | Evidence and disposition |
+|---|---|---|---:|---|
+| 1 | `71261cda96109604217db71c8840d05eeecbf45d` | `2b2118640b7b4224b0ef087b0d743774` | 2425.962 s | 54/57 commands green. Drawer component lane 404/404; deterministic codemode failure; app-e2e and app-stability red. Native archive SHA256 `1c6472e0059951be0d023678247cb7e1595d33831c9b59c498941ce60f4ba5bd`. |
+| 2 | `1e28cc5509d70bc179f27427a748a6c43b022e80` | `666196e817264558b77d12884b54769a` | 2648.602 s | Restored scriptDiffs; removed drawer listener; changed witness. ACCEPT reported 57 commands, exit 1, no pending/cleanup. Codemode and earlier palette/tabs/stability titles green; drawer steer/ltr fails, unexplained server timeouts. Controller validation evidence JSON SHA256 `1decb2d17f430f32a66d8273a752f2aa182bfca85b897f83b2b729664473ce2b`. |
+| 3 | `0938047a7d7bf42d5ce399d978b08b5e01efd63b` | `81b88e20dbfb47b7a8636ad2745d7b56` | 2597.806 s | 53/57 commands green. Listener restored with expanded selector, still fails two RTL toolbar titles. Codemode, server and stability green. Native archive SHA256 `c66363b24c22f60b56c8df768bcf33234343e38e7514da2bb3f8efb7e8bc9264`. |
+
+Total validation-effect elapsed: 7672.370 s (2 h 7 min 52 s), of which 5246.408 s (87 min 26 s) occurred after the ACCEPT-envelope correction. Replacement ACCEPT took 35.135 s (three tool events) and reused the previous investigation. Ten of twelve model turns and three of six full validation runs are consumed; the final controller `active_seconds` counter is 14456.082 s, but includes earlier unresolved-effect/HOLD time and must not be reported as pure inference or human labor. Human hands-on time, financial cost and recurring unattended economic value are not measured. No guarantee of a one-pass routine migration follows from the successful recovery or synthetic tests.
+
+The latest profile's measured command durations: CLI-RS machines deep 655.9 s; app-e2e 517.7 s; packages-cli 245.1 s; packages-core 208.9 s; app-components 186.9 s; packages-server 180.2 s; packages-tui 173.5 s. The directly relevant entire app-components lane took about 3.1 minutes; the full profile took about 43.3 minutes. This is a real opportunity to separate engineering iteration from final acceptance, not permission to omit mandatory tests from final acceptance. The native recipe, rather than the controller or model latency, dominates these two correction rounds. The profile may take a similar duration in later normal work under the unchanged recipe. Exact time savings from alternatives are not yet measured.
+
+### Findings and causal limits
+
+- Codemode defect found by independent ACCEPT: fork story helper `packages/session-ui/src/timeline-next/stories/session-timeline.tsx` omitted `scriptDiffs` when upstream changed its default from true to false. The wiring was restored with fork telemetry retained; both subsequent complete profiles pass session-ui-components. This is genuine migration progress, not merely envelope repair.
+- The mandatory drawer failure remains. First candidate had one full component-lane PASS but did not isolate its listener's effect. A synthetic focusin-dispatched Escape witness passed with and without the listener. Removing the listener led to real-keyboard steer/ltr failure despite isolated 3/3 success. Restoring the listener led to focused 18/18 PASS but the third full component lane still failed none/rtl and queue/rtl with `aria-expanded=true` and inactive trigger after one real Escape. Neither restoration nor removal is established as a robust solution. The exact scope requires a decisive witness, real keyboard behavior, focus, overlay cleanup, early-dismiss guards and no inherited-red waiver for this finding.
+- The interrupted turn `5568ae2a0f644e9397675bc255b91b40` rejected its own Solid `on()` deferral hypothesis. Its retained partial report claims instrumentation observed listener registration without closure and a later document listener seeing `defaultPrevented=true`; it proposes document capture and dropping the defaultPrevented gate. These observations narrow investigation but do not establish the responsible handler, correct event ordering, negative control or full-lane PASS. Inspect checkpoint delta `0938047a..f1379ae5`, actual focused evidence JSON SHA256 `0e9ec502c60a9b6e57e597d862cc488467eb996ed8f6710d78a100c0a0a6ebee`, and the actual owning code before adopting the partial change. No production correctness claim from the interrupted report.
+- Latest raw red: Core `Project.resolve > reuses git discovery until git metadata changes` (6 spawns vs 3), CLI-RS `the plugin manager's keys follow the shared fixture`, two composer RTL titles, session-queue `a steer stops projecting its selection after an event stream reconnect`, and two previously observed iPhone-13 mobile scroll titles. Distinguish the latest CLI-RS title/path from the exact earlier permitted title; the reviewer described a matching terminal mismatch family, which is not automatic authorization. Palette/tabs/stability and server passed in run 3, but rotating unexplained failures remain a material issue. Unchanged relevant blobs or isolated green repeats do not establish causal inheritance. The latest two unattributed core/queue observations remain missing evidence; no new waiver is approved.
+
+### Incident ledger and accountability
+
+Earlier onboarding and real-run blockers remain in the existing tasks, research, operation-results contract and coordination history. Do not lose the original failed evidence: native profile selection/ownership and detached PTY (idle child was incorrectly classified as active writer); pinned Node/Electron prerequisites; F0 residual red and explicit repair admission; documentation patch context and test fixture overwriting retained F0 (coordinator errors); missing F0 Git objects (rev-parse did not prove existence); foreign DB holder correctly refused; raw installer changed Husky Git config (exact digest restored); malformed IMPLEMENT result; redundant ignored dependency enumeration during checkpoint (SIGINT, not proof of all latency); redundant ACCEPT scope echo (new v3 removes it while retaining frozen dispatch authority); hidden progress from capture_output; repeated full runs on inadequately verified drawer hypotheses. Keep each failure associated with the evidence, not a generic claim that all were product defects or all are solved. Current recovery demonstrates safe preservation under controlled interruption, but manual interventions and unresolved validation still fail the successful autonomous migration criterion.
+
+### Decision pending focused independent review (not a new requirement yet)
+
+Do not repeat full F0/E/T or candidate validation on unchanged source, raise budgets, reinitialize, or edit the journal. Before any next full candidate run, require a credible, bounded engineering result on the actual drawer path and a valid full affected component lane; investigate the remaining red dispositions using the existing native entrypoints and prerequisites. This is a proposed operating correction, not a new machine inventory or mandatory generalized dependency graph. The one full final profile on a genuinely ready candidate remains required. Additional complete profiles may be justified by new defects or changed premises, but automatic readiness plus an isolated PASS was empirically inadequate. Evaluate the smallest correction to instructions/feedback/entrypoints or controller boundaries first; do not launch a redesign or remove independent acceptance. Use Astra XHigh now for a narrowly scoped product/economic review of observed results and the minimal next step. Separate one-time onboarding costs from recurring migration costs; measure actual operator interventions, validated result, validation runs and wall time on a later wanted ordinary migration. No recurring-performance guarantee is supported today.
+
+### Evidence identities
+
+Original archives (retain, do not regenerate or relabel):
+
+- `forksync-checkpoint-result-t8vyq_wz.zip`: SHA256 `7325f81e02c240008b9bf7d61e9c7fc6b8c503cc7beea426ffb0854e55e5b9c1` (first full candidate).
+- `forksync-live-progress-_8502946.zip`: SHA256 `b3093ea60211cc1a18e7f8f51337d55537319346dd27fcf6c4aceabd0d997d7d` (live two-sample journal and validation timings).
+- `forksync-accept-a6zn_n_6.zip`: SHA256 `4dbde3c5f53fdb393aded7c462f85d3cb1bf8fe9d837ad5ff86327fefac3812d` (native correction tests, controlled HOLD, nested batch evidence).
+- `forksync-first-real-batch-prz76ehy.zip`: SHA256 `3ef1a9ce89cbb027b30acb925fbabcead6591b3809a3c3baab728095959bc52e` (same final batch state, turns/reports, latest native profile and candidate delta).
+
+The final two bundles agree on checkpoint, candidate, findings, consumption, final receipt hash and clean maintenance checkout. The controller's public status also records no active owner and no pending effect. This is evidence of a safely halted experiment, not a PASS. The original local middle receipt and interrupted focused diagnostic should be available via retained controller evidence; verify their exact bytes when they become material to the next decision. No additional test execution is needed to establish this incident record.

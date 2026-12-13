@@ -14,10 +14,11 @@ IMPLEMENT = {
     "summary": "non-empty", "remaining_obligations": [], "findings_addressed": [],
     "blockers": [], "knowledge_proposals": {},
 }
+LEGACY_ACCEPT_VERSION = "forksync-accept-result/2"
 ACCEPT = {
-    "schema_version": "forksync-accept-result/2", "verdict": "pass|findings|hold",
+    "schema_version": "forksync-accept-result/3", "verdict": "pass|findings|hold",
     "purpose": "echo dispatched purpose", "candidate_commit": "echo exact candidate",
-    "candidate_tree": "echo exact tree", "scope": "echo entire dispatched scope", "findings": [{
+    "candidate_tree": "echo exact tree", "findings": [{
         "id": "F1", "requirement": "...", "owner": "...", "evidence": "...", "required_outcome": "...",
         "decisive_verification": "...", "blocking": True,
     }], "missing_evidence": [], "resolved_finding_ids": [],
@@ -35,8 +36,14 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
         value = unique_json(matches[0][2])
         role = invocation["role"]
         schema = IMPLEMENT if role == "implement" else ACCEPT
+        # An invocation recorded before v3 has the original v2 contract. Its
+        # retained prompt and result must still be checked, never relabelled.
+        expected = invocation.get("result_schema_version", IMPLEMENT["schema_version"] if role == "implement"
+                                  else LEGACY_ACCEPT_VERSION)
+        if role == "accept" and expected == LEGACY_ACCEPT_VERSION:
+            schema = dict(ACCEPT, schema_version=LEGACY_ACCEPT_VERSION, scope="echo entire dispatched scope")
         shape(value, " ".join(schema))
-        if value["schema_version"] != schema["schema_version"]:
+        if value["schema_version"] != schema["schema_version"] or expected != schema["schema_version"]:
             raise ValueError("result schema version differs")
         proposals = shape(value["knowledge_proposals"], "", "keepers seams")
         for proposal in proposals.values():
@@ -59,8 +66,8 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
             candidate = invocation["candidate"]
             if value["purpose"] != invocation["purpose"]:
                 hold("DIRECTED_REVIEW_PURPOSE", "review purpose differs from the controller dispatch")
-            if (value["scope"] != invocation["scope"] or value["candidate_commit"] != candidate["commit"]
-                    or value["candidate_tree"] != candidate["tree"]):
+            if (value["candidate_commit"] != candidate["commit"] or value["candidate_tree"] != candidate["tree"]
+                    or (expected == LEGACY_ACCEPT_VERSION and value["scope"] != invocation["scope"])):
                 hold("DIRECTED_REVIEW_STALE", "review source or scope differs from the controller dispatch")
             strings(value["missing_evidence"])
             if not set(strings(value["resolved_finding_ids"])) <= open_ids:
@@ -255,7 +262,8 @@ def build_invocation(controller, role, turn_id, binding):
         } | evidence
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
-    schema = canonical(IMPLEMENT if role == "implement" else ACCEPT)
+    result_schema = IMPLEMENT if role == "implement" else ACCEPT
+    schema = canonical(result_schema)
     coverage_guidance = (
         "Use the frozen validation_recipe argv_prefix and environment for dependency preparation, "
         "installation and focused checks. Do not invoke a raw installer that can mutate Git configuration "
@@ -278,7 +286,15 @@ def build_invocation(controller, role, turn_id, binding):
             "For a nonzero final PASS, validation_assessment must explain the observed "
             "failures against applicable executed reference evidence, why frozen policy "
             "permits them, and why required behavior remains established. "
-            "Report unresolved mandatory evidence instead of PASS.\n"
+            "Report unresolved mandatory evidence instead of PASS. The controller binds the entire review_scope "
+            "from batch-state to this invocation and its manifest; do not copy or shorten it into the JSON result. "
+            "Do not treat isolated green repeats or unchanged file identities alone as permission for new red. "
+            "If history contains an incomplete prior ACCEPT on the same candidate and validation receipt, "
+            "read previous_review and reuse its sufficient semantic work. Correct the result envelope without "
+            "repeating the investigation or the full validation. Preserve actionable findings and unresolved "
+            "required evidence; reread the complete frozen scope, including any decisive-witness requirement. "
+            "Report missing required evidence as a blocking finding when engineering can resolve it. "
+            "A previously claimed closure is not sufficient if its required witness is missing.\n"
         )
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"
             f"{candidate_name}\nBatch state: {LOCATOR}\n"
@@ -286,4 +302,5 @@ def build_invocation(controller, role, turn_id, binding):
             f"Respond normally, then end with exactly one fenced JSON object\n{schema}\nNo text after it.\n")
     prompt = controller.store.receipt(batch["batch_id"], text.encode(), "md")
     return dict(turn_id=turn_id, role=role, purpose=purpose, scope=scope, candidate=candidate,
-                manifest=manifest, manifest_sha256=manifest_hash, prompt=prompt, visible=visible)
+                manifest=manifest, manifest_sha256=manifest_hash, prompt=prompt, visible=visible,
+                result_schema_version=result_schema["schema_version"])
