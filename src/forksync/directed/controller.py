@@ -451,7 +451,8 @@ class Controller:
             self.store.amend_intent(pending, dict(pending["intent"], interrupted=True))
 
         observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
-                                             self.runtime, self.interrupted, mark_interrupt)
+                                             self.runtime, self.interrupted, mark_interrupt,
+                                             retained_interrupt=intent.get("interrupted", False))
         self.require_quiet()
         snapshot = self.repository.observe().snapshot()
         prior = pending["intent"].get("terminal_workspace")

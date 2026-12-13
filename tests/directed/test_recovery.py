@@ -73,6 +73,50 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(fixture.batch()["details"]["turns"][0]["prompt_message_id"], submitted)
                     self.assertNotEqual(fixture.destination(), fixture.f0)
 
+    def test_retained_interrupt_without_terminal_only_reconciles_read_only(self):
+        from forksync.directed.state import DirectedStore
+
+        with DirectedFixture() as fixture:
+            fixture.config["runtime"]["limits"]["wait_seconds"] = None
+            fixture.write_config()
+            self.assertEqual(fixture.command("init")[0], 1)
+            edit = b"unfinished edit\n"
+            fixture.native.steps.append(lambda state: implement(state, changes={"feature.txt": edit}))
+
+            def interrupt_before_terminal():
+                session = fixture.native.calls[-1]["sessionID"]
+                # Only the admitted user message is visible after the writer stops.
+                del fixture.native.history[session][1:]
+                os.kill(os.getpid(), signal.SIGUSR1)
+
+            fixture.native.after_post = interrupt_before_terminal
+            code, held = fixture.command("run")
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_TURN_UNRESOLVED")
+            self.assertEqual(fixture.native.active, {})
+            layout = GitRepository.open(fixture.repository.path).layout
+            with DirectedStore(layout) as store:
+                original = store.pending()
+            self.assertTrue(original["intent"]["interrupted"])
+            self.assertIsNone(original["intent"]["deadline"])
+            self.assertEqual(original["intent"]["prompt"]["prompt_message_id"], fixture.native.calls[0]["id"])
+
+            with patch.object(fixture.native, "wait", side_effect=AssertionError("ordinary poll after interrupt")) as wait, \
+                    patch.object(fixture.native, "messages", wraps=fixture.native.messages) as messages:
+                code, resumed = fixture.command("resume")
+            wait.assert_not_called()
+            messages.assert_called_once()
+            self.assertTrue(0 < messages.call_args.kwargs["deadline_seconds"] <= 0.1)
+            self.assertEqual(code, 3, resumed)
+            self.assertEqual(resumed["blocker"]["code"], "DIRECTED_TURN_UNRESOLVED")
+            with DirectedStore(layout) as store:
+                self.assertEqual(store.pending(), original)
+            self.assertEqual(fixture.native.interrupts, 1)
+            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(len(fixture.batch()["details"]["checkpoints"]), 1)
+            self.assertEqual((fixture.repository.path / "feature.txt").read_bytes(), edit)
+            self.assertEqual(fixture.destination(), fixture.f0)
+
     def test_interrupt_ack_with_active_writer_neither_checkpoints_nor_restores(self):
         with DirectedFixture() as fixture:
             fixture.config["runtime"]["limits"]["wait_seconds"] = None

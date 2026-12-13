@@ -237,13 +237,15 @@ def dispatch_from(prompt, session, quiescence, acknowledgement):
                           session, quiescence, acknowledgement)
 
 
-def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None):
+def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None, *,
+                     retained_interrupt=False):
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
     message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
     if deadline is not None:
         monotonic_deadline = time.monotonic() + max(0, deadline - time.time())
-    while True:
+    # A prior interrupt permits only bounded reconciliation, never another wait or interrupt.
+    while not retained_interrupt:
         chunk = min(2.0, bounds["request_seconds"])
         if deadline is not None:
             chunk = min(chunk, deadline - time.time(), monotonic_deadline - time.monotonic())
