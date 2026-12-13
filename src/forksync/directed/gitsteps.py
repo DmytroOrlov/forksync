@@ -219,3 +219,23 @@ def git_step(controller, kind):
         return
 
     raise ValueError(f"unknown Git operation {kind}")
+
+
+def retirement_position(controller, intent, *, allow_destination):
+    """Only recovery may find the checkout already returned to F0."""
+    repository = controller.repository
+    work, destination = intent["work_branch"], intent["destination"]
+    checkpoint, fork = intent["checkpoint"], intent["fork"]
+    if checked_tip(repository, destination) != fork:
+        hold("DIRECTED_DESTINATION_MOVED", "retirement requires the unchanged destination at F0")
+    if (checked_tip(repository, work) != checkpoint["commit"]
+            or repository.tree_of(checkpoint["commit"]) != checkpoint["tree"]):
+        hold("DIRECTED_WORK_REF_MOVED", "the work branch no longer retains the recorded checkpoint")
+    for retained in controller.details["checkpoints"]:
+        if repository.ref_value(retained["retained_ref"]) != retained["commit"]:
+            hold("DIRECTED_CHECKPOINT_CHANGED", "a retained checkpoint ref moved")
+    returned = allow_destination and repository.observe().branch == destination
+    branch, head = (destination, fork) if returned else (work, checkpoint["commit"])
+    repository.verify_admission(controller.lock, git_authority(controller, branch, head), require_clean=True)
+    exact_workspace(repository, branch, head, None if returned else checkpoint["tree"])
+    return returned

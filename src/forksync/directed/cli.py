@@ -5,7 +5,7 @@ import sqlite3
 from ..git_engine import GitRepository
 from ..outcomes import ForksyncError
 from .config import DirectedConfig
-from .controller import _lock, drive_batch, init_batch, status
+from .controller import _lock, drive_batch, init_batch, retire_batch, status
 from .native import probe_runtime
 from .state import DirectedStore, state_directory
 
@@ -13,12 +13,15 @@ from .state import DirectedStore, state_directory
 def register(subparsers):
     directed = subparsers.add_parser("directed", help="maintain a selected fork endpoint")
     commands = directed.add_subparsers(dest="directed_command", required=True)
-    for name in ("probe", "init", "run", "resume", "status", "interrupt"):
+    for name in ("probe", "init", "run", "resume", "status", "interrupt", "retire"):
         parser = commands.add_parser(name)
         parser.add_argument("--checkout", required=True)
         parser.add_argument("--json", dest="json_output", action="store_true")
         if name in {"probe", "init", "run", "resume"}:
             parser.add_argument("--config", required=True)
+        if name == "retire":
+            parser.add_argument("--run-id", required=True)
+            parser.add_argument("--reason", required=True)
         if name == "resume":
             parser.add_argument("--run-id")
             parser.add_argument("--replace-model", action="append", default=[])
@@ -38,6 +41,8 @@ def handle(args):
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, run_id=getattr(args, "run_id", None),
                                   replace_model=getattr(args, "replace_model", ()))
+        elif name == "retire":
+            payload = retire_batch(args.checkout, args.run_id, args.reason)
         elif name == "status":
             payload = status(args.checkout)
             if payload["status"] == "active":
@@ -56,7 +61,7 @@ def handle(args):
                 result = probe_runtime(config, repository)
                 payload = {"status": "partial", "probe": result, "detail": "runtime compatibility probe completed"}
         code = 0 if name == "status" else {
-            "accepted": 0, "partial": 1, "hold": 3,
+            "accepted": 0, "retired": 0, "partial": 1, "hold": 3,
         }.get(payload["status"], 6)
         if payload.get("blocker") and name != "status":
             code = 3

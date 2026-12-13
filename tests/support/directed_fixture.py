@@ -244,11 +244,13 @@ class DirectedFixture:
 
     def stop_client(self, record, limits, sessions=()):
         if native.runtime_stopped(record, sessions):
+            native.verify_database_holders(record["database"])
             return
         directory = Path(record.get("launch_directory", record["root"]))
         request = dict(pid=record["pid"], launch_sha256=record["launch_sha256"], sessions=sorted(sessions))
-        native.ensure_quiet(self.native, sessions, 1)
-        native.verify_runtime_writers(record)
+        if not (directory / "stop.json").exists():
+            native.ensure_quiet(self.native, sessions, 1)
+            native.verify_runtime_writers(record)
         write_once(directory / "stop.json", canonical(request).encode())
         process = self.native_processes[record["pid"]]
         self.stop_process(process)
@@ -256,6 +258,10 @@ class DirectedFixture:
             write_once(directory / "stopped.json", canonical(dict(
                 request, status="closed", exit_code=process.returncode, process_start=record["process_start"],
             )).encode())
+
+        if not native.runtime_stopped(record, sessions):
+            raise Hold("missing fixture shutdown", code="DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", stage="fixture")
+        native.verify_database_holders(record["database"])
 
     def write_profile(self, **patches):
         self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES) | patches))
@@ -272,7 +278,7 @@ class DirectedFixture:
     def command(self, name, *args):
         stdout = StringIO()
         command = ["directed", name, "--checkout", str(self.repository.path), "--json", *args]
-        if name not in ("status", "interrupt"):
+        if name not in ("status", "interrupt", "retire"):
             command.extend(["--config", str(self.config_path)])
         with patch("sys.stdout", stdout):
             exit_code = cli.main(command)

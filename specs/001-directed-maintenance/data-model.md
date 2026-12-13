@@ -13,7 +13,7 @@ product tree or in the legacy v0.1 store.
 |---|---|
 | `batch_id` PK | Operator-independent id, e.g. `b-<date>-<rand>`; safe ref component |
 | `project_id` | Operator project id from directed config |
-| `status` | `active`, `hold`, `accepted`; proposed `retired` is terminal without acceptance |
+| `status` | `active`, `hold`, `accepted`, `retired`. The last is terminal without acceptance |
 | `authority_json` | Frozen canonical directed config (all of FR-003: U0/F0/E/T, branches, knowledge paths+hashes, recipe metadata, runtime binding, instructions, policy, limits) |
 | `authority_sha256` | Hash of `authority_json`; re-verified on every entry |
 | `destination_branch`, `destination_expected` | Destination ref and its F0 tip for the promotion CAS |
@@ -30,18 +30,19 @@ product tree or in the legacy v0.1 store.
 State transitions: `active -> hold` (any gate/reconciliation block; resumable),
 `hold -> active` (reconciled on resume), `active -> accepted` (promotion effect
 completed). The recorded safe return to destination may still be pending;
-finish/reconcile it before any new batch. `hold` preserves all rows/files. Explicit proposed retirement requires reconciled effects/writers, retained checkpoints, unchanged destination/accepted pair and safely reconciled return/cleanup before later init.
+finish/reconcile it before any new batch. `hold` preserves all rows/files. Only `accepted/done` and `retired/done` release the single unresolved slot. A writable locked open upgrades the legacy CHECK and index transactionally, preserving explicit rowids because the highest rowid selects the latest batch. Read-only opens never rebuild.
 
 ### Pending effect (`effects`; at most one `pending` per repository)
 | Field | Meaning |
 |---|---|
-| `effect_id` PK, `batch_id`, `kind` | `destination_init`, `draft`, `activate`, `runtime_start`, `session_create`, `prompt`, `checkpoint`, `restore`, `shape`, `validation`, `promotion`, `return_checkout` |
+| `effect_id` PK, `batch_id`, `kind` | `destination_init`, `draft`, `activate`, `runtime_start`, `session_create`, `prompt`, `checkpoint`, `restore`, `shape`, `validation`, `promotion`, `return_checkout`, `retire` |
 | `status` | `pending`, `completed`, `abandoned_not_dispatched` (prompt only, see below) |
 | `intent_json` | Exact intended identity persisted **before** the external effect (FR-002) |
 | `observed_json` | Actual observation used to reconcile/complete |
 | `created_at`, `completed_at` | Ordering evidence |
 
 Per-kind intent/observation:
+- `retire` binds the batch and authority digest, work branch and checkpoint commit/tree, destination and F0, full accepted value and original byte digest (both null if absent), reason, prior operation and blocker. Preserve the blocker here before clearing it in the terminal batch. Retry from the exact clean source or clean destination with the work ref intact. Record the returned branch and commit atomically with `retired/done`. Consumption and all existing evidence remain unchanged.
 - `prompt`: intent `{session_id, prompt_message_id, attempt_id, request_hash, role, purpose, anchor_commit}`.
   Completion requires the current-turn terminal observation, not the ack.
   `abandoned_not_dispatched` only on positive proof of non-admission (e.g.
@@ -114,11 +115,11 @@ Only explicit independent verification of the finding on the current final
 candidate closes it; omission from a later report cannot close it. Retain
 all historical results and reopen affected review when material premises change.
 
-### Accepted state (`accepted_state`, single row per repository)
+### Accepted state (`accepted_state`, at most one row per repository)
 `project_id`, `accepted_upstream=E`, `accepted_fork=final_commit`,
 `batch_id`, `contract/keepers/seams` hashes **as of the final tree**,
 `updated_at`. Written only when the promotion effect completes FR-015
-reconciliation. The next `directed init` defaults its accepted pair from here.
+reconciliation. The next `directed init` defaults its accepted pair from here. If the first batch retired before any acceptance, use its frozen U0/F0 for both defaults and explicit mismatch checks. Retirement never writes this table.
 
 ### Immutable receipts (files)
 Write-once (`O_EXCL`), content-addressed by sha256 under

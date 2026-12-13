@@ -101,15 +101,19 @@ def read_evidence(ref):
     return data
 
 
-SCHEMA = """
+BATCH_TABLE = """
 CREATE TABLE IF NOT EXISTS batches (
     batch_id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('active','hold','accepted')),
+    status TEXT NOT NULL CHECK(status IN ('active','hold','accepted','retired')),
     authority_json TEXT NOT NULL, authority_sha256 TEXT NOT NULL,
     next_operation TEXT NOT NULL, details_json TEXT NOT NULL
 );
+"""
+BATCH_INDEX = """
 CREATE UNIQUE INDEX IF NOT EXISTS unresolved_batch ON batches ((1))
-    WHERE status != 'accepted' OR next_operation != 'done';
+    WHERE status NOT IN ('accepted','retired') OR next_operation != 'done';
+"""
+SCHEMA = BATCH_TABLE + BATCH_INDEX + """
 CREATE TABLE IF NOT EXISTS effects (
     effect_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches,
     kind TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN
@@ -140,8 +144,33 @@ class DirectedStore:
             self.root.mkdir(mode=0o700, exist_ok=True)
             self.db = sqlite3.connect(path, isolation_level=None)
             self.db.execute("PRAGMA foreign_keys=ON")
-            self.db.executescript(SCHEMA)
+            try:
+                schema = self.db.execute("SELECT sql FROM sqlite_master WHERE name='batches'").fetchone()
+                if schema and "check(statusin('active','hold','accepted'))" in "".join(schema[0].lower().split()):
+                    self._allow_retirement()
+                else:
+                    self.db.executescript(SCHEMA)
+            except BaseException:
+                self.db.close()
+                raise
         self.db.row_factory = sqlite3.Row
+
+    def _allow_retirement(self):
+        # Disable FK enforcement before BEGIN. Renaming the old table would
+        # redirect effects to it. Explicit rowids preserve batch() ordering.
+        self.db.execute("PRAGMA foreign_keys=OFF")
+        try:
+            with self.transaction():
+                self.db.execute(BATCH_TABLE.replace("IF NOT EXISTS batches", "replacement_batches"))
+                columns = "rowid,batch_id,project_id,status,authority_json,authority_sha256,next_operation,details_json"
+                self.db.execute(f"INSERT INTO replacement_batches ({columns}) SELECT {columns} FROM batches")
+                self.db.execute("DROP TABLE batches")
+                self.db.execute("ALTER TABLE replacement_batches RENAME TO batches")
+                self.db.execute(BATCH_INDEX)
+                if self.db.execute("PRAGMA foreign_key_check").fetchone():
+                    hold("DIRECTED_JOURNAL_INVALID", "batch rebuild would leave broken foreign keys")
+        finally:
+            self.db.execute("PRAGMA foreign_keys=ON")
 
     def __enter__(self):
         return self
@@ -235,6 +264,8 @@ class DirectedStore:
 
     def complete(self, batch, effect, observed, *, accepted=None, abandoned=False):
         with self.transaction():
+            if effect["kind"] == "retire":
+                self.require_accepted(batch["project_id"], effect["intent"]["accepted_sha256"])
             status = "abandoned_not_dispatched" if abandoned else "completed"
             changed = self.db.execute(
                 "UPDATE effects SET status=?, observed_json=?, completed_at=? WHERE effect_id=? AND status='pending'",
@@ -247,9 +278,19 @@ class DirectedStore:
                                 (batch["project_id"], canonical(accepted)))
             self._save(batch)
 
-    def accepted(self, project_id):
+    def require_accepted(self, project_id, expected_sha256):
+        # Guard the exact stored bytes, including the absence of a first acceptance.
+        value = self.accepted_json(project_id)
+        if (digest(value.encode()) if value is not None else None) != expected_sha256:
+            hold("DIRECTED_ACCEPTED_CHANGED", "accepted state changed during retirement")
+
+    def accepted_json(self, project_id):
         row = self.db.execute("SELECT value_json FROM accepted_state WHERE project_id=?", (project_id,)).fetchone()
-        return unique_json(row[0]) if row else None
+        return row[0] if row else None
+
+    def accepted(self, project_id):
+        value = self.accepted_json(project_id)
+        return unique_json(value) if value is not None else None
 
     def receipt(self, batch_id, data, suffix="json"):
         return write_once(self.root / "receipts" / batch_id / f"{digest(data)}.{suffix}", data)

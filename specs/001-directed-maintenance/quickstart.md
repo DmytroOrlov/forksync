@@ -7,7 +7,7 @@ native evidence are always reported separately (FR-018).
 ## Prerequisites
 - Python ≥ 3.15 (`pyproject.toml`), git ≥ 2.40. The controller uses the standard library.
 - Use local packaging tools only where their behavior changed; retain sufficient installed-package evidence for unchanged instruction resources.
-- Target changed public-path controls, then run `PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -v` once with live opt-ins disabled. Include affected reused-mechanism tests; preserve existing baseline outcomes and skips. Unrelated legacy environment/runtime pins are not a delivery gate.
+- Target changed public-path controls, then run `PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -t . -v` once with live opt-ins disabled. Include affected reused-mechanism tests; preserve existing baseline outcomes and skips. Unrelated legacy environment/runtime pins are not a delivery gate.
 
 ## A. Synthetic public-path scenarios (`tests/directed/`, fake native client)
 Fixture: real git repo with U0/F0/E/T and a textual conflict
@@ -45,7 +45,7 @@ checkout resumes or gives a precise HOLD, without replaying an ambiguous
 write. A3 must reject a self-reported final result from an intermediate
 invocation. A18 includes frozen validation authority, input-copy tampering and refusal of a legacy mutating command on a directed-owned repository.
 
-Expected: `PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -v`
+Expected: `PYTHONPATH=src:. python3 -m unittest discover -s tests/directed -t . -v`
 executes nonzero tests with all supported synthetic scenarios passing. The
 historical indistinguishable concurrent-writer control stays explicitly
 skipped under the exclusive-checkout premise. Live-gated skips carry no
@@ -60,8 +60,18 @@ Select the independent executable outside the maintained checkout and the existi
 
 Optional `forksync directed probe --config <directed.json> --checkout <path> --json` can diagnose native problems with retained evidence and clean shutdown. Do not run it merely to create a PASS receipt. Actual native session/role/model readback, attributed turn and writer reconciliation apply on real dispatch. The observed standalone-profile turn is recorded in coordination.md; it is not evidence of full product engineering or ACCEPT.
 
+### Releasing an unaccepted batch (only with explicit authorization)
+
+Read `forksync directed status --checkout "$checkout" --json`. Confirm the exact current ID, unchanged destination and clean work checkpoint. Resolve any earlier pending operation through its original recovery path. Keep the selected native profile exclusive.
+
+```sh
+forksync directed retire --checkout "$checkout" --run-id "$batch_id" --reason "$operator_reason" --json
+```
+
+If retirement is pending, reconcile the reported blocker and repeat that exact command. Preserve unknown files and all refs. A stop request alone cannot prove shutdown. Check for `retired/done` and the recorded reason before separately authorizing init. Init keeps the same project, destination and U0/F0, even if no accepted row exists. Omit instruction overrides to use IMPLEMENT v4 and ACCEPT v2. No model, validation or promotion runs during retirement.
+
 ## C. First real migration (product usefulness, SC-005)
-**First-use correction pending implementation:** use the wanted target as E unless earlier separate acceptance has demonstrated value. Do not run another experimental batch from this amended guide until its affected controls pass. No mandatory semantic budget; any explicit operator caps are separate. Intermediate slices use focused native checks, not full-profile validation. Correct target recipe drift under frozen obligations; retain actual reference and final recipe identities. The existing CLI does not yet implement the proposed retirement operation.
+Use the wanted target as E unless earlier separate acceptance has demonstrated value. Do not run another experimental batch from this amended guide until its affected controls pass. No mandatory semantic budget; any explicit operator caps are separate. Intermediate slices use focused native checks, not full-profile validation. Correct target recipe drift under frozen obligations; retain actual reference and final recipe identities.
 
 Prerequisites (operator-owned, not controller development blockers):
 complete exact F0 measurement and operator-approved admission scope for the chosen pair, and the operator-selected executable/profile (B). FR-011 permits bounded repair-and-maintenance admission with an explicitly named mandatory F0 repair, never an automatic waiver. No mandatory probe PASS or E/T archive merely because inherited red is permitted. Supply endpoint evidence where the authority or a material claim requires it. Missing evidence needed for actual acceptance remains blocking. Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior, resolve named mandatory work and account for observed failures.

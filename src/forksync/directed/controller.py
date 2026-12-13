@@ -16,7 +16,7 @@ from ..store import RepositoryLock
 from ..validation_recipe import prepare_validation, resolve_validation, verify_validation
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
-from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
+from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref, retirement_position
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
@@ -36,9 +36,15 @@ def _lock(checkout):
 
 def _config_for_init(path, repository, store):
     latest = store.batch()
-    if latest and (latest["status"] != "accepted" or latest["next_operation"] != "done"):
+    if latest and (latest["status"] not in {"accepted", "retired"} or latest["next_operation"] != "done"):
+        pending = store.pending()
+        if pending and pending["kind"] == "retire":
+            hold("DIRECTED_RETIRE_PENDING", "retirement is pending", RETIRE_RETRY)
         hold("DIRECTED_BATCH_EXISTS", "an existing directed batch needs reconciliation", "use directed resume")
     accepted = store.accepted(latest["project_id"]) if latest else None
+    if latest and latest["status"] == "retired" and accepted is None:
+        # The first batch has no accepted row. Its frozen U0 still binds later init.
+        accepted = latest["authority"]["config"]
     config = DirectedConfig.load(path, repository, accepted)
     if latest and (
         config.data["project_id"] != latest["project_id"]
@@ -122,6 +128,84 @@ def _interrupt_event():
             signal.signal(signum, handler)
 
 
+RETIRE_RETRY = "retry directed retire with the same run ID and reason"
+NEXT_INIT = "use directed init for a separately authorized batch"
+
+
+def retire_batch(checkout, run_id, reason):
+    with _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store:
+        batch = store.batch()
+        if not batch or run_id != batch["batch_id"]:
+            hold("DIRECTED_BATCH_UNKNOWN", "retirement requires the exact current batch ID")
+        if not reason.strip():
+            hold("DIRECTED_REASON_REQUIRED", "retirement requires a nonempty reason")
+        details, config = batch["details"], batch["authority"]["config"]
+        repository = GitRepository.open(lock.layout.checkout)
+        if batch["status"] == "retired":
+            if details["retirement_reason"] != reason:
+                hold("DIRECTED_REASON_CHANGED", "the recorded retirement reason differs", NEXT_INIT)
+            return _status(repository, batch, store.accepted(batch["project_id"]), None)
+        if batch["status"] == "accepted":
+            hold("DIRECTED_ALREADY_ACCEPTED", "an accepted batch cannot be retired")
+        pending = store.pending()
+        if pending and (pending["kind"] != "retire" or pending["batch_id"] != run_id):
+            hold("DIRECTED_PENDING_EFFECT", "reconcile the existing effect before retirement", "use directed resume")
+        checkpoint = details.get("current_checkpoint")
+        if (batch["next_operation"] in INIT_OPERATIONS or not details.get("work_branch")
+                or not isinstance(checkpoint, dict) or not checkpoint.get("commit") or not checkpoint.get("tree")):
+            hold("DIRECTED_CHECKPOINT_REQUIRED", "retirement requires an activated work branch and recorded checkpoint",
+                 "reconcile initialization with directed resume")
+        if "profile" not in config["runtime"]:
+            hold("DIRECTED_PROFILE_BINDING_MISSING", "no frozen native profile for retirement")
+        if config["checkout"] != str(repository.checkout) or details["destination_expected"] != config["accepted_fork"]:
+            hold("DIRECTED_RETIRE_CHANGED", "checkout or destination expectation differs from frozen authority")
+        accepted_json = store.accepted_json(batch["project_id"])
+        accepted = unique_json(accepted_json) if accepted_json is not None else None
+        if accepted_json is not None and (not isinstance(accepted, dict) or any(
+                accepted.get(k) != config[k] for k in ("accepted_upstream", "accepted_fork"))):
+            hold("DIRECTED_ACCEPTED_CHANGED", "accepted pair differs from frozen authority")
+        intent = dict(batch_id=run_id, authority_sha256=batch["authority_sha256"], reason=reason,
+                      work_branch=details["work_branch"], checkpoint=checkpoint, destination=config["destination_branch"],
+                      fork=config["accepted_fork"], accepted=accepted, prior_operation=batch["next_operation"],
+                      accepted_sha256=digest(accepted_json.encode()) if accepted_json is not None else None,
+                      prior_blocker=details.get("blocker"))
+        if pending and canonical(pending["intent"]) != canonical(intent):
+            hold("DIRECTED_RETIRE_CHANGED", "retirement reason or recorded premises differ", RETIRE_RETRY)
+        verify_originals(batch["authority"])
+        native.require_probe_cleanup(repository.layout)
+        profile = native.verify_profile(config)
+        runtime = details["runtime"]
+        if runtime and runtime["database"] != profile["database"]:
+            hold("DIRECTED_PROFILE_CHANGED", "runtime differs from the frozen profile")
+        controller = Controller(repository, lock, store, batch)
+        check_locator(repository, details["visible"])
+        retirement_position(controller, intent, allow_destination=bool(pending))
+        effect = pending or store.begin(batch, "retire", intent)
+
+        # A published request may outlive the process. Reconcile its durable
+        # outcome before attempting any further checkout operation.
+        if runtime:
+            if not (Path(runtime.get("launch_directory", runtime["root"])) / "stop.json").exists():
+                controller.require_quiet()
+            native.stop_client(runtime, native.limits(controller.runtime), details["session_history"])
+        else:
+            native.verify_database_holders(profile["database"])
+        store.require_accepted(batch["project_id"], intent["accepted_sha256"])
+        check_locator(repository, details["visible"])
+        if not retirement_position(controller, intent, allow_destination=bool(pending)):
+            repository.run(["switch", "--no-overwrite-ignore", intent["destination"]])
+        if not retirement_position(controller, intent, allow_destination=True):
+            hold("DIRECTED_WORKSPACE_CHANGED", "retirement did not return to the destination", RETIRE_RETRY)
+        check_locator(repository, details["visible"])
+        native.verify_database_holders(native.verify_profile(config)["database"])
+        batch.update(status="retired", next_operation="done")
+        details.pop("blocker", None)
+        details["retirement_reason"] = reason
+        # Cleanup is outside the engineering budget, including elapsed HOLD time.
+        store.complete(batch, effect, dict(branch=intent["destination"], commit=intent["fork"]))
+        return _status(repository, batch, accepted, None)
+
+
 def drive_batch(checkout, config_path, *, run_id=None, replace_model=()):
     with _interrupt_event() as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store:
         repository = GitRepository.open(lock.layout.checkout)
@@ -129,6 +213,11 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=()):
         latest = store.batch()
         if batch is None or batch["batch_id"] != latest["batch_id"]:
             hold("DIRECTED_BATCH_UNKNOWN", "the requested batch is not the current batch")
+        if batch["status"] == "retired":
+            hold("DIRECTED_RETIRED", "this batch retired without acceptance", NEXT_INIT)
+        pending = store.pending()
+        if pending and pending["kind"] == "retire":
+            hold("DIRECTED_RETIRE_PENDING", "retirement is pending", RETIRE_RETRY)
         frozen = batch["authority"]["config"]
         if "profile" not in frozen["runtime"] and batch["status"] != "accepted":
             hold("DIRECTED_PROFILE_BINDING_MISSING", "the active batch predates explicit native profile binding",
@@ -201,7 +290,7 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
         activity = dict(source="last recorded turn", event=f"{last['role']} {last['status']}",
                         observed_at=last["finished_at"])
     activity = activity or dict(source="journal", event="unknown")
-    return dict(operation=operation, role=role, activity=activity,
+    result = dict(operation=operation, role=role, activity=activity,
                 batch_id=batch["batch_id"], status=batch["status"], accepted_upstream=accepted["accepted_upstream"],
                 accepted_fork=accepted["accepted_fork"], endpoint=config["endpoint"], ultimate_target=config["ultimate_target"],
                 destination_branch=config["destination_branch"], destination_tip=repository.ref_value(ref(config["destination_branch"])),
@@ -212,6 +301,13 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                 last_validation=validation, consumption=details["consumption"],
                 blocker=details.get("blocker"), next_action=(details.get("blocker") or {}).get("next_action", operation),
                 detail=(details.get("blocker") or {}).get("message", operation), owner=owner)
+    if batch["status"] == "retired":
+        reason = details["retirement_reason"]
+        result.update(retirement_reason=reason, next_action=NEXT_INIT,
+                      detail=f"retired without acceptance ({reason}). {NEXT_INIT}")
+    elif pending and pending["kind"] == "retire":
+        result.update(next_action=RETIRE_RETRY, retirement_reason=pending["intent"]["reason"])
+    return result
 
 
 def status(checkout):
@@ -230,7 +326,9 @@ def status(checkout):
             activity = _prompt_activity(batch, pending["intent"])
         result = _status(repository, batch, accepted, pending, activity=activity,
                          owner=RepositoryLock.read_owner_without_lock(checkout))
-        if batch:
+        if pending and pending["kind"] == "retire":
+            result["detail"] = f"retirement pending. {RETIRE_RETRY}"
+        elif batch and batch["status"] != "retired":
             checkpoint = (result["current_checkpoint"] or {}).get("commit", "none")
             usage = result["consumption"]
             activity = result["activity"]

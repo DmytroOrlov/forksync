@@ -195,6 +195,13 @@ class RecoveryTests(unittest.TestCase):
                 old, new = attempts[0]
                 self.assertEqual(old, fixture.f0)
                 self.assertEqual(fixture.destination(), new if observed == "new" else old)
+                with controller.DirectedStore(GitRepository.open(fixture.repository.path).layout) as store:
+                    pending = store.pending()
+                    code, refused = fixture.command("retire", "--run-id", pending["batch_id"], "--reason", "cancel")
+                    self.assertEqual(code, 3, refused)
+                    self.assertEqual(store.pending(), pending)
+                    self.assertIsNone(store.accepted("fixture"))
+                    self.assertIsNone(next(iter(fixture.native_processes.values())).poll())
                 if observed == "third":
                     fixture.repository.git("update-ref", "refs/heads/destination", fixture.target, old)
                 if observed == "new":
@@ -218,6 +225,10 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(len(attempts), 2 if observed == "old" else 1)
                 if observed != "third":
                     self.assertEqual(result["accepted_fork"], new)
+                    accepted = fixture.batch()
+                    self.assertEqual(fixture.command("retire", "--run-id", accepted["batch_id"],
+                                                     "--reason", "too late")[0], 3)
+                    self.assertEqual(fixture.batch(), accepted)
                     self.assertEqual(result["pending_effect"], None)
                     self.assertEqual(len(fixture.native.calls), 1)
 

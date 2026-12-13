@@ -17,8 +17,9 @@ legacy behavior for other repositories.
 | `forksync directed resume --config <directed.json> --checkout <path> [--run-id <id>] [--replace-model implement=<provider/id#variant>] [--replace-model accept=...] [--json]` | Same code path as `run` after reconciling the pending effect. Config must match frozen authority except explicit model replacement, which is recorded as an amendment and creates a fresh session for that role. |
 | `forksync directed status --checkout <path> [--json]` | Read-only action report: batch, accepted pair, endpoint/target, destination tip vs expected, current checkpoint, final candidate, pending effect, open findings count, last validation summary (complete-nonzero vs incomplete distinguished), consumption, blocker/next action. If the lock is held by another process, reports the recorded owner without acquiring. |
 | `forksync directed interrupt --checkout <path> [--json]` | Signal only the verified lock owner (process start + uid re-checked, as in legacy `interrupt`). Never mutates state itself; the running controller reconciles. |
+| `forksync directed retire --checkout <path> --run-id <exact-current-batch-id> --reason <nonempty-operator-reason> [--json]` | Use frozen authority under the repository lock. Return from the clean activated checkpoint to unchanged F0 after positive writer and owned shutdown reconciliation. Keep all refs and evidence. Success returns exit 0, `status=retired`, `operation=done`, `retirement_reason` and a separate init action. |
 
-Proposed, not implemented at this revision (FR-019): explicit operator retirement entry point, provisionally `directed retire --checkout <path> --json`. Canonical lock, no ambiguous effects/unknown writers, unchanged destination/accepted pair, preserve checkpoints/receipts, safely release owned runtime/checkout and record terminal unaccepted outcome. Later init uses verified unchanged pair. No deletion, implicit retirement or acceptance. Extend existing lifecycle only.
+A pending retirement blocks init, run and resume. Retry retire with the same ID and reason. Once retired, status reports the terminal outcome without acceptance and the identical current request returns it without cleanup. A different reason or stale ID is refused. Run and resume cannot reactivate the batch.
 
 `run` and `resume` share one implementation (`drive_batch`); `resume` is not a
 separate recovery-only path, satisfying FR-015's single-gate requirement.
@@ -28,8 +29,8 @@ separate recovery-only path, satisfying FR-015's single-gate requirement.
 acceptance) · `2` failed · `3` hold (gate block, budget, reconciliation needed;
 payload carries `blocker` + `next_action`) · `4` invalid input · `5` security
 violation · `6` fatal. Every command emits one JSON object with `--json`
-(statuses `accepted|hold|failed|security_failure|partial|signalled`), otherwise
-a one-line summary. Return actionable errors; unexpected failures retain private diagnostics. Exit 0 means command succeeded, not necessarily a migration accepted (status/probe/init distinguish their actual outcomes).
+(statuses `accepted|retired|hold|failed|security_failure|partial|signalled`), otherwise
+a one-line summary. Return actionable errors; unexpected failures retain private diagnostics. Exit 0 means command succeeded, not necessarily a migration accepted (status/probe/init/retire distinguish their actual outcomes).
 
 ## Status payload (minimum keys)
 `batch_id, status, operation, role|null, activity, accepted_upstream, accepted_fork, endpoint,
