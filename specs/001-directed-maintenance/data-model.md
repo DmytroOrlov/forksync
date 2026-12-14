@@ -36,7 +36,7 @@ finish/reconcile it before any new batch. `hold` preserves all rows/files. Only 
 | Field | Meaning |
 |---|---|
 | `effect_id` PK, `batch_id`, `kind` | `destination_init`, `draft`, `activate`, `runtime_start`, `session_create`, `prompt`, `checkpoint`, `restore`, `shape`, `validation`, `promotion`, `return_checkout`, `retire` |
-| `status` | `pending`, `completed`, `abandoned_not_dispatched` (prompt only, see below) |
+| `status` | `pending`, `completed`, `abandoned_not_dispatched` (undispatched prompt or synchronous promotion still at the exact old tip with new context) |
 | `intent_json` | Exact intended identity persisted **before** the external effect (FR-002) |
 | `observed_json` | Actual observation used to reconcile/complete |
 | `created_at`, `completed_at` | Ordering evidence |

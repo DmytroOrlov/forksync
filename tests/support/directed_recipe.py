@@ -78,6 +78,8 @@ def main():
         for name, value in (("receipt", receipt), ("commands", commands)):
             if name not in profile.get("omit_members", []):
                 archive.writestr(f"{name}.json", json.dumps(value))
+    if profile.get("trace"):
+        print(profile["trace"], file=sys.stderr)
     print(output)
     return profile.get("actual_exit", exit_code)
 

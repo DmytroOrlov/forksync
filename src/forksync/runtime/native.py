@@ -2,7 +2,7 @@
 
 The native server is started as a pipe-owned child.  Its readiness URL is
 trusted only after the exact executable, page-owned PID, loopback listener and
-TLS CA attestation agree.  HTTP has an absolute deadline and a hard response
+TLS CA attestation agree.  HTTP has an absolute deadline and ordinary RPCs have a hard size
 bound; a socket idle timeout alone is not sufficient.
 """
 
@@ -538,6 +538,8 @@ class NativeHTTPClient:
         self.port = port
         self.deadline_seconds = float(deadline_seconds)
         self.max_response_bytes = max_response_bytes
+        self.export_directory: Path | None = None
+        self.progress = None
         self._authorization = _basic_auth(password)
         self.request_log: list[dict[str, Any]] = []
 
@@ -553,6 +555,7 @@ class NativeHTTPClient:
         path: str,
         *,
         body: bytes | None = None,
+        export_stream=None,
         content_type: str | None = None,
         authorization: bool = True,
         deadline_seconds: float | None = None,
@@ -634,6 +637,11 @@ class NativeHTTPClient:
                 if not chunk:
                     break
                 total += len(chunk)
+                if export_stream is not None:
+                    export_stream.write(chunk)
+                    if self.progress:
+                        self.progress(f"export received {total} bytes", periodic=True)
+                    continue
                 if total > self.max_response_bytes:
                     raise ProtocolViolation(
                         "native response exceeded the bounded size",
@@ -647,6 +655,8 @@ class NativeHTTPClient:
                     code="RUNTIME_HTTP_DEADLINE",
                     stage="runtime",
                 )
+            if response.length:
+                raise http.client.IncompleteRead(b"", response.length)
             self.request_log.append(
                 {"method": method, "path": path, "status": status}
             )
@@ -953,6 +963,7 @@ class NativeHTTPClient:
         *,
         type_filter: str | None = None,
         deadline_seconds: float | None = None,
+        latest_page: bool = False,
         max_pages: int = 50,
         max_entries: int = 10_000,
     ) -> list[dict[str, Any]]:
@@ -1021,7 +1032,7 @@ class NativeHTTPClient:
                         stage="runtime",
                     )
                 pages.append(data)
-            if next_cursor is None:
+            if latest_page or next_cursor is None:
                 break
             if next_cursor in seen:
                 raise ProtocolViolation(
@@ -1118,12 +1129,59 @@ class NativeHTTPClient:
     def export_session(
         self, session_id: str, *, deadline_seconds: float | None = None
     ) -> dict[str, Any]:
-        _, payload = self.request(
-            "GET",
-            f"/api/experimental/session/{quote(session_id, safe='')}/export",
-            deadline_seconds=deadline_seconds,
-        )
-        return self.data_object(payload, endpoint="session.export")
+        path = f"/api/experimental/session/{quote(session_id, safe='')}/export"
+        # A unique private spool survives partial transfers and decoder failures.
+        # stdlib JSON still materializes the complete document in memory.
+        with tempfile.NamedTemporaryFile(dir=self.export_directory, prefix="export-", suffix=".json",
+                                         delete=self.export_directory is None) as stream:
+            status, headers, _ = self._request("GET", path, deadline_seconds=deadline_seconds,
+                                               export_stream=stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            self._check_status(status, path=path, allowed=(200,))
+            if self.progress:
+                self.progress(f"export transport complete {stream.tell()} bytes")
+            stream.seek(0)
+            payload = self._decode_body(status, headers, stream.read(), path=path)
+        data = self.data_object(payload, endpoint="session.export")
+        if (set(payload) != {"data"} or not isinstance(data.get("info"), dict)
+                or data["info"].get("id") != session_id or not isinstance(data.get("messages"), list)
+                or not all(isinstance(item, dict) for item in data["messages"])):
+            raise ProtocolViolation("invalid native session export", code="RUNTIME_RESPONSE_MALFORMED",
+                                    stage="runtime")
+        return data
+
+    def shell_activity(self, directory, session_id):
+        """Only return sizes for running commands tagged with this session."""
+        query = urlencode({"location[directory]": str(directory)})
+        def fetch(suffix):
+            _, payload = self.request("GET", "/api/shell" + suffix, deadline_seconds=min(self.deadline_seconds, 2))
+            if (not isinstance(payload, dict) or set(payload) != {"location", "data"}
+                    or payload["location"] != {"directory": str(directory)}):
+                raise ValueError("unverified shell location")
+            return payload["data"]
+
+        shells = fetch("?" + query)
+        if not isinstance(shells, list):
+            raise ValueError("invalid shell list")
+        for shell in shells:
+            if shell["status"] == "running" and shell["metadata"].get("sessionID") == session_id:
+                # A single bounded sample per notice, never display output.
+                output = fetch(f"/{quote(shell['id'], safe='')}/output?{query}&cursor=0&limit=1")
+                if (set(output) != {"output", "size", "cursor", "truncated"}
+                        or type(output["size"]) is not int or type(output["cursor"]) is not int
+                        or not isinstance(output["output"], str) or type(output["truncated"]) is not bool):
+                    raise ValueError("invalid shell output")
+                return output["size"]
+        return None
+
+    def running_jobs(self, session_id, *, deadline_seconds):
+        query = urlencode({"sessionID": session_id, "descendants": "true", "status": "running"})
+        _, payload = self.request("GET", "/api/experimental/job?" + query, deadline_seconds=deadline_seconds)
+        jobs = self.data_list(payload, endpoint="job")
+        if set(payload) != {"data"} or not all(isinstance(job, dict) for job in jobs):
+            raise ProtocolViolation("invalid job inventory", code="RUNTIME_RESPONSE_MALFORMED", stage="runtime")
+        return jobs
 
     def models(
         self, location: Path | str, *, deadline_seconds: float | None = None
@@ -1435,6 +1493,7 @@ class NativeProcess:
                 deadline_seconds=limits.request_seconds,
                 max_response_bytes=limits.max_response_bytes,
             )
+            client.export_directory = log_directory
             if process.poll() is not None:
                 raise SecurityViolation(
                     "native process exited before its boundary was verified",

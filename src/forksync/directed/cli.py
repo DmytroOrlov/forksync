@@ -24,6 +24,7 @@ def register(subparsers):
             parser.add_argument("--reason", required=True)
         if name == "resume":
             parser.add_argument("--run-id")
+            parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--replace-model", action="append", default=[])
 
 
@@ -40,6 +41,7 @@ def handle(args):
                 payload["status"] = "partial"
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, run_id=getattr(args, "run_id", None),
+                                  engineering_context=getattr(args, "engineering_context", None),
                                   replace_model=getattr(args, "replace_model", ()))
         elif name == "retire":
             payload = retire_batch(args.checkout, args.run_id, args.reason)

@@ -139,7 +139,7 @@ class DirectedEndToEnd(unittest.TestCase):
                     focused = next(part for part in assistant["content"] if part.get("id") == "focused")
                     part = dict(focused, state=dict(focused["state"], metadata={"exit": 7}))
                     result["messages"] = [messages[0], dict(assistant, content=[part] + assistant["content"]),
-                                          dict(assistant, id="stale-assistant", content=[part]), messages[2]]
+                                          messages[2], dict(assistant, id="stale-assistant", content=[part])]
                 return result
 
             with (patch.object(fixture.native, "messages", side_effect=add_shell_events),

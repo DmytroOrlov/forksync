@@ -414,8 +414,10 @@ class RecoveryTests(unittest.TestCase):
                     os.kill(os.getpid(), signal.SIGUSR1)
                 return effect
 
+            note = fixture.root / "context.md"
+            note.write_text("check the original assertions")
             with patch.object(DirectedStore, "begin", interrupt_at_intent):
-                code, result = fixture.command("run")
+                code, result = fixture.command("resume", "--engineering-context", str(note))
             self.assertEqual(code, 3, result)
             self.assertEqual(result["blocker"]["code"], "DIRECTED_PROMPT_NOT_DISPATCHED")
             self.assertEqual(result["consumption"]["turns"], 1)
@@ -427,6 +429,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(code, 0, result)
             self.assertEqual(result["consumption"]["turns"], 3)
             self.assertEqual(len(fixture.native.calls), 2)
+            self.assertTrue(fixture.batch()["details"]["turns"][0]["manifest"]["engineering_context"])
             self.assertNotEqual(fixture.native.calls[0]["sessionID"], old_session)
             self.assertEqual(fixture.native.sessions[fixture.native.calls[0]["sessionID"]]["model"]["id"], "new-editor")
             self.assertNotEqual(fixture.destination(), fixture.f0)
@@ -445,6 +448,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(code, 3, result)
             self.assertEqual(result["blocker"]["code"], "DIRECTED_UNKNOWN_WORK")
             self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(result["pending_effect"]["kind"], "prompt")
             self.assertEqual((fixture.repository.path / "unknown.txt").read_bytes(), b"operator work\0")
             self.assertEqual((fixture.repository.path / "feature.txt").read_bytes(), b"operator replaces native content\n")
             self.assertEqual(len(fixture.batch()["details"]["checkpoints"]), 1)
@@ -512,7 +516,7 @@ class RecoveryTests(unittest.TestCase):
         from forksync.directed.state import DirectedStore
         from tests.support.directed_fixture import ScriptedNative
 
-        with DirectedFixture(conflict=False, skip=True) as fixture:
+        with DirectedFixture(conflict=False, skip=True, observe_database=True) as fixture:
             database = fixture.root / "session-history.db"
             database.touch()
             fixture.config["runtime"]["profile"]["database"] = str(database)
@@ -554,15 +558,11 @@ class RecoveryTests(unittest.TestCase):
             # The successor can already hold the selected DB when the controller
             # dies after its readiness was journaled, before replacing the old
             # runtime record. Historical stop proof must not mean no DB holder now.
-            def holder_fields(*args, **kwargs):
-                return [f"p{pid}".encode() for pid, process in fixture.native_processes.items()
-                        if process.poll() is None]
-
             def crash_after_ready(current, effect, *, recover):
                 fixture.start_client(current, effect, recover=recover)
                 raise InjectedCrash("after successor readiness, before adopting its identity")
 
-            with patch.object(native, "lsof_fields", side_effect=holder_fields):
+            with database.open("rb"):
                 with patch.object(native, "start_client", side_effect=crash_after_ready):
                     code, crashed = fixture.command("resume")
                 self.assertEqual(code, 6, crashed)
@@ -590,3 +590,110 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(completed["status"], "completed")
             for key in ("prompt", "deadline", "invocation"):
                 self.assertEqual(completed["intent"][key], original["intent"][key])
+
+class ContinuationTests(unittest.TestCase):
+    def test_context_at_promotion_reconciles_tip_first(self):
+        for performed in (True, False):
+            with self.subTest(performed=performed), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(review)
+                update = GitRepository.update_ref_cas
+
+                def crash(repo, lock, ref, new, old, **kwargs):
+                    if ref == "refs/heads/destination":
+                        if performed:
+                            self.assertTrue(update(repo, lock, ref, new, old, **kwargs).updated)
+                        raise InjectedCrash("CAS boundary")
+                    return update(repo, lock, ref, new, old, **kwargs)
+
+                with patch.object(GitRepository, "update_ref_cas", crash):
+                    self.assertEqual(f.command("run")[0], 6)
+                tip = f.destination()
+                note = f.root / "context.md"
+                note.write_text("reassess the existing evidence")
+                if not performed:
+                    f.native.steps.extend([implement, review])
+                code, result = f.command("resume", "--engineering-context", str(note))
+                self.assertEqual(code, 3 if performed else 0, result)
+                self.assertEqual(f.batch()["status"], "accepted")
+                self.assertEqual(f.batch()["details"]["consumption"]["validation_runs"], 1)
+                self.assertEqual(len(f.native.calls), 1 if performed else 3)
+                self.assertNotEqual(f.destination(), f.f0)
+                if performed:
+                    self.assertEqual(f.destination(), tip)
+                    self.assertNotIn("engineering_context", f.batch()["details"])
+
+    def test_large_pending_export_then_context_before_validation(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import json
+        from pathlib import Path
+        from threading import Thread
+        from forksync.runtime.native import NativeHTTPClient
+
+        with DirectedFixture() as f:
+            self.assertEqual(f.command("init")[0], 1)
+            note = f.root / "note.md"
+            note.write_text("Recheck the drawer")
+            args = ("--engineering-context", str(note))
+            def reassess(state):
+                self.assertEqual(state["budget"]["validation_runs"], 0)
+                self.assertEqual(Path(state["engineering_context"][0]).read_text(), note.read_text())
+                self.assertEqual((f.repository.path / "feature.txt").read_text(), "resolved")
+                return implement(state)
+
+            f.native.steps.extend([lambda s: implement(s, changes={"feature.txt": b"resolved"}), reassess, review])
+            original = f.native.export_session
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+
+                def do_GET(self):
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(self.server.body) + self.server.missing))
+                    self.end_headers()
+                    self.wfile.write(self.server.body)
+
+            from contextlib import ExitStack
+            with HTTPServer(("127.0.0.1", 0), Handler) as server, ExitStack() as cleanup:
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                cleanup.callback(thread.join)
+                cleanup.callback(server.shutdown)
+                client = NativeHTTPClient(password="fixture", port=server.server_port, deadline_seconds=5,
+                                          max_response_bytes=2**21)
+                client.export_directory = f.root
+                server.missing = 0
+                def large(session):
+                    payload = original(session)
+                    payload["info"] = dict(f.native.sessions[session], title="x" * 2200000)
+                    server.body = json.dumps({"data": payload}).encode()
+                    return client.request("GET", "/api/experimental/session/" + session + "/export")
+                with patch.object(f.native, "export_session", side_effect=large):
+                    code, held = f.command("run")
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], "RUNTIME_RESPONSE_TOO_LARGE")
+                body = server.body
+                with patch.object(f.native, "export_session", side_effect=client.export_session):
+                    wrong = [body.replace(value.encode(), b"wrong") for value in (
+                        f.native.calls[0]["sessionID"], *f.native.calls[0]["metadata"].values())]
+                    for bad, missing in [*((value, 0) for value in wrong), (body, 5), (b'{"data":1,"data":2}', 0),
+                                         (body.replace(f.native.calls[0]["id"].encode(), b"wrong"), 0)]:
+                        server.body, server.missing = bad, missing
+                        code, stopped = f.command("resume", *args)
+                        self.assertEqual(code, 3, stopped)
+                        self.assertEqual(stopped["pending_effect"], held["pending_effect"])
+                        self.assertEqual(len(f.native.calls), 1)
+                    server.body = body
+                    f.native.ack_loss = "admitted"
+                    code, lost = f.command("resume", *args)
+                    self.assertEqual(code, 3, lost)
+                    self.assertEqual(lost["blocker"]["code"], "FIXTURE_LOST_ACK")
+            code, done = f.command("resume", *args)
+            self.assertEqual(code, 0, done)
+            turns = f.batch()["details"]["turns"]
+            self.assertEqual([t["role"] for t in turns], ["implement", "implement", "accept"])
+            self.assertEqual(turns[0]["result"]["status"], "ready_for_acceptance")
+            self.assertGreater(Path(turns[0]["export"]["path"]).stat().st_size, 2**21)
+            self.assertEqual(turns[1]["manifest"]["engineering_context"], turns[2]["manifest"]["engineering_context"])
+            self.assertEqual(len(f.native.calls), 3)
+            self.assertEqual(f.command("resume", *args)[0], 3)

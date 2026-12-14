@@ -56,15 +56,13 @@ Retain original native and Git regression controls.
 
 ## B. Native runtime (optional diagnostics, not admission authority)
 
-**Known product limitation, 2026-12-14:** Required coexistence with user OpenCode is not demonstrated by this standalone procedure. See the [causal record](../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14) and corrected FR-006 before treating the current runtime path as routine use.
-
-Select the independent executable outside the maintained checkout and the existing authorized native profile. `opencode --tls-ca-mode=bundled debug paths` reports the actual native paths; no managed service is required. Pin the executable hash/version and explicit `runtime.profile` paths. Keep the same native data/state/cache roots (including refresh locks), with private instance config and TMPDIR. The current implementation refuses competing profile owners and is on product HOLD when this prevents the user's normal OpenCode work. Do not ask the user to close that work as a routine prerequisite; preserve unresolved effects and guards while the FR-006 ownership discrepancy is corrected. Do not copy credential stores or configure/login to a managed service.
+Select the independent executable outside the maintained checkout and the existing authorized native profile. `opencode --tls-ca-mode=bundled debug paths` reports the actual native paths; no managed service is required. Pin the executable hash/version and explicit `runtime.profile` paths. Keep the same native data/state/cache roots (including refresh locks), with private instance config and TMPDIR. Other projects can use the same profile. ForkSync verifies its own listener, exact open database, session and job inventory, process family and authenticated idle PTY helper. Do not copy credential stores or configure/login to a managed service.
 
 Optional `forksync directed probe --config <directed.json> --checkout <path> --json` can diagnose native problems with retained evidence and clean shutdown. Do not run it merely to create a PASS receipt. Actual native session/role/model readback, attributed turn and writer reconciliation apply on real dispatch. The observed standalone-profile turn is recorded in coordination.md; it is not evidence of full product engineering or ACCEPT.
 
 ### Releasing an unaccepted batch (only with explicit authorization)
 
-Read `forksync directed status --checkout "$checkout" --json`. Confirm the exact current ID, unchanged destination and clean work checkpoint. Resolve any earlier pending operation through its original recovery path. Preserve the current runtime's verified ownership and all unresolved effects; a competing user service is a product HOLD, not permission to stop that service.
+Read `forksync directed status --checkout "$checkout" --json`. Confirm the exact current ID, unchanged destination and clean work checkpoint. Resolve any earlier pending operation through its original recovery path. Leave other OpenCode services running. Resolve only ForkSync-owned writers.
 
 ```sh
 forksync directed retire --checkout "$checkout" --run-id "$batch_id" --reason "$operator_reason" --json
@@ -90,6 +88,15 @@ python3 -m forksync directed run --config "$DIRECTED_CONFIG" --checkout "$FORK_C
 python3 -m forksync directed status --checkout "$FORK_CHECKOUT" --json
 python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
 ```
+
+When new engineering evidence calls readiness into question, supply it once on the same batch.
+
+```sh
+python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" \
+  --run-id "$batch_id" --engineering-context "$note" --json
+```
+
+The note is plain UTF-8. Resubmitting identical bytes is safe. The controller reconciles existing effects and checkpoints attributable work before reassessment. Read the [CLI contract](contracts/cli.md#engineering-evidence-and-progress) for dispatch, CAS and terminal-state behavior. Watch stderr or the retained batch progress log. JSON stdout remains a single result.
 
 Use `forksync directed interrupt --checkout "$FORK_CHECKOUT" --json` to signal
 an active verified controller. Initialization returns exit 1 when prepared.

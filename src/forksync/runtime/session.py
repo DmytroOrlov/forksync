@@ -1242,7 +1242,21 @@ def interrupt_and_reconcile(
     )
 
 
+def verify_export(exported, observation):
+    """Correlate the original export with the independently observed terminal turn."""
+    if exported.get("info", {}).get("id") != observation.session_id:
+        raise Hold("export session differs", code="AUTH_CURRENT_TURN_MISSING", stage="session")
+    outcome, idle, assistants, identity, _, report = _terminal_turn(
+        exported["messages"], session_id=observation.session_id,
+        prompt_message_id=observation.prompt_message_id, attempt_id=observation.attempt_id,
+        request_hash=observation.request_hash, expected_identity=observation.identity)
+    if (outcome, idle, assistants, identity, report) != (
+            observation.outcome, observation.idle_message_id, observation.assistant_message_ids,
+            observation.identity, observation.assistant_text):
+        raise Hold("export differs from terminal turn", code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
+
+
 def export_session(client: NativeHTTPClient, session_id: str) -> dict[str, Any]:
-    """Expose the small native export handoff before runtime teardown."""
+    """Expose the native export handoff before runtime teardown."""
 
     return client.export_session(session_id)

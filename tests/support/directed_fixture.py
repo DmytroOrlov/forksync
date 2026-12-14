@@ -49,6 +49,8 @@ def build_directed_repository(repository: DisposableRepository, *, conflict=True
 class ScriptedNative:
     """Session API fixture with actual terminal message correlation and worktree writes."""
 
+    deadline_seconds = 1
+
     def __init__(self, repository):
         self.repository = repository
         self.sessions = {}
@@ -80,6 +82,9 @@ class ScriptedNative:
     def active_sessions(self, **kwargs):
         return self.active
 
+    def running_jobs(self, session_id, **kwargs):
+        return []
+
     def inbox(self, session_id, **kwargs):
         return []
 
@@ -99,7 +104,7 @@ class ScriptedNative:
     def export_session(self, session_id):
         if self.after_export:
             self.after_export()
-        return {"session": self.sessions[session_id], "messages": self.history[session_id]}
+        return {"info": self.sessions[session_id], "messages": self.history[session_id]}
 
     def prompt(self, session_id, *, text, message_id, metadata, delivery, resume, **kwargs):
         assert delivery == "steer" and resume is True
@@ -200,11 +205,13 @@ class DirectedFixture:
         self.write_profile()
         self.frozen_references()
         self.write_config()
+        self.stack.enter_context(patch.object(native, "launch_profile", return_value=self.config["runtime"]["profile"]))
+        self.stack.enter_context(patch.object(native, "verify_listener"))
         self.stack.enter_context(patch.object(native, "start_client", side_effect=self.start_client))
         self.stack.enter_context(patch.object(native, "reattach", return_value=self.native))
         self.stack.enter_context(patch.object(native, "stop_client", side_effect=self.stop_client))
         if not observe_database:
-            self.stack.enter_context(patch.object(native, "lsof_fields", return_value=[]))
+            self.stack.enter_context(patch.object(native, "verify_database_binding"))
         self.stack.enter_context(patch.dict(os.environ, {"FORKSYNC_STATE": str(self.root / "legacy.db")}))
 
     def __enter__(self):
@@ -219,15 +226,17 @@ class DirectedFixture:
         intent = enclosing["reopen"] if nested else enclosing
         if "runtime" in intent:
             return self.native, intent["runtime"]
-        native.verify_database_holders(intent["database"])
-        process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
-                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        process = subprocess.Popen([sys.executable, "-c", "import sys; db=open(sys.argv[1]); print(1,flush=True); sys.stdin.buffer.read()", intent["database"]],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
+        assert process.stdout.readline() == b'1\n'
+        process.stdout.close()
         self.native_processes[process.pid] = process
         self.stack.callback(self.stop_process, process)
         observed = observe_process(process.pid)
         record = dict(root=intent["root"], database=intent["database"], pid=process.pid,
                       owner_uid=observed.owner_uid, process_start=observed.process_start,
+                      executable_realpath=str(observed.executable_realpath), port=4242,
                       launch_sha256=digest(intent["root"].encode()))
         if nested:
             record.update(launch_directory=str(Path(intent["root"]) / intent["generation"]),
@@ -244,7 +253,6 @@ class DirectedFixture:
 
     def stop_client(self, record, limits, sessions=()):
         if native.runtime_stopped(record, sessions):
-            native.verify_database_holders(record["database"])
             return
         directory = Path(record.get("launch_directory", record["root"]))
         request = dict(pid=record["pid"], launch_sha256=record["launch_sha256"], sessions=sorted(sessions))
@@ -261,7 +269,6 @@ class DirectedFixture:
 
         if not native.runtime_stopped(record, sessions):
             raise Hold("missing fixture shutdown", code="DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", stage="fixture")
-        native.verify_database_holders(record["database"])
 
     def write_profile(self, **patches):
         self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES) | patches))

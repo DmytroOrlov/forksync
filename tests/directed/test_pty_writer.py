@@ -140,15 +140,16 @@ class PtyWriterTests(unittest.TestCase):
         from types import SimpleNamespace
         from forksync.directed import native
 
-        record = {"pid": 100, "owner_uid": 501, "process_start": "start", "database": "fixture"}
+        record = {"pid": 100, "owner_uid": 501, "process_start": "start", "database": "fixture",
+                  "port": 9000, "executable_realpath": "/fixture"}
         profile = {"database": "fixture"}
-        observation = SimpleNamespace(owner_uid=501, process_start="start")
+        observation = SimpleNamespace(owner_uid=501, process_start="start", executable_realpath="/fixture")
         for members, children, permitted in (({100}, set(), True), ({100}, {200}, True),
                                               ({100, 300}, {200}, False), ({100}, {200, 300}, False)):
             with (self.subTest(members=members, children=children),
                   patch.object(native, "observe_process", return_value=observation),
                   patch.object(native, "observe_process_family", return_value=(members, children)),
-                  patch.object(native, "verify_database_holders"),
+                  patch.object(native, "verify_database_binding"), patch.object(native, "verify_listener"),
                   patch.object(native, "observe_idle_child") as verify):
                 if permitted:
                     native.verify_runtime_writers(record, profile=profile)

@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import stat
 import subprocess
 import sys
 import tempfile
@@ -82,44 +81,21 @@ def lsof_fields(*args, allow_empty=False):
     return result.stdout.removesuffix(b"\n").split(b"\n")
 
 
-def verify_database_holders(database, *, owned_pid=None, require_open=False):
-    """Check exact DB ownership at launch, writer quiescence and shutdown."""
-    holders = set()
-    for path in (database, database + "-wal", database + "-shm"):
-        file = Path(path)
-        try:
-            mode = file.lstat().st_mode
-        except FileNotFoundError:
-            if path == database:
-                hold("DIRECTED_PROFILE_CHANGED", "the selected native database is missing")
-            continue
-        except OSError as exc:
-            hold("DIRECTED_DB_OBSERVATION_UNKNOWN", f"cannot inspect native database paths: {exc}")
-        if not stat.S_ISREG(mode) or file.resolve() != file:
-            hold("DIRECTED_PROFILE_CHANGED", "a native database path is no longer a canonical regular file")
-        fields = lsof_fields("-Fp", path, allow_empty=True)
-        # macOS lsof includes file-descriptor fields even when only "p"
-        # is requested. They belong to the preceding process record.
-        pid = None
-        for field in fields:
-            if re.fullmatch(rb"p[1-9][0-9]*", field):
-                pid = int(field[1:])
-                holders.add(pid)
-            elif pid is None or _LSOF_FILE_FIELD.fullmatch(field) is None:
-                hold("DIRECTED_DB_OBSERVATION_UNKNOWN", "lsof returned malformed database holder records")
-    foreign = holders - {owned_pid}
-    if foreign:
-        hold("DIRECTED_DB_FOREIGN_HOLDER", f"native database or sidecar has other holders: {sorted(foreign)}",
-             "release other native profile users before continuing")
-    if require_open:
-        fields = lsof_fields("-a", "-p", str(owned_pid), "-Fn")
-        if (fields[0] != f"p{owned_pid}".encode()
-                or any(not (_LSOF_FILE_FIELD.fullmatch(field)
-                            or (field.startswith(b"n") and len(field) > 1 and _LSOF_FILE_FIELD.fullmatch(previous)))
-                       for previous, field in zip(fields, fields[1:]))):
-            hold("DIRECTED_DB_OBSERVATION_UNKNOWN", "lsof returned malformed owned process file records")
-        if holders != {owned_pid} or b"n" + os.fsencode(database) not in fields[1:]:
-            hold("DIRECTED_DB_NOT_OWNED", "the verified native server does not hold the exact selected database")
+def verify_database_binding(database, pid):
+    """Require this PID to hold the canonical DB. Other SQLite clients are independent."""
+    path = Path(database)
+    if path.resolve() != path or not path.is_file():
+        hold("DIRECTED_PROFILE_CHANGED", "the selected database is no longer a canonical file")
+    fields = lsof_fields("-a", "-p", str(pid), "-Fn", database, allow_empty=True)
+    if not fields:
+        hold("DIRECTED_DB_NOT_OWNED", "the owned runtime does not hold the selected database")
+    if (fields[0] != f"p{pid}".encode()
+            or any(not (_LSOF_FILE_FIELD.fullmatch(field)
+                        or (field.startswith(b"n") and len(field) > 1 and _LSOF_FILE_FIELD.fullmatch(previous)))
+                   for previous, field in zip(fields, fields[1:]))):
+        hold("DIRECTED_DB_OBSERVATION_UNKNOWN", "malformed owned process file records")
+    if b"n" + os.fsencode(database) not in fields[1:]:
+        hold("DIRECTED_DB_NOT_OWNED", "the owned runtime does not hold the exact selected database")
 
 
 def prepare_directed_environment(authority, root):
@@ -184,9 +160,12 @@ def ensure_quiet(client, sessions, seconds):
         if remaining <= 0:
             hold("DIRECTED_WRITER_ACTIVE", "writer reconciliation deadline expired")
         state = observe_quiescence(client, session, deadline_seconds=remaining)
+        remaining = min(client.deadline_seconds, deadline - time.monotonic())
+        if remaining <= 0 or client.running_jobs(session, deadline_seconds=remaining):
+            hold("DIRECTED_WRITER_ACTIVE", "the owned session or a descendant has running jobs")
         if state.active_sessions:
             hold("DIRECTED_WRITER_ACTIVE", "the runtime reports another active writer")
-    if client.active_sessions(deadline_seconds=max(0.001, deadline - time.monotonic())):
+    if client.active_sessions(deadline_seconds=min(client.deadline_seconds, max(0.001, deadline - time.monotonic()))):
         hold("DIRECTED_WRITER_ACTIVE", "the runtime reports an active writer")
 
 
@@ -197,29 +176,30 @@ def verify_runtime_writers(record, *, profile=None, close_idle=False):
     writer. Never admit it by process name alone. At owned shutdown, close
     that exact idle helper before allowing the native supervisor to exit.
     """
+    if profile is None:
+        profile = launch_profile(record)
     pid = record["pid"]
     current = observe_process(pid)
-    if current.process_start != record["process_start"] or current.owner_uid != record["owner_uid"]:
+    if (current.process_start != record["process_start"] or current.owner_uid != record["owner_uid"]
+            or str(current.executable_realpath) != str(record["executable_realpath"])):
         hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "writer identity changed during quiescence checks")
+    verify_listener(pid, record["port"])
     members, children = observe_process_family(pid)
     if members != {pid} or len(children) > 1:
         hold("DIRECTED_WRITER_ACTIVE", f"unreconciled runtime family: members={sorted(members)}, children={sorted(children)}")
-    verify_database_holders(record["database"], owned_pid=pid)
+    verify_database_binding(record["database"], pid)
     if children:
         child = next(iter(children))
         try:
-            if profile is None:
-                directory = Path(record["launch_directory"])
-                launch = unique_json(read_evidence({"path": str(directory / "launch.json"), "sha256": record["launch_sha256"]}))
-                if identity(launch["authority"]) != launch["authority_sha256"]:
-                    raise ValueError("runtime launch authority differs")
-                profile = verify_profile(launch["authority"]["config"])
-            observe_idle_child(record, child, profile, lsof_fields, close_idle=close_idle)
+            helper = observe_process(child)
+            counts = observe_idle_child(record, child, profile, lsof_fields, close_idle=close_idle)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             hold("DIRECTED_WRITER_ACTIVE", f"owned child {child} could not be reconciled ({type(exc).__name__})")
         if observe_process(pid) != current:
             hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "runtime identity changed during native PTY observation")
-        verify_database_holders(record["database"], owned_pid=pid)
+        verify_database_binding(record["database"], pid)
+        return {"pid": child, "process_start": helper.process_start, "inventory": counts, "closed": close_idle}
+    return None
 
 
 def submit(client, prompt, text, session, quiescence, seconds):
@@ -239,13 +219,14 @@ def dispatch_from(prompt, session, quiescence, acknowledgement):
 
 
 def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None, *,
-                     retained_interrupt=False):
+                     retained_interrupt=False, on_wait=None):
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
     message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
     if deadline is not None:
         monotonic_deadline = time.monotonic() + max(0, deadline - time.time())
     # A prior interrupt permits only bounded reconciliation, never another wait or interrupt.
+    next_notice = time.monotonic()
     while not retained_interrupt:
         chunk = min(2.0, bounds["request_seconds"])
         if deadline is not None:
@@ -268,6 +249,9 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
         except Hold as exc:
             if exc.code not in {"AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
                 raise
+            if on_wait and time.monotonic() >= next_notice:
+                on_wait()
+                next_notice = time.monotonic() + 30
     # After expiry or interruption, a read-only observation can still prove the
     # exact POST already produced a terminal result. No wait/steer or replay.
     try:
@@ -319,7 +303,6 @@ def start_client(controller, effect, *, recover):
     if not intent.get("launch_requested"):
         spawned = False
         try:
-            verify_database_holders(profile["database"])
             launch = write_once(directory / "launch.json", canonical({
                 "authority": authority, "authority_sha256": controller.batch["authority_sha256"],
                 "checkout": str(controller.repository.checkout), "instance_root": str(root),
@@ -382,7 +365,6 @@ def _supervise(directory, launch_sha256):
         executable = runtime["executable"]
         verified = verify_executable(executable["path"], expected_sha256=executable["sha256"],
                                      expected_version=executable["version"], maintained_roots=(checkout,))
-        verify_database_holders(environment["OPENCODE_DB"])
         # NativeProcess.start can raise after spawning. From here, only
         # positive runtime observations can reconcile this generation.
         result["status"] = "unreconciled"
@@ -393,7 +375,7 @@ def _supervise(directory, launch_sha256):
         record.update(port=process.endpoint.port, credential=credential, root=str(root),
                       database=environment["OPENCODE_DB"], version=verified.version, launch_sha256=launch_sha256,
                       launch_directory=str(directory))
-        verify_database_holders(record["database"], owned_pid=process.pid, require_open=True)
+        verify_database_binding(record["database"], process.pid)
         write_once(directory / "ready.json", canonical(record).encode())
         while process.popen.poll() is None:
             stop = directory / "stop.json"
@@ -405,7 +387,7 @@ def _supervise(directory, launch_sha256):
                     raise ValueError("untrusted native stop request")
                 ensure_quiet(process.client, request["sessions"], runtime["limits"]["quiescence_seconds"])
                 verify_runtime_writers(record, close_idle=True)
-                exit_code = close_owned_runtime(process, record["database"])
+                exit_code = close_owned_runtime(process)
                 result.update(status="closed", exit_code=exit_code, pid=process.pid,
                               process_start=record["process_start"], sessions=request["sessions"])
                 break
@@ -436,28 +418,70 @@ def process_group_absent(pid):
     return False
 
 
-def close_owned_runtime(process, database):
+def close_owned_runtime(process):
     process.verify_owned()
     exit_code = process.close_stdin_and_wait()
     if not process_group_absent(process.pid):
         hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "native process group survived shutdown")
-    verify_database_holders(database)
     return exit_code
 
 
-def runtime_stopped(record, sessions):
-    """Verify historical shutdown, not the profile's current availability.
+def _gone(pid):
+    # A recycled PID outside the original group also invalidates stop proof.
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return process_group_absent(pid)
+    except PermissionError:
+        pass
+    return False
 
-    A journaled successor may already hold the same database after a controller
-    crash. Current holders are checked before new launch, on reattach and at
-    actual writer/stop boundaries, not when reading the old stop record.
-    """
+
+def reconcile_legacy_stop(directory, record, sessions, request, outcome):
+    """Only the old supervisor's obsolete guard may lead to this cleanup."""
+    proof_file = directory / "pre-stop.json"
+    # The retained native launcher handles SIGTERM and reports 128 + 15.
+    # Keep that actual exit distinct from a direct subprocess signal exit.
+    cleanup = outcome.get("cleanup")
+    if (set(outcome) != {"status", "launch_sha256", "code", "error", "cleanup", "exit_code"}
+            or outcome["status"] != "unreconciled" or outcome["code"] != "DIRECTED_DB_FOREIGN_HOLDER"
+            or not isinstance(outcome["error"], str)
+            or not re.fullmatch(r"native database or sidecar has other holders: \[[1-9]\d*(?:, [1-9]\d*)*\]", outcome["error"])
+            or outcome["launch_sha256"] != record["launch_sha256"] or not proof_file.is_file()
+            or not isinstance(cleanup, dict) or cleanup.get("pid") != record["pid"]
+            or type(outcome["exit_code"]) is not int or outcome["exit_code"] not in (0, -15, -9, 143)
+            or cleanup.get("returncode") != outcome["exit_code"] or not _gone(record["pid"])):
+        return False
+    proof = unique_json(protected_bytes(proof_file))
+    expected = dict(pid=record["pid"], launch_sha256=record["launch_sha256"], sessions=sorted(set(sessions)))
+    helper = proof.get("helper")
+    if (digest(protected_bytes(directory / "stopped.json")) != identity(outcome)
+            or digest(protected_bytes(directory / "stop.json")) != identity(request)
+            or request != dict(expected, proof_sha256=identity(proof))
+            or proof != dict(request=expected, ready_sha256=identity(record), quiet=True, helper=helper)
+            or digest(protected_bytes(directory / "ready.json")) != identity(record)
+            or digest(protected_bytes(directory / "launch.json")) != record["launch_sha256"]
+            or (helper is not None and (not isinstance(helper, dict) or helper.get("closed") is not True
+                or type(helper.get("pid")) is not int or helper["pid"] <= 0 or not helper.get("process_start")
+                or not _gone(helper["pid"])))):
+        return False
+    write_once(directory / "reconciled.json", canonical(dict(
+        request=request, stopped_sha256=identity(outcome),
+        exit_code=outcome["exit_code"], process_groups_absent=True)).encode())
+    return True
+
+
+def runtime_stopped(record, sessions):
+    """Historical shutdown is independent of current SQLite clients."""
     directory = Path(record.get("launch_directory", record["root"]))
     outcome_file = directory / "stopped.json"
     if not outcome_file.exists():
         return False
     outcome = unique_json(protected_bytes(outcome_file))
     request = unique_json(protected_bytes(directory / "stop.json")) if (directory / "stop.json").exists() else {}
+    if outcome.get("code") == "DIRECTED_DB_FOREIGN_HOLDER" and reconcile_legacy_stop(
+            directory, record, sessions, request, outcome):
+        return True
     if (outcome.get("status") != "closed" or outcome.get("exit_code") != 0
             or outcome.get("pid") != record["pid"] or outcome.get("process_start") != record["process_start"]
             or outcome.get("launch_sha256") != record["launch_sha256"]
@@ -473,7 +497,6 @@ def stop_client(record, native_limits, sessions=()):
     directory = Path(record.get("launch_directory", record["root"]))
     request = {"launch_sha256": record["launch_sha256"], "pid": record["pid"], "sessions": sorted(set(sessions))}
     if runtime_stopped(record, sessions):
-        verify_database_holders(record["database"])
         return
     stop = directory / "stop.json"
     if not stop.exists():
@@ -481,27 +504,43 @@ def stop_client(record, native_limits, sessions=()):
         ensure_quiet(client, sessions, native_limits.shutdown_seconds)
         # Reconcile the actual idle helper before publishing the stop request:
         # a retained supervisor may still run the original strict child gate.
-        verify_runtime_writers(record, close_idle=True)
+        helper = verify_runtime_writers(record, close_idle=True)
+        proof = dict(request=request, ready_sha256=identity(record), quiet=True, helper=helper)
+        proof_file = directory / "pre-stop.json"
+        if proof_file.exists():
+            prior = unique_json(protected_bytes(proof_file))
+            if helper is None and prior.get("helper") and _gone(prior["helper"]["pid"]):
+                proof["helper"] = prior["helper"]
+        write_once(proof_file, canonical(proof).encode())
+        request["proof_sha256"] = identity(proof)
+    elif (directory / "pre-stop.json").exists():
+        request["proof_sha256"] = digest(protected_bytes(directory / "pre-stop.json"))
     write_once(stop, canonical(request).encode())
     deadline = time.monotonic() + native_limits.shutdown_seconds + 5
     while time.monotonic() < deadline:
         if runtime_stopped(record, sessions):
-            verify_database_holders(record["database"])
             return
         time.sleep(0.1)
     hold("DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", "the owned runtime has no observed clean shutdown")
 
 
+def launch_profile(record):
+    directory = Path(record["launch_directory"])
+    launch = unique_json(read_evidence({"path": str(directory / "launch.json"), "sha256": record["launch_sha256"]}))
+    profile = verify_profile(launch["authority"]["config"])
+    if (digest(protected_bytes(directory / "ready.json")) != identity(record)
+            or identity(launch["authority"]) != launch["authority_sha256"]
+            or record["root"] != launch["instance_root"] or directory.parent != Path(record["root"])
+            or record["database"] != profile["database"]
+            or record["credential"]["path"] != str(directory.parent / "password")
+            or record["version"] != launch["authority"]["config"]["runtime"]["executable"]["version"]):
+        hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "native readiness differs from the retained launch")
+    return profile
+
+
 def reattach(record, native_limits):
     try:
-        directory = Path(record["launch_directory"])
-        launch = unique_json(read_evidence({"path": str(directory / "launch.json"), "sha256": record["launch_sha256"]}))
-        profile = verify_profile(launch["authority"]["config"])
-        if (record["root"] != launch["instance_root"] or directory.parent != Path(record["root"])
-                or record["database"] != profile["database"]
-                or record["credential"]["path"] != str(directory.parent / "password")
-                or record["version"] != launch["authority"]["config"]["runtime"]["executable"]["version"]):
-            hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "native readiness differs from the retained launch")
+        launch_profile(record)
         current = asdict(observe_process(record["pid"]))
         current["executable_realpath"] = str(current["executable_realpath"])
         if any(record[key] != value for key, value in current.items()):
@@ -510,10 +549,11 @@ def reattach(record, native_limits):
         client = NativeHTTPClient(password=read_evidence(record["credential"]).decode(), port=record["port"],
                                   deadline_seconds=native_limits.request_seconds,
                                   max_response_bytes=native_limits.max_response_bytes)
+        client.export_directory = Path(record["launch_directory"])
         info = client.info()
         if info.pid != record["pid"] or info.version != record["version"]:
             hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "the reattached runtime reports a different identity")
-        verify_database_holders(record["database"], owned_pid=record["pid"], require_open=True)
+        verify_database_binding(record["database"], record["pid"])
         return client
     except (ForksyncError, OSError, ValueError, KeyError) as exc:
         code = getattr(exc, "code", type(exc).__name__)
@@ -524,7 +564,7 @@ def reattach(record, native_limits):
 
 
 def require_probe_cleanup(layout):
-    """Do not reuse a shared native profile after an unresolved scratch launch."""
+    """An unresolved ForkSync scratch launch may still own writers."""
     from .state import state_directory
 
     for marker in (state_directory(layout) / "probes" / "attempts").glob("*/profile-start.json"):
@@ -619,14 +659,13 @@ def probe_runtime(config, maintained_repository):
         environment, _ = prepare_directed_environment(authority, root / "runtime")
         native_limits = limits(runtime)
         database = environment["OPENCODE_DB"]
-        verify_database_holders(database)
         write_once(root / "profile-start.json", canonical({"database": database}).encode())
         attempt["profile_reconciled"] = False
         process = NativeProcess.start(executable, environment=environment, work_directory=checkout,
                                       log_directory=root / "runtime" / "logs", limits=native_limits)
         client = process.client
-        record = dict(asdict(process.observation), database=database)
-        verify_database_holders(database, owned_pid=process.pid, require_open=True)
+        record = dict(asdict(process.observation), database=database, port=process.endpoint.port)
+        verify_database_binding(database, process.pid)
         checks[boundary] = "pass"
         boundary = "models"
         for role in ("implement", "accept"):
@@ -683,7 +722,7 @@ def probe_runtime(config, maintained_repository):
             exported_sessions.add(session_id)
         checks[boundary] = "pass"
         verify_runtime_writers(record, profile=runtime["profile"], close_idle=True)
-        attempt["runtime_exit"] = close_owned_runtime(process, database)
+        attempt["runtime_exit"] = close_owned_runtime(process)
         attempt["profile_reconciled"] = True
         process = None
         attempt["status"] = "pass"
@@ -707,7 +746,7 @@ def probe_runtime(config, maintained_repository):
             try:
                 ensure_quiet(process.client, sessions, runtime["limits"]["quiescence_seconds"])
                 verify_runtime_writers(record, profile=runtime["profile"], close_idle=True)
-                attempt["runtime_exit"] = close_owned_runtime(process, database)
+                attempt["runtime_exit"] = close_owned_runtime(process)
                 attempt["profile_reconciled"] = True
             except Exception as exc:
                 attempt["cleanup_error"] = str(exc)

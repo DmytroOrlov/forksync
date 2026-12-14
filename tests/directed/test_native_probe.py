@@ -140,31 +140,26 @@ class NativeProbeTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             database = Path(temporary).resolve() / "native.db"
             database.touch()
-            arguments = ("/usr/sbin/lsof", "-nP", "-Fp", str(database))
-            with patch.object(native.subprocess, "run", return_value=subprocess.CompletedProcess(arguments, 1, b"", b"")) as run:
-                native.verify_database_holders(str(database))
-                self.assertEqual(run.call_args.args[0], list(arguments))
-                self.assertGreater(run.call_args.kwargs["timeout"], 0)
+            arguments = ("/usr/sbin/lsof", "-nP", "-a", "-p", "42", "-Fn", str(database))
             for status, stdout, stderr in ((1, b"", b"warning"), (2, b"", b""), (0, b"", b""),
                                             (0, b"p0\n", b""), (0, b"p42\nunknown\n", b"")):
                 with self.subTest(status=status, stdout=stdout, stderr=stderr), \
                         patch.object(native.subprocess, "run",
                                      return_value=subprocess.CompletedProcess(arguments, status, stdout, stderr)):
                     with self.assertRaises(Hold) as rejected:
-                        native.verify_database_holders(str(database))
+                        native.verify_database_binding(str(database), 42)
                     self.assertEqual(rejected.exception.code, "DIRECTED_DB_OBSERVATION_UNKNOWN")
             for opened, blocker in ((database, None), (database.with_suffix(".other"), "DIRECTED_DB_NOT_OWNED")):
                 observations = [
-                    subprocess.CompletedProcess(arguments, 0, b"p42\nf7\n", b""),
                     subprocess.CompletedProcess([], 0, b"p42\nf7\nn" + os.fsencode(opened) + b"\n", b""),
                 ]
                 with patch.object(native.subprocess, "run", side_effect=observations):
                     if blocker:
                         with self.assertRaises(Hold) as rejected:
-                            native.verify_database_holders(str(database), owned_pid=42, require_open=True)
+                            native.verify_database_binding(str(database), 42)
                         self.assertEqual(rejected.exception.code, blocker)
                     else:
-                        native.verify_database_holders(str(database), owned_pid=42, require_open=True)
+                        native.verify_database_binding(str(database), 42)
 
     def test_legacy_active_batch_without_profile_binding_is_preserved(self):
         from forksync.directed.state import DirectedStore, canonical, identity
@@ -188,39 +183,27 @@ class NativeProbeTests(unittest.TestCase):
             self.assertEqual(fixture.native_processes, {})
             self.assertEqual(fixture.batch()["authority"], authority)
 
-    def test_public_launch_refuses_a_foreign_sidecar_holder_without_stranding_intent(self):
+    def test_shared_profile_with_owned_job_blocks_checkpoint_until_drained(self):
         from pathlib import Path
         from unittest.mock import patch
-
-        from forksync.directed import native
-        from forksync.directed.state import hold
         from tests.support.directed_fixture import DirectedFixture, implement, review
 
-        start = native.start_client
         with DirectedFixture(observe_database=True) as fixture:
-            self.assertEqual(fixture.command("init")[0], 1)
-            database = fixture.config["runtime"]["profile"]["database"]
-            with (Path(database + "-wal").open("w"), patch.object(native, "start_client", start),
-                  patch.object(native, "write_once", side_effect=AssertionError("launch files must not be written"))):
-                code, rejected = fixture.command("run")
-            self.assertEqual(code, 3, rejected)
-            self.assertEqual(rejected["blocker"]["code"], "DIRECTED_DB_FOREIGN_HOLDER")
-            self.assertIsNone(rejected["pending_effect"])
-            self.assertEqual(fixture.destination(), fixture.f0)
-            self.assertEqual(fixture.native.calls, [])
-            def inconclusive(*args, **kwargs):
-                hold("DIRECTED_DB_OBSERVATION_UNKNOWN", "fixture lsof warning")
-
-            with (patch.object(native, "lsof_fields", side_effect=inconclusive),
-                  patch.object(native, "start_client", start)):
-                code, rejected = fixture.command("resume")
-            self.assertEqual(code, 3, rejected)
-            self.assertEqual(rejected["blocker"]["code"], "DIRECTED_DB_OBSERVATION_UNKNOWN")
-            self.assertIsNone(rejected["pending_effect"])
-            self.assertEqual(fixture.destination(), fixture.f0)
-            fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"resolved\n"}), review])
-            code, accepted = fixture.command("resume")
-            self.assertEqual(code, 0, accepted)
+            database = Path(fixture.config["runtime"]["profile"]["database"])
+            with database.open("rb"), Path(str(database) + "-wal").open("wb"):
+                self.assertEqual(fixture.command("init")[0], 1)
+                fixture.native.steps.extend([lambda s: implement(s, changes={"feature.txt": b"resolved"}), review])
+                def jobs(session, **kwargs):
+                    return [{"id": "child"}] if fixture.native.calls else []
+                with patch.object(fixture.native, "running_jobs", side_effect=jobs):
+                    code, held = fixture.command("run")
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], "DIRECTED_WRITER_ACTIVE")
+                self.assertEqual(fixture.command("status")[1]["pending_effect"]["kind"], "prompt")
+                self.assertEqual(fixture.destination(), fixture.f0)
+                code, accepted = fixture.command("resume")
+                self.assertEqual(code, 0, accepted)
+                self.assertEqual(len(fixture.native.calls), 2)
 
     def test_probe_writer_blocks_init_and_promotion_until_reconciled(self):
         from forksync.directed.state import canonical, state_directory, write_once
@@ -255,7 +238,7 @@ class NativeProbeTests(unittest.TestCase):
             self.assertEqual(code, 0, result)
             self.assertEqual(len(fixture.native.calls), 1)
 
-    def test_foreign_database_holder_blocks_new_promotion_after_final_accept(self):
+    def test_shared_database_allows_promotion_after_final_accept(self):
         from pathlib import Path
         from unittest.mock import patch
 
@@ -276,12 +259,7 @@ class NativeProbeTests(unittest.TestCase):
                         return gate(controller)
 
                 with patch.object(Controller, "evaluate_promotion_gate", evaluate):
-                    code, rejected = fixture.command("run")
-                self.assertEqual(code, 3, rejected)
-                self.assertEqual(rejected["blocker"]["code"], "DIRECTED_DB_FOREIGN_HOLDER")
-                self.assertEqual(fixture.destination(), fixture.f0)
-                self.assertTrue(all((child.poll() is not None) == stopped for child in fixture.native_processes.values()))
-                code, accepted = fixture.command("resume")
+                    code, accepted = fixture.command("run")
                 self.assertEqual(code, 0, accepted)
                 self.assertEqual(len(fixture.native.calls), 1)
 
@@ -299,6 +277,7 @@ class NativeProbeTests(unittest.TestCase):
         from tests.support.directed_fixture import DirectedFixture
 
         start, reattach, stop = native.start_client, native.reattach, native.stop_client
+        launch_profile = native.launch_profile
         spawn = subprocess.Popen
         with DirectedFixture(observe_database=True) as fixture:
             fixture.config["runtime"]["limits"]["wait_seconds"] = None
@@ -316,7 +295,8 @@ from forksync.directed import native
 from forksync.runtime.native import observe_process, verify_owned_process
 
 def start(identity, *, environment, work_directory, log_directory, limits):
-    code = ("import sys; db = open(sys.argv[1], 'a'); db.write('generation\\\\n'); db.flush(); "
+    code = ("import sys, signal; signal.signal(signal.SIGTERM, lambda sig, frame: sys.exit(128 + sig)); "
+            "db = open(sys.argv[1], 'a'); db.write('generation\\\\n'); db.flush(); "
             "print('ready', flush=True); sys.stdin.buffer.read()")
     child = subprocess.Popen([sys.executable, "-c", code, environment["OPENCODE_DB"]],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
@@ -325,13 +305,25 @@ def start(identity, *, environment, work_directory, log_directory, limits):
         child.stdin.close()
         child.stdout.close()
         return child.wait(timeout=5)
+    def terminate():
+        child.terminate()
+        return dict(pid=child.pid, returncode=child.wait(timeout=5))
     observation = observe_process(child.pid)
     return SimpleNamespace(popen=child, pid=child.pid, observation=observation,
-        endpoint=SimpleNamespace(port=42731), client=SimpleNamespace(active_sessions=lambda **options: {}),
-        close_stdin_and_wait=close, terminate=child.terminate,
+        endpoint=SimpleNamespace(port=42731), client=SimpleNamespace(active_sessions=lambda **options: {}, deadline_seconds=1),
+        close_stdin_and_wait=close, terminate=terminate,
         verify_owned=lambda: verify_owned_process(child, observation, expected_executable=observation.executable_realpath))
 
 native.NativeProcess.start = start
+native.verify_listener = lambda *args: None
+# Reproduce the retained supervisor guard inside its real stop/finally path.
+if len(sys.argv) > 3:
+    def legacy_guard(record, **kwargs):
+        holders = native.lsof_fields("-Fp", record["database"])
+        others = [int(f[1:]) for f in holders if f.startswith(b"p") and int(f[1:]) != record["pid"]]
+        if others:
+            native.hold("DIRECTED_DB_FOREIGN_HOLDER", f"native database or sidecar has other holders: {others}")
+    native.verify_runtime_writers = legacy_guard
 native._supervise(Path(sys.argv[1]), sys.argv[2])
 """)
             supervisors = []
@@ -339,7 +331,7 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
             def spawn_fixture(argv, *args, **kwargs):
                 if argv[2:4] != ["-m", "forksync.directed.native"]:
                     return spawn(argv, *args, **kwargs)
-                process = spawn([sys.executable, "-P", str(bootstrap), *argv[4:]], *args, **kwargs)
+                process = spawn([sys.executable, "-P", str(bootstrap), *argv[4:], *(["legacy"] if supervisors else [])], *args, **kwargs)
                 supervisors.append(process)
                 def release_supervisor():
                     if process.poll() is None:
@@ -359,10 +351,12 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
                 fixture.stack.callback(release_supervisor)
                 return process
 
-            with (patch.object(native, "reattach", reattach),
+            with (patch.object(native, "launch_profile", launch_profile),
+                  patch.object(native, "reattach", reattach),
                   patch.object(native.subprocess, "Popen", side_effect=spawn_fixture),
                   patch.object(native, "verify_listener") as listener,
                   patch.object(native, "NativeHTTPClient") as transport):
+                transport.return_value.deadline_seconds = 1
                 transport.return_value.info.side_effect = lambda: SimpleNamespace(
                     pid=listener.call_args.args[0], version="9.8.7")
                 records = []
@@ -394,9 +388,33 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
                             self.assertEqual(active.exception.code, "DIRECTED_WRITER_ACTIVE")
                             self.assertFalse((Path(record["launch_directory"]) / "stop.json").exists())
                             client.active_sessions.return_value = {}
-                            stop(record, native.limits(fixture.config["runtime"]))
+                            with Path(record["database"]).open("rb") as user:
+                                stop(record, native.limits(fixture.config["runtime"]))
+                                self.assertTrue(user.read())
                             self.assertTrue(native.runtime_stopped(record, []))
-                            native.verify_database_holders(record["database"])
+                            directory = Path(record["launch_directory"])
+                            if len(records) == 2:
+                                self.assertTrue((directory / "reconciled.json").is_file())
+                                proof = directory / "pre-stop.json"
+                                proof.rename(directory / "missing")
+                                with self.assertRaises(Hold):
+                                    native.runtime_stopped(record, [])
+                                (directory / "missing").rename(proof)
+                                with patch.object(native, "_gone", return_value=False), self.assertRaises(Hold):
+                                    native.runtime_stopped(record, [])
+                                with self.assertRaises(Hold):
+                                    native.runtime_stopped(record, ["changed"])
+                                stopped = directory / "stopped.json"
+                                original = stopped.read_bytes()
+                                stopped.write_bytes(original.replace(b"DB_FOREIGN_HOLDER", b"UNRELATED"))
+                                with self.assertRaises(Hold):
+                                    native.runtime_stopped(record, [])
+                                self.assertIn(b'"exit_code":143', original)
+                                stopped.write_bytes(original.replace(b"143", b"142"))
+                                with self.assertRaises(Hold):
+                                    native.runtime_stopped(record, [])
+                                stopped.write_bytes(original)
+
                             store.complete(batch, store.pending(), {"runtime": record})
                 self.assertEqual(Path(records[-1]["database"]).read_text(), "opaque native state\ngeneration\ngeneration\n")
                 self.assertEqual(records[0]["root"], records[1]["root"])

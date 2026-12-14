@@ -166,6 +166,49 @@ class ValidationGateTests(unittest.TestCase):
             self.assertFalse(result["last_validation"]["execution_complete"])
             self.assertEqual(fixture.destination(), fixture.f0)
 
+    def test_inventory_stop_requires_exact_cleanup_and_returns_only_to_engineering(self):
+        from tests.support.directed_fixture import implement
+
+        error = "Baseline exclusion selector no longer matches: browser"
+        trace = "[browser-inventory] starting\n[browser-inventory] exit=0 test_ok=True ok=True\nHOLD: " + error
+        for scenario in ("reconcile", "unpaired", "cleanup", "overlap"):
+            with self.subTest(scenario=scenario), DirectedFixture(conflict=False, skip=True) as f:
+                f.write_profile(
+                    command_patch=dict(id="browser-inventory", argv=["check", "--list"],
+                                       cleanup_errors=["live"] if scenario == "cleanup" else []),
+                    receipt_patch=dict(status="HOLD", exit=1, error=error, all_selected_commands_green=False,
+                                       pending=["browser", "browser-inventory" if scenario == "overlap" else "later"]),
+                    actual_exit=1, trace=("[unknown] starting\n" if scenario == "unpaired" else "") + trace)
+                self.assertEqual(f.command("init")[0], 1)
+                with patch.object(controller, "reconcile_inventory_stop", return_value=False):
+                    code, held = f.command("run")
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], "DIRECTED_VALIDATION_WRITER_UNKNOWN")
+                prior = held["last_validation"]
+                self.assertFalse(prior["execution_complete"])
+
+                def repair(state):
+                    self.assertEqual(state["budget"]["validation_runs"], 1)
+                    self.assertEqual(state["latest_validation"]["receipt_id"], prior["receipt_id"])
+                    self.assertEqual(state["latest_validation"]["exit_code"], 1)
+                    self.assertFalse(state["latest_validation"]["execution_complete"])
+                    self.assertEqual(f.destination(), f.f0)
+                    f.write_profile()
+                    return implement(state, changes={"feature.txt": b"repaired"})
+
+                f.native.steps.extend([repair, review])
+                code, result = f.command("resume")
+                if scenario == "reconcile":
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result["consumption"]["validation_runs"], 2)
+                    self.assertEqual([t["role"] for t in f.batch()["details"]["turns"]], ["implement", "accept"])
+                    self.assertNotEqual(result["last_validation"]["candidate_tree"], prior["candidate_tree"])
+                else:
+                    self.assertEqual(code, 3, result)
+                    self.assertEqual(result["pending_effect"], held["pending_effect"])
+                    self.assertEqual(result["last_validation"], prior)
+                    self.assertFalse(f.native.calls)
+
     def test_unknown_native_cleanup_keeps_original_effect_and_blocks_retry(self):
         for patches in (
             {"receipt_patch": {"pending": ["later"]}},

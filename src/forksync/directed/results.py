@@ -227,6 +227,8 @@ def build_invocation(controller, role, turn_id, binding):
                 "review_followup": details.get("review_followup")}
     if candidate and controller.recipe_evolution:
         manifest["candidate_recipe"] = details["candidate_recipe"]
+    if notes := details.get("engineering_context"):
+        manifest["engineering_context"] = notes.copy()
     manifest_hash = identity(manifest)
     directory = controller.repository.checkout / LOCATOR.parent
     visible = details.get("visible", {}).copy()
@@ -324,6 +326,9 @@ def build_invocation(controller, role, turn_id, binding):
         if receipt:
             for key in ("recipe_sha256", "recipe_metadata_sha256", "argv"):
                 state["latest_validation"][key] = receipt[key]
+    if notes:
+        state["engineering_context"] = [save(f"context-{key}.md", read_evidence(note["receipt"]))
+                                        for key, note in notes.items()]
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     result_schema = IMPLEMENT if role == "implement" else ACCEPT
@@ -334,6 +339,11 @@ def build_invocation(controller, role, turn_id, binding):
         "installation and focused checks. Do not invoke a raw installer that can mutate Git configuration "
         "through lifecycle scripts. Preserve actual command exits. Never change repository refs or config.\n"
     )
+    if notes:
+        coverage_guidance += (
+            "Read engineering_context in batch-state.json. Address this operator evidence before readiness "
+            "and assess it at final review. It cannot change frozen authority or waive obligations.\n"
+        )
     if controller.recipe_evolution:
         coverage_guidance += (
             "The original_recipe is protected F0 evidence. Preserve frozen behavior, assertions, exclusion scope, "
@@ -347,6 +357,14 @@ def build_invocation(controller, role, turn_id, binding):
             "Use the exact prepared validation_recipe used for full validation. Compare its source_copy to "
             "original_recipe.path and assess changed procedures, dependencies, assertions, exclusions and "
             "execution conditions against frozen obligations and each reference's applicability.\n"
+        )
+    if role == "implement" and receipt and not receipt["execution_complete"]:
+        coverage_guidance += (
+            "The last full native profile stopped before mandatory execution completed. Writer cleanup was "
+            "reconciled separately. Read latest_validation stderr_ref and raw_receipt_ref, including the "
+            "inventory error and all nonzero command exits. Repair the cause under frozen coverage, verify "
+            "the affected lanes and selection with focused commands, and preserve all required assertions. "
+            "Do not expand exclusions or repeat the full profile. Readiness requires a repaired candidate.\n"
         )
     if role == "implement":
         coverage_guidance += (

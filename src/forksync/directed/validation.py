@@ -38,7 +38,7 @@ def _members(archive):
     return members
 
 
-def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, historical=False):
+def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, historical=False, launch_trace=None):
     """Check one native receipt archive's operational completion and cleanup.
 
     Only digest-pinned historical references supply their own recipe identity.
@@ -133,10 +133,28 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
             elif log_member in members or "app-stability" in seen:
                 gaps.append("stability-server launch has no completed cleanup record")
                 stability_clean = False
-            # In the approved recipe pending is removed only after a lane
-            # returns. Nonempty pending does not account for every launch.
+            # A failed selector check occurs after --list cleanup and before
+            # the first pending launch. Require independent start/exit pairs,
+            # intact records and no unaccounted log or stability server.
+            stopped_before_launch = False
+            if (launch_trace is not None and records_clean and stability is None
+                    and receipt.get("status") == "HOLD" and code == exit_code == 1
+                    and gaps == ["native execution is not affirmatively complete"]
+                    and isinstance(pending, list) and pending and all(isinstance(x, str) and x for x in pending)
+                    and len(set(pending)) == len(pending) and not seen.intersection(pending)
+                    and receipt.get("error") == "Baseline exclusion selector no longer matches: " + pending[0]
+                    and commands[-1]["id"] == pending[0] + "-inventory" and commands[-1]["argv"][-1] == "--list"
+                    and commands[-1]["exit"] == 0 and commands[-1].get("ok") is True
+                    and {name for name in members if name.startswith("logs/")} == {c["log"] for c in commands}):
+                lines = []
+                for command in commands:
+                    label = command["id"]
+                    lines.extend([f"[{label}] starting",
+                                  f"[{label}] exit={command['exit']} test_ok={command.get('test_ok')} ok={command.get('ok')}"])
+                lines.append("HOLD: " + receipt["error"])
+                stopped_before_launch = launch_trace == ("\n".join(lines) + "\n").encode()
             result["cleanup_verified"] = bool(
-                records_clean and stability_clean and pending == []
+                records_clean and stability_clean and (stopped_before_launch if launch_trace is not None else pending == [])
                 and receipt.get("source") == {"head": commit, "tree": tree}
                 and recipe_matches
                 and type(code) is int and code >= 0
@@ -145,6 +163,26 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
     except (BadZipFile, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         gaps.append(f"incomplete native inventory: {exc}")
     return result
+
+
+def reconcile_inventory_stop(controller, intent, receipt):
+    """Prove cleanup only. The original incomplete run remains ineligible."""
+    if (receipt["execution_complete"] or receipt["exit_code"] != 1 or not receipt["archive"]
+            or receipt["gaps"] != ["native execution is not affirmatively complete",
+                                  "native lane or outer process cleanup has not been established"]
+            or receipt["process"] != intent.get("process") or not receipt["process"]
+            or not group_gone(receipt["process"]["pgid"])):
+        return False
+    evidence = extract_archive(read_evidence(receipt["archive"]), receipt["candidate_commit"],
+                               receipt["candidate_tree"], receipt["recipe_sha256"], exit_code=receipt["exit_code"],
+                               launch_trace=read_evidence(receipt["stderr"]))
+    if not evidence["cleanup_verified"]:
+        return False
+    controller.require_quiet()
+    if (controller.repository.observe().snapshot() != intent["before"]
+            or controller.git_identity() != intent["git_before"]):
+        hold("DIRECTED_VALIDATION_DRIFT", "candidate changed after the incomplete validation")
+    return True
 
 
 def applicable_references(authority):
@@ -227,6 +265,8 @@ def execute_recipe(controller, effect, interrupted, timeout):
                     code = child.wait(timeout=0.2)
                     break
                 except subprocess.TimeoutExpired:
+                    size = os.fstat(stdout.fileno()).st_size + os.fstat(stderr.fileno()).st_size
+                    controller.progress(f"validation child {child.pid} running, logs {size} bytes", periodic=True)
                     if interrupted() or time.monotonic() - started >= timeout:
                         error = "interrupted or timed out; recipe cleanup has not been established"
                         try:

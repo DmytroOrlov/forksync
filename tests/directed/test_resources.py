@@ -80,8 +80,14 @@ class ResourceTests(unittest.TestCase):
             offset = 0
             wall, monotonic = time.time, time.monotonic
 
+            from io import StringIO
+            progress = StringIO()
+
             def wait(session, *, deadline_seconds):
                 nonlocal offset
+                if offset:
+                    self.assertIn("last event=", progress.getvalue())
+                    self.assertIn("poll=", progress.getvalue())
                 self.assertTrue(0 < deadline_seconds <= 1)
                 if offset < 1801:
                     offset += 901
@@ -89,10 +95,12 @@ class ResourceTests(unittest.TestCase):
                     fixture.native.delayed()
                 return 204
 
-            with patch.object(fixture.native, "wait", wait), patch("time.time", lambda: wall() + offset), \
+            with patch("sys.stderr", progress), patch.object(fixture.native, "wait", wait), patch("time.time", lambda: wall() + offset), \
                     patch("time.monotonic", lambda: monotonic() + offset):
                 code, result = fixture.command("resume")
             self.assertEqual(code, 0, result)
+            self.assertIn("ACCEPT waiting", progress.getvalue())
+            self.assertNotIn("password", progress.getvalue())
             self.assertIsNone(original["deadline"])
             self.assertGreater(result["consumption"]["active_seconds"], 1800)
             self.assertEqual(result["consumption"]["turns"], 1)

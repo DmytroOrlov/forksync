@@ -87,6 +87,7 @@ class DirectedRetirementTests(unittest.TestCase):
             self.assertEqual(code, 0, result)
             self.assertEqual((result["status"], result["operation"]), ("retired", "done"))
             self.assertEqual(result["retirement_reason"], "Replace experiment")
+            self.assertEqual(f.command("resume", "--engineering-context", str(f.profile))[0], 3)
             self.assertIn("init", result["next_action"])
             after = snapshot(f)
             self.assertEqual(after["accepted_state"], [])
@@ -185,21 +186,15 @@ class DirectedRetirementTests(unittest.TestCase):
             self.assertEqual(snapshot(f)["effects"][-1], pending)
             f.stop_client(runtime, None, details["session_history"])
             with patch.object(native, "stop_client", real_stop), patch.object(native, "reattach") as attach:
-                with Path(runtime["database"]).open("rb"):
-                    code, refused = retire(f, batch)
-                    self.assertEqual(code, 3, refused)
-                    self.assertEqual(refused["blocker"]["code"], "DIRECTED_DB_FOREIGN_HOLDER")
-                self.assertEqual(f.repository.rev_parse("HEAD"), before["head"])
-                with patch.object(DirectedStore, "complete", side_effect=RuntimeError("before commit")):
+                with (Path(runtime["database"]).open("rb"),
+                      patch.object(DirectedStore, "complete", side_effect=RuntimeError("before commit"))):
                     self.assertEqual(retire(f, batch)[0], 6)
                 switched = snapshot(f)
                 self.assertEqual(switched["branch"], "destination")
                 self.assertEqual(switched["effects"][-1], pending)
                 self.assertEqual(f.command("init")[0], 3)
                 with Path(runtime["database"] + "-wal").open("wb"):
-                    self.assertEqual(retire(f, batch)[0], 3)
-                self.assertEqual(snapshot(f), switched)
-                code, done = retire(f, batch)
+                    code, done = retire(f, batch)
                 self.assertEqual(code, 0, done)
                 attach.assert_not_called()
             after = snapshot(f)
@@ -314,10 +309,8 @@ class DirectedRetirementTests(unittest.TestCase):
             legacy_journal(f)
             repo = f.repository
             work = batch["details"]["work_branch"]
-            with Path(f.config["runtime"]["profile"]["database"]).open("rb"):
-                code, refused = retire(f, batch)
-                self.assertEqual(code, 3, refused)
-                self.assertEqual(refused["blocker"]["code"], "DIRECTED_DB_FOREIGN_HOLDER")
+            with patch.object(DirectedStore, "require_accepted", side_effect=RuntimeError("interrupted")):
+                self.assertEqual(retire(f, batch)[0], 6)
             frozen = snapshot(f)
             self.assertEqual(frozen["effects"][-1][3:5], ("retire", "pending"))
 

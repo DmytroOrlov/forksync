@@ -4,13 +4,14 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import signal
+import sys
 import time
 from uuid import uuid4
 
 from ..git_engine import GitRepository
 from ..outcomes import ForksyncError, Hold
 from ..runtime.native import observe_process
-from ..runtime.session import export_session, observe_quiescence, prepare_prompt_intent
+from ..runtime.session import export_session, observe_quiescence, prepare_prompt_intent, verify_export
 from ..selected_endpoint import verify_endpoint_interval
 from ..store import RepositoryLock
 from ..validation_recipe import prepare_validation, resolve_validation, verify_validation
@@ -20,7 +21,7 @@ from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
-from .validation import applicable_references, execute_recipe
+from .validation import applicable_references, execute_recipe, reconcile_inventory_stop
 
 
 INIT_OPERATIONS = {"destination_init", "draft", "activate"}
@@ -188,8 +189,6 @@ def retire_batch(checkout, run_id, reason):
             if not (Path(runtime.get("launch_directory", runtime["root"])) / "stop.json").exists():
                 controller.require_quiet()
             native.stop_client(runtime, native.limits(controller.runtime), details["session_history"])
-        else:
-            native.verify_database_holders(profile["database"])
         store.require_accepted(batch["project_id"], intent["accepted_sha256"])
         check_locator(repository, details["visible"])
         if not retirement_position(controller, intent, allow_destination=bool(pending)):
@@ -197,7 +196,7 @@ def retire_batch(checkout, run_id, reason):
         if not retirement_position(controller, intent, allow_destination=True):
             hold("DIRECTED_WORKSPACE_CHANGED", "retirement did not return to the destination", RETIRE_RETRY)
         check_locator(repository, details["visible"])
-        native.verify_database_holders(native.verify_profile(config)["database"])
+        native.verify_profile(config)
         batch.update(status="retired", next_operation="done")
         details.pop("blocker", None)
         details["retirement_reason"] = reason
@@ -206,7 +205,7 @@ def retire_batch(checkout, run_id, reason):
         return _status(repository, batch, accepted, None)
 
 
-def drive_batch(checkout, config_path, *, run_id=None, replace_model=()):
+def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), engineering_context=None):
     with _interrupt_event() as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store:
         repository = GitRepository.open(lock.layout.checkout)
         batch = store.batch(run_id)
@@ -234,21 +233,43 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=()):
                 amended["runtime"][role] = binding
             if config.data != amended:
                 hold("DIRECTED_CONFIG_DRIFT", "resume configuration differs from its frozen authority")
+        if engineering_context is not None:
+            if batch["status"] == "accepted":
+                hold("DIRECTED_ACCEPTED", "engineering context cannot amend an accepted batch")
+            if (pending and pending["kind"] == "promotion"
+                    and checked_tip(repository, frozen["destination_branch"]) == pending["intent"]["new_value"]):
+                controller.drive()
+                hold("DIRECTED_ACCEPTED", "the recorded CAS already advanced the destination")
+            path = Path(engineering_context).resolve(strict=True)
+            data = path.read_bytes()
+            if not data.decode("utf-8").strip() or b"\0" in data:
+                hold("DIRECTED_CONTEXT_INVALID", "engineering context must be nonempty UTF-8 text")
+            notes = controller.details.setdefault("engineering_context", {})
+            if digest(data) not in notes:
+                notes[digest(data)] = dict(batch_id=batch["batch_id"], source=str(path),
+                                           receipt=store.receipt(batch["batch_id"], data, "md"))
+                store.save(batch)
         return controller.drive(replacements=replace_model)
 
 
-def _prompt_activity(batch, intent):
+def _prompt_activity(batch, intent, client=None):
     """Best-effort read of the current prompt only. Never establish writer state here."""
     if not intent["sent"]:
         return dict(source="journal", event="awaiting dispatch")
     prompt = intent["prompt"]
     runtime = batch["authority"]["config"]["runtime"]
     try:
-        client = native.reattach(batch["details"]["runtime"], native.limits(runtime))
-        messages = client.messages(prompt["session_id"], max_pages=runtime["limits"]["max_message_pages"],
+        client = client or native.reattach(batch["details"]["runtime"], native.limits(runtime))
+        messages = client.messages(prompt["session_id"], latest_page=True, deadline_seconds=min(2, runtime["limits"]["request_seconds"]),
+                                   max_pages=runtime["limits"]["max_message_pages"],
                                    max_entries=runtime["limits"]["max_message_entries"])
         activity = None
+        last_event = None
         for message in messages:
+            stamp = message.get("time") or {}
+            event = stamp.get("completed", stamp.get("created"))
+            if type(event) in (int, float):
+                last_event = event / 1000
             kind = message.get("type")
             if kind == "user":
                 metadata = message.get("metadata") or {}
@@ -271,10 +292,13 @@ def _prompt_activity(batch, intent):
                         status = part["state"]["status"]
                         activity = label + (" " + status if status in ("completed", "running", "error", "pending") else "")
         if activity:
-            return dict(source="native messages", event=activity, observed_at=time.time())
+            return dict(source="native messages", event=activity, last_event_at=last_event, polled_at=time.time())
+        if messages and not any(m.get("type") == "user" for m in messages):
+            return dict(source="session tail", event="prompt outside latest page", last_event_at=last_event,
+                        polled_at=time.time())
     except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    return dict(source="native messages", event="unknown")
+    return dict(source="native messages", event="unknown", polled_at=time.time())
 
 
 def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
@@ -357,6 +381,8 @@ class Controller:
         self.runtime = self.config["runtime"]
         self.interrupted = interrupted
         self.client = None
+        self.started = time.monotonic()
+        self.last_notice = None
         pending = self.store.pending()
         self.charged_at = (self.details.get("charged_at", time.time()) if pending else time.time())
         self.recipe_evolution = self.authority.get("recipe_evolution") is True
@@ -365,6 +391,47 @@ class Controller:
     @staticmethod
     def json_bytes(value):
         return canonical(value).encode()
+
+    def progress(self, message, *, periodic=False):
+        now = time.monotonic()
+        if periodic and self.last_notice is not None and now - self.last_notice < 30:
+            return
+        self.last_notice = now
+        line = f"{time.time():.3f} +{now - self.started:.1f}s {message}\n"
+        # Losing the display must never change a child exit or the journal.
+        try:
+            path = self.store.root / (self.batch["batch_id"] + ".progress.log")
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), "a") as log:
+                log.write(line)
+        except OSError:
+            pass
+        try:
+            print(line, file=sys.stderr, end="", flush=True)
+        except (OSError, ValueError):
+            pass
+
+    def waiting(self, intent, client):
+        activity = _prompt_activity(self.batch, intent, client)
+        session = intent["prompt"]["session_id"]
+        extra = "jobs and shell unavailable"
+        try:
+            jobs = client.running_jobs(session, deadline_seconds=min(2, self.runtime["limits"]["request_seconds"]))
+            extra = f"running jobs={len(jobs)}, shell unavailable"
+            size = client.shell_activity(self.repository.checkout, session)
+            extra = f"running jobs={len(jobs)}, " + (f"shell output={size} bytes" if size is not None else "no matching shell")
+        except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        event = activity.get("last_event_at")
+        age = f"{time.time() - event:.0f}s ago" if event else "unavailable"
+        self.progress(f"waiting, {activity['source']} {activity['event']}, last event={event} ({age}), "
+                      f"poll={activity['polled_at']:.3f}, {extra}")
+
+    def context_pending(self):
+        # sent=true binds the immutable manifest in the outstanding intent.
+        # Completion moves that same binding to history in one transaction.
+        consumed = {key for turn in self.details["turns"] if turn["role"] == "implement"
+                    for key in turn["manifest"].get("engineering_context", {})}
+        return bool(self.details.get("engineering_context", {}).keys() - consumed)
 
     def check_commit(self, value):
         commit = self.repository.commit_details(value["commit"])
@@ -462,13 +529,11 @@ class Controller:
         return self.client
 
     def require_quiet(self):
-        profile = native.verify_profile(self.config)
+        native.verify_profile(self.config)
         client = self.connect()
         if client:
             native.ensure_quiet(client, self.details["session_history"], self.runtime["limits"]["quiescence_seconds"])
             native.verify_runtime_writers(self.details["runtime"])
-        else:
-            native.verify_database_holders(profile["database"])
 
     def ensure_runtime(self, role, pending):
         next_operation = self.batch["next_operation"]
@@ -612,6 +677,7 @@ class Controller:
                 hold("DIRECTED_PROMPT_NOT_DISPATCHED", "the turn stopped before prompt admission")
             intent = dict(intent, sent=True, admission=quiet.as_dict(), writer_contract="exclusive_checkout")
             self.store.amend_intent(pending, intent)
+            self.progress(f"dispatch {role.upper()} {prompt.prompt_message_id}")
             dispatched = native.submit(client, prompt, text, session, quiet, request_seconds)
             intent = dict(intent, acknowledgement=dispatched.acknowledgement)
             self.store.amend_intent(pending, intent)
@@ -624,9 +690,12 @@ class Controller:
         def mark_interrupt():
             self.store.amend_intent(pending, dict(pending["intent"], interrupted=True))
 
+        self.progress(f"{role.upper()} waiting for native turn {prompt.attempt_id}")
+        client.progress = self.progress
         observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
                                              self.runtime, self.interrupted, mark_interrupt,
-                                             retained_interrupt=intent.get("interrupted", False))
+                                             retained_interrupt=intent.get("interrupted", False) or "terminal_workspace" in intent,
+                                             on_wait=lambda: self.waiting(pending["intent"], client))
         self.require_quiet()
         snapshot = self.repository.observe().snapshot()
         prior = pending["intent"].get("terminal_workspace")
@@ -636,11 +705,18 @@ class Controller:
             self.store.amend_intent(pending, dict(pending["intent"], terminal_workspace=snapshot))
         try:
             report = self.store.receipt(self.batch["batch_id"], observation.assistant_text.encode(), "md")
+            if intent.get("terminal_report", report) != report:
+                hold("DIRECTED_UNKNOWN_REPORT", "terminal report changed on recovery")
+            if "terminal_report" not in intent:
+                self.store.amend_intent(pending, dict(pending["intent"], terminal_report=report))
+            self.progress(f"{role.upper()} terminal {observation.outcome}, exporting session")
             exported = export_session(client, prompt.session_id)
+            verify_export(exported, observation)
+            self.progress("export matches observed turn")
             native_export = self.store.receipt(self.batch["batch_id"], self.json_bytes(exported))
             observed = self.store.receipt(self.batch["batch_id"], self.json_bytes(observation.as_dict()))
-        except (OSError, ValueError) as exc:
-            hold("DIRECTED_TURN_EVIDENCE_MISSING", str(exc))
+        except (OSError, ValueError, MemoryError, RecursionError) as exc:
+            hold("DIRECTED_TURN_EVIDENCE_MISSING", f"native evidence capture failed ({type(exc).__name__})")
         commands = focused_command_outcomes(exported, observation, self.runtime["shell_action"])
         focused = self.store.receipt(self.batch["batch_id"], self.json_bytes(dict(
             turn_id=invocation["turn_id"], prompt_message_id=prompt.prompt_message_id,
@@ -648,11 +724,71 @@ class Controller:
             workspace_before_sha256=identity(intent["before"]), workspace_terminal_sha256=identity(snapshot),
             source_at_command=None, commands=commands,
         ))) if commands else None
+        self.require_quiet()
         self.finish_turn(pending, observation, report, native_export, observed, focused)
 
     def is_protected(self, path):
         return any(path == pattern.removesuffix("/**") or path.startswith(pattern.removesuffix("/**") + "/")
                    for pattern in self.protected_paths)
+
+    def restores_absence(self, workspace):
+        # Merge conflict resolution can leave upstream instructions in the
+        # draft. Only their deletion can produce the frozen absence at F0.
+        return ("AGENTS.md" not in self.authority["sources"]
+                and any(item.path == b"AGENTS.md" and item.kind == "missing"
+                        for item in workspace.content_identity)
+                and any(change.path == b"AGENTS.md" and change.status == b".D"
+                        for change in workspace.changes))
+
+    def implementation_delta(self, intent, authority, turn_id, next_operation):
+        if intent.get("writer_contract") != "exclusive_checkout":
+            hold("DIRECTED_UNKNOWN_WORK", "the pending turn lacks exclusive writer admission")
+        workspace = self.repository.inspect_workspace_changes(self.lock, authority)
+        if workspace.snapshot() != intent["terminal_workspace"] or self.git_identity() != intent["git_before"]:
+            hold("DIRECTED_UNKNOWN_WORK", "workspace or Git state changed before checkpoint admission")
+        for path in workspace.changed_paths:
+            if path == b"AGENTS.md" and self.restores_absence(workspace):
+                continue
+            if self.is_protected(os.fsdecode(path)):
+                hold("DIRECTED_PROTECTED_PATH", f"implementation edited protected path {os.fsdecode(path)}")
+        return dict(workspace=workspace.snapshot(), turn_id=turn_id,
+                    git_identity=intent["git_before"], next_operation=next_operation)
+
+    def recover_instruction_removal(self):
+        # Older controllers completed the prompt but refused the delta. Keep
+        # that history intact and admit only the exact recorded deletion.
+        if not self.details["turns"] or not self.context_pending():
+            return
+        turn = self.details["turns"][-1]
+        anchor = self.details["current_checkpoint"]
+        if (turn["role"] != "implement" or turn["status"] != "incomplete"
+                or (turn["result"] or {}).get("status") != "ready_for_acceptance"
+                or turn["manifest"]["checkpoint"] != anchor or not self.restores_absence(self.repository.observe())):
+            return
+        effect = self.store.effect(turn["effect_id"])
+        intent = effect["intent"]
+        observed = effect["observed"]
+        if (effect["batch_id"] != self.batch["batch_id"] or effect["kind"] != "prompt"
+                or effect["status"] != "completed" or not intent["sent"] or intent.get("interrupted")
+                or intent["anchor_commit"] != anchor["commit"] or observed["turn_id"] != turn["turn_id"]
+                or any(turn[k] != v for k, v in intent["invocation"].items())
+                or any(turn[k] != v for k, v in intent["prompt"].items())
+                or any(observed[k] != turn[k] for k in ("export", "observation", "report"))):
+            hold("DIRECTED_UNKNOWN_WORK", "completed implementation evidence differs")
+        for key in ("prompt", "report", "export", "observation", "focused_commands"):
+            if turn.get(key):
+                read_evidence(turn[key])
+        observation = unique_json(read_evidence(turn["observation"]))
+        if (observation["outcome"] != "succeeded" or observation["identity"] != turn["actual_binding"]
+                or any(observation[k] != v for k, v in intent["prompt"].items())
+                or any(event["status"] not in {"completed", "error"} for event in observation["tool_events"])):
+            hold("DIRECTED_WRITER_UNRECONCILED", "completed turn cannot establish the recorded delta")
+        self.require_quiet()
+        authority = git_authority(self, self.details["work_branch"], anchor["commit"])
+        delta = self.implementation_delta(intent, authority, turn["turn_id"], "implement")
+        self.details["attributable_delta"] = delta
+        self.batch["next_operation"] = "checkpoint"
+        self.store.save(self.batch)
 
     def finish_turn(self, effect, observation, report, native_export, observed, focused):
         intent = effect["intent"]
@@ -663,6 +799,8 @@ class Controller:
         anchor = self.details["current_checkpoint"]
         authority = git_authority(self, work, anchor["commit"])
         workspace = self.repository.verify_admission(self.lock, authority, require_clean=False)
+        if workspace.snapshot() != intent["terminal_workspace"]:
+            hold("DIRECTED_UNKNOWN_WORK", "workspace changed after terminal observation")
         blocker = None
         result = None
         open_ids = {key for key, item in self.details["findings"].items() if item["status"] != "closed"}
@@ -690,8 +828,6 @@ class Controller:
             if self.recipe_evolution and self.details.get("final_candidate"):
                 self.shaped_recipe(self.details["final_candidate"])
             check_locator(self.repository, invocation["visible"])
-            if workspace.snapshot() != intent["terminal_workspace"]:
-                hold("DIRECTED_UNKNOWN_WORK", "workspace changed after terminal observation")
             if self.git_identity() != intent["git_before"]:
                 hold("DIRECTED_GIT_CHANGED", "the native turn changed repository refs or local configuration")
             if any(event.status not in {"completed", "error"} for event in observation.tool_events):
@@ -701,14 +837,7 @@ class Controller:
                     hold("DIRECTED_REVIEW_EDITED", "ACCEPT did not preserve the exact candidate workspace",
                          "preserve unexpected work and reconcile the checkout before resuming")
             elif not workspace.clean:
-                if intent.get("writer_contract") != "exclusive_checkout":
-                    hold("DIRECTED_UNKNOWN_WORK", "the pending turn lacks exclusive writer admission")
-                workspace = self.repository.inspect_workspace_changes(self.lock, authority)
-                if workspace.snapshot() != intent["terminal_workspace"]:
-                    hold("DIRECTED_UNKNOWN_WORK", "workspace changed before checkpoint admission")
-                for path in workspace.changed_paths:
-                    if self.is_protected(os.fsdecode(path)):
-                        hold("DIRECTED_PROTECTED_PATH", f"implementation edited protected path {os.fsdecode(path)}")
+                delta = self.implementation_delta(intent, authority, turn_id, role)
                 preserve_delta = True
             if blocker:
                 raise Hold(blocker["message"], code=blocker["code"], stage="directed")
@@ -720,8 +849,20 @@ class Controller:
                     if not preserve_delta and candidate and anchor["tree"] == candidate["tree"]:
                         if anchor != candidate:
                             hold("DIRECTED_NO_PROGRESS", "repair returned to the rejected tree")
-                        self.evidence_followup(record, blocking_ids, workspace)
-                        next_operation = "accept"
+                        if self.details.get("last_validation") and not self.details["last_validation"]["execution_complete"]:
+                            hold("DIRECTED_NO_PROGRESS", "incomplete validation requires a repaired candidate")
+                        if invocation["manifest"].get("engineering_context") and not blocking_ids:
+                            # The note may arrive after shaping or validation.
+                            # Reuse only a complete, still-bound receipt.
+                            receipt = self.details.get("last_validation")
+                            if receipt and receipt["execution_complete"]:
+                                self.verified_validation(workspace)
+                                next_operation = "accept"
+                            else:
+                                next_operation = "validation"
+                        else:
+                            self.evidence_followup(record, blocking_ids, workspace)
+                            next_operation = "accept"
                     else:
                         next_operation = "shape"
                 elif result["status"] == "hold":
@@ -747,9 +888,11 @@ class Controller:
             blocker = exc.as_dict()
             record["status"] = "incomplete"
             self.details["deferred_hold"] = blocker
+        if self.context_pending():
+            self.details["final_review"] = None
+            next_operation = "implement"
         if preserve_delta:
-            self.details["attributable_delta"] = dict(workspace=workspace.snapshot(), turn_id=turn_id,
-                                                      git_identity=intent["git_before"], next_operation=next_operation)
+            self.details["attributable_delta"] = dict(delta, next_operation=next_operation)
             next_operation = "checkpoint"
         self.complete(effect, next_operation, {"turn_id": turn_id, "observation": observed, "report": report,
                                                "export": native_export})
@@ -874,12 +1017,18 @@ class Controller:
             receipt = execute_recipe(self, pending, self.interrupted, timeout)
             evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(receipt))
             self.store.amend_intent(pending, dict(pending["intent"], validation_receipt=evidence))
+        self.progress(f"validation child exit {receipt['exit_code']}")
         self.details["last_validation"] = receipt
         self.details["validation_ref"] = pending["intent"]["validation_receipt"]
         self.validation_binding(pending["intent"], receipt)
         if receipt["receipt_id"] != pending["effect_id"]:
             hold("DIRECTED_VALIDATION_STALE", "receipt belongs to a different effect")
         if not receipt["writers_reconciled"]:
+            if reconcile_inventory_stop(self, pending["intent"], receipt):
+                self.progress("inventory stopped before lane launch, cleanup verified, returning to IMPLEMENT")
+                self.complete(pending, "implement", dict(receipt=self.details["validation_ref"], exit_code=1,
+                              execution_complete=False, cleanup_trace=receipt["stderr"], writers_reconciled=True))
+                return
             hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "validation writer or process exit remains unresolved")
         if not receipt["execution_complete"]:
             self.details["deferred_hold"] = dict(
@@ -945,6 +1094,7 @@ class Controller:
         if (identity(manifest) != review["manifest_sha256"] or manifest["candidate"] != candidate
                 or manifest["checkpoint"] != self.details["current_checkpoint"]
                 or (self.recipe_evolution and manifest.get("candidate_recipe") != self.details.get("candidate_recipe"))
+                or manifest.get("engineering_context", {}) != self.details.get("engineering_context", {})
                 or manifest["validation"] != self.details["validation_ref"]
                 or manifest["authority_sha256"] != self.batch["authority_sha256"]
                 or manifest["references"] != self.authority["references"]
@@ -952,6 +1102,8 @@ class Controller:
                 or manifest.get("review_followup") != self.details.get("review_followup")
                 or manifest["findings"] != self.details["findings"]):
             hold("DIRECTED_EVIDENCE_STALE", "the final review evidence manifest changed")
+        for note in manifest.get("engineering_context", {}).values():
+            read_evidence(note["receipt"])
         for key in ("prompt", "report", "export", "observation"):
             read_evidence(review[key])
         observed = unique_json(read_evidence(review["observation"]))
@@ -1009,6 +1161,12 @@ class Controller:
                 return
             if tip != intent["expected_old"]:
                 hold("DIRECTED_DESTINATION_MOVED", "destination now holds a third commit")
+            if self.context_pending():
+                # Local CAS is synchronous under this lock. The exact old
+                # value proves no advance, so retire the stale permission.
+                self.batch["next_operation"] = "implement"
+                self.store.complete(self.batch, pending, {"unchanged_tip": tip}, abandoned=True)
+                return
         try:
             gate = self.evaluate_promotion_gate()
         except Hold as exc:
@@ -1069,6 +1227,13 @@ class Controller:
                             hold("DIRECTED_DESTINATION_MOVED", "destination moved during engineering")
                     if pending is None or pending["kind"] != "prompt":
                         check_locator(self.repository, self.details["visible"])
+                if operation == "implement" and pending is None:
+                    self.recover_instruction_removal()
+                    operation = self.batch["next_operation"]
+                if pending is None and operation in {"shape", "validation", "accept", "promotion"} and self.context_pending():
+                    self.batch["next_operation"] = operation = "implement"
+                    self.details["final_review"] = None
+                    self.store.save(self.batch)
                 if replacements and pending is None:
                     self.replace_models(replacements)
                     replacements = ()
@@ -1081,6 +1246,7 @@ class Controller:
                     break
                 if initializing and operation not in INIT_OPERATIONS:
                     break
+                self.progress(("recover " + pending["kind"] + " for " if pending else "") + operation.upper())
                 if operation in GIT_OPERATIONS:
                     if operation in INIT_OPERATIONS:
                         native.require_probe_cleanup(self.repository.layout)
@@ -1106,6 +1272,7 @@ class Controller:
             blocker.setdefault("next_action", "reconcile the recorded blocker before resuming")
             if self.batch["status"] != "accepted":
                 self.batch["status"] = "hold"
+            self.progress("HOLD " + blocker["code"])
             self.details["blocker"] = blocker
             self.charge_time()
             self.store.save(self.batch)

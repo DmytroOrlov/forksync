@@ -150,6 +150,49 @@ class PromotionGateTests(unittest.TestCase):
             self.assert_held(fixture, "DIRECTED_PROTECTED_PATH")
             self.assertEqual(fixture.batch()["details"]["consumption"]["validation_runs"], 0)
 
+    def test_upstream_agents_removal_restores_frozen_absence_after_export_hold(self):
+        with DirectedFixture(agents=False) as f:
+            repo = f.repository
+            repo.switch("upstream")
+            repo.write("AGENTS.md", b"upstream instructions")
+            f.config["endpoint"] = f.config["ultimate_target"] = repo.commit("upstream instructions")
+            repo.switch("main")
+            f.reference()
+            self.assertEqual(f.command("init")[0], 1)
+            note = f.root / "context.md"
+            note.write_text("Reassess before validation")
+            args = ("--engineering-context", str(note))
+
+            def first(state):
+                repo.remove("AGENTS.md")
+                return implement(state, changes={"feature.txt": b"retained"})
+
+            def reassess(state):
+                self.assertEqual(state["budget"]["validation_runs"], 0)
+                self.assertEqual(repo.text("show", "HEAD:feature.txt"), "retained")
+                self.assertEqual(repo.text("ls-tree", "HEAD", "--", "AGENTS.md"), "")
+                return implement(state)
+
+            f.native.steps.extend([first, reassess, review])
+            f.native.ack_loss = "admitted"
+            self.assertEqual(f.command("run")[0], 3)
+            # The old gate rejected even the required absence, after completing the prompt.
+            with patch.object(controller.Controller, "restores_absence", return_value=False):
+                code, held = f.command("resume", *args)
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_PROTECTED_PATH")
+            self.assertIsNone(held["pending_effect"])
+            original = f.batch()["details"]["turns"][0]
+            repo.write("feature.txt", b"unknown")
+            self.assertEqual(f.command("resume", *args)[0], 3)
+            self.assertEqual(len(f.native.calls), 1)
+            self.assertEqual(repo.text("show", "HEAD:AGENTS.md"), "upstream instructions")
+            repo.write("feature.txt", b"retained")
+            code, done = f.command("resume", *args)
+            self.assertEqual(code, 0, done)
+            self.assertEqual(f.batch()["details"]["turns"][0], original)
+            self.assertEqual(len(f.native.calls), 3)
+
     def test_controller_recipe_tamper_before_promotion_is_not_waived(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
