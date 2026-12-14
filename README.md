@@ -8,7 +8,7 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-T027–T030 are implemented and reviewed. The [direct-to-target OpenCode update](specs/001-directed-maintenance/research.md#r16-t031-opencode-profile-handoff-2026-12-13) is on HOLD before retirement because OpenCode Desktop also holds the selected profile. The maintenance branch remains at F0. No real update has reached independent acceptance, so SC-005 remains open.
+T027–T030 are implemented and reviewed. The [direct-to-target OpenCode update](specs/001-directed-maintenance/research.md#continuation-2026-12-14) is on HOLD. Desktop released the profile and the successor ran IMPLEMENT. Its native session export exceeded the 2 MiB response limit before ForkSync could checkpoint the edits. The maintenance branch remains at F0 and SC-005 remains open.
 
 See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [first-use evidence](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation-2026-12-13).
 
