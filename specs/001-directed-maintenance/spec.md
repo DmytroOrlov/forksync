@@ -3,9 +3,20 @@
 **Feature Branch**: `main`
 **Feature Directory**: `specs/001-directed-maintenance`
 **Created**: 2026-12-10
-**Status**: Active directed feature. T027–T030 retain their focused completed engineering results. T031, SC-005 and SC-006 remain open; current blockers include pending export evidence and required coexistence with ordinary user OpenCode work (2026-12-14).
+**Status**: Active directed feature. T027–T030 retain their focused completed engineering results. T031, SC-005 and SC-006 remain open. The existing export has been collected privately; controller evidence ingestion, required coexistence with ordinary user OpenCode work and usable live progress remain unresolved (2026-12-14).
 
-**Input**: Deliver the simplest useful directed maintenance path for a wanted upstream update (normally E = T). [Living design](../../docs/v0.2-design.md) governs; [first-use reconciliation](../../docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation-2026-12-13) records evidence. Rescue of the interrupted experiment is not a deliverable.
+**Input**: Deliver the simplest useful directed maintenance path for a wanted upstream update (normally E = T). [Living design](../../docs/v0.2-design.md) governs; [first-use reconciliation](../../docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13) records evidence. An assisted rescue alone is not the useful autonomous maintenance outcome required by SC-005; preserve the current pending batch and its work while correcting the observed blockers.
+
+## Operator outcome and first-use boundary (2026-12-14)
+
+- Remove routine human coordination: the model/controller loop carries engineering, findings, evidence and repairs forward without the operator copying messages between agents or starting a new coordinator session for every iteration. Deliver a substantial wanted update to an independently accepted local branch. No accepted end-to-end user run has yet been delivered; the recorded experiments and partial batches do not establish ordinary-use experience.
+- The operator normally updates weekly and would welcome completion within roughly half a day. Treat that as a usefulness and recurring-cost target, not an automatic timeout, mandatory new budget or permission to lower quality.
+- Ordinary engineering work and user OpenCode sessions must remain usable on the same laptop (FR-006). New CPU/resource scheduling is not required for this first version. Actual running work, latest observable activity and reasons for waiting must be visible through existing CLI/native observations (FR-020).
+- Use proportionate focused checks within useful slices and normally one full applicable native profile at final readiness. Repeat full validation only when changed material premises invalidate relevant evidence; neither a slice boundary nor a count target is a reason (FR-010/FR-018).
+- Detect a genuine inability to finish to the required quality and report a concrete actionable HOLD. Keep correctable findings and useful next engineering steps inside the authorized loop. A tool that routinely stops without accepted updates has not established usefulness (US2/SC-005).
+- The result ends at the accepted branch. Further build/install/application launch automation is outside this delivery. Fork-feature evolution occurs between upstream updates and is outside the maintenance batch. Sleep and accidental lid-close recovery are desirable later, not first-version gates; existing interruption, retained-work and no-ambiguous-replay guarantees remain required.
+
+These clarifications guide the existing feature. They do not rewrite the retained batch's frozen authority/instructions or authorize a new batch, replay, guard removal or promotion.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -33,6 +44,7 @@ As an operator I expect the controller to preserve rejected candidates and hand 
 1. Given actionable FINDINGS, the controller retains the original report and rejected checkpoint and supplies the finding unchanged to the next IMPLEMENT with applicable evidence, within frozen authority and any explicit operator cap.
 2. Given a repair, then the previous final verdict cannot promote the new commit; the applicable final evidence and review must cover its new identity.
 3. Given a plan-only native response or missing decision, then the operation remains incomplete; given a material unresolved blocker or a retry with no changed premise/useful remaining work, then the controller reports actionable HOLD rather than inventing completion or retrying indefinitely.
+4. Given ordinary actionable findings within frozen authority and an available useful repair step, then the loop carries the retained evidence into that repair and reassessment without requiring the operator to relay messages or construct another assignment. Existing intermediate failures alone do not establish the material blocker in scenario 3.
 
 ### User Story 3 — Resume safely after interruption (Priority: P1)
 
@@ -94,7 +106,7 @@ As an operator I can use the maintained project's actual native recipe and retai
 - **FR-018**: Evaluate the wanted update as the economic unit, not a prompt or arbitrary interval. Normally one complete final profile after useful slices; repeat when changed material premises require it. Record actual human effort, consumption, causes of repeats and accepted result. Stop correcting scaffolding without demonstrated product need. A safe HOLD or assisted rescue is not SC-005; synthetic tests do not establish recurring economics or F04.
 
 - **FR-019** Explicit retirement requires the exact latest unaccepted batch ID and a nonempty operator reason. Under the repository lock, journal one intent before shutdown or checkout change. Require an activated clean checkpoint, unchanged destination F0 and accepted state, reconciled effects, quiet writers and verified profile release. Preserve the work branch, checkpoint refs, frozen authority, findings, receipts, history and consumption. Only the identical request can recover from the recorded source or returned destination. Finish as `retired/done` without acceptance. A separately authorized init must use the unchanged pair.
-- **FR-020**: Reuse existing status/native observations to expose active operation and progress. Supply relevant retained diagnostic/tool results and authorized new engineering facts to later invocations with provenance, distinguishing native child exits from surrounding shell exits and unknown command-time source. Evidence-backed new knowledge can justify continuation without gratuitous source edits; unchanged unsuccessful premises HOLD. Do not expose credentials, rewrite frozen authority, or add a mandatory reviewer.
+- **FR-020**: Reuse existing CLI/status/native observations to expose the current operation, actual model/tool/command activity when observable, latest observed event/time, and an explicit waiting or blocked reason when known. Make ongoing output or a usable retained-log location available; disclose unavailable/stale observations without inventing activity or completion percentages. Do not leave a long-running invocation silently indistinguishable from a hung process. A new dashboard or monitoring subsystem is not required. Supply relevant retained diagnostic/tool results and authorized new engineering facts to later invocations with provenance, distinguishing native child exits from surrounding shell exits and unknown command-time source. Evidence-backed new knowledge can justify continuation without gratuitous source edits; unchanged unsuccessful premises HOLD. Do not expose credentials, rewrite frozen authority, or add a mandatory reviewer.
 
 ### Key Entities
 

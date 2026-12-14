@@ -1,6 +1,6 @@
 # ForkSync v0.2 — Execution experiment
 
-Status: historical pilots, calibration and first-use incidents retained as evidence. The [living design](../v0.2-design.md) and [active specification](../../specs/001-directed-maintenance/spec.md) govern the proposed first-use correction. See the [latest reconciliation](#first-use-architecture-reconciliation-2026-12-13); earlier dated recommendations are not current dispatch instructions.
+Status: historical pilots, calibration and first-use incidents retained as evidence. The [living design](../v0.2-design.md) and [active specification](../../specs/001-directed-maintenance/spec.md) govern the proposed first-use correction. See the [latest reconciliation](#first-use-architecture-reconciliation--2026-12-13) and [current R16 observation](../../specs/001-directed-maintenance/research.md#retained-export-and-current-inputs-2026-12-14); earlier dated recommendations are not current dispatch instructions.
 The product authority remains [v0.2 design](../v0.2-design.md).
 The original coordinator experiment is preserved in design history; it is
 not an active execution requirement.

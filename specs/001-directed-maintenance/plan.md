@@ -10,6 +10,8 @@
 
 Retain the existing directed loop and demonstrated safety invariants. Default to the wanted target, useful internal slices, complete final native invocation and independent ACCEPT. Correct first-use discrepancies in the existing feature: mandatory experimental cutoffs and frozen recipe evolution, then the observed lifecycle/handoff/progress limitations where needed for real use. No new controller, mandatory planner or validation scheduler. The next wanted update tests usefulness.
 
+The [December 14 operating boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14) prioritizes the first useful accepted update and removal of manual message transfer. Continue from the preserved pending turn using the [latest local evidence](research.md#retained-export-and-current-inputs-2026-12-14). Repair evidence ingestion, establish supported native coexistence and expose actual progress in the existing path. App installation, fork-feature evolution, sleep/lid recovery and resource scheduling do not expand this slice. Weekly use and roughly half-day completion are practical targets, not hard caps. The selected native attachment/lifecycle mechanism still requires confirmation; no implementation is established by these documentation updates.
+
 ## Technical Context
 
 - **Language/Version**: Python ≥3.15 (`pyproject.toml` requires-python; dev env 3.15.2). Standard library only (`dependencies = []`); no new dependencies.
