@@ -8,7 +8,7 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-T027–T030 are implemented and reviewed. The [direct-to-target OpenCode update](specs/001-directed-maintenance/research.md#continuation-2026-12-14) is on HOLD. Desktop released the profile and the successor ran IMPLEMENT. Its native session export exceeded the 2 MiB response limit before ForkSync could checkpoint the edits. The maintenance branch remains at F0 and SC-005 remains open.
+T027–T030 are implemented and reviewed. The [direct-to-target OpenCode update](specs/001-directed-maintenance/research.md#continuation-2026-12-14) is on HOLD. Desktop released the profile and the successor ran IMPLEMENT. Its native session export exceeded the 2 MiB response limit before ForkSync could checkpoint the edits. The maintenance branch remains at F0 and SC-005 remains open. A second product blocker is now explicit: whole-profile exclusivity prevents required coexistence with the user's normal OpenCode work. The [causal retrospective](design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14) records the assumption transfer, consequences and coordinator errors; fixing export alone does not close this finding.
 
 See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [first-use evidence](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation-2026-12-13).
 

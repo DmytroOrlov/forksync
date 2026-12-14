@@ -5,6 +5,8 @@ rejected (same discipline as `load_project_inputs`). Everything below is
 frozen into batch authority at `init`; resume with a different file is HOLD
 unless the only difference is an explicit `--replace-model` amendment.
 
+**Runtime product HOLD, 2026-12-14:** The schema and whole-profile ownership checks below describe the existing implementation and frozen batches. They do not establish compliance with [FR-006](../spec.md): requiring the user to stop normal OpenCode work or release their whole profile is a [documented architecture defect](../../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14). Do not interpret this note as a new supported service-attachment schema, permission to bypass guards, or an amendment to an existing batch's frozen authority.
+
 ## Schema
 ```json
 {

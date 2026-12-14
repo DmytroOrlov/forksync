@@ -6,6 +6,8 @@
 
 ## Summary
 
+**Runtime correction status, 2026-12-14:** [FR-006](spec.md) requires ordinary user OpenCode work to remain available. The exclusive-profile/private-server prerequisites below describe the existing implementation and its unresolved-effect recovery constraints, not an accepted normal-use requirement. Their product justification is superseded by the [causal finding](../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14); the native integration choice remains unverified. Preserve current frozen state/guards while correcting the ownership boundary. This record does not authorize another migration or add a new planning program.
+
 Retain the existing directed loop and demonstrated safety invariants. Default to the wanted target, useful internal slices, complete final native invocation and independent ACCEPT. Correct first-use discrepancies in the existing feature: mandatory experimental cutoffs and frozen recipe evolution, then the observed lifecycle/handoff/progress limitations where needed for real use. No new controller, mandatory planner or validation scheduler. The next wanted update tests usefulness.
 
 ## Technical Context
