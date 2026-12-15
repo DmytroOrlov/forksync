@@ -5,7 +5,7 @@
 **Created**: 2026-12-10
 **Status**: Active directed feature. T027–T030 retain their focused completed engineering results. T031, SC-005 and SC-006 remain open. See [R16](research.md#t031-implementation-and-measurements-2026-12-14) for the installed-pair coexistence check, export recovery and continuation evidence.
 
-**Input**: Deliver the simplest useful directed maintenance path for a wanted upstream update (normally E = T). [Living design](../../docs/v0.2-design.md) governs; [first-use reconciliation](../../docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13) records evidence. An assisted rescue alone is not the useful autonomous maintenance outcome required by SC-005. T031 now has a recorded accepted local delivery; preserve that result and its evidence while resolving the bounded follow-ups in [R16](research.md#coordinator-review-of-delivered-t031-2026-12-14).
+**Input**: Deliver the simplest useful directed maintenance path for a wanted upstream update (normally E = T). [Living design](../../docs/v0.2-design.md) governs; [first-use reconciliation](../../docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13) records evidence. An assisted rescue alone is not the useful autonomous maintenance outcome required by SC-005. T031 now has a recorded accepted local delivery; preserve that result and its evidence while resolving the bounded follow-ups in [R16](research.md#bounded-t031-follow-up-review-2026-12-15).
 
 ## Operator outcome and first-use boundary (2026-12-14)
 
