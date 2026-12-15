@@ -8,7 +8,7 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-T027–T030 retain their completed engineering results. The [T031 record](specs/001-directed-maintenance/research.md#t031-implementation-and-measurements-2026-12-14) covers recovery of the large native export, checkpointing, live coexistence and subsequent engineering. See the [quickstart](specs/001-directed-maintenance/quickstart.md) for resume with optional engineering evidence and progress output. Only independent acceptance of the exact final update and local promotion establish delivery.
+T027–T030 retain their completed engineering results. T031 delivered an assisted accepted local update at `16d786e`. The [current coordinator record](specs/001-directed-maintenance/research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) confirms the context-recovery fix and the independently verified F4 parity-test correction. That test-only correction remains local, ready to include in the next wanted update; the accepted branch and history are preserved. Unassisted usefulness (SC-005) remains to be established in real use. See the [quickstart](specs/001-directed-maintenance/quickstart.md) for the existing execution path, engineering context and progress output.
 
 See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [first-use evidence](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13).
 
