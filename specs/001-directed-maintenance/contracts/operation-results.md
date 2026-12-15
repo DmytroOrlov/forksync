@@ -80,6 +80,12 @@ never expose credentials or unrelated private evidence in the agent inputs.
 Exact instructions and compact factual inputs, not preselected engineering
 assignments, drive each role.
 
+For both roles, `knowledge_proposals` is required. Use `{}` for no proposals.
+The only allowed keys are `keepers` and `seams`. Each present value is one
+non-blank string without NUL. Combine related notes in that string. Lists and
+nested objects fail the result check. A proposal alone cannot amend frozen
+knowledge or satisfy an outstanding obligation.
+
 ## IMPLEMENT result (`forksync-implement-result/1`)
 ```json
 {"schema_version": "forksync-implement-result/1", "status": "ready_for_acceptance|continue|hold",

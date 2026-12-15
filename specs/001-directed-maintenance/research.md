@@ -416,3 +416,13 @@ The original prompt was reconciled once. The controller retained local checkpoin
 Both the combined report and the last assistant message alone had one JSON fence and failed the value or shape check. Restricting parsing to that final message would still fail. The archive does not identify a rejected field. Keep the original report and parser checks. The existing resume path supplies the checkpoint, prior report, history and result schema to the next turn.
 
 A public CLI fixture exercised resume with the same engineering context and a malformed ready result after workspace edits. A new IMPLEMENT invocation in the same session saw the original report and checkpoint. Correcting the result without further edits reached one fixture validation, independent review and acceptance. A second invalid response held before validation with the checkpoint and destination unchanged. These fixtures used simulated native sessions. Real engineering readiness, validation and acceptance are still open.
+
+### T031 repeated proposal error (2026-12-15)
+
+The next observation (ZIP SHA256 `4579bbdee9b02cf2296c4c0ca85b3b3e2ce5fa8b7a5847a03ccd638f7b58408a`) retained a second IMPLEMENT checkpoint `3497c4cc35a912150a6e1fa5de78aacf51e07e40` on `891748a`. The F4 reader still matched the reviewed blob. Two incomplete turns, zero validations, no pending effect and maintenance at `16d786e` were recorded.
+
+Both the pre-resume status and the new HOLD reported `expected fields '', optional 'keepers seams'`. In `directed/results.py` this identifies the outer shape check for `knowledge_proposals`. A non-object or an unexpected key can produce it. The archive omits the raw reports, so the exact values remain unknown. The generated example showed only `{}` and the diagnostic omitted the field name. Repeating the same instructions cost another turn without resolving the error.
+
+The local correction explains the [existing format](contracts/operation-results.md) in both invocation footers and names the field on rejection. It leaves the frozen bodies, original reports, parser acceptance rules and promotion checks intact. Both the correction and the continuation are still awaiting live confirmation. This documentation change ships no controller code.
+
+All 26 selected controller tests passed with simulated native sessions. In a separate zsh fixture, continuation after two malformed reports retained both turns and reached one validation and independent acceptance. A further malformed report held before validation. A changed controller source prevented dispatch. Repeating the launcher after the batch advanced sent no new request. These checks establish the recovery path only. The live candidate still needs engineering assessment, full validation and independent review.
