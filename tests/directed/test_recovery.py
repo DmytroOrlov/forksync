@@ -696,4 +696,7 @@ class ContinuationTests(unittest.TestCase):
             self.assertGreater(Path(turns[0]["export"]["path"]).stat().st_size, 2**21)
             self.assertEqual(turns[1]["manifest"]["engineering_context"], turns[2]["manifest"]["engineering_context"])
             self.assertEqual(len(f.native.calls), 3)
+            self.assertEqual(f.command("resume", *args)[0], 0)
+            self.assertEqual(len(f.native.calls), 3)
+            note.write_text("New evidence cannot amend an accepted batch")
             self.assertEqual(f.command("resume", *args)[0], 3)

@@ -234,21 +234,28 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
             if config.data != amended:
                 hold("DIRECTED_CONFIG_DRIFT", "resume configuration differs from its frozen authority")
         if engineering_context is not None:
-            if batch["status"] == "accepted":
-                hold("DIRECTED_ACCEPTED", "engineering context cannot amend an accepted batch")
-            if (pending and pending["kind"] == "promotion"
-                    and checked_tip(repository, frozen["destination_branch"]) == pending["intent"]["new_value"]):
-                controller.drive()
-                hold("DIRECTED_ACCEPTED", "the recorded CAS already advanced the destination")
             path = Path(engineering_context).resolve(strict=True)
             data = path.read_bytes()
             if not data.decode("utf-8").strip() or b"\0" in data:
                 hold("DIRECTED_CONTEXT_INVALID", "engineering context must be nonempty UTF-8 text")
-            notes = controller.details.setdefault("engineering_context", {})
+            notes = controller.details.get("engineering_context", {})
             if digest(data) not in notes:
+                if batch["status"] == "accepted":
+                    hold("DIRECTED_ACCEPTED", "engineering context cannot amend an accepted batch")
+                if (pending and pending["kind"] == "promotion"
+                        and checked_tip(repository, frozen["destination_branch"]) == pending["intent"]["new_value"]):
+                    controller.drive()
+                    hold("DIRECTED_ACCEPTED", "the recorded CAS already advanced the destination")
+                notes = controller.details.setdefault("engineering_context", {})
                 notes[digest(data)] = dict(batch_id=batch["batch_id"], source=str(path),
                                            receipt=store.receipt(batch["batch_id"], data, "md"))
                 store.save(batch)
+            else:
+                # A repeated receipt is not an amendment. Allow the same
+                # command to reconcile an observed CAS and finish checkout return.
+                note = notes[digest(data)]
+                if note["batch_id"] != batch["batch_id"] or read_evidence(note["receipt"]) != data:
+                    hold("DIRECTED_CONTEXT_INVALID", "retained engineering context differs")
         return controller.drive(replacements=replace_model)
 
 
