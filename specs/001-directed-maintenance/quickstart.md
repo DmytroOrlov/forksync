@@ -71,7 +71,13 @@ forksync directed retire --checkout "$checkout" --run-id "$batch_id" --reason "$
 If retirement is pending, reconcile the reported blocker and repeat that exact command. Preserve unknown files and all refs. A stop request alone cannot prove shutdown. Check for `retired/done` and the recorded reason before separately authorizing init. Init keeps the same project, destination and U0/F0, even if no accepted row exists. Omit instruction overrides to use IMPLEMENT v4 and ACCEPT v2. No model, validation or promotion runs during retirement.
 
 ## C. First real migration (product usefulness, SC-005)
-Use the wanted target as E unless earlier separate acceptance has demonstrated value. Do not run another experimental batch from this amended guide until its affected controls pass. No mandatory semantic budget; any explicit operator caps are separate. Intermediate slices use focused native checks, not full-profile validation. Correct target recipe drift under frozen obligations; retain actual reference and final recipe identities.
+### Choosing the first independent update
+
+Start from the latest accepted pair. Choose a wanted target T and normally use E = T. Inspect the actual diff, fork overlap and structural moves before freezing it. Around ten adjacent commits can be a useful first comparison. Select an earlier E only for a demonstrated feasibility reason or separate product value. Avoid turning every ten commits into a separate acceptance cycle.
+
+ForkSync should handle the internal steps, focused checks and repair of findings. Run the full applicable profile at final readiness and repeat only when the evidence is invalidated. Correct target recipe drift under frozen obligations and retain actual reference and final recipe identities. No mandatory semantic budget applies.
+
+### Running and recovering a batch
 
 Prerequisites (operator-owned, not controller development blockers):
 complete exact F0 measurement and operator-approved admission scope for the chosen pair, and the operator-selected executable/profile (B). FR-011 permits bounded repair-and-maintenance admission with an explicitly named mandatory F0 repair, never an automatic waiver. No mandatory probe PASS or E/T archive merely because inherited red is permitted. Supply endpoint evidence where the authority or a material claim requires it. Missing evidence needed for actual acceptance remains blocking. Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior, resolve named mandatory work and account for observed failures.
@@ -79,20 +85,37 @@ Keep the maintenance checkout exclusive to the controller and its admitted
 writer, including during HOLD whenever an unresolved operation may still
 write. This premise provides neither OS containment nor detection of an
 indistinguishable unauthorized concurrent write.
-From a source checkout, run the same public CLI with:
+
+From the ForkSync source checkout, use these commands according to the current state. For a fresh update, initialize once and then run. For an existing batch, check status first. A HOLD ends the controller invocation. The native job may still be running. Resolve the recorded cause before resume, which can continue through delivery. Never start a second writer to fix the same checkout.
 
 ```sh
-export PYTHONPATH=src:.
-python3 -m forksync directed init --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
-python3 -m forksync directed run --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
-python3 -m forksync directed status --checkout "$FORK_CHECKOUT" --json
-python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+PYTHONPATH=src:. python3 -m forksync directed init --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
 ```
 
-When new engineering evidence calls readiness into question, supply it once on the same batch.
+Only after init reports a prepared batch (exit 1), start the run.
 
 ```sh
-python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" \
+PYTHONPATH=src:. python3 -m forksync directed run --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+```
+
+For an existing batch, observe without dispatching work.
+
+```sh
+PYTHONPATH=src:. python3 -m forksync directed status --checkout "$FORK_CHECKOUT" --json
+```
+
+To continue the same authorized update after reconciliation, use the original configuration.
+
+```sh
+PYTHONPATH=src:. python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+```
+
+If the interval is unsuitable, preserve the original checkout and session. Retirement requires the exact batch ID, an explicit reason, reconciled effects, a clean checkpoint and verified writer shutdown. Do not change a frozen endpoint in place. See [FR-019](spec.md) and the [CLI contract](contracts/cli.md).
+
+When new engineering evidence calls readiness into question, supply it once on the same batch in place of plain resume.
+
+```sh
+PYTHONPATH=src:. python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" \
   --run-id "$batch_id" --engineering-context "$note" --json
 ```
 

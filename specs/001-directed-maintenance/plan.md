@@ -10,9 +10,21 @@
 
 Retain the existing directed loop and demonstrated safety invariants. Default to the wanted target, useful internal slices, complete final native invocation and independent ACCEPT. Correct first-use discrepancies in the existing feature: mandatory experimental cutoffs and frozen recipe evolution, then the observed lifecycle/handoff/progress limitations where needed for real use. No new controller, mandatory planner or validation scheduler. The next wanted update tests usefulness.
 
-The [December 14 operating boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14) prioritizes the first useful accepted update and removal of manual message transfer. Continue from the preserved pending turn using the [latest local evidence](research.md#retained-export-and-current-inputs-2026-12-14). Use file-backed export ingestion, verify coexistence, expose actual progress, and carry the known unresolved findings into another IMPLEMENT before premature full validation. App installation, fork-feature evolution, sleep/lid recovery and resource scheduling do not expand this slice. Weekly use and roughly half-day completion are practical targets, not hard caps. See R16 for the measured limits of this correction.
+The [December 14 operating boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14) prioritizes the first useful accepted update and removal of manual message transfer. The December 14 correction started from the preserved pending turn and [local evidence](research.md#retained-export-and-current-inputs-2026-12-14). It covered file-backed export ingestion, coexistence, actual progress and return of unresolved findings to IMPLEMENT before full validation. App installation, fork-feature evolution, sleep/lid recovery and resource scheduling do not expand this slice. Weekly use and roughly half-day completion are practical targets, not hard caps. See R16 for the measured limits of this correction.
 
-### Current T031 execution boundary
+### Operator trial (2026-12-15)
+
+The assisted delivery at `16d786e` on upstream `c617e09` remains the accepted pair. The [F4 correction](research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) is separate from this history. The December 14 recovery plan below describes that earlier delivery.
+
+The next supervised attempt targeted `978d8a8`. Its upstream diff touched 10,368 files and the initial draft reported 137 conflicted paths. This tests a large jump. It cannot tell us whether an ordinary weekly update needs supervision.
+
+On December 15 at 12:57:37 and 12:57:52 UTC, OpenCode reported the same running shell job for the owned session. The session appeared inactive and the directory's running-shell list had no match. The controller had exited with `DIRECTED_WRITER_ACTIVE` after one dispatched IMPLEMENT request and no validation. Neither an empty list nor a cancellation acknowledgement proves exit. Check the exact shell generation, retained job, session messages and owned processes. Preserve the original request, work and authority. Never redispatch that prompt or weaken the writer check.
+
+There is enough feedback to reconsider the interval. No need to finish this jump for research. A [smaller candidate](https://github.com/anomalyco/opencode/compare/c617e0993708983edb469fef5508c0d023507d25...2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491) has ten successive single-parent commits and 89 changed files. Check its value and overlap with the fork before selection. This comparison leaves the existing target unchanged. For a different interval, first reconcile pending work and explicitly retire the unaccepted batch under FR-019. An accepted result instead changes the starting pair.
+
+The next product test is an operator running a wanted update through the public interface while continuing ordinary OpenCode work. Count any custom scripts, agent handoffs or manual repairs needed to finish. Keep SC-005 open until the actual delivery meets its criteria.
+
+### Earlier T031 runtime correction (2026-12-14)
 
 - Preserve ordinary RPC bounds and frozen config; give large native export its own file-backed transport using the existing authenticated loopback/watchdog and receipt semantics. Recover the original prompt with zero new prompt POSTs. Standard-library JSON decoding may still materialize the payload; transport streaming is not a constant-memory parsing claim.
 - Apply the narrower ownership fact consistently across launch, reattach, observation, checkpoint/promotion, retirement and stop. Require a positive owned-process database binding and own writer reconciliation. Unrelated user service/database holders and unrelated jobs remain available. Do not add managed-service attachment, profile copying or a new runtime architecture.

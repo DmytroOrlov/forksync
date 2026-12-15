@@ -8,7 +8,11 @@ and model-assisted engineering.
 
 [v0.2 product and design baseline](docs/v0.2-design.md)
 
-T027–T030 retain their completed engineering results. T031 delivered an assisted accepted local update at `16d786e`. The [current coordinator record](specs/001-directed-maintenance/research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) confirms the context-recovery fix and the independently verified F4 parity-test correction. That test-only correction remains local, ready to include in the next wanted update; the accepted branch and history are preserved. Unassisted usefulness (SC-005) remains to be established in real use. See the [quickstart](specs/001-directed-maintenance/quickstart.md) for the existing execution path, engineering context and progress output.
+T027–T030 retain their completed engineering results. T031 delivered an assisted accepted local update at `16d786e`. The [acceptance record](specs/001-directed-maintenance/research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) confirms the context-recovery fix and the independently verified F4 parity-test correction. That test-only correction remains local, ready to include in the next wanted update; the accepted branch and history are preserved. Unassisted usefulness (SC-005) remains to be established in real use. See the [quickstart](specs/001-directed-maintenance/quickstart.md) for the existing execution path, engineering context and progress output.
+
+**Operator trial, December 15.** The supervised jump to `978d8a8` exposed a pending shell job during IMPLEMENT. The last observed controller exited on HOLD. Preserve the checkout and reconcile the original request before any continuation or change of direction. See the [T031 observation and decision](specs/001-directed-maintenance/plan.md#operator-trial-2026-12-15).
+
+The first independent use can be a smaller wanted update. Pick a manageable interval, let ForkSync carry internal slices and findings, and measure how often the operator must intervene. Completing the large trial is optional. Every delivered update still needs full final validation and independent ACCEPT. See [how to choose the interval and handle a HOLD](specs/001-directed-maintenance/quickstart.md#choosing-the-first-independent-update).
 
 See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [first-use evidence](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13).
 
