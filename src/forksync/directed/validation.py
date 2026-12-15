@@ -133,26 +133,37 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
             elif log_member in members or "app-stability" in seen:
                 gaps.append("stability-server launch has no completed cleanup record")
                 stability_clean = False
-            # A failed selector check occurs after --list cleanup and before
-            # the first pending launch. Require independent start/exit pairs,
-            # intact records and no unaccounted log or stability server.
+            # Pending lanes may never have started. Only recognize guards that
+            # run between commands in the disposable checkout. A generation
+            # check may rewrite tracked output and fail *after* child cleanup.
+            # Neither the guard message nor pending alone proves that boundary.
             stopped_before_launch = False
             if (launch_trace is not None and records_clean and stability is None
                     and receipt.get("status") == "HOLD" and code == exit_code == 1
                     and gaps == ["native execution is not affirmatively complete"]
                     and isinstance(pending, list) and pending and all(isinstance(x, str) and x for x in pending)
                     and len(set(pending)) == len(pending) and not seen.intersection(pending)
-                    and receipt.get("error") == "Baseline exclusion selector no longer matches: " + pending[0]
-                    and commands[-1]["id"] == pending[0] + "-inventory" and commands[-1]["argv"][-1] == "--list"
-                    and commands[-1]["exit"] == 0 and commands[-1].get("ok") is True
+                    and all(not any(ch in label for ch in "\r\n") for label in (*seen, *pending))
                     and {name for name in members if name.startswith("logs/")} == {c["log"] for c in commands}):
+                last = commands[-1]
+                inventory_stop = (
+                    receipt.get("error") == "Baseline exclusion selector no longer matches: " + pending[0]
+                    and last["id"] == pending[0] + "-inventory" and last["argv"][-1] == "--list"
+                    and last["exit"] == 0 and last.get("ok") is True)
+                source_stop = (
+                    receipt.get("error") == "Native command changed tracked source: " + last["id"]
+                    and last["exit"] != 0 and last.get("test_ok") is False and last.get("ok") is False
+                    and len({c["log"] for c in commands}) == len(commands)
+                    and all(c["log"].startswith("logs/") and type(c.get("test_ok")) is bool
+                            and type(c.get("ok")) is bool for c in commands))
                 lines = []
                 for command in commands:
                     label = command["id"]
                     lines.extend([f"[{label}] starting",
                                   f"[{label}] exit={command['exit']} test_ok={command.get('test_ok')} ok={command.get('ok')}"])
-                lines.append("HOLD: " + receipt["error"])
-                stopped_before_launch = launch_trace == ("\n".join(lines) + "\n").encode()
+                if inventory_stop or source_stop:
+                    lines.append("HOLD: " + receipt["error"])
+                    stopped_before_launch = launch_trace == ("\n".join(lines) + "\n").encode()
             result["cleanup_verified"] = bool(
                 records_clean and stability_clean and (stopped_before_launch if launch_trace is not None else pending == [])
                 and receipt.get("source") == {"head": commit, "tree": tree}
@@ -165,7 +176,7 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
     return result
 
 
-def reconcile_inventory_stop(controller, intent, receipt):
+def reconcile_validation_stop(controller, intent, receipt):
     """Prove cleanup only. The original incomplete run remains ineligible."""
     if (receipt["execution_complete"] or receipt["exit_code"] != 1 or not receipt["archive"]
             or receipt["gaps"] != ["native execution is not affirmatively complete",

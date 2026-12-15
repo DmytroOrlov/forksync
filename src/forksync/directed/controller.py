@@ -21,7 +21,7 @@ from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
-from .validation import applicable_references, execute_recipe, reconcile_inventory_stop
+from .validation import applicable_references, execute_recipe, reconcile_validation_stop
 
 
 INIT_OPERATIONS = {"destination_init", "draft", "activate"}
@@ -1031,8 +1031,8 @@ class Controller:
         if receipt["receipt_id"] != pending["effect_id"]:
             hold("DIRECTED_VALIDATION_STALE", "receipt belongs to a different effect")
         if not receipt["writers_reconciled"]:
-            if reconcile_inventory_stop(self, pending["intent"], receipt):
-                self.progress("inventory stopped before lane launch, cleanup verified, returning to IMPLEMENT")
+            if reconcile_validation_stop(self, pending["intent"], receipt):
+                self.progress("validation stopped between commands, cleanup verified, returning to IMPLEMENT")
                 self.complete(pending, "implement", dict(receipt=self.details["validation_ref"], exit_code=1,
                               execution_complete=False, cleanup_trace=receipt["stderr"], writers_reconciled=True))
                 return

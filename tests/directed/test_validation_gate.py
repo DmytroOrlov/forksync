@@ -180,7 +180,7 @@ class ValidationGateTests(unittest.TestCase):
                                        pending=["browser", "browser-inventory" if scenario == "overlap" else "later"]),
                     actual_exit=1, trace=("[unknown] starting\n" if scenario == "unpaired" else "") + trace)
                 self.assertEqual(f.command("init")[0], 1)
-                with patch.object(controller, "reconcile_inventory_stop", return_value=False):
+                with patch.object(controller, "reconcile_validation_stop", return_value=False):
                     code, held = f.command("run")
                 self.assertEqual(code, 3, held)
                 self.assertEqual(held["blocker"]["code"], "DIRECTED_VALIDATION_WRITER_UNKNOWN")
@@ -207,6 +207,60 @@ class ValidationGateTests(unittest.TestCase):
                     self.assertEqual(code, 3, result)
                     self.assertEqual(result["pending_effect"], held["pending_effect"])
                     self.assertEqual(result["last_validation"], prior)
+                    self.assertFalse(f.native.calls)
+
+    def test_generated_drift_recovers_only_a_proven_stop_before_the_next_command(self):
+        from tests.support.directed_fixture import implement
+
+        message = "Native command changed tracked source: generated"
+        stopped = "[generated] starting\n[generated] exit=1 test_ok=False ok=False\nHOLD: "
+        for problem in (None, "unpaired", "other_lane", "overlap", "cleanup", "bad_log", "live", "unchanged"):
+            with self.subTest(problem=problem), DirectedFixture(conflict=False, skip=True) as f:
+                error = message if problem != "other_lane" else message + "-other"
+                f.write_profile(
+                    command_patch=dict(id="generated", exit=1, test_ok=False, ok=False,
+                                       cleanup_errors=["writer"] if problem == "cleanup" else []),
+                    receipt_patch=dict(status="HOLD", exit=1, error=error, all_selected_commands_green=False,
+                                       pending=["generated" if problem == "overlap" else "later"]),
+                    actual_exit=1, corrupt_command_log=problem == "bad_log",
+                    trace=("[later] starting\n" if problem == "unpaired" else "") + stopped + error)
+                self.assertEqual(f.command("init")[0], 1)
+                with patch.object(controller, "reconcile_validation_stop", return_value=False):
+                    code, held = f.command("run")
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], "DIRECTED_VALIDATION_WRITER_UNKNOWN")
+                prior = held["last_validation"]
+
+                def repair(state):
+                    self.assertEqual(state["latest_validation"]["receipt_id"], prior["receipt_id"])
+                    self.assertFalse(state["latest_validation"]["execution_complete"])
+                    self.assertEqual(state["latest_validation"]["exit_code"], 1)
+                    self.assertEqual(state["budget"]["validation_runs"], 1)
+                    self.assertEqual(f.destination(), f.f0)
+                    f.write_profile()
+                    return implement(state, changes={} if problem == "unchanged" else {"feature.txt": b"regenerated"})
+
+                f.native.steps.extend([repair, review])
+                if problem == "live":
+                    with patch("forksync.directed.validation.group_gone", return_value=False):
+                        code, result = f.command("resume")
+                else:
+                    code, result = f.command("resume")
+                if problem is None:
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result["consumption"]["validation_runs"], 2)
+                    self.assertNotEqual(result["last_validation"]["candidate_tree"], prior["candidate_tree"])
+                    self.assertEqual([t["role"] for t in f.batch()["details"]["turns"]], ["implement", "accept"])
+                elif problem == "unchanged":
+                    self.assertEqual(code, 3, result)
+                    self.assertEqual(result["blocker"]["code"], "DIRECTED_NO_PROGRESS")
+                    self.assertEqual(result["consumption"]["validation_runs"], 1)
+                    self.assertEqual(f.destination(), f.f0)
+                else:
+                    self.assertEqual(code, 3, result)
+                    self.assertEqual(result["pending_effect"], held["pending_effect"])
+                    self.assertEqual(result["last_validation"], prior)
+                    self.assertEqual(f.destination(), f.f0)
                     self.assertFalse(f.native.calls)
 
     def test_unknown_native_cleanup_keeps_original_effect_and_blocks_retry(self):

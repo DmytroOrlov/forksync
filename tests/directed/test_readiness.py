@@ -25,6 +25,75 @@ def investigate(state):
 
 
 class ReadinessTests(unittest.TestCase):
+    def test_content_only_evidence_between_implementation_slices(self):
+        for tool in ("read", "shell"):
+            with self.subTest(tool=tool), DirectedFixture() as fixture:
+                self.assertEqual(fixture.command("init")[0], 1)
+
+                def native_content():
+                    if len(fixture.native.calls) != 1:
+                        return
+                    inputs = {"path": "feature.txt"} if tool == "read" else {"command": "cat feature.txt"}
+                    call = fixture.native.calls[-1]
+                    parts = fixture.native.history[call["sessionID"]][-2]["content"]
+                    content = [dict(type="text", text="private feature output")]
+                    meta = {}
+                    if tool == "shell":
+                        meta = dict(exit=1, status="exited")
+                        content.append(dict(type="text", text="Exit code: 1"))
+                    parts.insert(0, dict(type="tool", id="observed", name=tool, state=dict(
+                        status="completed", input=inputs, content=content, metadata=meta)))
+
+                def repair(state):
+                    self.assertEqual(state["budget"]["validation_runs"], 0)
+                    entry, = json.loads(Path(state["history"]).read_text())
+                    check, = json.loads(Path(entry["focused_commands"]).read_text())["commands"]
+                    if tool == "read":
+                        self.assertIn("output_sha256", check)
+                        self.assertNotIn("private feature output", str(check))
+                    else:
+                        self.assertEqual(check["output"], "private feature output")
+                        self.assertEqual((check["exit_scope"], check["exit_code"]), ("shell", 1))
+                        self.assertIsNone(check["child_exit_code"])
+                    return implement(state, changes={"feature.txt": b"resolved\n"})
+
+                fixture.native.after_post = native_content
+                fixture.native.steps.extend([investigate, repair, review])
+                code, result = fixture.command("run")
+                self.assertEqual(code, 0, result.get("blocker"))
+                self.assertEqual(result["consumption"]["validation_runs"], 1)
+                self.assertEqual([t["role"] for t in fixture.batch()["details"]["turns"]],
+                                 ["implement", "implement", "accept"])
+
+    def test_native_notices_and_unrelated_parts_do_not_make_progress(self):
+        from types import SimpleNamespace
+        from forksync.directed.results import focused_command_outcomes
+        from forksync.runtime.session import ToolEvent
+
+        event = ToolEvent("id", "shell", "completed", input={"command": "check"})
+        observation = SimpleNamespace(assistant_message_ids=("current",), tool_events=(event,))
+
+        def capture(content, *, msg="current", call="id", command="check", meta=None):
+            state = dict(status="completed", input={"command": command}, content=content,
+                         metadata=dict(exit=1) if meta is None else meta)
+            part = dict(type="tool", name="shell", id=call, state=state)
+            return focused_command_outcomes(dict(messages=[dict(id=msg, content=[part])]), observation, "shell")
+
+        text = dict(type="text", text="meaningful")
+        for content in (None, [], [None], [dict(type="file", uri="private")],
+                        [dict(type="text", text=" ")], [dict(type="text", text="Exit code: 1")],
+                        [dict(type="text", text="(no output)"), dict(type="text", text="Exit code: 1")],
+                        [dict(type="text", text="(no output, exit code 0)")]):
+            check, = capture(content)
+            self.assertIsNone(check["output"])
+            self.assertEqual(check["exit_code"], 1)
+        for mismatch in (dict(msg="old"), dict(call="other"), dict(command="other")):
+            self.assertEqual(capture([text], **mismatch), [])
+        self.assertEqual(capture([text], meta={"status": "running"}), [])
+        check, = capture([text], meta={})
+        self.assertIsNone(check["exit_code"])
+        self.assertIsNone(check["child_exit_code"])
+
     def test_source_read_between_slices_keeps_checkpoint_and_one_final_profile(self):
         with DirectedFixture() as fixture:
             self.assertEqual(fixture.command("init")[0], 1)

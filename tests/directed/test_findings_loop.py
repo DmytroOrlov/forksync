@@ -9,6 +9,75 @@ FINDING = dict(id="F1", requirement="Preserve fork behavior", owner="feature.txt
 
 
 class FindingsLoopTests(unittest.TestCase):
+    def test_proposal_contract_in_both_prompts_and_checkpoint_recovery(self):
+        from pathlib import Path
+        from forksync.directed.state import read_evidence
+
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def malformed(state):
+                result, changes = implement(state, changes={"feature.txt": b"resolved\n"})
+                return dict(result, knowledge_proposals={"lessons": "Unexpected key"}), changes
+
+            fixture.native.steps.append(malformed)
+            code, held = fixture.command("run")
+            self.assertEqual(code, 3)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_RESULT_INCOMPLETE")
+            self.assertIn("knowledge_proposals", held["blocker"]["message"])
+            self.assertIsNone(held["pending_effect"])
+            self.assertEqual(held["consumption"]["validation_runs"], 0)
+            self.assertEqual(fixture.destination(), fixture.f0)
+            prior = fixture.batch()["details"]["turns"][0]
+            self.assertEqual(prior["status"], "incomplete")
+
+            def repair(state):
+                self.assertEqual(state["current_checkpoint"], held["current_checkpoint"]["commit"])
+                self.assertEqual(Path(state["previous_implementation"]).read_bytes(), read_evidence(prior["report"]))
+                result, changes = implement(state)
+                return dict(result, knowledge_proposals={"keepers": "Retain the behavior"}), changes
+
+            fixture.native.steps.extend([repair, review])
+            code, done = fixture.command("resume")
+            self.assertEqual(code, 0, done)
+            self.assertEqual(done["consumption"]["validation_runs"], 1)
+            details = fixture.batch()["details"]
+            self.assertEqual(details["turns"][0], prior)
+            self.assertEqual([t["role"] for t in details["turns"]], ["implement", "implement", "accept"])
+            self.assertEqual(len({call["id"] for call in fixture.native.calls}), 3)
+            self.assertEqual(details["pending_knowledge"], [
+                {"turn_id": details["turns"][1]["turn_id"], "proposals": {"keepers": "Retain the behavior"}}
+            ])
+            for turn in details["turns"][1:]:
+                prompt = read_evidence(turn["prompt"]).decode()
+                for phrase in ('"knowledge_proposals": {}', '"keepers"', '"seams"', "non-empty string"):
+                    self.assertIn(phrase, prompt)
+
+    def test_reject_bad_proposals_in_either_role_without_relaxing_result_checks(self):
+        from forksync.directed.results import IMPLEMENT, ACCEPT, parse_result
+        from forksync.directed.state import canonical
+        from forksync.outcomes import Hold
+
+        candidate = {"commit": "a" * 40, "tree": "b" * 40}
+        for role, result in (
+            ("implement", dict(IMPLEMENT, status="ready_for_acceptance")),
+            ("accept", review({"final_candidate": candidate, "review_purpose": "final"})),
+        ):
+            invocation = dict(role=role, candidate=candidate, purpose="final", result_schema_version=result["schema_version"])
+
+            def parse(proposals):
+                text = "\x60\x60\x60json\n" + canonical(dict(result, knowledge_proposals=proposals)) + "\n\x60\x60\x60"
+                return parse_result(text, invocation, set())
+
+            for proposals in (None, [], "text", {"contract": "override"}, {"keepers": []},
+                              {"seams": {}}, {"keepers": " "}, {"seams": "a\0b"}):
+                with self.subTest(role=role, proposals=proposals), self.assertRaises(Hold) as error:
+                    parse(proposals)
+                self.assertEqual(error.exception.code, "DIRECTED_RESULT_INCOMPLETE")
+                self.assertIn("knowledge_proposals", error.exception.message)
+            for proposals in ({}, {"seams": "new owner"}, {"keepers": "a", "seams": "b"}):
+                self.assertEqual(parse(proposals)["knowledge_proposals"], proposals)
+
     def test_initial_skip_does_not_skip_repair_and_only_independent_closure_counts(self):
         for close in (False, True):
             with self.subTest(close=close), DirectedFixture(conflict=False, skip=True) as fixture:

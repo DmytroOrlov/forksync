@@ -10,6 +10,13 @@ from .config import LOCATOR, shape, string, strings
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json
 from .validation import applicable_references
 
+# The empty object in the result example cannot show which proposal keys are valid.
+PROPOSAL_RULE = (
+    'Use "knowledge_proposals": {} when there are no proposals. Otherwise use a JSON object '
+    'with one or both keys "keepers" and "seams" only. Each value must be one non-empty string. '
+    'Combine multiple notes for a key in that string. Do not use arrays or nested objects.'
+)
+
 IMPLEMENT = {
     "schema_version": "forksync-implement-result/1", "status": "ready_for_acceptance|continue|hold",
     "summary": "non-empty", "remaining_obligations": [], "findings_addressed": [],
@@ -46,9 +53,12 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
         shape(value, " ".join(schema))
         if value["schema_version"] != schema["schema_version"] or expected != schema["schema_version"]:
             raise ValueError("result schema version differs")
-        proposals = shape(value["knowledge_proposals"], "", "keepers seams")
-        for proposal in proposals.values():
-            string(proposal)
+        try:
+            proposals = shape(value["knowledge_proposals"], "", "keepers seams")
+            for proposal in proposals.values():
+                string(proposal)
+        except ValueError as exc:
+            raise ValueError(PROPOSAL_RULE) from exc
         if role == "implement":
             string(value["summary"])
             strings(value["remaining_obligations"])
@@ -143,6 +153,26 @@ def publish_inputs(repository, previous, desired):
     check_locator(repository, desired)
 
 
+def _native_text(content, *, shell, metadata):
+    """OpenCode puts read and shell results in ToolStateCompleted.content."""
+    if not isinstance(content, list) or not content:
+        return None
+    # Shell sends the capture first and a separate exit/timeout notice last.
+    # A read may include attachments. Never copy file URIs into the receipt.
+    blocks = content[:1] if shell else content
+    text = "\n".join(block["text"] for block in blocks
+                     if isinstance(block, dict) and block.get("type") == "text"
+                     and isinstance(block.get("text"), str))
+    if not text.strip():
+        return None
+    if shell and (metadata.get("status") == "running" or metadata.get("timeout") or metadata.get("killed")
+                  or text.strip() in {"(no output)", "(no output, exit code 0)",
+                                      "Shell command output is no longer available."}
+                  or text.startswith("Exit code: ")):
+        return None
+    return text
+
+
 def focused_command_outcomes(export, observation, shell_action):
     """A native tool status alone says nothing about the command's exit."""
     commands = []
@@ -171,6 +201,8 @@ def focused_command_outcomes(export, observation, shell_action):
             metadata = state.get("metadata")
             metadata = metadata if isinstance(metadata, dict) else {}
             output = state.get("output") or metadata.get("output") or state.get("error")
+            if not output and event.status == "completed":
+                output = _native_text(state.get("content"), shell=event.name == shell_action, metadata=metadata)
             item = dict(call_id=call_id, assistant_message_id=info["id"], tool=event.name)
             if event.name != shell_action:
                 # Retain attribution without publishing arbitrary file contents.
@@ -396,6 +428,7 @@ def build_invocation(controller, role, turn_id, binding):
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"
             f"{candidate_name}\nBatch state: {LOCATOR}\n"
             f"{coverage_guidance}"
+            f"{PROPOSAL_RULE}\n"
             f"Respond normally, then end with exactly one fenced JSON object\n{schema}\nNo text after it.\n")
     prompt = controller.store.receipt(batch["batch_id"], text.encode(), "md")
     return dict(turn_id=turn_id, role=role, purpose=purpose, scope=scope, candidate=candidate,
