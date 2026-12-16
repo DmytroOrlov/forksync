@@ -7,7 +7,7 @@ from ..outcomes import ForksyncError
 from .config import DirectedConfig
 from .controller import _interrupt_event, _lock, drive_batch, init_batch, retire_batch, status
 from .native import probe_runtime
-from .state import DirectedStore, state_directory
+from .state import DirectedStore, hold, state_directory
 
 
 def register(subparsers):
@@ -17,8 +17,14 @@ def register(subparsers):
         parser = commands.add_parser(name)
         parser.add_argument("--checkout", required=True)
         parser.add_argument("--json", dest="json_output", action="store_true")
-        if name in {"probe", "init", "run", "resume"}:
-            parser.add_argument("--config", required=True)
+        if name in {"probe", "init", "resume"}:
+            parser.add_argument("--config", required=name != "resume")
+        if name == "run":
+            source = parser.add_mutually_exclusive_group(required=True)
+            source.add_argument("--config")
+            source.add_argument("--target", metavar="COMMIT", help="start a fresh update from the accepted pair")
+            parser.add_argument("--engineering-context", metavar="PATH")
+            parser.add_argument("--scope", help="authorize this update under the full fork contract, local delivery only")
         if name == "retire":
             parser.add_argument("--run-id", required=True)
             parser.add_argument("--reason", required=True)
@@ -50,6 +56,11 @@ def _handle(args, interrupted=None):
                                  check_legacy=lambda lock, repo: check_legacy_effects(lock, _state_path(None)))
             if payload["status"] == "active":
                 payload["status"] = "partial"
+        elif name == "run" and args.target is not None:
+            payload = init_batch(args.checkout, None, target=args.target, scope=args.scope,
+                                 engineering_context=args.engineering_context, interrupted=interrupted)
+        elif name == "run" and (args.scope is not None or args.engineering_context is not None):
+            hold("DIRECTED_CONFIG_INVALID", "--scope and initial --engineering-context require --target")
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, interrupted=interrupted, run_id=getattr(args, "run_id", None),
                                   recover_prompt=getattr(args, "recover_prompt", None),

@@ -71,6 +71,18 @@ forksync directed retire --checkout "$checkout" --run-id "$batch_id" --reason "$
 If retirement is pending, reconcile the reported blocker and repeat that exact command. Preserve unknown files and all refs. A stop request alone cannot prove shutdown. Check for `retired/done` and the recorded reason before separately authorizing init. Init keeps the same project, destination and U0/F0, even if no accepted row exists. Omit instruction overrides to use IMPLEMENT v4 and ACCEPT v2. No model, validation or promotion runs during retirement.
 
 ## C. First real migration (product usefulness, SC-005)
+### Repeat maintenance
+
+Use this after an accepted green update with the checkout clean at that tip. The target must be a locally available full commit ID descending from the accepted upstream. Supplying scope authorizes local delivery after the normal gate. Include any mandatory baseline repair in this text. When a verified correction already exists, pass its engineering note with `--engineering-context PATH` so both roles can reuse the evidence.
+
+```sh
+forksync directed run --checkout "$FORK_CHECKOUT" --target "$TARGET" --scope "$APPROVED_SCOPE"
+```
+
+The controller uses the accepted batch's profile, effective role bindings, executable, configuration, validation settings and limits. It reads the tracked knowledge and recipe at the accepted fork. It creates a new work branch and starts IMPLEMENT. No new JSON, archive transfer or separate init is required. For changed settings, additional reference inputs, exceptions, a different interval policy or a nonzero baseline result, use explicit configuration.
+
+If interrupted, inspect `forksync directed status --checkout "$FORK_CHECKOUT"`. For a recoverable repeat batch use `forksync directed resume --checkout "$FORK_CHECKOUT" --run-id "$BATCH_ID"`. Repeating run with a new target cannot replace unresolved work. Retiring another batch remains a separate operator decision.
+
 ### Choosing the first independent update
 
 Start from the latest accepted pair. Choose a wanted target T and normally use E = T. Inspect the actual diff, fork overlap and structural moves before freezing it. Around ten adjacent commits can be a useful first comparison. Select an earlier E only for a demonstrated feasibility reason or separate product value. Avoid turning every ten commits into a separate acceptance cycle.

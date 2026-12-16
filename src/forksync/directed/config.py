@@ -112,6 +112,7 @@ def process_limits(runtime):
 @dataclass(frozen=True)
 class DirectedConfig:
     data: dict
+    repeat_from: str | None = None
 
     @property
     def limits(self):
@@ -120,14 +121,68 @@ class DirectedConfig:
     @classmethod
     def load(cls, path, repository, accepted=None, *, frozen=None):
         try:
-            return cls(_load(path, repository, accepted, frozen))
+            source = external(str(Path(path).absolute()), repository.checkout)
+            return cls(_load(unique_json(protected_bytes(source)), repository, accepted, frozen))
         except (OSError, ValueError, TypeError, KeyError, OverflowError, ForksyncError) as exc:
             hold("DIRECTED_CONFIG_INVALID", str(exc), "supply the exact qualified directed configuration")
 
+    @classmethod
+    def repeat(cls, repository, store, accepted, latest, target, scope):
+        """Build a new qualification from the accepted run, even after a retired experiment."""
+        if not scope or not scope.strip():
+            hold("DIRECTED_SCOPE_REQUIRED", "supply --scope for the new target")
+        try:
+            source = string(accepted["batch_id"], r"b-[0-9a-f]{32}")
+            prior = store.batch(source)
+            if (not prior or prior["status"] != "accepted" or prior["next_operation"] != "done"
+                    or prior["project_id"] != latest["project_id"] or accepted["project_id"] != prior["project_id"]):
+                raise ValueError("accepted history is missing or inconsistent")
+            auth, details = prior["authority"], prior["details"]
+            config = unique_json(canonical(auth["config"]))
+            upstream, fork = accepted["accepted_upstream"], accepted["accepted_fork"]
+            tree = repository.tree_of(string(fork, OID))
+            if (config["endpoint"] != upstream or config["project_id"] != prior["project_id"]
+                    or config["destination_branch"] != latest["authority"]["config"]["destination_branch"]
+                    or details["final_candidate"] != dict(commit=fork, tree=tree, parent=upstream)):
+                raise ValueError("accepted pair differs from the recorded delivery")
+            receipt_ref = details["validation_ref"]
+            directory = store.root / "receipts" / source
+            if Path(receipt_ref["path"]) != directory / (string(receipt_ref["sha256"], SHA256) + ".json"):
+                raise ValueError("unexpected retained validation location")
+            receipt = unique_json(read_evidence(receipt_ref))
+            effect = store.effect(receipt["receipt_id"])
+            if (not effect or effect["batch_id"] != source or effect["kind"] != "validation"
+                    or effect["status"] != "completed" or effect["intent"]["validation_receipt"] != details["validation_ref"]
+                    or receipt != details["last_validation"] or receipt["batch_id"] != source
+                    or (receipt["candidate_commit"], receipt["candidate_tree"], receipt["parent"]) != (fork, tree, upstream)
+                    or receipt["execution_complete"] is not True or receipt["writers_reconciled"] is not True
+                    or receipt["gaps"] or type(receipt["exit_code"]) is not int or receipt["exit_code"] != 0):
+                raise ValueError("repeat use requires complete green evidence for this accepted fork")
+            archive = receipt["archive"]
+            if Path(archive["path"]) != directory / (string(archive["sha256"], SHA256) + ".zip"):
+                raise ValueError("unexpected retained archive location")
+            reference = dict(archive, id=receipt["receipt_id"], candidate_commit=fork, candidate_tree=tree)
+            pair = dict(accepted_upstream=upstream, accepted_fork=fork, endpoint=target)
+            qualification = dict(pair, reference_receipt_ids=[reference["id"]], approved_scope=scope)
+            config["validation"]["policy"] = dict(reference_receipts=[reference], qualification=qualification,
+                                                    allow_inherited_preexisting=False)
+            config.update(pair, ultimate_target=target, work_branch=None, skip_implement=False)
+            # The new command selects the current packaged instructions. Never inherit a prior exception or note.
+            config.pop("instructions", None)
+            for change in details["amendments"]:
+                config["runtime"][change["role"]] = change["new"]
+            data = _load(config, repository, accepted, None, retained=reference)
+            for key in ("profile", "executable", "config_dir"):
+                if data["runtime"][key] != auth["config"]["runtime"][key]:
+                    raise ValueError(f"runtime {key} changed")
+            return cls(data, source)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            hold("DIRECTED_REUSE_INVALID", str(exc), "inspect the accepted inputs or provide an explicit configuration")
 
-def _load(path, repository, accepted, frozen):
+
+def _load(data, repository, accepted, frozen, *, retained=None):
     checkout = repository.checkout
-    data = shape(unique_json(protected_bytes(external(str(Path(path).absolute()), checkout))),
+    data = shape(data,
                  "schema_version project_id checkout endpoint destination_branch knowledge validation runtime",
                  "limits accepted_upstream accepted_fork ultimate_target work_branch instructions skip_implement")
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:
@@ -177,7 +232,9 @@ def _load(path, repository, accepted, frozen):
             string(entry[key], OID)
         string(entry["sha256"], SHA256)
         known = frozen_references.get(entry["id"], {})
-        entry["path"] = external(entry["path"], checkout, frozen=known.get("path"))
+        # Only an internally selected receipt may live under the checkout's Git directory.
+        if entry is not retained:
+            entry["path"] = external(entry["path"], checkout, frozen=known.get("path"))
     qualification = shape(policy["qualification"],
                           "accepted_upstream accepted_fork endpoint reference_receipt_ids approved_scope",
                           "endpoint_applicable_reference_ids")
@@ -258,7 +315,7 @@ def tracked_text(repository, commit, path):
     return data
 
 
-def freeze(config, repository, path):
+def freeze(config, repository, path, *, store=None):
     from .validation import extract_archive
 
     values = config.data
@@ -316,6 +373,17 @@ def freeze(config, repository, path):
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      recipe_evolution=True, recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, references=references)
+    if config.repeat_from:
+        prior = store.batch(config.repeat_from)
+        recorded = prior["details"]["last_validation"]
+        reference = references[recorded["receipt_id"]]
+        if (reference["exit_code"] != 0 or recipe["sha256"] != recorded["recipe_sha256"]
+                or reference["recipe_sha256"] != recipe["sha256"]):
+            raise ValueError("accepted recipe or exit differs from its native archive")
+        if ({k: v["sha256"] for k, v in runtime_files.items()} !=
+                {k: v["sha256"] for k, v in prior["authority"]["runtime_files"].items()}):
+            raise ValueError("runtime configuration changed since acceptance")
+        authority["repeat_from"] = config.repeat_from
     write_once(path / "authority.json", canonical(authority).encode())
     return authority
 

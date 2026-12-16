@@ -35,7 +35,7 @@ def _lock(checkout):
     })
 
 
-def _config_for_init(path, repository, store):
+def _config_for_init(path, repository, store, *, target=None, scope=None):
     latest = store.batch()
     if latest and (latest["status"] not in {"accepted", "retired"} or latest["next_operation"] != "done"):
         pending = store.pending()
@@ -43,6 +43,10 @@ def _config_for_init(path, repository, store):
             hold("DIRECTED_RETIRE_PENDING", "retirement is pending", RETIRE_RETRY)
         hold("DIRECTED_BATCH_EXISTS", "an existing directed batch needs reconciliation", "use directed resume")
     accepted = store.accepted(latest["project_id"]) if latest else None
+    if target is not None:
+        if not accepted or store.pending():
+            hold("DIRECTED_ACCEPTED_REQUIRED", "repeat use requires a completed local acceptance and no pending effect")
+        return DirectedConfig.repeat(repository, store, accepted, latest, target, scope), latest
     if latest and latest["status"] == "retired" and accepted is None:
         # The first batch has no accepted row. Its frozen U0 still binds later init.
         accepted = latest["authority"]["config"]
@@ -55,8 +59,18 @@ def _config_for_init(path, repository, store):
     return config, latest
 
 
-def init_batch(checkout, config_path, *, check_legacy=None):
-    with _interrupt_event() as interrupted, _lock(checkout) as lock:
+def _read_context(engineering_context):
+    path = Path(engineering_context).resolve(strict=True)
+    data = path.read_bytes()
+    if not data.decode("utf-8").strip() or b"\0" in data:
+        hold("DIRECTED_CONTEXT_INVALID", "engineering context must be nonempty UTF-8 text")
+    return path, data
+
+
+def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=None,
+               engineering_context=None, interrupted=None):
+    signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
+    with signals as interrupted, _lock(checkout) as lock:
         repository = GitRepository.open(lock.layout.checkout)
         if check_legacy is None:
             from ..cli import _state_path, check_legacy_effects
@@ -65,7 +79,7 @@ def init_batch(checkout, config_path, *, check_legacy=None):
             check_legacy(lock, repository)
         with DirectedStore(lock.layout, lock=lock) as store:
             native.require_probe_cleanup(repository.layout)
-            config, previous = _config_for_init(config_path, repository, store)
+            config, previous = _config_for_init(config_path, repository, store, target=target, scope=scope)
             values = config.data
             fork, upstream = values["accepted_fork"], values["accepted_upstream"]
             for key in ("accepted_fork", "accepted_upstream", "endpoint", "ultimate_target"):
@@ -95,16 +109,27 @@ def init_batch(checkout, config_path, *, check_legacy=None):
                                           observation.branch, fork, observation.branch, fork)
             repository.verify_admission(lock, starting, require_clean=True)
             try:
-                authority = freeze(config, repository, store.root / "inputs" / batch_id)
+                authority = freeze(config, repository, store.root / "inputs" / batch_id, store=store)
             except (OSError, ValueError, TypeError, KeyError, SyntaxError) as exc:
                 hold("DIRECTED_FREEZE_FAILED", str(exc))
             details = dict(initial_branch=observation.branch, initial_destination=destination_tip,
                            destination_expected=fork, work_branch=work, visible=visible, findings={}, turns=[],
                            checkpoints=[], sessions={}, session_history=[], amendments=[], pending_knowledge=[],
                            runtime=None, consumption={"turns": 0, "validation_runs": 0, "active_seconds": 0.0})
+            if engineering_context is not None:
+                path, data = _read_context(engineering_context)
+                details["engineering_context"] = {
+                    digest(data): dict(batch_id=batch_id, source=str(path), receipt=store.receipt(batch_id, data, "md"))
+                }
+            if target is not None and interrupted():
+                hold("DIRECTED_INTERRUPTED", "stopped before creating a new batch")
             batch = store.create(batch_id, authority, details)
             controller = Controller(repository, lock, store, batch, interrupted)
-            return controller.drive(initializing=True)
+            if target is None:
+                return controller.drive(initializing=True)
+            # Keep the lock and stop signal across activation and the first prompt.
+            with controller.progress:
+                return controller.drive()
 
 
 @contextmanager
@@ -240,7 +265,12 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
             hold("DIRECTED_PROFILE_BINDING_MISSING", "the active batch predates explicit native profile binding",
                  "retain the original batch and reconcile its recorded runtime and effects with the operator")
         pair = {key: frozen[key] for key in ("accepted_upstream", "accepted_fork")}
-        config = DirectedConfig.load(config_path, repository, pair, frozen=frozen)
+        if config_path is None:
+            if run_id != batch["batch_id"] or not batch["authority"].get("repeat_from"):
+                hold("DIRECTED_CONFIG_REQUIRED", "supply --config or the exact --run-id for a --target batch")
+            config = DirectedConfig(frozen)
+        else:
+            config = DirectedConfig.load(config_path, repository, pair, frozen=frozen)
         if config.data != frozen:
             # An explicit replacement may also be reflected in the caller's config.
             amended = unique_json(canonical(frozen))
@@ -251,10 +281,7 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
             if config.data != amended:
                 hold("DIRECTED_CONFIG_DRIFT", "resume configuration differs from its frozen authority")
         if engineering_context is not None:
-            path = Path(engineering_context).resolve(strict=True)
-            data = path.read_bytes()
-            if not data.decode("utf-8").strip() or b"\0" in data:
-                hold("DIRECTED_CONTEXT_INVALID", "engineering context must be nonempty UTF-8 text")
+            path, data = _read_context(engineering_context)
             notes = controller.details.get("engineering_context", {})
             if digest(data) not in notes:
                 if batch["status"] == "accepted":
