@@ -231,6 +231,17 @@ class DirectedStore:
         effect["intent"] = unique_json(effect.pop("intent_json"))
         return effect
 
+    def latest_launch(self, batch_id):
+        # A replacement launch is journaled inside its session or prompt effect.
+        row = self.db.execute("""
+            SELECT effect_id FROM effects WHERE batch_id=? AND status='completed'
+            AND (kind='runtime_start' OR json_type(intent_json, '$.reopen.runtime')='object')
+            ORDER BY rowid DESC LIMIT 1
+        """, (batch_id,)).fetchone()
+        if not row:
+            hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "no completed launch for this batch")
+        return self.effect(row["effect_id"])
+
     def effect(self, effect_id):
         row = self.db.execute("SELECT * FROM effects WHERE effect_id=?", (effect_id,)).fetchone()
         if row is None:

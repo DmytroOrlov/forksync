@@ -15,6 +15,7 @@ legacy behavior for other repositories.
 | `forksync directed init --config <directed.json> --checkout <path> [--json]` | Acquire `RepositoryLock`, validate config+identities+ancestry (`verify_endpoint_interval`), freeze authority, snapshot knowledge at F0, `prepare_validation` at F0, create/verify destination at F0, run `prepare_draft`+provisional+retentions, activate work branch. No model dispatch. Refuses a new batch if a non-terminal batch exists; after accepted completion or explicit safe retirement, use the verified starting pair. Resume can finish interrupted init. Validate all identities and material prerequisites before mutating refs. |
 | `forksync directed run --config <directed.json> --checkout <path> [--json]` | Drive the batch loop (reconcile pending effect first): IMPLEMENT → checkpoint → useful continuation or final readiness → shape → full validation → ACCEPT → (findings→IMPLEMENT loop \| promotion). Stops at `accepted`, `hold`, or an explicit operator cap. |
 | `forksync directed resume --config <directed.json> --checkout <path> [--run-id <id>] [--engineering-context PATH] [--replace-model implement=<provider/id#variant>] [--replace-model accept=...] [--json]` | Same code path as `run` after reconciling the pending effect. Config must match frozen authority except explicit model replacement, which is recorded as an amendment and creates a fresh session for that role. |
+| `forksync directed resume --config <directed.json> --checkout <path> --run-id <batch> --recover-prompt <effect-id> [--confirm-reboot] [--json]` | Reconcile only this acknowledged IMPLEMENT and its own checkpoint under the repository lock. No model or context amendment. Return partial (1) or HOLD (3). |
 | `forksync directed status --checkout <path> [--json]` | Read-only action report: batch, accepted pair, endpoint/target, destination tip vs expected, current checkpoint, final candidate, pending effect, open findings count, last validation summary (complete-nonzero vs incomplete distinguished), consumption, blocker/next action. If the lock is held by another process, reports the recorded owner without acquiring. |
 | `forksync directed interrupt --checkout <path> [--json]` | Signal only the verified lock owner (process start + uid re-checked, as in legacy `interrupt`). Never mutates state itself; the running controller reconciles. |
 | `forksync directed retire --checkout <path> --run-id <exact-current-batch-id> --reason <nonempty-operator-reason> [--json]` | Use frozen authority under the repository lock. Return from the clean activated checkpoint to unchanged F0 after positive writer and owned shutdown reconciliation. Keep all refs and evidence. Success returns exit 0, `status=retired`, `operation=done`, `retirement_reason` and a separate init action. |
@@ -23,6 +24,14 @@ A pending retirement blocks init, run and resume. Retry retire with the same ID 
 
 `run` and `resume` share one implementation (`drive_batch`); `resume` is not a
 separate recovery-only path, satisfying FR-015's single-gate requirement.
+
+### Bounded recovery of a sent IMPLEMENT
+
+Select the current batch and pending prompt by their journal IDs. A retry can finish its pending checkpoint. Once both are resolved a repeat returns HOLD without starting the next operation. Recovery reads the exact session within the native request and pagination bounds, without posting, waiting for a future turn or interrupting it. Export, attribution, writer checks and checkpoint gates still apply. No shape, validation, review or promotion runs in this mode.
+
+Use `--confirm-reboot` only when the owner confirms that **this Mac** rebooted after dispatch. For a missing shutdown record the controller checks the local kernel boot time against elapsed time including sleep, the retained process start, launch and acknowledgement times, the exact batch launch and profile, and absence of the PID, group and conflicting shutdown records. A missing or contradictory observation holds. This evidence establishes only that the old generation ended. It records neither a clean exit nor a turn outcome.
+
+The replacement launch and workspace digest stay inside the original intent. Recovery after readiness uses that same generation and retained database. Until a terminal observation is available even ordinary resume reads this interrupted generation's turn without waiting or sending an interrupt. Preserve the checkout and original effect on missing evidence. Ordinary resume can advance after reconciliation.
 
 ### Engineering evidence and progress
 
@@ -54,7 +63,8 @@ For a dispatched prompt, status reads the verified runtime's messages once
 using the existing request and pagination limits. It matches prompt, attempt
 and request hash. `activity` gives the source, event and observation time
 when known. This is a snapshot of the latest message, possibly stale.
-An unavailable observation is unknown. Other operations show the last
+An unavailable observation is unknown. Its current `activity.unavailable_reason`
+is a diagnostic code separate from the last journaled `blocker`. Other operations show the last
 recorded turn when available. Usage is journaled consumption. No prompt,
 command, output or credentials are included in activity. Silence cannot
 establish failure, completion or writer quiescence.

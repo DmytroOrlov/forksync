@@ -205,7 +205,8 @@ def retire_batch(checkout, run_id, reason):
         return _status(repository, batch, accepted, None)
 
 
-def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), engineering_context=None):
+def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), engineering_context=None,
+                recover_prompt=None, confirm_reboot=False):
     with _interrupt_event() as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store:
         repository = GitRepository.open(lock.layout.checkout)
         batch = store.batch(run_id)
@@ -217,6 +218,26 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
         pending = store.pending()
         if pending and pending["kind"] == "retire":
             hold("DIRECTED_RETIRE_PENDING", "retirement is pending", RETIRE_RETRY)
+        if confirm_reboot and recover_prompt is None:
+            hold("DIRECTED_RECOVERY_SCOPE", "confirm reboot only for a selected prompt")
+        selected = None
+        if recover_prompt is not None:
+            selected = store.effect(recover_prompt)
+            if (run_id != batch["batch_id"] or engineering_context is not None or replace_model
+                    or not selected or selected["batch_id"] != run_id or selected["kind"] != "prompt"
+                    or selected["intent"]["invocation"]["role"] != "implement"
+                    or selected["intent"]["sent"] is not True or not selected["intent"].get("acknowledgement")
+                    or batch["status"] == "accepted"):
+                hold("DIRECTED_RECOVERY_SCOPE", "select the exact acknowledged IMPLEMENT and batch without amendments")
+            attempt = selected["intent"]["prompt"]["attempt_id"]
+            if selected["status"] == "pending":
+                if not pending or pending["effect_id"] != recover_prompt or batch["next_operation"] != "implement":
+                    hold("DIRECTED_RECOVERY_SCOPE", "the selected prompt is not pending")
+            elif (selected["status"] != "completed" or batch["next_operation"] != "checkpoint"
+                  or (batch["details"].get("attributable_delta") or {}).get("turn_id") != attempt
+                  or (pending and (pending["kind"] != "checkpoint"
+                                  or pending["intent"]["source_turn_id"] != attempt))):
+                hold("DIRECTED_RECOVERY_SCOPE", "no pending prompt or checkpoint for this request")
         frozen = batch["authority"]["config"]
         if "profile" not in frozen["runtime"] and batch["status"] != "accepted":
             hold("DIRECTED_PROFILE_BINDING_MISSING", "the active batch predates explicit native profile binding",
@@ -256,7 +277,7 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
                 note = notes[digest(data)]
                 if note["batch_id"] != batch["batch_id"] or read_evidence(note["receipt"]) != data:
                     hold("DIRECTED_CONTEXT_INVALID", "retained engineering context differs")
-        return controller.drive(replacements=replace_model)
+        return controller.drive(replacements=replace_model, selected=selected, confirm_reboot=confirm_reboot)
 
 
 def _prompt_activity(batch, intent, client=None):
@@ -303,9 +324,12 @@ def _prompt_activity(batch, intent, client=None):
         if messages and not any(m.get("type") == "user" for m in messages):
             return dict(source="session tail", event="prompt outside latest page", last_event_at=last_event,
                         polled_at=time.time())
-    except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    return dict(source="native messages", event="unknown", polled_at=time.time())
+    except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        cause = exc.__context__ if getattr(exc, "code", None) == "DIRECTED_RUNTIME_UNRECONCILED" else None
+        return dict(source="native messages", event="unknown", polled_at=time.time(),
+                    unavailable_reason=getattr(cause or exc, "code", type(exc).__name__))
+    return dict(source="native messages", event="unknown", polled_at=time.time(),
+                unavailable_reason="AUTH_CURRENT_TURN_MISSING")
 
 
 def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
@@ -368,8 +392,9 @@ def status(checkout):
                 next_step = f"{result['detail']} → {next_step}"
             elif pending:
                 next_step = "observe or reconcile the pending effect before resuming"
+            event = activity.get("unavailable_reason", activity["event"])
             result["detail"] = (
-                f"{result['operation']} | {activity['source']}: {activity['event']} | checkpoint {checkpoint} | "
+                f"{result['operation']} | {activity['source']}: {event} | checkpoint {checkpoint} | "
                 f"pending {pending['kind'] if pending else 'none'} | {usage['turns']} turns, "
                 f"{usage['validation_runs']} validations, {usage['active_seconds']:.1f}s recorded | "
                 f"next {next_step}")
@@ -597,8 +622,8 @@ class Controller:
         self.details["session_history"].append(session_id)
         self.complete(pending, next_operation, session.as_dict())
 
-    def reopen_runtime(self, pending, prior):
-        if not prior or not native.runtime_stopped(prior, self.details["session_history"]):
+    def reopen_runtime(self, pending, prior, *, reboot=None):
+        if not prior or (not reboot and not native.runtime_stopped(prior, self.details["session_history"])):
             hold("DIRECTED_RUNTIME_UNRECONCILED", "the prior writer has no verified stop")
         # Keep the enclosing session-create or prompt effect unresolved. The
         # nested launch preserves the same database and the original admission.
@@ -608,6 +633,7 @@ class Controller:
                 "root": prior["root"], "database": prior["database"], "generation": uuid4().hex,
                 "binding": native.runtime_binding(self.authority),
                 "previous_runtime": prior,
+                **({"reboot": reboot} if reboot else {}),
             }))
         client, record = native.start_client(self, pending, recover=True)
         self.client = client
@@ -616,7 +642,47 @@ class Controller:
         self.store.save(self.batch)
         return client
 
-    def prompt(self, role, pending):
+    def prompt_client(self, pending, prompt, role, bounded, confirm_reboot):
+        intent = pending["intent"]
+        prior = self.details["runtime"]
+        reopen = intent.get("reopen", {})
+        reboot = reopen.get("reboot")
+        if bounded or reboot:
+            invocation = intent["invocation"]
+            ack = intent["acknowledgement"]
+            manifest = invocation["manifest"]
+            if (role != "implement" or not intent["sent"] or intent.get("writer_contract") != "exclusive_checkout"
+                    or manifest["binding"] != self.binding(role) or manifest["authority_sha256"] != self.batch["authority_sha256"]
+                    or manifest["checkpoint"] != self.details["current_checkpoint"]
+                    or intent["anchor_commit"] != self.details["current_checkpoint"]["commit"]
+                    or prompt.session_id != self.details["sessions"][role] or prompt.session_id not in self.details["session_history"]
+                    or prompt.attempt_id != invocation["turn_id"] or prompt.request_hash != digest(read_evidence(invocation["prompt"]))
+                    or (ack.get("type"), ack.get("id"), ack.get("sessionID")) != ("user", prompt.prompt_message_id, prompt.session_id)
+                    or self.git_identity() != intent["git_before"]):
+                hold("DIRECTED_RECOVERY_SCOPE", "dispatch or checkout differs from the selected IMPLEMENT")
+            check_locator(self.repository, invocation["visible"])
+        # Journal proof and the pre-reopen workspace with the launch, before spawning.
+        # A crash after readiness must adopt that same generation, even on ordinary resume.
+        if reboot or (confirm_reboot and not reopen and not native.runtime_stopped(prior, self.details["session_history"])):
+            old = reopen.get("previous_runtime", prior)
+            proof = native.reboot_evidence(self, pending, old)
+            authority = git_authority(self, self.details["work_branch"], intent["anchor_commit"])
+            workspace = self.repository.verify_admission(self.lock, authority, require_clean=False)
+            if not workspace.index_matches_head:
+                hold("DIRECTED_UNKNOWN_WORK", "staged changes predate reboot reconciliation")
+            proof["workspace_sha256"] = identity(workspace.snapshot())
+            if reboot and (reboot != proof or reopen["root"] != old["root"] or reopen["database"] != old["database"]
+                           or prior not in (old, reopen.get("runtime"))):
+                hold("DIRECTED_UNKNOWN_WORK", "reboot evidence, runtime or workspace changed during recovery")
+            reboot = proof
+            client = self.connect() if prior != old else None
+        else:
+            client = self.connect()
+        if client is None:
+            client = self.reopen_runtime(pending, prior, reboot=reboot)
+        return client, reboot
+
+    def prompt(self, role, pending, *, bounded=False, confirm_reboot=False):
         native.require_probe_cleanup(self.repository.layout)
         native.verify_profile(self.config)
         if pending is None or pending["kind"] != "prompt":
@@ -650,10 +716,8 @@ class Controller:
             hold("DIRECTED_PROMPT_ROLE_CHANGED", "the pending prompt belongs to a different role")
         prompt = prepare_prompt_intent(**intent["prompt"])
         binding = invocation["manifest"]["binding"]
-        client = self.connect()
-        if client is None:
-            client = self.reopen_runtime(pending, self.details["runtime"])
-            intent = pending["intent"]
+        client, reboot = self.prompt_client(pending, prompt, role, bounded, confirm_reboot)
+        intent = pending["intent"]
         rules = native.permissions(self.runtime, role, self.protected_paths)
         session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout, rules)
         if not intent["sent"]:
@@ -697,14 +761,18 @@ class Controller:
         def mark_interrupt():
             self.store.amend_intent(pending, dict(pending["intent"], interrupted=True))
 
-        self.progress(f"{role.upper()} waiting for native turn {prompt.attempt_id}")
+        read_only = bool(bounded or reboot or intent.get("interrupted") or "terminal_workspace" in intent)
+        activity = "reading" if read_only else "waiting for"
+        self.progress(f"{role.upper()} {activity} native turn {prompt.attempt_id}")
         client.progress = self.progress
         observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
                                              self.runtime, self.interrupted, mark_interrupt,
-                                             retained_interrupt=intent.get("interrupted", False) or "terminal_workspace" in intent,
+                                             read_only=read_only,
                                              on_wait=lambda: self.waiting(pending["intent"], client))
         self.require_quiet()
         snapshot = self.repository.observe().snapshot()
+        if reboot and identity(snapshot) != reboot["workspace_sha256"]:
+            hold("DIRECTED_UNKNOWN_WORK", "workspace changed during reboot recovery")
         prior = pending["intent"].get("terminal_workspace")
         if prior is not None and snapshot != prior:
             hold("DIRECTED_UNKNOWN_WORK", "workspace changed after the terminal turn was observed")
@@ -1213,7 +1281,7 @@ class Controller:
         self.details["blocker"] = None
         self.complete(effect, "return_checkout", {"tip": tip, "observed_at": time.time()}, accepted=accepted)
 
-    def drive(self, *, initializing=False, replacements=()):
+    def drive(self, *, initializing=False, replacements=(), selected=None, confirm_reboot=False):
         old_blocker = self.details.get("blocker")
         try:
             while True:
@@ -1224,6 +1292,16 @@ class Controller:
                 if pending and pending["kind"] not in {operation} | (
                         {"runtime_start", "session_create", "prompt"} if operation in {"implement", "accept"} else set()):
                     hold("DIRECTED_PENDING_EFFECT", "pending effect contradicts the journaled next operation")
+                if selected:
+                    if operation == "checkpoint":
+                        delta = self.details.get("attributable_delta") or {}
+                        if delta.get("turn_id") != selected["intent"]["prompt"]["attempt_id"]:
+                            hold("DIRECTED_RECOVERY_SCOPE", "checkpoint belongs to another turn")
+                    elif not (operation == "implement" and pending and pending["effect_id"] == selected["effect_id"]):
+                        if self.details.get("deferred_hold"):
+                            blocker = self.details.pop("deferred_hold")
+                            hold(blocker["code"], blocker["message"])
+                        break
                 # Reconcile a completed CAS even if its prior premises no longer hold.
                 completed_cas = bool(pending and pending["kind"] == "promotion" and
                                      checked_tip(self.repository, self.config["destination_branch"]) == pending["intent"]["new_value"])
@@ -1262,7 +1340,7 @@ class Controller:
                         hold("DIRECTED_INTERRUPTED", "controller interrupted before the next Git effect")
                     git_step(self, operation)
                 elif operation in {"implement", "accept"}:
-                    self.prompt(operation, pending)
+                    self.prompt(operation, pending, bounded=bool(selected), confirm_reboot=confirm_reboot)
                 elif operation == "validation":
                     self.validation(pending)
                 elif operation == "promotion":
@@ -1283,4 +1361,7 @@ class Controller:
             self.details["blocker"] = blocker
             self.charge_time()
             self.store.save(self.batch)
-        return _status(self.repository, self.batch, self.store.accepted(self.batch["project_id"]), self.store.pending())
+        result = _status(self.repository, self.batch, self.store.accepted(self.batch["project_id"]), self.store.pending())
+        if selected and result["status"] == "active":
+            result["status"] = "partial"
+        return result

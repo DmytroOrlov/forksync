@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from ..outcomes import ForksyncError, Hold
 from ..runtime.native import (
@@ -219,7 +219,7 @@ def dispatch_from(prompt, session, quiescence, acknowledgement):
 
 
 def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None, *,
-                     retained_interrupt=False, on_wait=None):
+                     read_only=False, on_wait=None):
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
     message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
@@ -227,7 +227,7 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
         monotonic_deadline = time.monotonic() + max(0, deadline - time.time())
     # A prior interrupt permits only bounded reconciliation, never another wait or interrupt.
     next_notice = time.monotonic()
-    while not retained_interrupt:
+    while not read_only:
         chunk = min(2.0, bounds["request_seconds"])
         if deadline is not None:
             chunk = min(chunk, deadline - time.time(), monotonic_deadline - time.monotonic())
@@ -262,7 +262,7 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
         if exc.code not in {"AUTH_CURRENT_TURN_MISSING", "AUTH_TERMINAL_NOT_OBSERVED",
                             "AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
             raise
-        hold("DIRECTED_TURN_UNRESOLVED", "the admitted turn has no verified terminal result",
+        hold("DIRECTED_TURN_UNRESOLVED", f"the admitted turn has no verified terminal result ({exc.code})",
              "preserve the instance and reconcile the exact prompt identity")
 
 
@@ -297,9 +297,15 @@ def start_client(controller, effect, *, recover):
         raise
     root = Path(intent["root"])
     directory = root / intent.get("generation", effect["effect_id"])
-    record = intent.get("runtime")
-    if record:
-        return reattach(record, native_limits), record
+
+    def attach_ready(record):
+        if (record["root"] != str(root) or record["launch_directory"] != str(directory)
+                or record["database"] != intent["database"] or record["launch_sha256"] != intent["launch"]["sha256"]):
+            hold("DIRECTED_RUNTIME_START_UNKNOWN", "retained readiness differs from the launch intent")
+        return reattach(record, native_limits)
+
+    if intent.get("runtime"):
+        return attach_ready(intent["runtime"]), intent["runtime"]
     if not intent.get("launch_requested"):
         spawned = False
         try:
@@ -326,10 +332,7 @@ def start_client(controller, effect, *, recover):
         ready = directory / "ready.json"
         if ready.is_file():
             record = unique_json(protected_bytes(ready))
-            if (record["root"] != str(root) or record["launch_directory"] != str(directory)
-                    or record["database"] != intent["database"] or record["launch_sha256"] != intent["launch"]["sha256"]):
-                hold("DIRECTED_RUNTIME_START_UNKNOWN", "runtime readiness does not match the launch intent")
-            client = reattach(record, native_limits)
+            client = attach_ready(record)
             record_intent(dict(intent, runtime=record))
             return client, record
         stopped = directory / "stopped.json"
@@ -469,6 +472,62 @@ def reconcile_legacy_stop(directory, record, sessions, request, outcome):
         request=request, stopped_sha256=identity(outcome),
         exit_code=outcome["exit_code"], process_groups_absent=True)).encode())
     return True
+
+
+def mac_boot():
+    """Compare kernel wall time with Darwin uptime including sleep (not mach_absolute_time)."""
+    if sys.platform != "darwin":
+        hold("DIRECTED_BOOT_UNKNOWN", "reboot recovery requires local macOS boot evidence")
+    result = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.boottime", "kern.bootsessionuuid"],
+                            capture_output=True, timeout=5, env={"PATH": MINIMAL_PATH, "LANG": "C"})
+    match = re.fullmatch(rb"{ sec = ([0-9]+), usec = ([0-9]+) }[^\n]*\n([0-9A-Fa-f-]{36})\n", result.stdout)
+    if result.returncode or result.stderr or not match:
+        hold("DIRECTED_BOOT_UNKNOWN", "cannot read local kernel boot time and session")
+    boot = int(match[1]) + int(match[2]) / 1_000_000
+    # Allow two seconds for sampling jitter. Never compare across an unexplained clock step.
+    if abs(time.time() - time.clock_gettime(time.CLOCK_MONOTONIC) - boot) > 2:
+        hold("DIRECTED_BOOT_UNKNOWN", "kernel boot time disagrees with elapsed time")
+    return dict(boot_time=boot, boot_session=str(UUID(match[3].decode())))
+
+
+def reboot_evidence(controller, effect, record):
+    """Legacy readiness has no boot UUID. Require a local launch and acknowledged pre-boot dispatch."""
+    try:
+        boot = mac_boot()
+        directory = Path(record["launch_directory"])
+        batch = controller.batch
+        root = controller.store.root / "inputs" / batch["batch_id"] / "instance"
+        launch = controller.store.latest_launch(batch["batch_id"])
+        started = launch["intent"].get("reopen", launch["intent"])
+        profile = launch_profile(record)
+        ready = (directory / "ready.json").stat()
+        database = Path(record["database"]).stat()
+        if (directory != root / started.get("generation", launch["effect_id"])
+                or started["runtime"] != record or started["binding"] != runtime_binding(batch["authority"])
+                or (launch["kind"] == "runtime_start" and launch["observed"] != record)
+                or started["root"] != str(root) or started["database"] != record["database"]
+                or profile != controller.runtime["profile"]
+                or started["launch"] != dict(path=str(directory / "launch.json"), sha256=record["launch_sha256"])
+                or unique_json(read_evidence(started["launch"])) != dict(
+                    authority=batch["authority"], authority_sha256=batch["authority_sha256"],
+                    checkout=str(controller.repository.checkout), instance_root=str(root))
+                or not record["owner_uid"] == ready.st_uid == database.st_uid == os.getuid()):
+            hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "old readiness does not match the local batch launch")
+        intent = effect["intent"]
+        ack = intent["acknowledgement"]
+        # Native message timestamps are Unix milliseconds, libproc and journal use seconds.
+        dispatch = ack["time"]["created"] / 1000
+        if not (0 < database.st_birthtime <= launch["created_at"] <= started["launch_requested"]
+                <= float(record["process_start"]) <= ready.st_birthtime <= launch["completed_at"]
+                <= intent["started_at"] <= effect["created_at"] <= dispatch + .001
+                and dispatch + 2 < boot["boot_time"]):
+            hold("DIRECTED_BOOT_UNKNOWN", "no verified boot after the retained launch and dispatch")
+        if (any(os.path.lexists(directory / name) for name in ("pre-stop.json", "stop.json", "stopped.json"))
+                or record["pid"] <= 1 or not _gone(record["pid"])):
+            hold("DIRECTED_RUNTIME_UNRECONCILED", "old PID, process group or shutdown evidence conflicts with reboot")
+        return dict(boot, owner_confirmed=True, ready_sha256=identity(record), dispatch=dispatch)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, subprocess.TimeoutExpired):
+        hold("DIRECTED_BOOT_UNKNOWN", "local launch, dispatch or kernel evidence unavailable")
 
 
 def runtime_stopped(record, sessions):

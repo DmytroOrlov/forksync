@@ -507,6 +507,134 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(len(fixture.native.calls), 1)
             self.assertEqual(fixture.destination(), fixture.f0)
 
+    def interrupted_generation(self, f, path="feature.txt"):
+        """Real launch receipts around ScriptedNative, with no supervisor shutdown."""
+        from pathlib import Path
+        from forksync.directed.state import canonical, write_once
+
+        def launch(current, effect, *, recover):
+            root = Path(effect["intent"]["root"])
+            directory = root / effect["effect_id"]
+            evidence = write_once(directory / "launch.json", canonical(dict(
+                authority=current.authority, authority_sha256=current.batch["authority_sha256"],
+                checkout=str(current.repository.checkout), instance_root=str(root))).encode())
+            current.store.amend_intent(effect, dict(effect["intent"], launch=evidence, launch_requested=time.time()))
+            client, record = f.start_client(current, effect, recover=recover)
+            record.update(launch_directory=str(directory), launch_sha256=evidence["sha256"],
+                          credential=dict(path=str(root / "password")), version="9.8.7")
+            write_once(directory / "ready.json", canonical(record).encode())
+            current.store.amend_intent(effect, dict(effect["intent"], runtime=record))
+            return client, record
+
+        f.config["runtime"]["limits"]["wait_seconds"] = None
+        f.write_config()
+        self.assertEqual(f.command("init")[0], 1)
+        f.native.steps.append(lambda state: implement(state, changes={path: b"edit\n"}))
+
+        def acknowledge():
+            f.native.calls[0]["time"] = {"created": int(time.time() * 1000)}
+
+        f.native.after_post = acknowledge
+        with patch.object(native, "start_client", side_effect=launch), patch.object(
+                native, "observe_directed", side_effect=native.Hold("lost", code="LOST", stage="fixture")):
+            code, held = f.command("run")
+        self.assertEqual(code, 3, held)
+        old = f.batch()["details"]["runtime"]
+        f.stop_process(f.native_processes[old["pid"]])
+        f.stack.enter_context(patch.object(f.native, "wait", side_effect=AssertionError("wait after reboot")))
+        f.stack.enter_context(patch.object(native, "mac_boot", return_value=dict(
+            boot_time=time.time() + 10, boot_session="next")))
+        return ("--run-id", held["batch_id"], "--recover-prompt", held["pending_effect"]["effect_id"],
+                "--confirm-reboot")
+
+    def test_reboot_adopts_ready_successor_then_only_checkpoints_original_prompt(self):
+        from forksync.directed.state import DirectedStore
+        with DirectedFixture() as f:
+            args = self.interrupted_generation(f)
+            old = f.batch()["details"]["runtime"]
+
+            def crash(current, effect, *, recover):
+                f.start_client(current, effect, recover=recover)
+                raise InjectedCrash("ready before adoption")
+
+            with patch.object(native, "start_client", side_effect=crash):
+                self.assertEqual(f.command("resume", *args)[0], 6)
+            self.assertEqual(f.batch()["details"]["runtime"], old)
+            with DirectedStore(GitRepository.open(f.repository.path).layout) as store:
+                successor = store.pending()["intent"]["reopen"]["runtime"]
+            with patch.object(f.native, "running_jobs", return_value=["busy"]):
+                code, held = f.command("resume", *args)
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], "DIRECTED_WRITER_ACTIVE")
+                self.assertEqual(len(f.batch()["details"]["checkpoints"]), 1)
+            self.assertEqual(f.batch()["details"]["runtime"], successor)
+            self.assertEqual(successor["database"], old["database"])
+            with patch.object(controller, "git_step", side_effect=InjectedCrash("before checkpoint")):
+                self.assertEqual(f.command("resume", *args)[0], 6)
+            code, result = f.command("resume", *args)
+            self.assertEqual(code, 1, result)
+            self.assertEqual(result["operation"], "shape")
+            self.assertEqual(f.command("resume", *args)[0], 3)
+            self.assertEqual(len(f.batch()["details"]["checkpoints"]), 2)
+            self.assertEqual(len(f.native_processes), 2)
+            self.assertEqual((len(f.native.calls), f.native.interrupts, result["consumption"]["validation_runs"]), (1, 0, 0))
+            self.assertEqual(f.destination(), f.f0)
+
+    def test_reboot_preserves_protected_edit_without_checkpoint(self):
+        with DirectedFixture() as f:
+            args = self.interrupted_generation(f, "docs/contract.md")
+            code, held = f.command("resume", *args)
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_PROTECTED_PATH")
+            self.assertEqual((f.repository.path / "docs/contract.md").read_bytes(), b"edit\n")
+            self.assertEqual(len(f.batch()["details"]["checkpoints"]), 1)
+            self.assertEqual((len(f.native.calls), f.native.interrupts, held["consumption"]["validation_runs"]), (1, 0, 0))
+            self.assertEqual(f.destination(), f.f0)
+
+    def test_reboot_requires_exact_generation_confirmation_and_bounded_terminal(self):
+        from pathlib import Path
+        from forksync.directed.state import DirectedStore
+        attach, profile = native.reattach, native.launch_profile
+        with DirectedFixture() as f:
+            args = self.interrupted_generation(f)
+            with patch.object(native, "reattach", side_effect=attach):
+                self.assertEqual(f.command("status")[1]["activity"]["unavailable_reason"], "RUNTIME_PROCESS_UNVERIFIED")
+                self.assertEqual(f.command("resume", *args[:-1])[0], 3)
+            with patch.object(native, "start_client", side_effect=AssertionError("unexpected launch")):
+                for invalid in (args[:3] + ("foreign",), args + ("--engineering-context", str(f.profile)),
+                                args + ("--replace-model", "implement=fixture/editor#max")):
+                    self.assertEqual(f.command("resume", *invalid)[0], 3)
+                with patch.object(native, "mac_boot", return_value=dict(boot_time=time.time() - 300)):
+                    self.assertEqual(f.command("resume", *args)[1]["blocker"]["code"], "DIRECTED_BOOT_UNKNOWN")
+                with patch.object(native, "_gone", return_value=False):
+                    self.assertEqual(f.command("resume", *args)[0], 3)
+                with patch.object(native, "launch_profile", return_value={}):
+                    self.assertEqual(f.command("resume", *args)[0], 3)
+                ready = Path(f.batch()["details"]["runtime"]["launch_directory"]) / "ready.json"
+                stop = ready.with_name("stop.json")
+                stop.write_bytes(b"{}")
+                self.assertEqual(f.command("resume", *args)[1]["blocker"]["code"], "DIRECTED_RUNTIME_UNRECONCILED")
+                stop.unlink()
+                original = ready.read_bytes()
+                ready.write_bytes(b"{}")
+                with patch.object(native, "launch_profile", side_effect=profile):
+                    self.assertEqual(f.command("resume", *args)[0], 3)
+                ready.write_bytes(original)
+            session = f.native.calls[0]["sessionID"]
+            del f.native.history[session][1:]
+            for command in (args, ()):
+                code, held = f.command("resume", *command)
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], "DIRECTED_TURN_UNRESOLVED")
+            with DirectedStore(GitRepository.open(f.repository.path).layout) as store:
+                self.assertNotIn("interrupted", store.pending()["intent"])
+            self.assertEqual(f.command("retire", "--run-id", args[1], "--reason", "pending")[0], 3)
+            f.repository.write("feature.txt", b"other\n")
+            self.assertEqual(f.command("resume", *args)[1]["blocker"]["code"], "DIRECTED_UNKNOWN_WORK")
+            self.assertEqual(len(f.batch()["details"]["checkpoints"]), 1)
+            self.assertEqual((len(f.native.calls), f.native.interrupts, held["consumption"]["validation_runs"]), (1, 0, 0))
+            self.assertEqual(f.destination(), f.f0)
+
     def test_verified_runtime_stop_resumes_original_pending_turn_with_retained_database(self):
         from contextlib import closing
         import json

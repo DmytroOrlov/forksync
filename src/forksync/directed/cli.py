@@ -24,6 +24,9 @@ def register(subparsers):
             parser.add_argument("--reason", required=True)
         if name == "resume":
             parser.add_argument("--run-id")
+            parser.add_argument("--recover-prompt", metavar="EFFECT_ID")
+            parser.add_argument("--confirm-reboot", action="store_true",
+                                help="confirm this Mac restarted after the selected dispatch")
             parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--replace-model", action="append", default=[])
 
@@ -41,6 +44,8 @@ def handle(args):
                 payload["status"] = "partial"
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, run_id=getattr(args, "run_id", None),
+                                  recover_prompt=getattr(args, "recover_prompt", None),
+                                  confirm_reboot=getattr(args, "confirm_reboot", False),
                                   engineering_context=getattr(args, "engineering_context", None),
                                   replace_model=getattr(args, "replace_model", ()))
         elif name == "retire":
