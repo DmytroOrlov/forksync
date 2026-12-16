@@ -75,6 +75,8 @@ If retirement is pending, reconcile the reported blocker and repeat that exact c
 
 Start from the latest accepted pair. Choose a wanted target T and normally use E = T. Inspect the actual diff, fork overlap and structural moves before freezing it. Around ten adjacent commits can be a useful first comparison. Select an earlier E only for a demonstrated feasibility reason or separate product value. Avoid turning every ten commits into a separate acceptance cycle.
 
+**When another update is on HOLD**, check status before starting. A pending prompt can still have writers. A job message can also mean the observation deadline expired. Check the owned session and descendant jobs and reconcile the original intent. Resume can dispatch further work and promote an eligible result. It has no reconcile-only switch. To change targets, follow [explicit retirement](#releasing-an-unaccepted-batch-only-with-explicit-authorization) after reconciliation. Verify the accepted pair, worktree and new configuration before init. The [operator handoff](plan.md#first-independent-cycle-2026-12-16) separates this transition from the first independent run.
+
 ForkSync should handle the internal steps, focused checks and repair of findings. Run the full applicable profile at final readiness and repeat only when the evidence is invalidated. Correct target recipe drift under frozen obligations and retain actual reference and final recipe identities. No mandatory semantic budget applies.
 
 ### Running and recovering a batch
