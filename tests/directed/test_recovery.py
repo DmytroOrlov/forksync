@@ -98,6 +98,9 @@ class RecoveryTests(unittest.TestCase):
             with DirectedStore(layout) as store:
                 original = store.pending()
             self.assertTrue(original["intent"]["interrupted"])
+            self.assertEqual(held["blocker"]["release"], {"work": "stopped", "runtime": "stopped"})
+            prior = fixture.batch()["details"]["runtime"]
+            self.assertEqual(fixture.native_processes[prior["pid"]].poll(), 0)
             self.assertIsNone(original["intent"]["deadline"])
             self.assertEqual(original["intent"]["prompt"]["prompt_message_id"], fixture.native.calls[0]["id"])
 
@@ -110,7 +113,9 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(code, 3, resumed)
             self.assertEqual(resumed["blocker"]["code"], "DIRECTED_TURN_UNRESOLVED")
             with DirectedStore(layout) as store:
-                self.assertEqual(store.pending(), original)
+                recovered = store.pending()
+                self.assertEqual(recovered["intent"].pop("reopen")["previous_runtime"], prior)
+                self.assertEqual(recovered, original)
             self.assertEqual(fixture.native.interrupts, 1)
             self.assertEqual(len(fixture.native.calls), 1)
             self.assertEqual(len(fixture.batch()["details"]["checkpoints"]), 1)

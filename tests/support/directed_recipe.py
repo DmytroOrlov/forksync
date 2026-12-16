@@ -17,6 +17,19 @@ import zipfile
 
 def main():
     profile = json.loads(Path(os.environ["FIXTURE_PROFILE"]).read_text())
+    if profile.get("slow_lane"):
+        import time
+
+        marker = Path(profile["slow_lane"])
+        lane = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+        try:
+            marker.write_text(str(lane.pid))
+            lane.wait()
+        except KeyboardInterrupt:
+            lane.terminate()
+            code = lane.wait(timeout=3)
+            marker.with_suffix(".exit").write_text(json.dumps([code, time.monotonic()]))
+            return 130
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
     source = dict(head=head, tree=tree)

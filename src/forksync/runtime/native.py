@@ -1265,12 +1265,15 @@ class NativeHTTPClient:
         model_id: str,
         variant: str,
         deadline_seconds: float,
+        interrupted=None,
     ) -> ModelInfo:
         """Bounded readiness observation for the one required model only."""
 
         started = time.monotonic()
         last_error: BaseException | None = None
         while True:
+            if interrupted and interrupted():
+                raise Hold("stopped during model readiness", code="DIRECTED_INTERRUPTED", stage="runtime")
             remaining = deadline_seconds - (time.monotonic() - started)
             if remaining <= 0:
                 raise Hold(

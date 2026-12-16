@@ -416,7 +416,7 @@ def cmd_interrupt(args: argparse.Namespace) -> int:
             "command": "interrupt",
             "status": "signalled",
             "exit_code": EXIT_OK,
-            "detail": f"SIGUSR1 sent to verified active controller pid {pid}",
+            "detail": f"SIGUSR1 sent to verified active controller pid {pid}. Stop requested, release unverified. Check the foreground result.",
             "evidence": {"pid": pid, "process_start": observed.process_start},
         },
         as_json=args.json,

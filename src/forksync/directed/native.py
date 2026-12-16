@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from ..outcomes import ForksyncError, Hold
@@ -153,20 +154,32 @@ def create_directed_session(client, session_id, binding, checkout, rules):
     return verify_session(client, session_id, binding, checkout, rules)
 
 
+class ObservedWriter(Hold):
+    """Positive native activity, distinct from inconclusive process or PTY checks."""
+
+    def __init__(self, message):
+        super().__init__(message, code="DIRECTED_WRITER_ACTIVE", stage="directed")
+
+
 def ensure_quiet(client, sessions, seconds):
     deadline = time.monotonic() + seconds
     for session in set(sessions):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            hold("DIRECTED_WRITER_ACTIVE", "writer reconciliation deadline expired")
+            hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before session observation")
         state = observe_quiescence(client, session, deadline_seconds=remaining)
         remaining = min(client.deadline_seconds, deadline - time.monotonic())
-        if remaining <= 0 or client.running_jobs(session, deadline_seconds=remaining):
-            hold("DIRECTED_WRITER_ACTIVE", "the owned session or a descendant has running jobs")
+        if remaining <= 0:
+            hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before the running jobs query")
+        if client.running_jobs(session, deadline_seconds=remaining):
+            raise ObservedWriter("the owned session or a descendant has running jobs")
         if state.active_sessions:
-            hold("DIRECTED_WRITER_ACTIVE", "the runtime reports another active writer")
-    if client.active_sessions(deadline_seconds=min(client.deadline_seconds, max(0.001, deadline - time.monotonic()))):
-        hold("DIRECTED_WRITER_ACTIVE", "the runtime reports an active writer")
+            raise ObservedWriter("the runtime reports another active writer")
+    remaining = min(client.deadline_seconds, deadline - time.monotonic())
+    if remaining <= 0:
+        hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before the final session query")
+    if client.active_sessions(deadline_seconds=remaining):
+        raise ObservedWriter("the runtime reports an active writer")
 
 
 def verify_runtime_writers(record, *, profile=None, close_idle=False):
@@ -218,6 +231,84 @@ def dispatch_from(prompt, session, quiescence, acknowledgement):
                           session, quiescence, acknowledgement)
 
 
+def interrupt_prompt(controller, effect):
+    """Interrupt only the current private session. Journal before each POST."""
+    intent = effect["intent"]
+    if intent.get("interrupted") or intent.get("stop"):
+        return
+    prompt = intent["prompt"]
+    session = prompt["session_id"]
+    role = intent["invocation"]["role"]
+    binding = controller.binding(role)
+    record = controller.details["runtime"]
+    launch = controller.store.latest_launch(controller.batch["batch_id"])["intent"]
+    started = launch.get("reopen", launch)
+    if (started.get("runtime") != record or started["binding"] != runtime_binding(controller.authority)
+            or session != controller.details["sessions"].get(role)
+            or session not in controller.details["session_history"]
+            or binding != intent["invocation"]["manifest"]["binding"]
+            or record["database"] != verify_profile(controller.config)["database"]):
+        hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "stop target differs from the batch launch or role")
+    rules = permissions(controller.runtime, role, controller.protected_paths)
+
+    def authenticate():
+        client = reattach(record, limits(controller.runtime))
+        verify_session(client, session, binding, controller.repository.checkout, rules)
+        return client
+
+    client = authenticate()
+    controller.client = client
+    controller.progress("Stopping native session | checking jobs")
+    stop = dict(generation=identity(record), session=session, requested_at=time.time(), jobs={})
+
+    def persist():
+        controller.store.amend_intent(effect, dict(effect["intent"], interrupted=True, stop=stop))
+
+    persist()
+    stop["acknowledged"] = client.interrupt(session, resume=False, deadline_seconds=client.deadline_seconds)
+    persist()
+    # The session may already be idle while its shell job is still running.
+    # Only an exact owner or a verified parent chain back to this root is eligible.
+    deadline = time.monotonic() + controller.runtime["limits"]["quiescence_seconds"]
+
+    def remaining():
+        seconds = min(client.deadline_seconds, deadline - time.monotonic())
+        if seconds <= 0:
+            hold("DIRECTED_WRITER_UNRECONCILED", "job cancellation deadline expired")
+        return seconds
+
+    jobs = client.running_jobs(session, deadline_seconds=remaining())
+    for job in jobs:
+        job_id, owner = job.get("id"), job.get("sessionID")
+        if (not isinstance(job_id, str) or not job_id or job_id in (".", "..")
+                or job.get("status") != "running" or not isinstance(owner, str) or not owner
+                or sum(row.get("id") == job_id for row in jobs) != 1):
+            hold("DIRECTED_JOB_UNVERIFIED", "running job identity or ownership is ambiguous")
+        client = authenticate()
+        ancestor = owner
+        seen = set()
+        while ancestor != session:
+            if not isinstance(ancestor, str) or not ancestor or ancestor in seen:
+                hold("DIRECTED_JOB_UNVERIFIED", "job has no verified path to the owned session")
+            seen.add(ancestor)
+            child = client.get_session(ancestor, deadline_seconds=remaining())
+            if child.get("id") != ancestor:
+                hold("DIRECTED_JOB_UNVERIFIED", "descendant session identity changed")
+            ancestor = child.get("parentID")
+        current = client.running_jobs(session, deadline_seconds=remaining())
+        matching = [row for row in current if row.get("id") == job_id]
+        if not matching:
+            continue
+        if len(matching) != 1 or matching[0].get("sessionID") != owner or matching[0].get("status") != "running":
+            hold("DIRECTED_JOB_UNVERIFIED", "job changed before cancellation")
+        stop["jobs"][job_id] = dict(session=owner, requested_at=time.time())
+        persist()
+        status, _ = client.request("POST", "/api/experimental/job/" + quote(job_id, safe="") + "/cancel",
+                                   allowed=(204,), deadline_seconds=remaining())
+        stop["jobs"][job_id]["http_status"] = status
+        persist()
+
+
 def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None, *,
                      read_only=False, on_wait=None):
     bounds = runtime["limits"]
@@ -228,30 +319,24 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
     # A prior interrupt permits only bounded reconciliation, never another wait or interrupt.
     next_notice = time.monotonic()
     while not read_only:
+        if interrupted():
+            if on_interrupt:
+                on_interrupt()
+            break
         chunk = min(2.0, bounds["request_seconds"])
         if deadline is not None:
             chunk = min(chunk, deadline - time.time(), monotonic_deadline - time.monotonic())
             if chunk <= 0:
                 break
-        if interrupted():
-            if on_interrupt:
-                on_interrupt()
-            interruption = interrupt_and_reconcile(client, session_id=dispatch.session_id,
-                                                      wait_seconds=quiescence_seconds)
-            if interruption.quiescence.active_sessions:
-                hold("DIRECTED_WRITER_ACTIVE", "interrupt returned while another writer is active")
-            # An interrupt is consumed once. Reconcile without waiting
-            # indefinitely for a terminal record after the writer stopped.
-            break
         try:
             return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
                                 wait_seconds=chunk, message_bounds=message_bounds, strict_wait=True)
         except Hold as exc:
             if exc.code not in {"AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
                 raise
-            if on_wait and time.monotonic() >= next_notice:
+            if on_wait and not interrupted() and time.monotonic() >= next_notice:
                 on_wait()
-                next_notice = time.monotonic() + 30
+                next_notice = time.monotonic() + 10
     # After expiry or interruption, a read-only observation can still prove the
     # exact POST already produced a terminal result. No wait/steer or replay.
     try:
@@ -317,6 +402,7 @@ def start_client(controller, effect, *, recover):
                 # After this journal write, only this generation can supply readiness.
                 intent = dict(intent, launch_requested=time.time(), launch=launch)
                 record_intent(intent)
+                controller.check_stop()
                 subprocess.Popen(
                     [sys.executable, "-P", "-m", "forksync.directed.native", str(directory), launch["sha256"]],
                     cwd=directory, env={"PATH": MINIMAL_PATH, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},

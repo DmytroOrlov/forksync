@@ -21,7 +21,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 
 from ..outcomes import ForksyncError
-from ..runtime.native import observe_process
+from ..runtime.native import observe_process, observe_process_family
 from .state import canonical, digest, hold, identity, read_evidence, unique_json
 
 
@@ -255,9 +255,15 @@ def execute_recipe(controller, effect, interrupted, timeout):
     code = None
     error = None
     child_gone = False
+    lane_groups = []
+    last_size = 0
     cleanup_verified = False
     try:
         with (root / "stdout").open("xb") as stdout, (root / "stderr").open("xb") as stderr:
+            if interrupted():
+                batch["details"]["consumption"]["validation_runs"] -= 1
+                store.complete(batch, effect, {"launched": False}, abandoned=True)
+                controller.check_stop()
             child = subprocess.Popen(intent["argv"], cwd=intent["cwd"], stdin=subprocess.DEVNULL,
                                      stdout=stdout, stderr=stderr, start_new_session=True,
                                      pass_fds=(controller.lock._fd,))
@@ -274,23 +280,39 @@ def execute_recipe(controller, effect, interrupted, timeout):
             while True:
                 try:
                     code = child.wait(timeout=0.2)
+                    if interrupted():
+                        error = "validation interrupted"
                     break
                 except subprocess.TimeoutExpired:
                     size = os.fstat(stdout.fileno()).st_size + os.fstat(stderr.fileno()).st_size
-                    controller.progress(f"validation child {child.pid} running, logs {size} bytes", periodic=True)
+                    activity = "output grew" if size > last_size else "waiting for output"
+                    controller.progress(f"Validation | {activity} | {size} bytes", periodic=True)
+                    last_size = size
                     if interrupted() or time.monotonic() - started >= timeout:
-                        error = "interrupted or timed out; recipe cleanup has not been established"
+                        error = "validation interrupted" if interrupted() else "validation timed out"
+                        controller.progress(f"{error} | waiting for recipe cleanup")
+                        # Lanes can lead separate sessions. Observe them, but
+                        # only the recipe owns their signalling and cleanup.
                         try:
-                            os.kill(child.pid, signal.SIGINT)
-                        except ProcessLookupError:
-                            pass
+                            _, children = observe_process_family(child.pid)
+                            lane_groups = [pid for pid in children if os.getpgid(pid) == pid]
+                        except (ForksyncError, OSError):
+                            lane_groups = None
+                        child.send_signal(signal.SIGINT)
                         try:
-                            code = child.wait(timeout=10)
+                            # Allow the recipe's two five-second escalation
+                            # windows plus server cleanup and archive capture.
+                            code = child.wait(timeout=25)
                         except subprocess.TimeoutExpired:
-                            os.killpg(child.pid, signal.SIGKILL)
+                            # This direct child has not been reaped. Its private
+                            # group cannot have been recycled while we own it.
+                            if child.poll() is None and os.getpgid(child.pid) == child.pid:
+                                os.killpg(child.pid, signal.SIGKILL)
                             code = child.wait(timeout=5)
                         break
             child_gone = group_gone(child.pid)
+            if lane_groups is None or not all(group_gone(pid) for pid in lane_groups):
+                child_gone = False
     except (OSError, subprocess.TimeoutExpired) as exc:
         error = str(exc)
     finally:
@@ -307,6 +329,8 @@ def execute_recipe(controller, effect, interrupted, timeout):
                    archive=None, gaps=[], execution_complete=False, writers_reconciled=False,
                    workspace_before_sha256=identity(before.snapshot()), workspace_after_sha256=identity(after.snapshot()),
                    created_at=time.time(), active_seconds=time.monotonic() - started)
+    if error:
+        receipt["observed_lane_groups"] = lane_groups
     if error or not child_gone or code is None:
         receipt["gaps"].append(error or "validation exit or child cleanup is unknown")
     if receipt["workspace_before_sha256"] != receipt["workspace_after_sha256"] or not after.clean:

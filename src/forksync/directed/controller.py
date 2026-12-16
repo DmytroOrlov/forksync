@@ -1,10 +1,9 @@
 """One durable directed loop for initialization, engineering and promotion."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import os
 from pathlib import Path
 import signal
-import sys
 import time
 from uuid import uuid4
 
@@ -18,6 +17,7 @@ from ..validation_recipe import prepare_validation, resolve_validation, verify_v
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
 from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref, retirement_position
+from .progress import Progress
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
@@ -115,15 +115,9 @@ def _interrupt_event():
         nonlocal requested
         requested = True
 
-    def consume():
-        nonlocal requested
-        value = requested
-        requested = False
-        return value
-
     previous = {signum: signal.signal(signum, mark) for signum in (signal.SIGUSR1, signal.SIGINT)}
     try:
-        yield consume
+        yield lambda: requested
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -206,13 +200,16 @@ def retire_batch(checkout, run_id, reason):
 
 
 def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), engineering_context=None,
-                recover_prompt=None, confirm_reboot=False):
-    with _interrupt_event() as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store:
+                recover_prompt=None, confirm_reboot=False, interrupted=None):
+    signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
+    with signals as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store, ExitStack() as stack:
         repository = GitRepository.open(lock.layout.checkout)
         batch = store.batch(run_id)
         latest = store.batch()
         if batch is None or batch["batch_id"] != latest["batch_id"]:
             hold("DIRECTED_BATCH_UNKNOWN", "the requested batch is not the current batch")
+        controller = Controller(repository, lock, store, batch, interrupted)
+        stack.enter_context(controller.progress)
         if batch["status"] == "retired":
             hold("DIRECTED_RETIRED", "this batch retired without acceptance", NEXT_INIT)
         pending = store.pending()
@@ -244,7 +241,6 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
                  "retain the original batch and reconcile its recorded runtime and effects with the operator")
         pair = {key: frozen[key] for key in ("accepted_upstream", "accepted_fork")}
         config = DirectedConfig.load(config_path, repository, pair, frozen=frozen)
-        controller = Controller(repository, lock, store, batch, interrupted)
         if config.data != frozen:
             # An explicit replacement may also be reflected in the caller's config.
             amended = unique_json(canonical(frozen))
@@ -301,7 +297,9 @@ def _prompt_activity(batch, intent, client=None):
             kind = message.get("type")
             if kind == "user":
                 metadata = message.get("metadata") or {}
-                if (message.get("id") == prompt["prompt_message_id"]
+                last_event = event / 1000 if type(event) in (int, float) else None
+                if (message.get("sessionID") == prompt["session_id"]
+                        and message.get("id") == prompt["prompt_message_id"]
                         and metadata.get("forksync_attempt_id") == prompt["attempt_id"]
                         and metadata.get("forksync_request_hash") == prompt["request_hash"]):
                     activity = "prompt observed"
@@ -413,8 +411,7 @@ class Controller:
         self.runtime = self.config["runtime"]
         self.interrupted = interrupted
         self.client = None
-        self.started = time.monotonic()
-        self.last_notice = None
+        self.progress = Progress(store.root, batch, interrupted)
         pending = self.store.pending()
         self.charged_at = (self.details.get("charged_at", time.time()) if pending else time.time())
         self.recipe_evolution = self.authority.get("recipe_evolution") is True
@@ -424,39 +421,25 @@ class Controller:
     def json_bytes(value):
         return canonical(value).encode()
 
-    def progress(self, message, *, periodic=False):
-        now = time.monotonic()
-        if periodic and self.last_notice is not None and now - self.last_notice < 30:
-            return
-        self.last_notice = now
-        line = f"{time.time():.3f} +{now - self.started:.1f}s {message}\n"
-        # Losing the display must never change a child exit or the journal.
-        try:
-            path = self.store.root / (self.batch["batch_id"] + ".progress.log")
-            with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), "a") as log:
-                log.write(line)
-        except OSError:
-            pass
-        try:
-            print(line, file=sys.stderr, end="", flush=True)
-        except (OSError, ValueError):
-            pass
-
     def waiting(self, intent, client):
         activity = _prompt_activity(self.batch, intent, client)
+        if self.interrupted():
+            return
         session = intent["prompt"]["session_id"]
         extra = "jobs and shell unavailable"
         try:
             jobs = client.running_jobs(session, deadline_seconds=min(2, self.runtime["limits"]["request_seconds"]))
             extra = f"running jobs={len(jobs)}, shell unavailable"
+            if self.interrupted():
+                return
             size = client.shell_activity(self.repository.checkout, session)
             extra = f"running jobs={len(jobs)}, " + (f"shell output={size} bytes" if size is not None else "no matching shell")
         except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         event = activity.get("last_event_at")
         age = f"{time.time() - event:.0f}s ago" if event else "unavailable"
-        self.progress(f"waiting, {activity['source']} {activity['event']}, last event={event} ({age}), "
-                      f"poll={activity['polled_at']:.3f}, {extra}")
+        self.progress(f"{self.batch['next_operation'].upper()} waiting | last {activity['event']} ({age}) | "
+                      f"{extra} | {activity['source']}, last event={event}, poll={activity['polled_at']:.3f}")
 
     def context_pending(self):
         # sent=true binds the immutable manifest in the outstanding intent.
@@ -552,6 +535,11 @@ class Controller:
                 self.details["sessions"].pop(role, None)
         self.store.save(self.batch)
 
+    def check_stop(self):
+        if self.interrupted():
+            hold("DIRECTED_INTERRUPTED", "operator stopped before the next operation",
+                 "use directed resume to continue the same batch")
+
     def connect(self):
         record = self.details["runtime"]
         if record and native.runtime_stopped(record, self.details["session_history"]):
@@ -560,11 +548,26 @@ class Controller:
             self.client = native.reattach(record, native.limits(self.runtime))
         return self.client
 
-    def require_quiet(self):
+    def require_quiet(self, *, wait_for_writers=False):
         native.verify_profile(self.config)
         client = self.connect()
         if client:
-            native.ensure_quiet(client, self.details["session_history"], self.runtime["limits"]["quiescence_seconds"])
+            seconds = self.runtime["limits"]["quiescence_seconds"]
+            # A terminal message can precede the last child exit. Stay attached
+            # within the quiescence budget, but leave a persistent row on HOLD.
+            deadline = time.monotonic() + seconds
+            while True:
+                try:
+                    native.ensure_quiet(client, self.details["session_history"],
+                                        min(seconds, 3) if self.interrupted() else seconds)
+                    break
+                except native.ObservedWriter:
+                    if not wait_for_writers or self.interrupted() or deadline - time.monotonic() <= 0.5:
+                        raise
+                    self.progress("Waiting for owned writers | native activity observed", periodic=True)
+                    time.sleep(0.5)
+                    seconds = deadline - time.monotonic()
+                    self.check_stop()
             native.verify_runtime_writers(self.details["runtime"])
 
     def ensure_runtime(self, role, pending):
@@ -580,6 +583,7 @@ class Controller:
                 root = self.store.root / "inputs" / self.batch["batch_id"] / "instance"
                 pending = self.store.begin(self.batch, "runtime_start", dict(root=str(root), database=self.runtime["profile"]["database"],
                                            binding=native.runtime_binding(self.authority), previous_runtime=prior))
+            self.check_stop()
             self.client, record = native.start_client(self, pending, recover=not fresh)
             if prior:
                 self.details.setdefault("runtime_history", []).append(prior)
@@ -589,6 +593,7 @@ class Controller:
         client = self.connect()
         if role in self.details["sessions"]:
             return
+        self.check_stop()
         binding = self.binding(role)
         self.require_quiet()
         rules = native.permissions(self.runtime, role, self.protected_paths)
@@ -611,10 +616,16 @@ class Controller:
                     raise
                 hold("DIRECTED_SESSION_CREATE_UNKNOWN", f"cannot reconcile session creation ({getattr(exc, 'code', 'missing')})")
         else:
+            self.check_stop()
             client.wait_for_model(self.repository.checkout, provider_id=binding["provider_id"],
                                   model_id=binding["model_id"], variant=binding["variant"],
-                                  deadline_seconds=self.runtime["limits"]["startup_seconds"])
+                                  deadline_seconds=self.runtime["limits"]["startup_seconds"],
+                                  interrupted=self.interrupted)
+            self.check_stop()
             self.store.amend_intent(pending, dict(intent, requested=True))
+            if self.interrupted():
+                self.store.complete(self.batch, pending, {"requested": False}, abandoned=True)
+                self.check_stop()
             session = native.create_directed_session(client, session_id, binding, self.repository.checkout, rules)
         if session_id in self.details["session_history"]:
             hold("DIRECTED_SESSION_ALIAS", "the role session duplicates a recorded session")
@@ -679,6 +690,7 @@ class Controller:
         else:
             client = self.connect()
         if client is None:
+            self.check_stop()
             client = self.reopen_runtime(pending, prior, reboot=reboot)
         return client, reboot
 
@@ -688,7 +700,9 @@ class Controller:
         if pending is None or pending["kind"] != "prompt":
             if pending is None:
                 self.budget("turns")
+            self.check_stop()
             self.ensure_runtime(role, pending)
+            self.check_stop()
             self.budget("turns")
             self.require_quiet()
             anchor = self.details["current_checkpoint"]
@@ -749,6 +763,11 @@ class Controller:
             intent = dict(intent, sent=True, admission=quiet.as_dict(), writer_contract="exclusive_checkout")
             self.store.amend_intent(pending, intent)
             self.progress(f"dispatch {role.upper()} {prompt.prompt_message_id}")
+            if self.interrupted():
+                # Still on the synchronous side of POST. No admission is possible.
+                self.charge_time()
+                self.store.complete(self.batch, pending, {"sent": False}, abandoned=True)
+                hold("DIRECTED_PROMPT_NOT_DISPATCHED", "stopped before prompt POST")
             dispatched = native.submit(client, prompt, text, session, quiet, request_seconds)
             intent = dict(intent, acknowledgement=dispatched.acknowledgement)
             self.store.amend_intent(pending, intent)
@@ -758,21 +777,25 @@ class Controller:
             quiet = Quiescence(tuple(value["active_sessions"]), value["inbox_items"], value["pending_approvals"])
             dispatched = native.dispatch_from(prompt, session, quiet, intent.get("acknowledgement", {}))
 
-        def mark_interrupt():
-            self.store.amend_intent(pending, dict(pending["intent"], interrupted=True))
+        def stop_turn():
+            native.interrupt_prompt(self, pending)
+            self.require_quiet()
 
         read_only = bool(bounded or reboot or intent.get("interrupted") or "terminal_workspace" in intent)
         activity = "reading" if read_only else "waiting for"
-        self.progress(f"{role.upper()} {activity} native turn {prompt.attempt_id}")
+        self.progress(f"{role.upper()} {activity} native turn | observation unknown")
         client.progress = self.progress
         observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
-                                             self.runtime, self.interrupted, mark_interrupt,
+                                             self.runtime, self.interrupted, stop_turn,
                                              read_only=read_only,
                                              on_wait=lambda: self.waiting(pending["intent"], client))
-        self.require_quiet()
+        self.require_quiet(wait_for_writers=not read_only)
         snapshot = self.repository.observe().snapshot()
         if reboot and identity(snapshot) != reboot["workspace_sha256"]:
             hold("DIRECTED_UNKNOWN_WORK", "workspace changed during reboot recovery")
+        stopped_workspace = pending["intent"].get("stopped_workspace_sha256")
+        if stopped_workspace and identity(snapshot) != stopped_workspace:
+            hold("DIRECTED_UNKNOWN_WORK", "checkout changed after the private runtime stopped")
         prior = pending["intent"].get("terminal_workspace")
         if prior is not None and snapshot != prior:
             hold("DIRECTED_UNKNOWN_WORK", "workspace changed after the terminal turn was observed")
@@ -1080,6 +1103,7 @@ class Controller:
             before = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
             recipe = self.shaped_recipe(candidate)
             remaining = self.budget("validation_runs")
+            self.check_stop()
             self.details["consumption"]["validation_runs"] += 1
             pending = self.store.begin(self.batch, "validation", dict(
                 **({"candidate_recipe": self.details["candidate_recipe"]} if self.recipe_evolution else {}),
@@ -1252,12 +1276,14 @@ class Controller:
                 self.batch["next_operation"] = "accept"
                 hold(exc.code, exc.message, "resume with independent ACCEPT on the retained candidate and receipt")
             raise
+        self.check_stop()
         candidate = gate["candidate"]
         intent = dict(destination_ref=ref(branch), expected_old=old, new_value=candidate["commit"],
                       final_tree=candidate["tree"], gate_sha256=identity(gate), gate=gate)
         if pending and pending["intent"] != intent:
             hold("DIRECTED_GATE_CHANGED", "current promotion gate no longer matches the original CAS intent")
         pending = pending or self.store.begin(self.batch, "promotion", intent)
+        self.check_stop()
         if not self.repository.update_ref_cas(self.lock, intent["destination_ref"], candidate["commit"], old).updated:
             hold("DIRECTED_DESTINATION_MOVED", "destination compare-and-swap failed")
         self.finish_promotion(pending, checked_tip(self.repository, branch))
@@ -1280,6 +1306,62 @@ class Controller:
         self.batch["status"] = "accepted"
         self.details["blocker"] = None
         self.complete(effect, "return_checkout", {"tip": tip, "observed_at": time.time()}, accepted=accepted)
+
+    def release(self, pending, requested, bounded):
+        """Report only positive evidence. An idle runtime can still be needed for recovery."""
+        record = self.details["runtime"]
+        sessions = self.details["session_history"]
+        kind = pending and pending["kind"]
+        intent = pending["intent"] if pending else {}
+        outcome = {"runtime": "unknown", "work": "unknown"}
+        try:
+            if kind == "runtime_start" or ("reopen" in intent and intent["reopen"].get("runtime") != record):
+                return outcome
+            if not record or native.runtime_stopped(record, sessions):
+                outcome["runtime"] = "stopped" if record else "not started"
+            else:
+                if requested and kind == "prompt" and intent["sent"] and not (
+                        bounded or intent.get("interrupted") or "reopen" in intent or "terminal_workspace" in intent):
+                    native.interrupt_prompt(self, pending)
+                self.client = native.reattach(record, native.limits(self.runtime))
+                self.require_quiet()
+                outcome["runtime"] = "idle"
+                # A delayed POST can still admit work. A nested recovery launch
+                # cannot safely be replaced again inside the same effect.
+                if kind == "prompt" and intent["sent"] and not intent.get("acknowledgement"):
+                    return outcome
+                if requested and not bounded and "reopen" not in intent and not (
+                        kind == "session_create" and intent["requested"]):
+                    if kind == "prompt" and intent["sent"] and "terminal_workspace" not in intent:
+                        # A stopped generation cannot explain any later edit.
+                        # Keep this separate from a verified terminal observation.
+                        snapshot = identity(self.repository.observe().snapshot())
+                        self.store.amend_intent(pending, dict(pending["intent"], stopped_workspace_sha256=snapshot))
+                    self.progress("Stopping private runtime | verifying shutdown")
+                    native.stop_client(record, native.limits(self.runtime), sessions)
+                    if not native.runtime_stopped(record, sessions):
+                        outcome["runtime"] = "unknown"
+                        return outcome
+                    outcome["runtime"] = "stopped"
+            if kind == "validation":
+                receipt = self.details.get("last_validation") or {}
+                if receipt.get("receipt_id") != pending["effect_id"] or not receipt.get("writers_reconciled"):
+                    outcome["validation"] = "cleanup unknown"
+                    return outcome
+            outcome["work"] = "stopped"
+        except (ForksyncError, OSError, KeyError, TypeError, ValueError) as exc:
+            outcome["reason"] = getattr(exc, "code", type(exc).__name__)
+            if isinstance(exc, native.ObservedWriter):
+                outcome.update(work="still running", runtime="active")
+            elif outcome["reason"] == "AUTH_QUIESCENCE_TIMEOUT" and self.client:
+                try:
+                    if set(self.client.active_sessions(deadline_seconds=self.client.deadline_seconds)) & set(sessions):
+                        outcome.update(work="still running", runtime="active")
+                except (ForksyncError, OSError, ValueError):
+                    pass
+            else:
+                outcome["runtime"] = "unknown"
+        return outcome
 
     def drive(self, *, initializing=False, replacements=(), selected=None, confirm_reboot=False):
         old_blocker = self.details.get("blocker")
@@ -1305,6 +1387,14 @@ class Controller:
                 # Reconcile a completed CAS even if its prior premises no longer hold.
                 completed_cas = bool(pending and pending["kind"] == "promotion" and
                                      checked_tip(self.repository, self.config["destination_branch"]) == pending["intent"]["new_value"])
+                # Preserve specific failures (for example an ACCEPT edit) and
+                # checkpoint an attributed delta before exposing its deferred HOLD.
+                if self.details.get("deferred_hold") and operation not in {"checkpoint", "restore"}:
+                    blocker = self.details.pop("deferred_hold")
+                    hold(blocker["code"], blocker["message"], blocker.get("next_action", "review the retained evidence"))
+                if not completed_cas and operation not in {"done", "checkpoint"} and not (
+                        pending and pending["kind"] in {"prompt", "validation"}):
+                    self.check_stop()
                 if not completed_cas and operation not in {"return_checkout", "done"}:
                     verify_originals(self.authority)
                     if operation not in INIT_OPERATIONS:
@@ -1322,22 +1412,20 @@ class Controller:
                 if replacements and pending is None:
                     self.replace_models(replacements)
                     replacements = ()
-                if self.details.get("deferred_hold") and operation not in {"checkpoint", "restore"}:
-                    blocker = self.details.pop("deferred_hold")
-                    hold(blocker["code"], blocker["message"])
                 if operation == "done":
                     self.details["blocker"] = None
                     self.store.save(self.batch)
                     break
                 if initializing and operation not in INIT_OPERATIONS:
                     break
-                self.progress(("recover " + pending["kind"] + " for " if pending else "") + operation.upper())
+                phase = ("recover " + pending["kind"] + " for " if pending else "") + operation.upper()
+                self.progress(phase + " | observation unknown")
                 if operation in GIT_OPERATIONS:
                     if operation in INIT_OPERATIONS:
                         native.require_probe_cleanup(self.repository.layout)
                         native.verify_profile(self.config)
-                    if self.interrupted() and pending is None:
-                        hold("DIRECTED_INTERRUPTED", "controller interrupted before the next Git effect")
+                    if operation != "checkpoint":
+                        self.check_stop()
                     git_step(self, operation)
                 elif operation in {"implement", "accept"}:
                     self.prompt(operation, pending, bounded=bool(selected), confirm_reboot=confirm_reboot)
@@ -1357,11 +1445,29 @@ class Controller:
             blocker.setdefault("next_action", "reconcile the recorded blocker before resuming")
             if self.batch["status"] != "accepted":
                 self.batch["status"] = "hold"
-            self.progress("HOLD " + blocker["code"])
+            requested = self.interrupted()
+            release = self.release(self.store.pending(), requested, bool(selected))
+            if not requested and self.interrupted():
+                requested = True
+                release = self.release(self.store.pending(), True, bool(selected))
+            blocker.update(stop_requested=requested, release=release)
+            if release["work"] != "stopped":
+                evidence = "validation logs and lane cleanup" if "validation" in release else "owned session and job inventory"
+                blocker["next_action"] = f"keep the checkout exclusive and check directed status and {evidence} before resuming"
+            elif requested and blocker["code"] in {"DIRECTED_INTERRUPTED", "DIRECTED_PROMPT_NOT_DISPATCHED",
+                                                   "DIRECTED_TURN_UNRESOLVED"}:
+                blocker["next_action"] = "use directed resume to reconcile and continue the same batch"
+            self.progress(f"HOLD | work {release['work']} | private runtime {release['runtime']} | {blocker['code']}",
+                          permanent=True)
+            if release["work"] != "stopped":
+                self.progress("Keep checkout exclusive. Inspect directed status and private logs.", permanent=True)
             self.details["blocker"] = blocker
             self.charge_time()
             self.store.save(self.batch)
         result = _status(self.repository, self.batch, self.store.accepted(self.batch["project_id"]), self.store.pending())
+        if not result["blocker"] and not initializing:
+            self.progress("Accepted | work stopped | private runtime stopped" if result["operation"] == "done"
+                          else "Bounded recovery finished | check directed status")
         if selected and result["status"] == "active":
             result["status"] = "partial"
         return result

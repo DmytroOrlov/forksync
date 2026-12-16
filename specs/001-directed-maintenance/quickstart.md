@@ -123,7 +123,14 @@ PYTHONPATH=src:. python3 -m forksync directed resume --config "$DIRECTED_CONFIG"
 
 The note is plain UTF-8. Resubmitting identical bytes is safe. The controller reconciles existing effects and checkpoints attributable work before reassessment. Read the [CLI contract](contracts/cli.md#engineering-evidence-and-progress) for dispatch, CAS and terminal-state behavior. Watch stderr or the retained batch progress log. JSON stdout remains a single result.
 
-Press Ctrl+C in the running terminal to request interruption. If necessary, `forksync directed interrupt --checkout "$FORK_CHECKOUT" --json` signals a verified active controller from another terminal. Neither request proves that a native job or validation child has exited. If the controller has already returned, this command cannot signal a detached worker. Inspect `directed status` and the retained progress log. Do not infer current activity from an old HOLD or restart a migration just to check it. Reliable foreground stop and release reporting are [still under development](research.md#t031-foreground-control-2026-12-16).
+### Stop and check release
+
+Watch the foreground `run` or `resume` terminal. The elapsed clock starts with this invocation. A waiting line may repeat the last observation. Press **Ctrl+C once** and leave the terminal open through the release report. From a second terminal, `forksync directed interrupt --checkout "$FORK_CHECKOUT" --json` can signal a verified active controller. Exit 0 from that command confirms signal delivery only.
+
+- **Work stopped** means the controller verified release within its observation boundary. Check the separate runtime field for shutdown or a retained idle runtime. Inspect the pending effect and next action. Use the same authorized `directed resume` command above when ready. A missing terminal record can still HOLD.
+- **Still running or unknown** means keep the checkout exclusive. Use `directed status` and the batch progress log. Inspect the owned session and descendant job inventory or the recipe's retained stderr, exit and lane cleanup evidence. Preserve unknown work and reconcile the cause before continuing. Once the controller exits, `directed interrupt` cannot reach detached work. Leave your other OpenCode sessions and service running.
+
+A stop does not retire a batch. A completed destination update remains accepted even when checkout return needs resume. See the [release fields](contracts/cli.md#foreground-run-and-resume) and [disposable measurements](research.md#t031-disposable-foreground-verification-2026-12-16).
 
 Initialization returns exit 1 when prepared.
 Run and resume return exit 0 on accepted completion and exit 3 on HOLD. Success = destination at the independently accepted

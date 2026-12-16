@@ -5,7 +5,7 @@ import sqlite3
 from ..git_engine import GitRepository
 from ..outcomes import ForksyncError
 from .config import DirectedConfig
-from .controller import _lock, drive_batch, init_batch, retire_batch, status
+from .controller import _interrupt_event, _lock, drive_batch, init_batch, retire_batch, status
 from .native import probe_runtime
 from .state import DirectedStore, state_directory
 
@@ -32,6 +32,14 @@ def register(subparsers):
 
 
 def handle(args):
+    if args.directed_command in {"run", "resume"}:
+        # Keep repeated signals harmless through lock release and JSON emission.
+        with _interrupt_event() as interrupted:
+            return _handle(args, interrupted)
+    return _handle(args)
+
+
+def _handle(args, interrupted=None):
     from ..cli import _emit, _error_payload, _state_path, cmd_interrupt, check_legacy_effects
 
     name = args.directed_command
@@ -43,7 +51,7 @@ def handle(args):
             if payload["status"] == "active":
                 payload["status"] = "partial"
         elif name in {"run", "resume"}:
-            payload = drive_batch(args.checkout, args.config, run_id=getattr(args, "run_id", None),
+            payload = drive_batch(args.checkout, args.config, interrupted=interrupted, run_id=getattr(args, "run_id", None),
                                   recover_prompt=getattr(args, "recover_prompt", None),
                                   confirm_reboot=getattr(args, "confirm_reboot", False),
                                   engineering_context=getattr(args, "engineering_context", None),

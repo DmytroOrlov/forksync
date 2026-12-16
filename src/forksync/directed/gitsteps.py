@@ -54,6 +54,7 @@ def git_step(controller, kind):
         if tip != fork:
             if tip != expected or tip is not None:
                 hold("DIRECTED_DESTINATION_MOVED", "destination initialization found a third ref")
+            controller.check_stop()
             if not repository.update_ref_cas(lock, ref(destination), fork, None).updated:
                 hold("DIRECTED_DESTINATION_MOVED", "destination initialization CAS failed")
         if checked_tip(repository, destination) != fork:

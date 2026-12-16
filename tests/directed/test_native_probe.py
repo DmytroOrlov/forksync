@@ -368,8 +368,8 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
                             effect = store.begin(batch, "runtime_start",
                                                  dict(root=str(root), database=fixture.config["runtime"]["profile"]["database"],
                                                       binding=native.runtime_binding(batch["authority"])))
-                            current = SimpleNamespace(batch=batch, repository=GitRepository.open(fixture.repository.path),
-                                                      store=store)
+                            from forksync.directed.controller import Controller
+                            current = Controller(GitRepository.open(fixture.repository.path), lock, store, batch)
                             client, record = start(current, effect, recover=False)
                             records.append(record)
                             self.assertIs(client, transport.return_value)

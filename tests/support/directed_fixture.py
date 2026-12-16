@@ -241,6 +241,9 @@ class DirectedFixture:
         if nested:
             record.update(launch_directory=str(Path(intent["root"]) / intent["generation"]),
                           launch_sha256=digest(intent["generation"].encode()))
+        elif intent.get("previous_runtime"):
+            record.update(launch_directory=str(Path(intent["root"]) / effect["effect_id"]),
+                          launch_sha256=digest(effect["effect_id"].encode()))
         updated = dict(intent, runtime=record)
         controller.store.amend_intent(effect, dict(enclosing, reopen=updated) if nested else updated)
         return self.native, record
