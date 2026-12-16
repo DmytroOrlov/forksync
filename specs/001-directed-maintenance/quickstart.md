@@ -123,8 +123,9 @@ PYTHONPATH=src:. python3 -m forksync directed resume --config "$DIRECTED_CONFIG"
 
 The note is plain UTF-8. Resubmitting identical bytes is safe. The controller reconciles existing effects and checkpoints attributable work before reassessment. Read the [CLI contract](contracts/cli.md#engineering-evidence-and-progress) for dispatch, CAS and terminal-state behavior. Watch stderr or the retained batch progress log. JSON stdout remains a single result.
 
-Use `forksync directed interrupt --checkout "$FORK_CHECKOUT" --json` to signal
-an active verified controller. Initialization returns exit 1 when prepared.
+Press Ctrl+C in the running terminal to request interruption. If necessary, `forksync directed interrupt --checkout "$FORK_CHECKOUT" --json` signals a verified active controller from another terminal. Neither request proves that a native job or validation child has exited. If the controller has already returned, this command cannot signal a detached worker. Inspect `directed status` and the retained progress log. Do not infer current activity from an old HOLD or restart a migration just to check it. Reliable foreground stop and release reporting are [still under development](research.md#t031-foreground-control-2026-12-16).
+
+Initialization returns exit 1 when prepared.
 Run and resume return exit 0 on accepted completion and exit 3 on HOLD. Success = destination at the independently accepted
 endpoint-parent commit after full-profile validation and fresh final ACCEPT,
 with all turns/checkpoints/receipts/consumption recorded and no bespoke
