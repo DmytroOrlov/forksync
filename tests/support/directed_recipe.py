@@ -17,6 +17,10 @@ import zipfile
 
 def main():
     profile = json.loads(Path(os.environ["FIXTURE_PROFILE"]).read_text())
+    if profile.get("announce"):
+        import time
+        print("private diagnostic sentinel\n[fixture-unit] starting", file=sys.stderr, flush=True)
+        time.sleep(0.5)
     if profile.get("slow_lane"):
         import time
 

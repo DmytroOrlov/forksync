@@ -671,3 +671,25 @@ The controller now distinguishes an ordinary running command from a candidate PT
 **Verification.** The ten-commit public CLI test started a real non-PTY child of the fixture server, kept it alive through the first process inventory and let its parent reap it. One interactive invocation then reached the accepted destination, with one private server, two fixture model calls, one final validation and shutdown at exit zero. No manual continuation, repeated dispatch or initial full-profile measurement occurred. Negative cases covered a persistent child, a newly active session, Ctrl+C, PID reuse, a malformed service response and a same-named executable outside the cache even during shutdown.
 
 Across the selected first-run, native, foreground, recovery, repeat, PTY and end-to-end checks, 90 tests passed and two were skipped (the opt-in live probe and the historical indistinguishable writer). Linux Python 3.13 used the process, file-time and lsof adaptations described above. The selection excluded the two socket-dependent PTY cases unavailable in this sandbox and the installed-wheel test. The real Mac trial and live model behavior remain unverified.
+
+## Live ten-commit trial and progress observability (2026-12-17)
+
+The read-only diagnostic bundle collected during batch `b-d8211130…` confirms the executing source `dd05712`, the approved F0 at `fe50b73` and E=T at `2a8604c`. It records the following elapsed times since the plan was approved.
+
+| Event | Elapsed seconds |
+|---|---:|
+| Transient child identity recheck | 10.6 |
+| First IMPLEMENT dispatch | 11.4 |
+| First IMPLEMENT terminal success | 324.4 |
+| First candidate validation | 329.8 |
+| Complete red validation, exit 1 | 2088.1 |
+| Focused IMPLEMENT dispatch | 2088.9 |
+| Focused IMPLEMENT terminal success | 2226.3 |
+| Second candidate validation | 2227.1 |
+| Last log observation in bundle | 2708.0 |
+
+F0 remained unmeasured. No pre-batch full validation or manual resume occurred. The first candidate validation took approximately 29 minutes 18 seconds and recorded complete execution and writer reconciliation. Both candidate validation attempts were on the same recorded candidate; the focused turn supplied an unchanged-tree retry premise. The bundle does not contain the actual first validation archive or its failing assertions. It confirms the repair transition, but cannot establish the substance of the focused evidence independently. At capture there was no blocker, the second validation effect was pending, the destination still pointed at F0, and independent ACCEPT had not run. The selected real model and native profile had admitted two IMPLEMENT turns successfully.
+
+The earlier foreground `last unknown (unavailable)` was misleading. The bundle includes two successful scoped queries of the last 20 native messages, with completed reads, shell calls, an edit and a write. The session was idle by capture. This is retrospective evidence, not a recording of the failed activity reads during IMPLEMENT. Inspection found that the progress path required an embedded sessionID even though the exact terminal attribution path accepts its omission on an already scoped message listing. Thus a valid current prompt could be invisible to the progress display. The correction uses the same correlation rule, rejects conflicting identity, and displays the unavailable reason instead of collapsing it into unexplained unknown. Candidate validation now uses the same bounded complete recipe-notice parser as initial measurement. Both display changes leave actual turn, validation, cleanup and acceptance gates untouched.
+
+Verification of the display corrections: 57 tests passed across the first-run, repeat, foreground and behavioral end-to-end suites (Linux Python 3.13, disposable Git/SQLite, adapted native process reads). Coverage includes native message records without sessionID, explicit conflicting session/request IDs, preservation of the event's actual timestamp, a complete final validation displaying a recipe command without arbitrary stderr, and the previous single-run ten-commit recovery scenario. The installed-wheel case was outside this selection. These changes are for subsequent invocations; the ongoing Mac run was left alone.

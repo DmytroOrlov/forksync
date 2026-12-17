@@ -1,9 +1,36 @@
 """Foreground display only. The controller owns every observation and effect."""
 
 import os
+import re
 import sys
 import threading
 import time
+
+
+# The native OpenCode recipe announces command boundaries on stderr. Do not
+# echo arbitrary recipe output (which can be private or contain terminal codes).
+_RECIPE_NOTICE = re.compile(
+    rb"\[[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}\] "
+    rb"(?:starting|exit=(?:None|-?[0-9]{1,10}) test_ok=(?:True|False) ok=(?:True|False))"
+)
+
+
+def recipe_notice(path, size):
+    """Latest complete recognized recipe announcement in a bounded stderr tail."""
+    try:
+        with path.open("rb") as stream:
+            offset = max(0, size - 8192)
+            stream.seek(offset)
+            tail = stream.read(size - offset)
+    except OSError:
+        return None
+    if offset:
+        # The tail may begin partway through an unrelated line.
+        tail = tail.partition(b"\n")[2]
+    for line in reversed(tail.split(b"\n")[:-1]):
+        if _RECIPE_NOTICE.fullmatch(line):
+            return line.decode("ascii")
+    return None
 
 
 class Progress:

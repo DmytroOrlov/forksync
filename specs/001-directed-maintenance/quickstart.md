@@ -113,6 +113,8 @@ If the foreground prints `Identity unavailable | child PID … | rechecking sess
 
 A HOLD ends that invocation. `work stopped | private runtime idle` means the separate release check found no active work and retained the private server. Only `private runtime stopped` reports verified shutdown. A PID from an earlier sample may have exited or been reused. Never kill a PID from this message. For persistent unknowns or active work, keep that checkout exclusive and inspect `forksync directed status` there. See the [incident and test evidence](research.md#transient-process-identity-during-the-ten-commit-trial-2026-12-17).
 
+During IMPLEMENT and ACCEPT, the display reports the most recent observed action and its age. If the observation is unknown, its reason is reported. A native command or a whole model turn may still be running. During candidate validation, the display uses the last complete native recipe announcement when available, just as during F0 measurement. The [live trial record](research.md#live-ten-commit-trial-and-progress-observability-2026-12-17) shows a successful IMPLEMENT and a red-to-repair-to-validation transition even when the earlier progress display reported unknown.
+
 ### If there is no plan
 
 From the maintenance clone used for this run, inspect it with `"$HOME/git/forksync/.venv/bin/forksync" directed status`. The reported Git refusal created no measurement to recover or batch to resume. An existing measurement or batch takes priority over a new attempt.

@@ -487,7 +487,9 @@ def _prompt_activity(batch, intent, client=None):
             if kind == "user":
                 metadata = message.get("metadata") or {}
                 last_event = event / 1000 if type(event) in (int, float) else None
-                if (message.get("sessionID") == prompt["session_id"]
+                # The verified session-scoped message route may omit sessionID
+                # (as in terminal attribution). Explicit disagreement still fails.
+                if (message.get("sessionID") in (None, prompt["session_id"])
                         and message.get("id") == prompt["prompt_message_id"]
                         and metadata.get("forksync_attempt_id") == prompt["attempt_id"]
                         and metadata.get("forksync_request_hash") == prompt["request_hash"]):
@@ -719,7 +721,9 @@ class Controller:
             pass
         event = activity.get("last_event_at")
         age = f"{time.time() - event:.0f}s ago" if event else "unavailable"
-        self.progress(f"{self.batch['next_operation'].upper()} waiting | last {activity['event']} ({age}) | "
+        reason = activity.get("unavailable_reason")
+        label = activity["event"] + (f" [{reason}]" if reason else "")
+        self.progress(f"{self.batch['next_operation'].upper()} waiting | last {label} ({age}) | "
                       f"{extra} | {activity['source']}, last event={event}, poll={activity['polled_at']:.3f}")
 
     def context_pending(self):

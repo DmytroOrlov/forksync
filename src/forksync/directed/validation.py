@@ -22,6 +22,7 @@ from zipfile import BadZipFile, ZipFile
 
 from ..outcomes import ForksyncError
 from ..runtime.native import observe_process, observe_process_family
+from .progress import recipe_notice
 from .state import canonical, digest, hold, identity, read_evidence, unique_json
 
 
@@ -257,6 +258,8 @@ def execute_recipe(controller, effect, interrupted, timeout):
     child_gone = False
     lane_groups = []
     last_size = 0
+    last_stderr_size = 0
+    notice = None
     cleanup_verified = False
     try:
         with (root / "stdout").open("xb") as stdout, (root / "stderr").open("xb") as stderr:
@@ -284,9 +287,19 @@ def execute_recipe(controller, effect, interrupted, timeout):
                         error = "validation interrupted"
                     break
                 except subprocess.TimeoutExpired:
-                    size = os.fstat(stdout.fileno()).st_size + os.fstat(stderr.fileno()).st_size
-                    activity = "output grew" if size > last_size else "waiting for output"
-                    controller.progress(f"Validation | {activity} | {size} bytes", periodic=True)
+                    stderr_size = os.fstat(stderr.fileno()).st_size
+                    size = os.fstat(stdout.fileno()).st_size + stderr_size
+                    latest = recipe_notice(root / "stderr", stderr_size) if stderr_size != last_stderr_size else None
+                    last_stderr_size = stderr_size
+                    if latest is not None and latest != notice:
+                        notice = latest
+                        controller.progress(f"Validation | {notice}")
+                    elif notice:
+                        controller.progress(f"Validation waiting | last recipe: {notice}", periodic=True)
+                    else:
+                        activity = "output grew" if size > last_size else "waiting for output"
+                        controller.progress(f"Validation | no recipe command reported yet | {activity} | {size} bytes",
+                                            periodic=True)
                     last_size = size
                     if interrupted() or time.monotonic() - started >= timeout:
                         error = "validation interrupted" if interrupted() else "validation timed out"

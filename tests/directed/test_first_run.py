@@ -966,6 +966,17 @@ sys.stdin.buffer.read()
             authority = f.batch()["authority"]
             self.assertEqual(authority["runtime_files"]["fixture-settings.json"]["sha256"], approved_sha)
 
+    def test_final_validation_displays_native_recipe_command(self):
+        with DirectedFixture(conflict=False) as f:
+            f.write_profile(announce=True)
+            f.native.steps.extend([implement, review])
+            code, result, progress = self.run_target(f)
+            self.assertEqual(code, 0, result.get("blocker"))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertIn("Validation | [fixture-unit] starting", progress)
+            self.assertNotIn("private diagnostic sentinel", progress)
+            self.assertNotIn("Measurement |", progress)
+
     def test_measurement_progress_uses_complete_command_notices_and_one_terminal_line(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

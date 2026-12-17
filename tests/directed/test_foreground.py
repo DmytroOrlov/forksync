@@ -369,7 +369,10 @@ class ForegroundTests(unittest.TestCase):
 
             def stall(session, **kwargs):
                 nonlocal offset
-                f.native.history[session] = [dict(f.native.calls[0], time={"created": now}, text="private content")]
+                message = dict(f.native.calls[0], time={"created": now}, text="private content")
+                # The session-scoped native message listing may omit sessionID.
+                message.pop("sessionID")
+                f.native.history[session] = [message]
                 offset += 20
                 if offset == 60:
                     signal.raise_signal(signal.SIGINT)
@@ -393,6 +396,28 @@ class ForegroundTests(unittest.TestCase):
                 log = store.root / (result["batch_id"] + ".progress.log")
                 self.assertEqual(log.stat().st_mode & 0o077, 0)
                 self.assertIn(samples[-1], log.read_text())
+
+    def test_progress_does_not_attribute_another_session_or_request(self):
+        prompt = dict(session_id="ses_owned", prompt_message_id="msg_owned",
+                      attempt_id="attempt", request_hash="digest")
+        batch = {"authority": {"config": {"runtime": {
+            "shell_action": "shell", "limits": {"request_seconds": 30,
+                "max_message_pages": 50, "max_message_entries": 10000}}}}}
+        client = Mock()
+        for session, request in (("ses_other", "digest"), (None, "different"), (None, "digest")):
+            with self.subTest(session=session, request=request):
+                user = {"id": "msg_owned", "type": "user", "time": {"created": 1000},
+                        "metadata": {"forksync_attempt_id": "attempt", "forksync_request_hash": request}}
+                if session:
+                    user["sessionID"] = session
+                client.messages.return_value = [user, {"type": "assistant", "time": {"created": 2000},
+                    "content": [{"type": "tool", "name": "edit", "state": {"status": "completed"}}]}]
+                activity = controller._prompt_activity(batch, {"sent": True, "prompt": prompt}, client)
+                if session is None and request == "digest":
+                    self.assertEqual((activity["event"], activity["last_event_at"]), ("edit completed", 2))
+                else:
+                    self.assertEqual(activity["event"], "unknown")
+                    self.assertEqual(activity["unavailable_reason"], "AUTH_CURRENT_TURN_MISSING")
 
     def test_missing_observation_is_not_positive_inventory(self):
         for times in ([0, 2], [0, 0, 2]):

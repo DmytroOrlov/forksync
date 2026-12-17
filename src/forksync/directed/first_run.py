@@ -22,6 +22,7 @@ from ..runtime.native import observe_process, observe_process_family
 from ..selected_endpoint import verify_endpoint_interval
 from .config import DirectedConfig, _load, tracked_text
 from .gitsteps import checked_tip
+from .progress import recipe_notice
 from .settings import load_source, local_settings, propose_opencode, remember_settings, same_settings
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 from .validation import extract_archive, group_gone, read_emitted_archive
@@ -555,32 +556,6 @@ def _reusable_measurement_receipt(record, fork, tree, recipe_sha):
     return raw, exit_code
 
 
-# The native OpenCode recipe announces command boundaries on stderr. Do not
-# echo arbitrary recipe output (which can be private or contain terminal codes).
-_MEASUREMENT_NOTICE = re.compile(
-    rb"\[[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}\] "
-    rb"(?:starting|exit=(?:None|-?[0-9]{1,10}) test_ok=(?:True|False) ok=(?:True|False))"
-)
-
-
-def _measurement_notice(path, size):
-    """Latest complete recognized recipe announcement in a bounded stderr tail."""
-    try:
-        with path.open("rb") as stream:
-            offset = max(0, size - 8192)
-            stream.seek(offset)
-            tail = stream.read(size - offset)
-    except OSError:
-        return None
-    if offset:
-        # The tail may begin partway through an unrelated line.
-        tail = tail.partition(b"\n")[2]
-    for line in reversed(tail.split(b"\n")[:-1]):
-        if _MEASUREMENT_NOTICE.fullmatch(line):
-            return line.decode("ascii")
-    return None
-
-
 class _MeasurementProgress:
     def __init__(self, root, effect_id, interrupted):
         self.path = root / "progress.log"
@@ -599,7 +574,7 @@ class _MeasurementProgress:
     def waiting(self, stderr_path, stderr_size):
         if stderr_size != self.stderr_size:
             self.stderr_size = stderr_size
-            notice = _measurement_notice(stderr_path, stderr_size)
+            notice = recipe_notice(stderr_path, stderr_size)
             if notice is not None and notice != self.notice:
                 self.notice = notice
                 self(f"Measurement | {notice}")
