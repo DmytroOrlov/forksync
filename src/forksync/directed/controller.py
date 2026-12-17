@@ -516,7 +516,8 @@ def _prompt_activity(batch, intent, client=None):
 
 def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
     if batch is None:
-        return {"status": "hold", "detail": "no directed batch", "next_action": "run directed init"}
+        return {"status": "hold", "detail": "no directed batch",
+                "next_action": "run forksync directed run --target COMMIT or use directed init --config PATH"}
     details, config = batch["details"], batch["authority"]["config"]
     accepted = accepted or config
     operation = batch["next_operation"]

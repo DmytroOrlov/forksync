@@ -29,11 +29,12 @@ def register(subparsers):
         if name == "run":
             source = parser.add_mutually_exclusive_group(required=True)
             source.add_argument("--config")
-            source.add_argument("--target", metavar="COMMIT", help="local commit abbreviation for the wanted endpoint")
+            source.add_argument("--target", metavar="COMMIT",
+                                help="local commit ID. On first use select OpenCode interactively without a config file")
             parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--scope", help="authorize this update under the full fork contract, local delivery only")
             parser.add_argument("--settings-source", "--settings", dest="settings_source", metavar="PATH",
-                                help="one-time trusted settings source: directed config JSON or prior checkout")
+                                help="optional import from a trusted config or prior checkout with directed settings")
             parser.add_argument("--destination", metavar="BRANCH", help="separate local destination branch")
             parser.add_argument("--upstream", metavar="COMMIT", help="explicit common base when the merge base is ambiguous")
             parser.add_argument("--mandatory-repair", metavar="TEXT",
@@ -41,7 +42,7 @@ def register(subparsers):
             parser.add_argument("--f0-evidence", "--evidence", dest="f0_evidence", metavar="ZIP",
                                 help="existing complete verified native F0 receipt archive")
             parser.add_argument("--yes", "--approve", dest="approve", action="store_true",
-                                help="explicit noninteractive approval of the printed plan")
+                                help="approve the printed plan using retained or explicitly supplied settings")
         if name == "retire":
             parser.add_argument("--run-id", required=True)
             parser.add_argument("--reason", required=True)

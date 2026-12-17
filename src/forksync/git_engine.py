@@ -673,8 +673,8 @@ class GitRepository:
                     code="GIT_UNSUPPORTED_CONFIG",
                     stage="git",
                     next_action=(
-                        "remove execution-capable hooks, filters, diff/merge drivers, "
-                        "credential helpers, signing overrides or includes"
+                        "keep development settings intact and use a separate clean clone "
+                        "without these local settings. Preserve existing work and directed history"
                     ),
                 )
 

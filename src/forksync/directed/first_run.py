@@ -9,6 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from ..runtime.native import observe_process, observe_process_family
 from ..selected_endpoint import verify_endpoint_interval
 from .config import DirectedConfig, _load, tracked_text
 from .gitsteps import checked_tip
-from .settings import load_source, local_settings, remember_settings, same_settings
+from .settings import load_source, local_settings, propose_opencode, remember_settings, same_settings
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 from .validation import extract_archive, group_gone, read_emitted_archive
 from ..validation_recipe import prepare_validation, resolve_validation, validate_environment
@@ -122,6 +123,38 @@ def _prompt_line(prompt):
         return stream.readline()
     except (OSError, ValueError, AttributeError):
         return ""
+
+
+# Previously qualified standalone build. Never execute a replacement at the
+# familiar path based on its name alone. Other installations need a selection.
+OPENCODE_SHA256 = "4f5b28145fb9ca47b41963726d3fcc8b24297b46867a5632de8d912ba8fa139e"
+DEFAULT_MODEL = "opencode-go/muse-ember-1.1-free#max"
+
+
+def first_settings(repository, *, approve):
+    """Never turn --yes or a pipe into consent to discover and run a binary."""
+    if not approve and sys.stdin.isatty():
+        known = Path.home() / "git/forksync-v02-live-inputs" / ("opencode-" + OPENCODE_SHA256[:16])
+        candidate = known if known.is_file() else shutil.which("opencode")
+        hint = f" [{candidate}]" if candidate else ""
+        answer = _prompt_line(
+            f"Trusted OpenCode executable to check with --version{hint}\n"
+            "Enter its path, accept the displayed default, or import a settings file or checkout: ")
+        if answer and (answer.strip() or candidate):
+            path = Path(answer.strip() or candidate).expanduser()
+            if path.is_dir() or not os.access(path, os.X_OK):
+                return load_source(path, repository)
+            choice = _prompt_line(f"OpenCode model for build and plan [{DEFAULT_MODEL}]: ")
+            if choice:
+                return propose_opencode(repository, path, choice.strip() or DEFAULT_MODEL,
+                                        expected_sha256=OPENCODE_SHA256 if path == known else None)
+    elif not approve:
+        # Retain scripted path imports. Only interactive input may select a new executable.
+        source = _prompt_line("Trusted settings file or previous checkout: ").strip()
+        if source:
+            return load_source(source, repository)
+    _invalid("DIRECTED_SETTINGS_REQUIRED", "no approved local settings are retained",
+             "run interactively without --yes to select OpenCode, or pass --settings-source PATH")
 
 
 def confirm_plan(plan, *, approve):
@@ -789,14 +822,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     elif retained is not None:
         settings = retained
     else:
-        source_path = _prompt_line(
-            "No approved local settings are retained. Enter a trusted settings source "
-            "(directed config JSON or prior checkout path): ").strip()
-        if not source_path:
-            _invalid("DIRECTED_SETTINGS_REQUIRED",
-                     "no approved local settings are retained and no trusted settings source was selected",
-                     "pass --settings-source PATH once (a directed config JSON or prior checkout)")
-        settings = load_source(source_path, repository)
+        settings = first_settings(repository, approve=approve)
 
     runtime = settings["settings"]["runtime"]
     env = settings["settings"]["validation"]["environment"]

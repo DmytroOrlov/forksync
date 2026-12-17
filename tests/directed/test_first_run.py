@@ -34,13 +34,15 @@ class Cwd:
         os.chdir(self.previous)
 
 
-def run_cli(arguments, *, cwd, stdin_text="", with_checkout=True):
+def run_cli(arguments, *, cwd, stdin_text="", with_checkout=True, terminal=False):
     stdout, stderr = StringIO(), StringIO()
+    stream = StringIO(stdin_text)
+    stream.isatty = lambda: terminal
     argv = ["directed", *arguments]
     if with_checkout and "--checkout" not in arguments:
         argv.extend(["--checkout", str(cwd)])
     with Cwd(cwd), redirect_stdout(stdout), redirect_stderr(stderr), \
-            patch("sys.stdin", StringIO(stdin_text)):
+            patch("sys.stdin", stream):
         code = cli.main(argv + ["--json"])
     return code, json.loads(stdout.getvalue()), stderr.getvalue()
 
@@ -84,6 +86,95 @@ def ref_absent(f, name):
 
 
 class FirstRunTests(unittest.TestCase):
+    def test_fresh_clone_selects_opencode_once_without_a_config_or_previous_journal(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            original = f.repository.path
+            original_config = original / ".git/config"
+            f.repository.git("config", "core.hooksPath", ".husky/_")
+            before = original_config.read_bytes(), f.repository.text("show-ref")
+            args = ["run", "--target", f.endpoint[:10], "--destination", "forksync/first-10"]
+            code, hold, _ = run_cli(args, cwd=original, with_checkout=False)
+            self.assertEqual((code, hold["blocker"]["code"]), (3, "GIT_UNSUPPORTED_CONFIG"))
+            self.assertIn("separate clean clone", hold["next_action"])
+            clone = f.root / "maintenance"
+            f.repository.git("clone", "--no-hardlinks", str(original), str(clone))
+            f.repository.path = clone
+            self.assertFalse((clone / ".git/forksync-directed/state.db").exists())
+            f.config_path.unlink()
+            profile = f.config["runtime"]["profile"]
+            home = Path(profile["home"])
+            sha = digest(f.executable.read_bytes())
+            known = home / "git/forksync-v02-live-inputs" / ("opencode-" + sha[:16])
+            known.parent.mkdir(parents=True)
+            f.executable.rename(known)
+            environment = {key.upper(): value for key, value in profile.items() if key != "database"}
+            environment.update(OPENCODE_DB=profile["database"], FIXTURE_PROFILE=str(f.profile))
+            with patch.dict(os.environ, environment), patch.object(first_run, "OPENCODE_SHA256", sha):
+                code, missing, _ = run_cli(args + ["--yes"], cwd=clone, with_checkout=False, terminal=True)
+                self.assertEqual((code, missing["blocker"]["code"]), (3, "DIRECTED_SETTINGS_REQUIRED"))
+                code, held, plan = run_cli(args, cwd=clone, stdin_text="\n\nn\n", with_checkout=False, terminal=True)
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_APPROVAL_REQUIRED"))
+                self.assertIn(str(known), plan)
+                self.assertIn(profile["database"], plan)
+                self.assertIn("muse-ember-1.1-free", plan)
+                self.assertEqual(f.native.calls, [])
+                self.assertTrue(ref_absent(f, "forksync/first-10"))
+                with store(f) as journal:
+                    self.assertIsNone(journal.local_get("settings"))
+                    self.assertIsNone(journal.local_get("measurement"))
+                f.native.steps.extend([implement, review])
+                code, accepted, _ = run_cli(args, cwd=clone, stdin_text="\n\ny\n", with_checkout=False, terminal=True)
+                self.assertEqual(code, 0, accepted)
+                self.assertEqual(accepted["accepted_upstream"], f.endpoint)
+                with store(f) as journal:
+                    runtime = journal.local_get("settings")["settings"]["runtime"]
+                    self.assertEqual(runtime["executable"]["sha256"], sha)
+                    self.assertEqual(runtime["config_files"], [])
+                    self.assertEqual(runtime["implement"]["agent"], "build")
+                    self.assertEqual(runtime["accept"]["agent"], "plan")
+                f.native.steps.extend([implement, review])
+                code, repeated, _ = run_cli(["run", "--target", f.target[:10], "--yes"],
+                                            cwd=clone, with_checkout=False)
+                self.assertEqual(code, 0, repeated)
+                self.assertEqual(repeated["accepted_upstream"], f.target)
+                self.assertEqual(repeated["destination_branch"], "forksync/first-10")
+            f.repository.path = original
+            self.assertEqual((original_config.read_bytes(), f.repository.text("show-ref")), before)
+
+    def test_first_use_requires_a_trusted_external_executable_and_existing_profile(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            home = f.root / "fresh-home"
+            known = home / "git/forksync-v02-live-inputs" / ("opencode-" + first_run.OPENCODE_SHA256[:16])
+            known.parent.mkdir(parents=True)
+            marker = f.root / "executed"
+            known.write_text(f'#!/bin/sh\ntouch "{marker}"\necho 9.8.7\n')
+            known.chmod(0o700)
+            inside = f.repository.path / ".git/unsafe"
+            inside.symlink_to(known)
+            args = ["run", "--target", f.endpoint]
+            database = home / ".local/share/opencode/opencode.db"
+            with patch.dict(os.environ, HOME=str(home), OPENCODE_DB="", XDG_DATA_HOME="",
+                            XDG_CACHE_HOME="", XDG_STATE_HOME=""):
+                for path in ("", str(inside), str(known)):
+                    code, held, _ = run_cli(args, cwd=f.repository.path, stdin_text=f"{path}\n\ny\n",
+                                            with_checkout=False, terminal=True)
+                    self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_SETTINGS_INVALID"))
+                    self.assertFalse(marker.exists())
+                for path in (database.parent, home / ".cache", home / ".local/state"):
+                    path.mkdir(parents=True)
+                answer = f"{f.executable}\nfixture/editor#max\nn\n"
+                code, held, _ = run_cli(args, cwd=f.repository.path, stdin_text=answer,
+                                        with_checkout=False, terminal=True)
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_SETTINGS_INVALID"))
+                self.assertFalse(database.exists())
+                database.touch()
+                code, held, plan = run_cli(args, cwd=f.repository.path, stdin_text=answer,
+                                           with_checkout=False, terminal=True)
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_APPROVAL_REQUIRED"))
+                self.assertIn("'model_id': 'editor'", plan)
+                self.assertIn(str(database), plan)
+                self.assertEqual(f.native.calls, [])
+
     def test_clean_first_run_reuses_prior_checkout_settings_then_second_update_without_source(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             prior = prior_checkout_with_settings(f, f.root / "prior-checkout")

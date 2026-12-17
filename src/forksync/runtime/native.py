@@ -116,7 +116,19 @@ def verify_executable(
     maintained_roots: tuple[Path | str, ...] = (),
 ) -> ExecutableIdentity:
     """Hash and version the selected executable without accepting a substitute."""
+    identity = identify_executable(path, maintained_roots=maintained_roots, expected_sha256=expected_sha256 or "")
+    if identity.version != _normalized_version(expected_version):
+        raise SecurityViolation(
+            "selected executable version mismatched",
+            code="RUNTIME_IDENTITY_MISMATCH",
+            stage="runtime",
+        )
+    return identity
 
+
+def identify_executable(path: Path | str, *, maintained_roots: tuple[Path | str, ...],
+                        expected_sha256: str | None = None) -> ExecutableIdentity:
+    """Inspect a trusted selection. Check any existing pin before executing --version."""
     requested = Path(path).expanduser()
     if not requested.is_absolute():
         raise SecurityViolation(
@@ -157,7 +169,7 @@ def verify_executable(
         if (
             stamp(before) != stamp(after)
             or stamp(after) != stamp(current)
-            or digest.hexdigest() != expected_sha256.lower()
+            or (expected_sha256 is not None and digest.hexdigest() != expected_sha256.lower())
         ):
             raise SecurityViolation(
                 "selected executable identity changed or hash mismatched",
@@ -171,10 +183,10 @@ def verify_executable(
             stage="runtime",
         ) from exc
     version = _version_output(resolved)
-    if version != _normalized_version(expected_version):
+    if not version:
         raise SecurityViolation(
-            "selected executable version mismatched",
-            code="RUNTIME_IDENTITY_MISMATCH",
+            "selected executable reported an empty version",
+            code="RUNTIME_IDENTITY_UNAVAILABLE",
             stage="runtime",
         )
     return ExecutableIdentity(

@@ -6,11 +6,12 @@ receipts and acceptance are deliberately not part of this record.
 """
 
 from copy import deepcopy
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 from ..outcomes import ForksyncError
-from ..runtime.native import verify_executable
+from ..runtime.native import identify_executable, verify_executable
 from ..validation_recipe import validate_environment
 from .config import _load
 from .state import DirectedStore, canonical, digest, hold, identity, protected_bytes, unique_json
@@ -144,6 +145,41 @@ def local_settings(store, repository):
     validated["reused"] = True
     validated["retention"] = "local"
     return validated
+
+
+def propose_opencode(repository, executable, model, *, expected_sha256=None):
+    """Build an unapproved first-use proposal from an independent OpenCode installation."""
+    home = Path.home()
+    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+    profile = {
+        "home": str(home),
+        "xdg_data_home": str(data),
+        "xdg_cache_home": os.environ.get("XDG_CACHE_HOME") or str(home / ".cache"),
+        "xdg_state_home": os.environ.get("XDG_STATE_HOME") or str(home / ".local/state"),
+        "database": os.environ.get("OPENCODE_DB") or str(data / "opencode/opencode.db"),
+    }
+    provider, slash, binding = model.partition("/")
+    name, marker, variant = binding.partition("#")
+    if not slash or not marker or not all((provider, name, variant)) or "#" in variant:
+        _invalid("invalid OpenCode model", next_action="use provider/model#variant")
+    role = {"provider_id": provider, "model_id": name, "variant": variant}
+    try:
+        selected = identify_executable(executable, maintained_roots=(repository.checkout,),
+                                       expected_sha256=expected_sha256)
+    except ForksyncError as exc:
+        _invalid(exc.message, next_action="select a trusted independent OpenCode executable outside the checkout")
+    runtime = {
+        "executable": {"path": str(selected.realpath), "sha256": selected.sha256, "version": selected.version},
+        "profile": profile,
+        # The owned instance gets a private config directory. Import no ambient files.
+        "config_dir": str(selected.realpath.parent), "config_files": [],
+        "implement": dict(role, agent="build"), "accept": dict(role, agent="plan"),
+        "limits": {"quiescence_seconds": 120},
+    }
+    record = _build_record({"runtime": runtime}, repository, source={"kind": "opencode"},
+                           next_action="check the existing OpenCode profile paths and independent executable")
+    record["retention"] = "proposed"
+    return record
 
 
 def _from_checkout(path, repository):
