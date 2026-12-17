@@ -6,76 +6,101 @@ native evidence are always reported separately (FR-018).
 
 ## Operator quickstart: first update from a prepared fork
 
-One-time installation in the selected Python environment (Python >= 3.15):
+Use Python 3.15 or later in the selected environment. Install the console command once. An existing editable installation already follows the local ForkSync source.
 
 ```sh
 python -m pip install --editable ~/git/forksync
 ```
 
-No per-run `PYTHONPATH`, interpreter flag, environment export, coordinator script, hand-written JSON,
-archive copy or separate init step is needed. From a clean prepared fork checkout root:
+For an ordinary run, enter the prepared fork and use `forksync directed run --target` with an unambiguous local commit ID. ForkSync finds the checkout root. If there are no retained settings, select an existing trusted checkout or approved directed configuration when prompted. Review the plan and answer `y` to authorize the update. Without approval, the controller stops before measurement, branch changes or model dispatch. Use `--yes` only for intentional noninteractive approval.
+
+### OpenCode ten-commit trial
+
+This example uses the prepared `~/git/opencode` on a clean `dev-next-clean`. It assumes no previous directed batch in that repository. Check the current state if unsure.
 
 ```sh
 cd ~/git/opencode
-forksync directed run --target <unambiguous-local-commit-abbrev>
+git status --short --branch
+git rev-parse HEAD
+forksync directed status
 ```
 
-`--target` accepts an unambiguous local commit abbreviation and resolves/pins its full commit
-before showing the plan. If this repository has no retained approved settings yet, ForkSync asks
-once for a trusted settings source (an existing directed config JSON path or a prior checkout with
-approved directed state); `--settings-source PATH` supplies that choice directly. The selected
-executable, profile, effective role bindings, configuration files, validation environment and
-limits are validated and then retained locally so the old checkout/source may go away.
+Before any batch, `hold` with `no directed batch` is expected. If a batch or measurement exists, follow its status before starting work. The older checkout at `~/git/forksync-opencode` is only a source of approved settings. Leave its HOLD and findings intact. No new clone, source export, JSON preparation, receipt copying, separate init or manual destination creation is needed.
 
-The concise plan shows the exact baseline (`U0`, current clean branch tip `F0`), full endpoint and
-target (`E=T=target`), separate local destination (default `forksync/maintenance`; use
-`--destination` to choose another unused/at-`F0` branch), roles, limits, validation authority and
-recipe, reused settings and F0 evidence, and the full tracked Contract/Keepers/Seams validation
-scope. Confirm with `y`; `--yes` is explicit noninteractive approval. Without approval nothing
-starts. Ambiguous merge bases or missing choices are shown rather than guessed. The source branch
-is left intact.
+Use the existing Mac profile and independent OpenCode executable. This [OpenCode recipe](https://github.com/DmytroOrlov/opencode/blob/cff22b357b78121d994a355a0809b5ac9a731cbf/script/n.py) uses Bash 5 or later, Bun 1.4.4 and Node v26.4.0. The recipe checks the approved tool paths and Node cache. The chosen upstream commit must exist locally. If missing, fetch that exact object from the upstream repository before starting.
 
-If no complete verified evidence for this exact `F0`, commit tree and `script/n.py` recipe is
-already retained (or supplied with `--f0-evidence ZIP`), ForkSync runs the approved native F0
-measurement after plan approval and retains its commit, tree, recipe, exit, completion and cleanup
-evidence. Foreground output and `forksync directed status` report the live measurement and its
-retained `progress.log` path. An incomplete measurement blocks migration and is never replayed. A
-complete nonzero measurement requires an explicit named repair, for example
-`--mandatory-repair "Fix the named F0 defect before final ACCEPT."`; it is not an automatic waiver.
+```sh
+git cat-file -e '2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491^{commit}' 2>/dev/null ||
+  git fetch --no-tags --no-write-fetch-head https://github.com/anomalyco/opencode.git 2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491
+```
+
+Run this once from the prepared fork. The two explicit options select the existing settings and the proposed trial branch. Omitting `--destination` selects `forksync/maintenance`. Future updates in this repository keep the established destination.
+
+```sh
+forksync directed run --target 2a8604c \
+  --settings-source "$HOME/git/forksync-opencode" \
+  --destination forksync/first-10
+```
+
+| Check the plan before approving | Expected value |
+|---|---|
+| Source branch and fork tip F0 | `dev-next-clean` at `cff22b357b78121d994a355a0809b5ac9a731cbf` |
+| Common upstream base U0 | `c617e0993708983edb469fef5508c0d023507d25` |
+| Endpoint and target E = T | `2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491` |
+| Local destination | `forksync/first-10` for the command above |
+| Runtime and scope | Expected IMPLEMENT and ACCEPT models, limits, executable, profile, validation environment, full tracked fork obligations and local delivery only |
+
+The [comparison](https://github.com/DmytroOrlov/opencode/compare/cff22b357b78121d994a355a0809b5ac9a731cbf...2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491) has five fork commits and ten upstream commits. The F4 one-Enter correction is already present in this F0. An older receipt for `16d786e` cannot qualify it. If the short ID is ambiguous, use the full target above. Decline a plan with an unexpected identity, model, budget or scope.
+
+After approval, ForkSync reuses verified exact F0 evidence or runs the tracked `script/n.py`. A complete nonzero result requires inspection and an explicit `--mandatory-repair` naming the defect and required outcome. The controller retains that receipt. A mandatory repair must be resolved before final acceptance. Missing or incomplete evidence cannot be waived.
+
+During the update ForkSync switches this checkout to a work branch. Leave its files and Git refs to the controller. You can continue ordinary OpenCode work in other projects. Watch the foreground terminal or use `forksync directed status` in another terminal in the same repository. Press Ctrl+C once to request a stop and wait for release information.
 
 ### Pre-batch measurement recovery versus batch resume
 
-Before a batch exists, `forksync directed resume --run-id ...` does not apply. Inspect
-`forksync directed status`:
+Use `forksync directed status --json` for the exact state, log path, next action and batch ID where applicable. A successful status command only means the state was read.
 
-- A live measurement reports `operation=measurement` and its progress log. Wait for completion or
-  press **Ctrl+C once** in the foreground run.
-- A conclusively stopped incomplete measurement reports `DIRECTED_MEASUREMENT_INCOMPLETE` with
-  `recoverable: true` and authoritative exit, lane-cleanup and workspace proof. Supply a verified
-  exact F0 receipt with `--f0-evidence ZIP`, or explicitly authorize a fresh attempt after that
-  stopped attempt (prior evidence is preserved in `measurement_history` and its retained
-  directory):
+| Observation | Action |
+|---|---|
+| `operation=measurement` and `measurement.state=live` or `starting` | Wait for the foreground measurement or request a stop once. No batch exists yet. |
+| `stopped_incomplete` with `recoverable=true` | Inspect the retained log. After confirming release, use the recovery command below or supply an independently verified exact F0 archive. Keep the same target and destination. |
+| `DIRECTED_MEASUREMENT_UNRESOLVED`, unknown writers or missing exit proof | Keep the checkout exclusive. Inspect the reported evidence. Do not launch a replacement, edit the journal or clear the state. |
+| A batch ID exists | Resolve the reported cause. Resume the exact current batch only when safe. Resume may continue through promotion. |
+| Accepted with `return_checkout` pending | Resume the same batch to finish the return. Preserve the accepted result. |
 
-  ```sh
-  forksync directed run --target <same-unambiguous-commit-abbrev> --recover-measurement
-  ```
-
-  The same explicit `--recover-measurement` choice can accompany `directed init --config ...` to
-  abandon a conclusively stopped pre-batch measurement before an explicit batch.
-- Unknown writers, missing exit evidence, lingering lane groups or changed workspace identity are
-  a `DIRECTED_MEASUREMENT_UNRESOLVED` HOLD. Neither `--recover-measurement` nor a replacement
-  `--f0-evidence` ZIP clears unknown writers; keep the checkout exclusive and inspect the retained
-  log before doing anything else.
-
-After a batch has been created, use batch resume instead:
+For a stopped, recoverable measurement with no reusable receipt, authorize a fresh attempt explicitly. The previous attempt is retained.
 
 ```sh
-forksync directed status
-forksync directed resume --run-id <batch-id>
+forksync directed run --target 2a8604c --destination forksync/first-10 --recover-measurement
 ```
 
-Never start a second writer or re-run an ambiguous invocation. The status `next_action` and
-progress log name the retained evidence and actionable next step.
+**Known limitation in `5e5b3a8`.** If the stopped recipe emitted an incomplete ZIP, the command above can return `DIRECTED_EVIDENCE_INVALID` before launching a new measurement. Safe process release and complete test evidence are separate facts. A [verified complete replacement ZIP](research.md#first-update-verification-2026-12-17) works after positive release. If you have one, supply its path with `--f0-evidence`. If you need to produce one, use the following only after verifying `stopped_incomplete`, no writers, the same clean F0 and the approved native environment. This fallback runs the full profile and counts as an intervention.
+
+```sh
+F0_ZIP="$(python script/n.py)" &&
+  forksync directed run --target 2a8604c --destination forksync/first-10 --f0-evidence "$F0_ZIP"
+```
+
+The fallback continues only on exit zero. Keep the selected destination on every pre-batch retry, even when a printed recovery command omits it. Inspect a nonzero result and its archive before deciding on a named repair. Do not retry an unknown outcome. For an explicit configuration, `directed init --config` also requires positive release and explicit `--recover-measurement` to abandon a stopped incomplete attempt.
+
+For a batch started with `--target`, use the exact resume command printed by the controller. If needed, set `BATCH_ID` to the current `batch_id` from status before using the command below. A batch created with `init --config` still needs its original configuration.
+
+```sh
+forksync directed resume --run-id "$BATCH_ID"
+```
+
+### Verify the trial result
+
+```sh
+forksync directed status --json
+git status --short --branch
+git show -s --format='%H %T %P' forksync/first-10
+git rev-parse dev-next-clean
+```
+
+Expect `accepted/done`, no blocker or pending effect, zero open findings, and a clean checkout on the destination. The result is **one local commit** carrying the integrated fork changes. Its sole parent is the full target above. Its commit and tree must match the final candidate and completed, reconciled, exit-zero validation. The source branch stays at F0. There is no push or application installation.
+
+Record baseline and update time separately, hands-on minutes, model turns, validation runs, interventions and their causes, and the accepted SHA or precise HOLD. This small trial tests operability. It cannot by itself establish SC-005.
 
 ## Prerequisites
 - Python ≥ 3.15 (`pyproject.toml`), git ≥ 2.40. The controller uses the standard library.
@@ -146,55 +171,54 @@ If retirement is pending, reconcile the reported blocker and repeat that exact c
 ## C. First real migration (product usefulness, SC-005)
 ### Repeat maintenance
 
-Use this after an accepted green update with the checkout clean at that tip. The target must be a locally available full commit ID descending from the accepted upstream. Supplying scope authorizes local delivery after the normal gate. Include any mandatory baseline repair in this text. When a verified correction already exists, pass its engineering note with `--engineering-context PATH` so both roles can reuse the evidence.
+From the clean accepted tip in the same repository, choose a local descendant of the accepted upstream. Supply a full ID or unambiguous abbreviation. A normal interactive repeat asks for plan approval.
 
 ```sh
-forksync directed run --checkout "$FORK_CHECKOUT" --target "$TARGET" --scope "$APPROVED_SCOPE"
+forksync directed run --target "$TARGET"
 ```
 
-The controller uses the accepted batch's profile, effective role bindings, executable, configuration, validation settings and limits. It reads the tracked knowledge and recipe at the accepted fork. It creates a new work branch and starts IMPLEMENT. No new JSON, archive transfer or separate init is required. For changed settings, additional reference inputs, exceptions, a different interval policy or a nonzero baseline result, use explicit configuration.
+The controller reuses the accepted delivery's exact green receipt, effective authorized models, profile, configuration and limits. It reloads tracked knowledge and the recipe at the accepted fork. A later retired experiment cannot supply a different baseline. No external JSON, previous settings source or separate init is needed.
 
-If interrupted, inspect `forksync directed status --checkout "$FORK_CHECKOUT"`. For a recoverable repeat batch use `forksync directed resume --checkout "$FORK_CHECKOUT" --run-id "$BATCH_ID"`. Repeating run with a new target cannot replace unresolved work. Retiring another batch remains a separate operator decision.
+For existing automation, an explicit nonempty `--scope` on a repeat authorizes that scope without another prompt. Use `--mandatory-repair` to include specific required work and `--engineering-context` for supporting evidence. The target path rejects destination changes, upstream rebinding and alternate F0 archives on repeats. Changed settings or an exceptional policy require the explicit workflow within the recorded pair and destination constraints.
 
 ### Choosing the first independent update
 
-Start from the latest accepted pair. Choose a wanted target T and normally use E = T. Inspect the actual diff, fork overlap and structural moves before freezing it. Around ten adjacent commits can be a useful first comparison. Select an earlier E only for a demonstrated feasibility reason or separate product value. Avoid turning every ten commits into a separate acceptance cycle.
+Use the [prepared-fork path](#operator-quickstart-first-update-from-a-prepared-fork) when there is no batch. Otherwise start from the recorded accepted pair after resolving outstanding work. Choose a wanted target T and normally use E = T. Inspect the actual diff, fork overlap and structural moves before freezing it. Around ten adjacent commits can be a useful first comparison. Select an earlier E only for a demonstrated feasibility reason or separate product value. Avoid turning every ten commits into a separate acceptance cycle.
 
-**When another update is on HOLD**, check status before starting. A pending prompt can still have writers. A job message can also mean the observation deadline expired. Check the owned session and descendant jobs and reconcile the original intent. Resume can dispatch further work and promote an eligible result. It has no reconcile-only switch. To change targets, follow [explicit retirement](#releasing-an-unaccepted-batch-only-with-explicit-authorization) after reconciliation. Verify the accepted pair, worktree and new configuration before init. The [operator handoff](plan.md#first-independent-cycle-2026-12-16) separates this transition from the first independent run.
+**When another update in this repository is on HOLD**, check status before starting. A pending prompt can still have writers. A job message can also mean the observation deadline expired. Check the owned session and descendant jobs and reconcile the original intent. Resume can dispatch further work and promote an eligible result. The [bounded recovery command](contracts/cli.md#bounded-recovery-of-a-sent-implement) applies only to an acknowledged IMPLEMENT prompt. To change targets, follow [explicit retirement](#releasing-an-unaccepted-batch-only-with-explicit-authorization) after reconciliation. Verify the accepted pair, worktree and new configuration before init. The [operator handoff](plan.md#first-independent-cycle-2026-12-16) separates this transition from the first independent run.
 
 ForkSync should handle the internal steps, focused checks and repair of findings. Run the full applicable profile at final readiness and repeat only when the evidence is invalidated. Correct target recipe drift under frozen obligations and retain actual reference and final recipe identities. No mandatory semantic budget applies.
 
 ### Running and recovering a batch
 
-Prerequisites (operator-owned, not controller development blockers):
-complete exact F0 measurement and operator-approved admission scope for the chosen pair, and the operator-selected executable/profile (B). FR-011 permits bounded repair-and-maintenance admission with an explicitly named mandatory F0 repair, never an automatic waiver. No mandatory probe PASS or E/T archive merely because inherited red is permitted. Supply endpoint evidence where the authority or a material claim requires it. Missing evidence needed for actual acceptance remains blocking. Do not rerun sufficient retained evidence or require machine-enumerated tests; the real ACCEPT must examine changed behavior, resolve named mandatory work and account for observed failures.
+This section is for explicit `--config` users. It requires a qualified F0, approved scope and selected executable/profile. FR-011 permits bounded repair-and-maintenance admission with an explicitly named mandatory F0 repair, never an automatic waiver. No mandatory probe PASS or E/T archive merely because inherited red is permitted. Supply endpoint evidence where the authority or a material claim requires it. Missing evidence needed for actual acceptance remains blocking. Reuse sufficient retained evidence. Independent ACCEPT must examine changed behavior, resolve named mandatory work and account for observed failures.
 Keep the maintenance checkout exclusive to the controller and its admitted
 writer, including during HOLD whenever an unresolved operation may still
 write. This premise provides neither OS containment nor detection of an
 indistinguishable unauthorized concurrent write.
 
-From the ForkSync source checkout, use these commands according to the current state. For a fresh update, initialize once and then run. For an existing batch, check status first. A HOLD ends the controller invocation. The native job may still be running. Resolve the recorded cause before resume, which can continue through delivery. Never start a second writer to fix the same checkout.
+For a fresh explicit batch, initialize once and then run. For an existing batch, check status first. A HOLD ends the controller invocation. The native job may still be running. Resolve the recorded cause before resume, which can continue through delivery. Never start a second writer to fix the same checkout.
 
 ```sh
-PYTHONPATH=src:. python3 -m forksync directed init --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+forksync directed init --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
 ```
 
 Only after init reports a prepared batch (exit 1), start the run.
 
 ```sh
-PYTHONPATH=src:. python3 -m forksync directed run --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+forksync directed run --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
 ```
 
 For an existing batch, observe without dispatching work.
 
 ```sh
-PYTHONPATH=src:. python3 -m forksync directed status --checkout "$FORK_CHECKOUT" --json
+forksync directed status --checkout "$FORK_CHECKOUT" --json
 ```
 
 To continue the same authorized update after reconciliation, use the original configuration.
 
 ```sh
-PYTHONPATH=src:. python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
+forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --json
 ```
 
 If the interval is unsuitable, preserve the original checkout and session. Retirement requires the exact batch ID, an explicit reason, reconciled effects, a clean checkpoint and verified writer shutdown. Do not change a frozen endpoint in place. See [FR-019](spec.md) and the [CLI contract](contracts/cli.md).
@@ -202,7 +226,7 @@ If the interval is unsuitable, preserve the original checkout and session. Retir
 When new engineering evidence calls readiness into question, supply it once on the same batch in place of plain resume.
 
 ```sh
-PYTHONPATH=src:. python3 -m forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" \
+forksync directed resume --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" \
   --run-id "$batch_id" --engineering-context "$note" --json
 ```
 

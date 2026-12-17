@@ -1,11 +1,19 @@
 # Contract: Directed Configuration (`directed.json`)
 
-Operator-owned file **outside** the maintained checkout. Unknown fields are
-rejected (same discipline as `load_project_inputs`). Everything below is
-frozen into batch authority at `init`; resume with a different file is HOLD
-unless the only difference is an explicit `--replace-model` amendment.
+The schema below describes the resolved inputs. The [target command](cli.md#commands) builds them internally. The operator approves the exact plan. An external `directed.json` is needed for the explicit `--config` workflow only. Keep that file outside the maintained checkout. The explicit loader rejects unknown fields and checks the configuration against the frozen authority on resume. Use the supported model amendment for an authorized role change.
 
-**Runtime product HOLD, 2026-12-14:** The schema and whole-profile ownership checks below describe the existing implementation and frozen batches. They do not establish compliance with [FR-006](../spec.md): requiring the user to stop normal OpenCode work or release their whole profile is a [documented architecture defect](../../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14). Do not interpret this note as a new supported service-attachment schema, permission to bypass guards, or an amendment to an existing batch's frozen authority.
+### Who supplies each input
+
+| Source | Inputs for a first OpenCode update |
+|---|---|
+| Operator and Git | Clean current source branch and F0, verified merge base U0, requested local target object, proposed local destination, approved scope and any mandatory repair. |
+| Tracked fork | `docs/fork/{contract,keepers,seams,validation}.md`, `.specify/memory/constitution.md`, root `AGENTS.md` if present and `script/n.py`. |
+| Trusted settings | Independent executable, profile, OpenCode config directory and files, role bindings, public validation environment, timeouts and limits. |
+| Controller | Packaged instructions, work branch, exact evidence and its identities, validated configuration, immutable copies and journal. |
+
+`--settings-source` selects a trusted configuration file or prior ordinary checkout. For a checkout, read retained settings if available. Older journals can supply settings from their latest frozen batch with its recorded role amendments. Validate the selected runtime against the maintained checkout and verify available file hashes. Freeze the exact bytes matching the approved digests. Keep live external dependencies available. The old checkout's pending work, receipts, sessions, policy exceptions and accepted pair stay in its own journal.
+
+For repeat use in the same repository, select the actual accepted delivery, including its effective authorized model replacements. Reconcile retained role bindings against the original and effective accepted bindings. Refresh after approval. Refuse unrelated drift. Ordinary OpenCode activity can continue in other projects under the [owned runtime boundary](../spec.md#operator-outcome-and-first-use-boundary-2026-12-14).
 
 ## Schema
 ```json

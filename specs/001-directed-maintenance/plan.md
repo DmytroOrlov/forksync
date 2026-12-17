@@ -12,6 +12,12 @@ Retain the existing directed loop and demonstrated safety invariants. Default to
 
 The [December 14 operating boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14) prioritizes the first useful accepted update and removal of manual message transfer. The December 14 correction started from the preserved pending turn and [local evidence](research.md#retained-export-and-current-inputs-2026-12-14). It covered file-backed export ingestion, coexistence, actual progress and return of unresolved findings to IMPLEMENT before full validation. App installation, fork-feature evolution, sleep/lid recovery and resource scheduling do not expand this slice. Weekly use and roughly half-day completion are practical targets, not hard caps. See R16 for the measured limits of this correction.
 
+### Prepared OpenCode fork (2026-12-17)
+
+**Proceed to the [ten-commit operator trial](quickstart.md#opencode-ten-commit-trial).** The December 16 instructions below concerned a repeat from `16d786e` in the supervised repository. The selected `dev-next-clean` tip `cff22b3` is a different fork baseline. Its tracked test already includes the reviewed F4 correction. Measure that exact source or reuse matching evidence. Keep the old HOLD intact and select its settings read-only.
+
+Use a single interactive target run through the installed CLI with `E = T = 2a8604c`. Keep `dev-next-clean` at its original tip and deliver locally to `forksync/first-10` if accepted. Record the result, time and interventions, including any [incomplete archive recovery](research.md#first-update-verification-2026-12-17). A successful trial alone leaves the substantial-update and recurring-use questions open.
+
 ### Operator trial (2026-12-15)
 
 The assisted delivery at `16d786e` on upstream `c617e09` remains the accepted pair. The [F4 correction](research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) is separate from this history. The December 14 recovery plan below describes that earlier delivery.
@@ -95,16 +101,17 @@ specs/001-directed-maintenance/
 
 | File | Responsibility (owns) |
 |---|---|
-| `__init__.py` | Public surface re-exports (`DirectedConfig`, `drive_batch`, `directed_status`, errors). |
-| `config.py` | `DirectedConfig` load/validate (unknown-field rejection), canonical frozen form + sha256. Consumes `Limits`. Nothing else validates config. |
-| `state.py` | `DirectedStore` (SQLite): batch/next operation, runtime identity, pending effect, turns, checkpoints, raw validation receipts, findings, accepted pair, amendments; immutable receipt helpers. No test inventory or disposition registry. |
+| `first_run.py` | Resolve local commit objects, propose a baseline, obtain approval, measure or reuse exact F0 and prepare the first batch. |
+| `settings.py` | Validate reusable runtime and role settings, configuration file hashes, validation environment and limits. Import from the selected source and retain locally. |
+| `config.py` | Load and normalize `DirectedConfig`, verify approved file bytes during freeze and derive repeat inputs from the accepted batch. |
+| `state.py` | `DirectedStore` (SQLite) stores local settings, measurement intent and history, batch/next operation, runtime identity, pending effect, turns, checkpoints, raw validation receipts, findings, accepted pair and amendments. It provides immutable receipt helpers. No test inventory or disposition registry. |
 | `instructions/implement-v4.md`, `instructions/accept-v2.md` and retained v3/Alternative bodies | Byte-exact packaged instruction bodies (sha256 in contracts/config.md; test asserts hashes). |
 | `results.py` | Dispatch-text assembly, `batch-state.json`/`history.json` generation, IMPLEMENT/ACCEPT envelope parsing + mechanical checks (contracts/operation-results.md). No semantics. |
 | `native.py` | `DirectedNativeRuntime`: `prepare_directed_environment`, server start/stop via `NativeProcess`, `wait_for_model` for both bindings, session create/verify (`session_identity`), mini-dispatch (admission quiescence → `client.prompt` → ack check → `PromptDispatch`), chunked `observe_turn`, `interrupt_and_reconcile`, `export_session`, and `probe_runtime`. The *only* directed consumer of `NativeHTTPClient`. |
 | `gitsteps.py` | Directed Git sequencing over existing `GitRepository` ops: init/destination, draft retention, turn checkpoint, shaping (`create_provisional_commit`+adopt), safe restore to anchor with turn-path allowlist. Protected/unsafe checks live here. |
 | `validation.py` | Direct frozen child invocation, file-backed raw streams, true exit, exact before/after workspace, safe archive retention and minimal native execution receipt completion/cleanup. Reuse `prepare_validation/verify_validation`; no AST, framework parser, test inventory or semantic comparison. |
 | `controller.py` | `init_batch`, `drive_batch` (run==resume core loop), pending-effect reconciliation per kind, `evaluate_promotion_gate` (single gate), promotion CAS + accepted-pair completion, status assembly, interrupt-event handling, SIGUSR1/SIGINT cooperation. |
-| `cli.py` | Directed command handlers (`probe/init/run/resume/status/interrupt`) → payloads/exit codes; thin, no logic. |
+| `cli.py` | Resolve the checkout, parse directed commands and return status, next actions and exit codes. |
 
 **Modified existing files (minimal, additive where possible):**
 
@@ -129,6 +136,9 @@ manager exposing `.client` + role bindings — production factory starts
 ## Design
 
 ### Flow (single loop, `controller.drive_batch`)
+
+For `run --target`, hold the repository lock from admission through execution. Before a first batch exists, record any F0 measurement separately in [local state](data-model.md#local-state-before-a-batch). On repeats select the accepted batch by ID. Both paths construct the validated configuration and enter the ordinary initialization and promotion logic. Explicit `init --config` stops after activation.
+
 1. Lock, verify exact repository, recorded batch authority, pending effect and
    current workspace; reconcile the recorded next operation before any new
    dispatch or mutation. Resume must finish an interrupted init as well as

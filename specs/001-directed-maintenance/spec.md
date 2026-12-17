@@ -5,7 +5,13 @@
 **Created**: 2026-12-10
 **Status**: Active directed feature. T027–T030 retain their focused completed engineering results. T031, SC-005 and SC-006 remain open. See [R16](research.md#t031-implementation-and-measurements-2026-12-14) for the installed-pair coexistence check, export recovery and continuation evidence.
 
-**Input**: Deliver the simplest useful directed maintenance path for a wanted upstream update (normally E = T). [Living design](../../docs/v0.2-design.md) governs; [first-use reconciliation](../../docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13) records evidence. An assisted rescue alone is not the useful autonomous maintenance outcome required by SC-005. T031 now has a recorded accepted local delivery; preserve that result and its evidence. The [completed F4 review](research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) records the verified local test correction and its planned integration in the next wanted update.
+Deliver a wanted upstream update through the simplest useful directed path (normally E = T). The [living design](../../docs/v0.2-design.md) governs. The [first-use reconciliation](../../docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13) records evidence. An assisted rescue alone is not the useful autonomous maintenance outcome required by SC-005. Preserve T031's assisted local acceptance and its evidence. The [completed F4 review](research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) records the verified local test correction and its original scope. The [December 17 handoff](plan.md#prepared-opencode-fork-2026-12-17) identifies the selected fork that already includes it.
+
+## Prepared fork and repeat use (2026-12-17)
+
+An operator with a prepared OpenCode fork can select the target through the installed CLI, choose trusted runtime settings once and approve the proposed local update. ForkSync owns configuration assembly, exact baseline measurement or reuse, and the transition into the existing controller. Requiring a coordinator script or manual preparation of run JSON for this case is a usability defect. A prior checkout can supply settings without supplying the new fork's acceptance or changing its own work.
+
+After a green delivery the recorded pair governs subsequent targets in that repository. Keep approval, scope and evidence specific to the update. Show an actionable distinction between measurement recovery before a batch and resume after creation. See [US1 verification](research.md#first-update-verification-2026-12-17) for the remaining incomplete-archive limitation.
 
 ## Operator outcome and first-use boundary (2026-12-14)
 
@@ -27,7 +33,7 @@ These clarifications guide the existing feature. They do not rewrite the retaine
 
 ### User Story 1 — Maintain an actual fork to a selected endpoint (Priority: P1)
 
-As an operator I select a known accepted fork/upstream pair, endpoint, local maintenance destination, project authority and independent runtime. ForkSync prepares the mechanical net delta, lets IMPLEMENT adapt it, shapes the final candidate, obtains native validation and fresh independent final ACCEPT, and advances the destination only when the complete acceptance gate succeeds.
+As an operator I approve a proposed first baseline or use my recorded accepted pair. I choose the target and authorize the local destination, project obligations and runtime. ForkSync prepares the mechanical net delta, lets IMPLEMENT adapt it, shapes the final candidate, obtains native validation and fresh independent final ACCEPT, and advances the destination only when the complete acceptance gate succeeds.
 
 **Independent Test**: Exercise the public directed entry point on a disposable repository and controlled native interface; then exercise it on the next wanted real interval. The local destination remains at its prior tip until exact final acceptance. A subsequent batch can use the newly recorded accepted pair.
 
@@ -37,6 +43,9 @@ As an operator I select a known accepted fork/upstream pair, endpoint, local mai
 2. Given mechanical integration with no additional engineering needed, when the final candidate is prepared, then full applicable validation and independent final acceptance are still mandatory.
 3. Given an intermediate PASS, stale candidate verdict, changed frozen input, unaccounted writer, wrong parent/tree or changed destination tip, then no accepted ref advances.
 4. Given the user's OpenCode is doing ordinary work in another project, when ForkSync runs in its dedicated checkout and encounters HOLD, recovery or termination, then unrelated user sessions remain usable without closing/restarting their service or reserving their whole profile; ForkSync retains exact prompt attribution, no ambiguous replay and its own-writer reconciliation. R16 records the tested installed-pair shell scenario and its limits.
+5. Given a clean prepared fork without a batch, when the operator declines the plan or the runtime file bytes differ at freeze, no model is dispatched and no destination or work ref is changed.
+6. Given a stopped incomplete measurement, require positive writer release before accepting replacement evidence or authorizing a fresh attempt. Unknown release blocks target runs and explicit initialization.
+7. Given a repeat update, reject conflicting destination, base or replacement evidence before work. Carry named mandatory repairs into the approved scope and use the accepted delivery's effective model bindings.
 
 ### User Story 2 — Correct real findings without manual orchestration (Priority: P1)
 

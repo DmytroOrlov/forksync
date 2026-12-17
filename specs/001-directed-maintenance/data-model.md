@@ -8,6 +8,21 @@ product tree or in the legacy v0.1 store.
 
 ## Entities
 
+### Local state before a batch
+
+The same private `state.db` contains `local_state(key, value_json)`. A first measurement can be active while there is no batch ID, no batch effect and no accepted pair.
+
+| Key | Contents |
+|---|---|
+| `settings` | Confirmed runtime, roles, public environment, timeouts, limits, source metadata and per-file digests. No imported scope, waiver, acceptance or session. |
+| `measurement` | Current F0 intent and identities, process observations, streams, progress path, exit, release and receipt when available. |
+| `measurement_history` | Prior attempts archived with their resolution when superseded. Retain the original files. |
+| `evidence` | Index of verified baseline archives bound to commit, tree, recipe, digest and exit. |
+
+The measurement directory is `local/measurements/<effect_id>/`. Content-addressed logs and ZIPs live under `local/artifacts/`. Raw measurement status is `pending`, `running`, `not_started`, `completed` or `incomplete`. Status combines that record with process and checkout observations to distinguish live, stopped and unresolved work. `recoverable` describes release. It cannot qualify an incomplete ZIP. See the [recovery paths](quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).
+
+The first target batch marks its frozen authority `internal_config=true`. A repeat records `repeat_from` with the accepted source batch ID. These allow resume by exact current batch ID. Only completed promotion establishes acceptance.
+
 ### Batch (`batches`, one row per batch; at most one non-terminal)
 | Field | Meaning |
 |---|---|

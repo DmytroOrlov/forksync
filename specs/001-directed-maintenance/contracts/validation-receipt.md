@@ -24,6 +24,10 @@ writers are positively reconciled. A conclusively stopped incomplete run may
 close the effect but cannot authorize promotion. Preserve lost exits, timeout,
 interrupt and failed runs; no retry that replaces the original evidence.
 
+## Before a first batch
+
+The first target run can execute the approved F0 recipe under the repository lock. Record intent in [local state](../data-model.md#local-state-before-a-batch) before launch. Verify the observed exit, process and observed lane release, workspace, Git identities and native archive. The final candidate still needs its own validation. A released process can leave an unusable ZIP. A complete measurement can have a nonzero exit. Neither condition is a green result. See [recovery and its current limitation](../quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).
+
 ## Acceptance and reference evidence (FR-011–012)
 
 Retain sufficient applicable reference evidence by digest, exact source
