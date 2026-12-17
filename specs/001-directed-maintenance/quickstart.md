@@ -83,6 +83,8 @@ The [comparison](https://github.com/DmytroOrlov/opencode/compare/cff22b357b78121
 
 After approval, ForkSync retains the selected settings in this repository. Keep the executable, profile and referenced runtime files available. ForkSync reuses verified exact F0 evidence or runs the tracked `script/n.py`. A complete nonzero result requires inspection and an explicit `--mandatory-repair` naming the defect and required outcome. The controller retains that receipt. A mandatory repair must be resolved before final acceptance. Missing or incomplete evidence cannot be waived.
 
+While measuring F0, the foreground line names the latest command announced by the native recipe, for example `[packages-core] starting`. A waiting line repeats the last complete announcement; it is not a new test event or proof of child activity. An interactive terminal refreshes one line. Read the raw `stderr` next to the retained `progress.log` for the full recipe stream. No progress percentage or individual assertion is inferred.
+
 During the update ForkSync switches this checkout to a work branch. Leave its files and Git refs to the controller. You can continue ordinary OpenCode work in other projects. Watch the foreground terminal or use `forksync directed status` in another terminal in the same repository. Press Ctrl+C once to request a stop and wait for release information.
 
 ### If there is no plan

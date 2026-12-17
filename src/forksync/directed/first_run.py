@@ -555,12 +555,39 @@ def _reusable_measurement_receipt(record, fork, tree, recipe_sha):
     return raw, exit_code
 
 
+# The native OpenCode recipe announces command boundaries on stderr. Do not
+# echo arbitrary recipe output (which can be private or contain terminal codes).
+_MEASUREMENT_NOTICE = re.compile(
+    rb"\[[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}\] "
+    rb"(?:starting|exit=(?:None|-?[0-9]{1,10}) test_ok=(?:True|False) ok=(?:True|False))"
+)
+
+
+def _measurement_notice(path, size):
+    """Latest complete recognized recipe announcement in a bounded stderr tail."""
+    try:
+        with path.open("rb") as stream:
+            offset = max(0, size - 8192)
+            stream.seek(offset)
+            tail = stream.read(size - offset)
+    except OSError:
+        return None
+    if offset:
+        # The tail may begin partway through an unrelated line.
+        tail = tail.partition(b"\n")[2]
+    for line in reversed(tail.split(b"\n")[:-1]):
+        if _MEASUREMENT_NOTICE.fullmatch(line):
+            return line.decode("ascii")
+    return None
+
+
 class _MeasurementProgress:
     def __init__(self, root, effect_id, interrupted):
         self.path = root / "progress.log"
-        self.effect_id = effect_id
         self.started = time.monotonic()
         self.last = 0.0
+        self.stderr_size = 0
+        self.notice = None
         self.tty = False
         try:
             self.tty = sys.stderr.isatty()
@@ -569,8 +596,21 @@ class _MeasurementProgress:
         self.interval = 2 if self.tty else 15
         self(f"Measurement F0 | Ctrl+C to stop | {effect_id} | log {self.path}", permanent=True)
 
+    def waiting(self, stderr_path, stderr_size):
+        if stderr_size != self.stderr_size:
+            self.stderr_size = stderr_size
+            notice = _measurement_notice(stderr_path, stderr_size)
+            if notice is not None and notice != self.notice:
+                self.notice = notice
+                self(f"Measurement | {notice}")
+                return
+        if time.monotonic() - self.started - self.last >= self.interval:
+            detail = f"last recipe: {self.notice}" if self.notice else "no recipe command reported yet"
+            self(f"Measurement waiting | {detail}")
+
     def __call__(self, message, *, permanent=False):
         elapsed = time.monotonic() - self.started
+        self.last = elapsed
         line = f"+{elapsed:.1f}s {message}"
         try:
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
@@ -579,9 +619,17 @@ class _MeasurementProgress:
         except OSError:
             pass
         try:
-            if permanent or elapsed - self.last >= self.interval:
-                print(line, file=sys.stderr, flush=True)
-                self.last = elapsed
+            if self.tty:
+                if not permanent:
+                    try:
+                        width = os.get_terminal_size(sys.stderr.fileno()).columns or 80
+                    except (AttributeError, OSError, ValueError):
+                        width = 80
+                    line = line[:max(1, width - 1)]
+                line = "\r\033[K" + line + ("\n" if permanent else "")
+            else:
+                line += "\n"
+            print(line, file=sys.stderr, end="", flush=True)
         except (OSError, ValueError):
             pass
 
@@ -639,7 +687,6 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
     lane_groups = []
     process = None
     child = None
-    last_size = 0
     try:
         with stdout_path.open("xb") as stdout, stderr_path.open("xb") as stderr:
             if interrupted():
@@ -670,11 +717,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
                         error = "measurement interrupted"
                     break
                 except subprocess.TimeoutExpired:
-                    size = (os.fstat(stdout.fileno()).st_size if not stdout.closed else 0) + \
-                           (os.fstat(stderr.fileno()).st_size if not stderr.closed else 0)
-                    if size != last_size or time.monotonic() - started >= progress.last + progress.interval:
-                        progress(f"Measurement waiting | pid {child.pid} | {size} bytes output | log {progress.path}")
-                        last_size = size
+                    progress.waiting(stderr_path, os.fstat(stderr.fileno()).st_size)
                     if interrupted() or time.monotonic() - started >= timeout:
                         error = "measurement interrupted" if interrupted() else "measurement timed out"
                         progress(f"{error} | checking process and lane release", permanent=True)

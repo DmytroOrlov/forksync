@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from tempfile import TemporaryDirectory
 import time
 import unittest
 from unittest.mock import patch
@@ -622,6 +623,61 @@ class FirstRunTests(unittest.TestCase):
             authority = f.batch()["authority"]
             self.assertEqual(authority["runtime_files"]["fixture-settings.json"]["sha256"], approved_sha)
 
+    def test_measurement_progress_uses_complete_command_notices_and_one_terminal_line(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "stderr"
+            display = StringIO()
+            display.isatty = lambda: True
+            with redirect_stderr(display), patch.object(first_run.time, "monotonic", return_value=100) as clock:
+                progress = first_run._MeasurementProgress(root, "fixture", lambda: False)
+                path.write_bytes(b"private diagnostic sentinel\n[packages-core] starting")
+                clock.return_value = 102
+                progress.waiting(path, path.stat().st_size)
+                self.assertIn("no recipe command reported yet", display.getvalue())
+                with path.open("ab") as stream:
+                    stream.write(b"\n")
+                progress.waiting(path, path.stat().st_size)
+                self.assertIn("Measurement | [packages-core] starting", display.getvalue())
+                clock.return_value = 103
+                progress.waiting(path, path.stat().st_size)
+                self.assertEqual(progress.path.read_text().count("[packages-core] starting"), 1)
+                clock.return_value = 104
+                progress.waiting(path, path.stat().st_size)
+                self.assertIn("Measurement waiting | last recipe: [packages-core] starting", progress.path.read_text())
+                # The sample must retain exit and test/cleanup observations,
+                # but never display arbitrary stderr or a partial next notice.
+                with path.open("ab") as stream:
+                    stream.write(b"[packages-core] exit=1 test_ok=False ok=False\n"
+                                 b"[packages-cli] start")
+                progress.waiting(path, path.stat().st_size)
+                progress("Measurement complete | exit 1", permanent=True)
+                self.assertIn("[packages-core] exit=1 test_ok=False ok=False", progress.path.read_text())
+                self.assertNotIn("private diagnostic sentinel", display.getvalue() + progress.path.read_text())
+                self.assertNotIn("packages-cli", display.getvalue() + progress.path.read_text())
+                self.assertNotIn("bytes output", display.getvalue() + progress.path.read_text())
+                self.assertEqual(display.getvalue().count("\n"), 2)
+                self.assertIn("\r\033[K", display.getvalue())
+                self.assertIn(b"private diagnostic sentinel", path.read_bytes())
+
+    def test_measurement_progress_throttles_plain_waiting_notices(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "stderr"
+            path.write_bytes(b"[locked-install] starting\n")
+            display = StringIO()
+            with redirect_stderr(display), patch.object(first_run.time, "monotonic", return_value=100) as clock:
+                progress = first_run._MeasurementProgress(root, "fixture", lambda: False)
+                progress.waiting(path, path.stat().st_size)
+                clock.return_value = 110
+                progress.waiting(path, path.stat().st_size)
+                self.assertNotIn("Measurement waiting", display.getvalue())
+                clock.return_value = 115
+                progress.waiting(path, path.stat().st_size)
+                self.assertIn("Measurement waiting | last recipe: [locked-install] starting", display.getvalue())
+                self.assertNotIn("\r", display.getvalue())
+                self.assertEqual(progress.path.read_text().count("Measurement waiting"), 1)
+
     def test_measurement_live_status_and_explicit_recovery_after_interrupt(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             marker = f.root / "lane.pid"
@@ -657,8 +713,15 @@ class FirstRunTests(unittest.TestCase):
                 self.assertTrue(log_path.is_file())
                 self.assertIn("Measurement F0", log_path.read_text())
                 self.assertIn("log ", log_path.read_text())
+                deadline = time.monotonic() + 4
+                while "[fixture-slow] starting" not in log_path.read_text() and time.monotonic() < deadline:
+                    time.sleep(.02)
                 child.send_signal(signal.SIGINT)
                 stdout, stderr = child.communicate(timeout=40)
+                self.assertIn("Measurement | [fixture-slow] starting", stderr)
+                self.assertIn("Measurement | [fixture-slow] starting", log_path.read_text())
+                self.assertNotIn("bytes output", stderr + log_path.read_text())
+                self.assertEqual((log_path.parent / "stderr").read_bytes(), b"[fixture-slow] starting\n")
             finally:
                 if child.poll() is None:
                     child.kill()

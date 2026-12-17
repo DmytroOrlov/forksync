@@ -23,6 +23,7 @@ def main():
         marker = Path(profile["slow_lane"])
         lane = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
         try:
+            print("[fixture-slow] starting", file=sys.stderr, flush=True)
             marker.write_text(str(lane.pid))
             lane.wait()
         except KeyboardInterrupt:
