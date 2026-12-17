@@ -101,7 +101,13 @@ If a pre-engineering measurement is needed, use the same command with `--measure
 
 While measuring F0, the foreground line names the latest command announced by the native recipe, for example `[packages-core] starting`. A waiting line repeats the last complete announcement; it is not a new test event or proof of child activity. An interactive terminal refreshes one line. Read the raw `stderr` next to the retained `progress.log` for the full recipe stream. No progress percentage or individual assertion is inferred.
 
-During ordinary target-based maintenance, a complete red final profile automatically returns to IMPLEMENT for focused diagnosis/repair. If the affected lane passes and the observed failure is intermittent, new successful focused evidence can authorize one controller-run repeat on the unchanged tree. No dummy edit is required. Do not repeat the entire profile inside either model role; the controller runs it after readiness and only dispatches independent ACCEPT when it is complete green. A persistent failure needs a material correction or a concrete blocker. Explicit-config inherited-red policies retain their separate admission rules.
+During ordinary target-based maintenance, expect focused checks while engineering continues. The controller normally runs one full profile when the entire update is ready for independent review. A complete red result returns to IMPLEMENT automatically. A second full run needs a reason.
+
+- After a real correction, first finish the known repairs and check the affected behavior. The old receipt cannot qualify the changed candidate.
+- On the same tree, diagnose the failed test and establish intermittency with a successful affected native check. The controller may then repeat once. A passing unrelated command is insufficient. Another red on that tree needs a material correction or a concrete blocker.
+- If a complete green result still applies and review needs additional focused evidence, reuse the full result.
+
+Only the controller runs the full profile. On this path independent ACCEPT requires a complete green result. Explicit-config inherited-red policies retain their separate admission rules. See the [live trial and limits of the available evidence](research.md#full-profile-readiness-audit-2026-12-18).
 
 During the update ForkSync switches this checkout to a work branch. Leave its files, Git refs and local config to the controller until release. Do not push the work branch with `--set-upstream` while a prompt is unresolved: even a push to a local clone adds a remote-tracking ref and branch configuration, which change the exact recorded Git identity. Keep the old HOLD checkout and its evidence if starting a fresh trial. You can continue ordinary OpenCode work in other projects. Watch the foreground terminal or use `forksync directed status` in another terminal in the same repository. Press Ctrl+C once to request a stop and wait for release information.
 
