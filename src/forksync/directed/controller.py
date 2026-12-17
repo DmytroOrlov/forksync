@@ -207,7 +207,7 @@ def _read_context(engineering_context):
 def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=None,
                engineering_context=None, interrupted=None, settings_source=None,
                destination=None, upstream=None, mandatory_repair=None, evidence=None,
-               approve=False, recover_measurement=False):
+               approve=False, recover_measurement=False, measure_f0=False):
     signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
     with signals as interrupted, _lock(checkout) as lock:
         repository = GitRepository.open(lock.layout.checkout)
@@ -227,10 +227,12 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                     repository, store, lock, target=target, scope=scope,
                     settings_source=settings_source, destination=destination, upstream=upstream,
                     mandatory_repair=mandatory_repair, approve=approve, evidence=evidence,
-                    recover_measurement=recover_measurement,
+                    recover_measurement=recover_measurement, measure_f0=measure_f0,
                     interrupted=interrupted)
                 previous = None
             else:
+                if measure_f0:
+                    hold("DIRECTED_F0_MEASURE_SCOPE", "--measure-f0 is for first use before batch creation; repeat updates use the accepted final receipt")
                 from .first_run import require_measurement_clear_for_mutation
                 require_measurement_clear_for_mutation(store, repository, recover=recover_measurement)
                 config, previous = _config_for_init(
@@ -542,6 +544,19 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                 last_validation=validation, consumption=details["consumption"],
                 blocker=details.get("blocker"), next_action=(details.get("blocker") or {}).get("next_action", operation),
                 detail=(details.get("blocker") or {}).get("message", operation), owner=owner)
+    if "f0_qualification" in batch["authority"]:
+        result["f0_qualification"] = batch["authority"]["f0_qualification"]
+    if validation and validation.get("recipe_sha256"):
+        # Derived from the retained native receipt, never from test names or
+        # a historical claim in the project guide.
+        result["validation_qualification"] = {
+            "commit": validation["candidate_commit"], "tree": validation["candidate_tree"],
+            "recipe_sha256": validation["recipe_sha256"], "exit_code": validation["exit_code"],
+            "execution_complete": validation["execution_complete"],
+            "writers_reconciled": validation.get("writers_reconciled", False),
+            "archive_sha256": (validation.get("archive") or {}).get("sha256"),
+            "validation_authority_sha256": batch["authority"]["documents"].get("validation-authority.md", {}).get("sha256"),
+        }
     if batch["status"] == "retired":
         reason = details["retirement_reason"]
         result.update(retirement_reason=reason, next_action=NEXT_INIT,

@@ -182,7 +182,7 @@ class DirectedConfig:
             hold("DIRECTED_REUSE_INVALID", str(exc), "inspect the accepted inputs or provide an explicit configuration")
 
 
-def _load(data, repository, accepted, frozen, *, retained=None):
+def _load(data, repository, accepted, frozen, *, retained=None, allow_deferred=False):
     checkout = repository.checkout
     data = shape(data,
                  "schema_version project_id checkout endpoint destination_branch knowledge validation runtime",
@@ -239,7 +239,13 @@ def _load(data, repository, accepted, frozen, *, retained=None):
             entry["path"] = external(entry["path"], checkout, frozen=known.get("path"))
     qualification = shape(policy["qualification"],
                           "accepted_upstream accepted_fork endpoint reference_receipt_ids approved_scope",
-                          "endpoint_applicable_reference_ids")
+                          "endpoint_applicable_reference_ids f0_measurement")
+    if "f0_measurement" in qualification:
+        prior = (frozen or {}).get("validation", {}).get("policy", {}).get("qualification", {})
+        if (qualification["f0_measurement"] != "deferred"
+                or not (allow_deferred or prior.get("f0_measurement") == "deferred")
+                or references or policy["allow_inherited_preexisting"]):
+            raise ValueError("deferring F0 requires approved first-use admission without inherited-red permission")
     for key in ("accepted_upstream", "accepted_fork", "endpoint"):
         if qualification[key] != data[key]:
             raise ValueError("qualification does not match the exact pair and endpoint")
@@ -376,7 +382,12 @@ def freeze(config, repository, path, *, store=None):
             cleanup_verified=observed["cleanup_verified"], recipe_sha256=observed["recipe_sha256"],
             archive=write_once(path / f"reference-{index}.zip", archive))
         reference_sources.add(commit)
-    if fork not in reference_sources:
+    deferred = values["validation"]["policy"]["qualification"].get("f0_measurement") == "deferred"
+    if deferred:
+        if (not config.internal_config or config.repeat_from or references
+                or values["validation"]["policy"]["allow_inherited_preexisting"]):
+            raise ValueError("invalid deferred F0 authority")
+    elif fork not in reference_sources:
         raise ValueError("qualification requires complete F0 evidence")
     # Endpoint evidence is required by material claims and project authority,
     # not by the permission flag alone. The final gate still requires an
@@ -384,6 +395,14 @@ def freeze(config, repository, path, *, store=None):
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      recipe_evolution=True, recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, references=references)
+    if deferred:
+        # A compact, generated observation, not a receipt or claim of PASS.
+        authority["f0_qualification"] = {
+            "status": "unmeasured", "commit": fork, "tree": repository.tree_of(fork),
+            "recipe_sha256": recipe["sha256"], "exit_code": None,
+            "validation_authority_sha256": documents["validation-authority.md"]["sha256"],
+            "required_final_exit": 0,
+        }
     if config.repeat_from:
         prior = store.batch(config.repeat_from)
         recorded = prior["details"]["last_validation"]

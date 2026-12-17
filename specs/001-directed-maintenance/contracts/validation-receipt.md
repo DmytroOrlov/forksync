@@ -26,13 +26,17 @@ interrupt and failed runs; no retry that replaces the original evidence.
 
 ## Before a first batch
 
-The first target run can execute the approved F0 recipe under the repository lock. Record intent in [local state](../data-model.md#local-state-before-a-batch) before launch. Verify the observed exit, process and observed lane release, workspace, Git identities and native archive. The final candidate still needs its own validation. A released process can leave an unusable ZIP. A complete measurement can have a nonzero exit. Neither condition is a green result. See [recovery and its current limitation](../quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).
+The first target run normally reuses exact available evidence or explicitly defers initial F0 measurement in its approved plan. Without exact evidence, `--measure-f0` or a named mandatory repair invokes the approved F0 recipe under the repository lock. Record intent in [local state](../data-model.md#local-state-before-a-batch) before launch. Verify the observed exit, process and observed lane release, workspace, Git identities and native archive. The final candidate still needs its own validation. A released process can leave an unusable ZIP. A complete measurement can have a nonzero exit. Neither condition is a green result. See [recovery and its current limitation](../quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).
 
 ## Acceptance and reference evidence (FR-011–012)
 
 Retain sufficient applicable reference evidence by digest, exact source
-identity and approved applicability. Retain the complete exact F0 measurement
-and operator-approved admission disposition under the selected authority. A named
+identity and approved applicability. Retain any complete exact F0 measurement
+and operator-approved admission disposition under the selected authority. Only
+a new approved first-target plan can defer measurement; the frozen authority
+records `f0_qualification` with exact source, recipe and guide identity, unknown
+exit and required final exit zero. No reference receipt is synthesized. Known
+red, incomplete or unresolved measurements are not bypassed. A named
 F0 repair may be mandatory work before ACCEPT under FR-011, not a waived failure.
 Obtain E evidence for claims needing it; no unconditional E/T receipt at init
 for either red policy. Do not require fresh full runs or new
@@ -44,9 +48,9 @@ native checks to establish material coverage and explain every observed failure.
 A matching name, file or historically red lane is not proof of equivalent
 behavior or of a nonblocking inherited failure.
 
-Verify each reference against actual source, archive digest and its own recorded recipe identity; not the final recipe hash. Preserve complete F0 and require evidence of applicability for materially different procedures. ACCEPT reviews changed native entrypoints, coverage and exclusions; no automatic requalification solely for different legitimate recipe bytes and no new parser/inventory. The final receipt must match the exact pinned candidate invocation.
+Verify each reference against actual source, archive digest and its own recorded recipe identity; not the final recipe hash. Preserve any complete F0 evidence and require evidence of applicability for materially different procedures. If F0 is unmeasured, perform only necessary material comparisons in a disposable independent checkout using the frozen source/recipe. ACCEPT reviews changed native entrypoints, coverage and exclusions; no automatic requalification solely for different legitimate recipe bytes and no new parser/inventory. The final receipt must match the exact pinned candidate invocation.
 
-Exit 0 still requires independent final acceptance. Nonzero exit blocks unless
+A compact `validation_qualification` status view is generated from the retained receipt (candidate/source identities, recipe and frozen guide hashes, exit/completion/writer observations, archive hash). It does not itself qualify execution or replace the raw receipt. Exit 0 still requires independent final acceptance. Nonzero exit blocks unless
 the run is complete, writers are reconciled, frozen policy expressly permits the
 observed inherited-failure class, applicable executed reference evidence exists,
 and the exact independent final ACCEPT explicitly explains the failures against

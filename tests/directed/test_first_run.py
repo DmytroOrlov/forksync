@@ -132,6 +132,9 @@ class FirstRunTests(unittest.TestCase):
                 self.assertIn(profile["database"], plan)
                 self.assertIn("OpenCode model for build and plan [opencode-go/muse-ember-1.1#max]", plan)
                 self.assertNotIn("muse-ember-1.1-free", plan)
+                self.assertIn("'status': 'unmeasured'", plan)
+                self.assertIn("'measurement_required': False", plan)
+                self.assertIn("F0 TIMING (FR-011)", plan)
                 self.assertEqual(f.native.calls, [])
                 self.assertTrue(ref_absent(f, "forksync/first-10"))
                 with store(f) as journal:
@@ -141,7 +144,24 @@ class FirstRunTests(unittest.TestCase):
                 code, accepted, _ = run_cli(args, cwd=clone, stdin_text="\n\ny\n", with_checkout=False, terminal=True)
                 self.assertEqual(code, 0, accepted)
                 self.assertEqual(accepted["accepted_upstream"], f.endpoint)
+                self.assertEqual(accepted["consumption"]["validation_runs"], 1)
+                qualification = accepted["f0_qualification"]
+                self.assertEqual(qualification["status"], "unmeasured")
+                self.assertEqual(qualification["commit"], f.f0)
+                self.assertEqual(qualification["tree"], f.repository.text("rev-parse", f.f0 + "^{tree}"))
+                self.assertIsNone(qualification["exit_code"])
+                self.assertEqual(qualification["required_final_exit"], 0)
+                receipt = accepted["validation_qualification"]
+                self.assertEqual(receipt["commit"], accepted["accepted_fork"])
+                self.assertEqual(receipt["exit_code"], 0)
+                self.assertTrue(receipt["execution_complete"])
+                self.assertTrue(receipt["writers_reconciled"])
+                self.assertEqual(receipt["archive_sha256"], accepted["last_validation"]["archive"]["sha256"])
+                first_batch = f.batch()
+                self.assertEqual(first_batch["authority"]["references"], {})
                 with store(f) as journal:
+                    self.assertIsNone(journal.local_get("measurement"))
+                    self.assertIsNone(journal.local_get("evidence"))
                     runtime = journal.local_get("settings")["settings"]["runtime"]
                     self.assertEqual(runtime["executable"]["sha256"], sha)
                     self.assertEqual(runtime["executable"]["path"], str(built.resolve()))
@@ -158,8 +178,48 @@ class FirstRunTests(unittest.TestCase):
                 self.assertEqual(code, 0, repeated)
                 self.assertEqual(repeated["accepted_upstream"], f.target)
                 self.assertEqual(repeated["destination_branch"], "forksync/first-10")
+                self.assertNotIn("f0_qualification", repeated)
+                self.assertEqual(repeated["consumption"]["validation_runs"], 1)
+                self.assertEqual(f.batch()["authority"]["repeat_from"], first_batch["batch_id"])
+                reference, = f.batch()["authority"]["references"].values()
+                self.assertEqual(reference["candidate_commit"], accepted["accepted_fork"])
+                self.assertEqual(reference["exit_code"], 0)
             f.repository.path = original
             self.assertEqual((original_config.read_bytes(), f.repository.text("show-ref")), before)
+
+    def test_unmeasured_f0_cannot_promote_red_candidate(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            from tests.support.directed_fixture import CASE_IDENTITIES
+            f.write_profile(failures=[CASE_IDENTITIES[0]])
+            f.native.steps.extend([implement, review])
+            code, held, _ = run_cli(
+                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                cwd=f.repository.path, with_checkout=False)
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_INHERITED_RED_FORBIDDEN")
+            self.assertEqual(held["f0_qualification"]["status"], "unmeasured")
+            self.assertEqual(held["validation_qualification"]["exit_code"], 1)
+            self.assertTrue(held["validation_qualification"]["execution_complete"])
+            self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"), f.f0)
+            self.assertEqual(f.batch()["authority"]["references"], {})
+            self.assertEqual(held["consumption"]["validation_runs"], 1)
+            with store(f) as journal:
+                self.assertIsNone(journal.local_get("measurement"))
+                self.assertIsNone(journal.local_get("evidence"))
+
+    def test_explicit_config_cannot_declare_unmeasured_f0(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            config = json.loads(f.config_path.read_text())
+            policy = config["validation"]["policy"]
+            policy["reference_receipts"] = []
+            policy["qualification"]["reference_receipt_ids"] = []
+            policy["qualification"]["f0_measurement"] = "deferred"
+            f.config_path.write_text(json.dumps(config))
+            refs = f.repository.text("show-ref")
+            code, held = f.command("init")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_CONFIG_INVALID"))
+            self.assertEqual(f.repository.text("show-ref"), refs)
+            self.assertEqual(f.native.calls, [])
 
     def test_first_use_requires_a_trusted_external_executable_and_existing_profile(self):
         with DirectedFixture(conflict=False, skip=True) as f:
@@ -229,7 +289,7 @@ class FirstRunTests(unittest.TestCase):
 
             with patch.object(first_run, "_execute_measurement", measure):
                 code, first, progress = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(prior), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(prior), "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 0, first)
             self.assertEqual(len(measurements), 1)
@@ -275,50 +335,52 @@ class FirstRunTests(unittest.TestCase):
             self.assertEqual(len(f.native.calls), 4)
 
     def test_interruption_and_resume_from_frozen_inputs_without_duplicate_work(self):
-        with DirectedFixture(conflict=False, skip=True) as f:
-            f.native.steps.extend([implement, review])
-            original_measure = first_run._execute_measurement
-            measurements = []
+        for measure_first in (False, True):
+            with self.subTest(measure_first=measure_first), DirectedFixture(conflict=False, skip=True) as f:
+                f.native.steps.extend([implement, review])
+                original_measure = first_run._execute_measurement
+                measurements = []
 
-            def measure(*args, **kwargs):
-                measurements.append(1)
-                return original_measure(*args, **kwargs)
+                def measure(*args, **kwargs):
+                    measurements.append(1)
+                    return original_measure(*args, **kwargs)
 
-            begin = DirectedStore.begin
-            interrupted = []
+                begin = DirectedStore.begin
+                interrupted = []
 
-            def stop_at_validation(directed, batch, kind, intent):
-                effect = begin(directed, batch, kind, intent)
-                if kind == "validation" and not interrupted:
-                    interrupted.append(effect["effect_id"])
-                    signal.raise_signal(signal.SIGINT)
-                return effect
+                def stop_at_validation(directed, batch, kind, intent):
+                    effect = begin(directed, batch, kind, intent)
+                    if kind == "validation" and not interrupted:
+                        interrupted.append(effect["effect_id"])
+                        signal.raise_signal(signal.SIGINT)
+                    return effect
 
-            with patch.object(first_run, "_execute_measurement", measure), \
-                    patch.object(DirectedStore, "begin", stop_at_validation):
-                code, held, progress = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                with patch.object(first_run, "_execute_measurement", measure), \
+                        patch.object(DirectedStore, "begin", stop_at_validation):
+                    code, held, progress = run_cli(
+                        ["run", "--target", f.endpoint[:10], *(["--measure-f0"] if measure_first else []), "--settings-source", str(f.config_path), "--yes"],
+                        cwd=f.repository.path, with_checkout=False)
+                self.assertEqual(code, 3, held)
+                self.assertTrue(held["blocker"]["stop_requested"])
+                self.assertEqual(held["consumption"]["validation_runs"], 0)
+                self.assertEqual(len(measurements), int(measure_first))
+                self.assertEqual(len(f.native.calls), 1)
+                batch_id = held["batch_id"]
+                destination = "forksync/maintenance"
+                self.assertEqual(f.repository.ref_value(f"refs/heads/{destination}"), f.f0)
+                self.assertIn(f"forksync directed resume --checkout {f.repository.path} --run-id {batch_id}",
+                              held["blocker"]["next_action"])
+                f.config_path.unlink()
+                code, resumed, _ = run_cli(
+                    ["resume", "--run-id", batch_id],
                     cwd=f.repository.path, with_checkout=False)
-            self.assertEqual(code, 3, held)
-            self.assertTrue(held["blocker"]["stop_requested"])
-            self.assertEqual(held["consumption"]["validation_runs"], 0)
-            self.assertEqual(len(measurements), 1)
-            self.assertEqual(len(f.native.calls), 1)
-            batch_id = held["batch_id"]
-            destination = "forksync/maintenance"
-            self.assertEqual(f.repository.ref_value(f"refs/heads/{destination}"), f.f0)
-            self.assertIn(f"forksync directed resume --checkout {f.repository.path} --run-id {batch_id}",
-                          held["blocker"]["next_action"])
-            f.config_path.unlink()
-            code, resumed, _ = run_cli(
-                ["resume", "--run-id", batch_id],
-                cwd=f.repository.path, with_checkout=False)
-            self.assertEqual(code, 0, resumed)
-            self.assertEqual(len(measurements), 1)
-            self.assertEqual(len(f.native.calls), 2)
-            self.assertEqual(resumed["consumption"]["validation_runs"], 1)
-            tip = f.repository.ref_value(f"refs/heads/{destination}")
-            self.assertEqual(f.repository.rev_parse(tip + "^"), f.endpoint)
+                self.assertEqual(code, 0, resumed)
+                self.assertEqual(len(measurements), int(measure_first))
+                self.assertEqual(len(f.native.calls), 2)
+                self.assertEqual(resumed["consumption"]["validation_runs"], 1)
+                self.assertEqual("f0_qualification" in resumed, not measure_first)
+                tip = f.repository.ref_value(f"refs/heads/{destination}")
+                self.assertEqual(f.repository.rev_parse(tip + "^"), f.endpoint)
 
     def test_refusal_keeps_refs_and_never_measures_or_dispatches(self):
         for stdin_text in ("n\n", ""):
@@ -449,7 +511,7 @@ class FirstRunTests(unittest.TestCase):
             sender = threading.Thread(target=interrupt, daemon=True)
             sender.start()
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             sender.join(timeout=5)
             self.assertEqual(failures, [])
@@ -520,7 +582,7 @@ class FirstRunTests(unittest.TestCase):
             f.write_profile(failures=[CASE_IDENTITIES[0]])
             refs = f.repository.text("show-ref")
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, held)
             self.assertEqual(held["blocker"]["code"], "DIRECTED_F0_REPAIR_REQUIRED")
@@ -534,6 +596,12 @@ class FirstRunTests(unittest.TestCase):
                 self.assertTrue(record["cleanup_verified"])
                 measurement = directed.local_get("measurement")
                 self.assertEqual(measurement["status"], "completed")
+            code, retry, _ = run_cli(
+                ["run", "--target", f.endpoint[:10], "--yes"],
+                cwd=f.repository.path, with_checkout=False)
+            self.assertEqual((code, retry["blocker"]["code"]), (3, "DIRECTED_F0_REPAIR_REQUIRED"))
+            self.assertEqual(f.repository.text("show-ref"), refs)
+            self.assertEqual(f.native.calls, [])
             # Supplying the named repair reuses the retained measured evidence.
             from forksync.outcomes import Hold
             with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("remeasured")), \
@@ -595,7 +663,7 @@ class FirstRunTests(unittest.TestCase):
             refs = f.repository.text("show-ref")
             with patch.object(first_run, "_execute_measurement", side_effect=measured):
                 code, held, progress = run_cli(
-                    ["run", "--target", f.endpoint[:10]],
+                    ["run", "--target", f.endpoint[:10], "--measure-f0"],
                     cwd=f.repository.path,
                     stdin_text=f"{f.config_path}\ny\n", with_checkout=False)
             self.assertEqual(code, 3, held)
@@ -686,7 +754,7 @@ class FirstRunTests(unittest.TestCase):
             environment = dict(os.environ, PYTHONPATH=str(root / "src"))
             child = subprocess.Popen(
                 [sys.executable, "-m", "forksync", "directed", "run",
-                 "--checkout", str(f.repository.path), "--target", f.endpoint[:10],
+                 "--checkout", str(f.repository.path), "--target", f.endpoint[:10], "--measure-f0",
                  "--settings-source", str(f.config_path), "--yes", "--json"],
                 cwd=f.repository.path, env=environment,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -778,7 +846,7 @@ class FirstRunTests(unittest.TestCase):
             sender = threading.Thread(target=interrupt, daemon=True)
             sender.start()
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             sender.join(timeout=5)
             self.assertEqual(code, 3, held)
@@ -820,7 +888,7 @@ class FirstRunTests(unittest.TestCase):
             sender.start()
             with patch.object(first_run, "group_gone", return_value=False):
                 code, held, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             sender.join(timeout=5)
             self.assertEqual(code, 3, held)
@@ -840,6 +908,7 @@ class FirstRunTests(unittest.TestCase):
             self.assertEqual(status_payload["measurement"]["state"], "unknown_incomplete")
             self.assertFalse(status_payload["measurement"]["recoverable"])
             for arguments in (
+                ["run", "--target", f.endpoint[:10], "--yes"],
                 ["run", "--target", f.endpoint[:10], "--f0-evidence", str(archive_path), "--yes"],
                 ["run", "--target", f.endpoint[:10], "--recover-measurement", "--yes"],
             ):
@@ -870,6 +939,7 @@ class FirstRunTests(unittest.TestCase):
             refs = f.repository.text("show-ref")
             calls = list(f.native.calls)
             for arguments, code_name in (
+                (["--measure-f0", "--yes"], "DIRECTED_F0_MEASURE_SCOPE"),
                 (["--destination", "forksync/other", "--yes"], "DIRECTED_DESTINATION_CHANGED"),
                 (["--upstream", f.u0, "--yes"], "DIRECTED_UPSTREAM_CHANGED"),
                 (["--f0-evidence", evidence_zip, "--yes"], "DIRECTED_EVIDENCE_CHANGED"),

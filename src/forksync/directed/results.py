@@ -326,6 +326,10 @@ def build_invocation(controller, role, turn_id, binding):
                  execution_boundaries="Use the authorized checkout and exact frozen project inputs.",
                  validation_environment=f"Run the frozen argv from {config['checkout']}.",
                  boundaries={"protected_paths": controller.protected_paths, "git_mutations": "forbidden", "live_services": "forbidden"})
+    if "f0_qualification" in authority:
+        state["f0_qualification"] = authority["f0_qualification"]
+        state["boundaries"]["git_mutations"] = (
+            "forbidden in the maintained checkout; an independent disposable F0 comparison is allowed only when materially necessary")
     if receipt:
         evidence = {}
         for source, key, suffix in (("archive", "raw_receipt_ref", "zip"),
@@ -371,6 +375,18 @@ def build_invocation(controller, role, turn_id, binding):
         "installation and focused checks. Do not invoke a raw installer that can mutate Git configuration "
         "through lifecycle scripts. Preserve actual command exits. Never change repository refs or config.\n"
     )
+    if "f0_qualification" in authority:
+        coverage_guidance += (
+            "F0 is unmeasured, not green. The operator's exact approved scope defers only the timing "
+            "of the full F0 measurement in the frozen validation guide. Do useful engineering first. "
+            "If a material uncertainty really requires an executed F0 comparison, use read-only Git "
+            "source access or a disposable independent checkout pinned to the exact F0, with hooks disabled "
+            "and the frozen original recipe and approved public environment. This narrowly permits Git "
+            "setup only in that scratch checkout, never changes to refs, hooks or config of the maintained "
+            "repository. Run only the comparison needed, wait for cleanup and report exact source, "
+            "observations and exit as engineering evidence. Do not turn an unknown or red F0 into a waiver. "
+            "Final complete native validation of the exact candidate must exit zero and receive independent ACCEPT.\n"
+        )
     if notes:
         coverage_guidance += (
             "Read engineering_context in batch-state.json. Address this operator evidence before readiness "

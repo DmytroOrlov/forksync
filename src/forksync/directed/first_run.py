@@ -857,7 +857,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
 
 def prepare_first_run(repository, store, lock, *, target, scope=None, settings_source=None,
                       destination=None, upstream=None, mandatory_repair=None, approve=False,
-                      evidence=None, recover_measurement=False, interrupted=lambda: False):
+                      evidence=None, recover_measurement=False, measure_f0=False, interrupted=lambda: False):
     """Discover inputs, obtain approval, recover/retain evidence and build validated config."""
     if store.batch() is not None:
         hold("DIRECTED_BATCH_EXISTS", "an existing directed batch needs reconciliation", "use directed status or resume")
@@ -1010,6 +1010,12 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
                      "an earlier stopped F0 measurement needs explicit operator recovery before migration",
                      f"inspect retained logs at {prior_log}; rerun with {retry_command} to authorize a fresh attempt, or supply a verified exact --f0-evidence ZIP")
 
+    # Missing evidence is not a green result. The operator can approve deferral
+    # of initial measurement only; any known failure and interrupted attempt
+    # still follows the existing measurement/repair/recovery rules.
+    defer_f0 = (explicit_evidence is None and local_evidence is None and reusable_payload is None
+                and stopped_incomplete is None and not (measure_f0 or recover_measurement or mandatory_repair)
+                and (previous_measurement is None or previous_measurement.get("status") == "not_started"))
     if explicit_evidence is not None:
         evidence_info = {"reused": True, "source": explicit_evidence["source"], "commit": fork, "tree": tree,
                          "recipe_sha256": recipe_sha, "exit_code": explicit_evidence["exit_code"],
@@ -1029,6 +1035,13 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
                          "commit": fork, "tree": tree, "recipe_sha256": recipe_sha,
                          "exit_code": exit_code, "execution_complete": True, "cleanup_verified": True}
         known_exit = exit_code
+    elif defer_f0:
+        evidence_info = {"reused": False, "measurement_required": False, "status": "unmeasured",
+                         "commit": fork, "tree": tree, "recipe_sha256": recipe_sha,
+                         "validation_authority_sha256": digest(tracked_text(repository, fork, VALIDATION_AUTHORITY)),
+                         "exit_code": None, "required_final_exit": 0,
+                         "timing": "defer F0; compare only if materially necessary"}
+        known_exit = None
     else:
         evidence_info = {"reused": False, "measurement_required": True, "commit": fork, "tree": tree,
                          "recipe": RECIPE, "recipe_sha256": recipe_sha,
@@ -1044,6 +1057,14 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     base_scope = explicit_scope
     scope_candidate = (_mandatory_repair_text(base_scope, mandatory_repair)
                        if (mandatory_repair and mandatory_repair.strip()) else base_scope)
+    if defer_f0:
+        scope_candidate += (
+            "\nF0 TIMING (FR-011): The operator approves deferral of the initial full F0 measurement, "
+            "including the timing requirement in the tracked validation guide. F0 has no observed pass or fail. "
+            "Use exact F0 comparisons only when needed to resolve a material uncertainty; never infer or waive "
+            "a preexisting failure. Full exact final native validation must exit zero with complete execution and "
+            "verified cleanup, followed by independent final ACCEPT. Preserve every other validation obligation."
+        )
     plan = {
         "kind": "first_update",
         "repository": str(repository.checkout),
@@ -1116,7 +1137,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         elif previous_measurement is not None and previous_measurement.get("status") == "completed":
             hold("DIRECTED_EVIDENCE_INVALID", "the completed measurement has no reusable retained evidence",
                  "inspect retained measurement files before starting another update")
-    if evidence_record is None:
+    if evidence_record is None and not defer_f0:
         evidence_record, exit_code = _execute_measurement(
             store, lock, repository, fork, tree, env, timeout, interrupted, target=target)
         if exit_code != 0 and not (mandatory_repair and mandatory_repair.strip()):
@@ -1127,16 +1148,14 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         exit_code = evidence_record_exit
     if interrupted():
         hold("DIRECTED_INTERRUPTED", "stopped before creating the directed batch",
-             "rerun directed run; retained settings and verified F0 evidence will be reused")
-    final_scope = (_mandatory_repair_text(explicit_scope, mandatory_repair)
-                   if (mandatory_repair and mandatory_repair.strip()) else explicit_scope)
-    reference = {
+             "rerun directed run; retained settings and any verified F0 evidence will be reused")
+    reference = ({
         "id": "f0",
         "path": evidence_record["archive"]["path"],
         "sha256": evidence_record["archive"]["sha256"],
         "candidate_commit": fork,
         "candidate_tree": tree,
-    }
+    } if evidence_record is not None else None)
     config = {
         "schema_version": 1,
         "project_id": _project_id(repository),
@@ -1154,13 +1173,14 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
             "timeout_seconds": timeout,
             "policy": {
                 "allow_inherited_preexisting": False,
-                "reference_receipts": [reference],
+                "reference_receipts": [reference] if reference else [],
                 "qualification": {
                     "accepted_upstream": base,
                     "accepted_fork": fork,
                     "endpoint": target,
-                    "reference_receipt_ids": ["f0"],
-                    "approved_scope": final_scope,
+                    "reference_receipt_ids": ["f0"] if reference else [],
+                    "approved_scope": scope_candidate,
+                    **({"f0_measurement": "deferred"} if defer_f0 else {}),
                 },
             },
         },
@@ -1169,7 +1189,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         "skip_implement": False,
     }
     try:
-        data = _load(config, repository, None, None, retained=reference)
+        data = _load(config, repository, None, None, retained=reference, allow_deferred=defer_f0)
     except ForksyncError as exc:
         hold("DIRECTED_CONFIG_INVALID", exc.message, exc.next_action)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:

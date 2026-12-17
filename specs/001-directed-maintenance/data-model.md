@@ -21,7 +21,7 @@ The same private `state.db` contains `local_state(key, value_json)`. A first mea
 
 The measurement directory is `local/measurements/<effect_id>/`. Content-addressed logs and ZIPs live under `local/artifacts/`. Raw measurement status is `pending`, `running`, `not_started`, `completed` or `incomplete`. Status combines that record with process and checkout observations to distinguish live, stopped and unresolved work. `recoverable` describes release. It cannot qualify an incomplete ZIP. See the [recovery paths](quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).
 
-The first target batch marks its frozen authority `internal_config=true`. A repeat records `repeat_from` with the accepted source batch ID. These allow resume by exact current batch ID. Only completed promotion establishes acceptance.
+The first target batch marks its frozen authority `internal_config=true`. A repeat records `repeat_from` with the accepted source batch ID. These allow resume by exact current batch ID. Only completed promotion establishes acceptance. A first-target timing deferral records frozen `f0_qualification` (status unmeasured, exact commit/tree, frozen recipe and guide hashes, exit null, required final exit zero). It is not a reference receipt. Status derives `validation_qualification` from actual retained final validation observations and archive identity; it is not persisted in the product tree.
 
 ### Batch (`batches`, one row per batch; at most one non-terminal)
 | Field | Meaning |
@@ -114,7 +114,7 @@ endpoint-parent commit only.
 `created_at`. Retain actual invocation and native execution facts through these
 receipts. Incomplete execution cannot promote; unresolved writers keep the
 original effect pending. Reference evidence is retained once by hash and exact
-source and actual recipe identity in frozen authority, with operator-approved applicability. Complete exact F0 remains required; no unconditional E/T receipt for either red policy. Distinct legitimate recipe bytes alone do not invalidate references. No silent authority rewrite.
+source and actual recipe identity in frozen authority, with operator-approved applicability. Complete exact F0 remains required for explicit and repeat admission. The approved first-target-only timing deferral without a receipt requires green final validation and cannot bypass known red or recovery. No unconditional E/T receipt for either red policy. Distinct legitimate recipe bytes alone do not invalidate references. No silent authority rewrite.
 The exact independent ACCEPT turn contains the red assessment, when needed,
 bound to its candidate and evidence manifest; no new disposition table,
 per-test coverage registry or full derived inventory is required. Historical

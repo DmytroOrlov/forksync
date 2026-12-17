@@ -39,6 +39,8 @@ def register(subparsers):
             parser.add_argument("--upstream", metavar="COMMIT", help="explicit common base when the merge base is ambiguous")
             parser.add_argument("--mandatory-repair", metavar="TEXT",
                                 help="explicit named mandatory repair for a measured failing F0 (FR-011)")
+            parser.add_argument("--measure-f0", action="store_true",
+                                help="require a complete F0 receipt before the first update; measure if missing")
             parser.add_argument("--f0-evidence", "--evidence", dest="f0_evidence", metavar="ZIP",
                                 help="existing complete verified native F0 receipt archive")
             parser.add_argument("--yes", "--approve", dest="approve", action="store_true",
@@ -95,12 +97,12 @@ def _handle(args, interrupted=None):
                                  engineering_context=args.engineering_context, interrupted=interrupted,
                                  settings_source=args.settings_source, destination=args.destination,
                                  upstream=args.upstream, mandatory_repair=args.mandatory_repair,
-                                 evidence=args.f0_evidence, approve=args.approve,
+                                 evidence=args.f0_evidence, approve=args.approve, measure_f0=args.measure_f0,
                                  recover_measurement=args.recover_measurement)
         elif name == "run" and (args.scope is not None or args.engineering_context is not None
                                 or args.settings_source is not None or args.destination is not None
                                 or args.upstream is not None or args.mandatory_repair is not None
-                                or args.f0_evidence is not None or args.recover_measurement):
+                                or args.f0_evidence is not None or args.recover_measurement or args.measure_f0):
             hold("DIRECTED_CONFIG_INVALID", "--scope, --settings-source and target options require --target")
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, interrupted=interrupted, run_id=getattr(args, "run_id", None),

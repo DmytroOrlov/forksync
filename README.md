@@ -17,7 +17,7 @@ cd "$HOME/git/forksync-opencode" &&
 
 Check the repository, source, base, target, destination, roles, limits and scope in the plan before approving. At any unanswered selection or approval prompt, one Ctrl+C cancels immediately, releases the lock and starts no new maintenance work. Retry the same command when ready. After approval, request a stop and wait for the controller's release report.
 
-After approval ForkSync obtains any missing baseline measurement, runs engineering and independent review and promotes the local result after acceptance. Keep the maintenance checkout exclusive while work may still write. Ordinary OpenCode work can continue in other projects. Subsequent updates reuse settings and the accepted pair in the **same** repository.
+After approval ForkSync reuses exact available F0 evidence or, on first use, records F0 as unmeasured and proceeds without the duplicate full initial run. Use `--measure-f0` when full baseline measurement is needed before engineering. The final exact candidate still requires complete green validation and independent ACCEPT. ForkSync generates a compact validation qualification from the actual receipt; subsequent updates reuse the accepted receipt automatically. Keep the maintenance checkout exclusive while work may still write. Ordinary OpenCode work can continue in other projects. Subsequent updates reuse settings and the accepted pair in the **same** repository.
 
 ## Current design
 

@@ -120,8 +120,12 @@ For repeat use in the same repository, select the actual accepted delivery, incl
 - Optional explicit resource limits are positive when set; absent/null means measurement only (FR-016). Existing explicit numeric caps retain their meaning. `runtime.limits.wait_seconds` is an optional whole-turn cap, distinct from request and reconciliation bounds. No silent mutation of retained frozen config.
 - The required project-specific inputs are the governing knowledge/validation
   paths, one approved tracked recipe and sufficient applicable native evidence
-  for the selected scope. A complete exact F0 receipt and operator-approved scope
-  remain admission prerequisites for OpenCode. Explicit bounded repair-and-maintenance
+  for the selected scope. Explicit configuration retains the complete exact F0
+  receipt requirement. Only the normal first `run --target` plan may approve initial
+  F0 deferral when no exact receipt is available; frozen internal
+  `qualification.f0_measurement="deferred"` is not an explicit-config input.
+  This records unknown status and requires complete green final validation.
+  It neither authorizes inherited red nor bypasses pre-batch recovery. Explicit bounded repair-and-maintenance
   admission may name a measured F0 defect as mandatory work before final ACCEPT, not
   as an allowed failure. E/T receipts are required when the selected authority or a
   material claim requires them, not by the inherited-red flag alone. Missing material
