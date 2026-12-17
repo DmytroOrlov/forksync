@@ -8,6 +8,7 @@ No external run JSON, archive copying or separate init is needed.
 from copy import deepcopy
 from pathlib import Path
 import os
+import platform
 import re
 import shutil
 import signal
@@ -125,17 +126,42 @@ def _prompt_line(prompt):
         return ""
 
 
-# Previously qualified standalone build. Never execute a replacement at the
-# familiar path based on its name alone. Other installations need a selection.
-OPENCODE_SHA256 = "4f5b28145fb9ca47b41963726d3fcc8b24297b46867a5632de8d912ba8fa139e"
 DEFAULT_MODEL = "opencode-go/muse-ember-1.1-free#max"
+
+
+def default_opencode(repository):
+    """Suggest the native build in a local clone's source, or the installed command.
+
+    The OpenCode build must stay outside the checkout that ForkSync is changing.
+    Looking up a candidate does not execute it or approve its identity.
+    """
+    origin = os.fsdecode(repository.run(
+        ["config", "--local", "--get", "remote.origin.url"], allowed=(0, 1)).stdout).rstrip("\n")
+    candidates = []
+    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(
+        platform.machine().lower())
+    if origin and Path(origin).is_absolute() and arch:
+        target = f"cli-{sys.platform}-{arch}"
+        candidates.append(Path(origin) / "packages/cli/dist" / target / "bin/opencode")
+    installed = shutil.which("opencode")
+    if installed:
+        candidates.append(Path(installed).absolute())
+    for path in candidates:
+        try:
+            resolved = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if (not path.is_relative_to(repository.checkout)
+                and not resolved.is_relative_to(repository.checkout)
+                and resolved.is_file() and os.access(resolved, os.X_OK)):
+            return resolved
+    return None
 
 
 def first_settings(repository, *, approve):
     """Never turn --yes or a pipe into consent to discover and run a binary."""
     if not approve and sys.stdin.isatty():
-        known = Path.home() / "git/forksync-v02-live-inputs" / ("opencode-" + OPENCODE_SHA256[:16])
-        candidate = known if known.is_file() else shutil.which("opencode")
+        candidate = default_opencode(repository)
         hint = f" [{candidate}]" if candidate else ""
         answer = _prompt_line(
             f"Trusted OpenCode executable to check with --version{hint}\n"
@@ -146,8 +172,7 @@ def first_settings(repository, *, approve):
                 return load_source(path, repository)
             choice = _prompt_line(f"OpenCode model for build and plan [{DEFAULT_MODEL}]: ")
             if choice:
-                return propose_opencode(repository, path, choice.strip() or DEFAULT_MODEL,
-                                        expected_sha256=OPENCODE_SHA256 if path == known else None)
+                return propose_opencode(repository, path, choice.strip() or DEFAULT_MODEL)
     elif not approve:
         # Retain scripted path imports. Only interactive input may select a new executable.
         source = _prompt_line("Trusted settings file or previous checkout: ").strip()

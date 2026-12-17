@@ -16,7 +16,7 @@ python -m venv "$HOME/git/forksync/.venv" &&
 "$HOME/git/forksync/.venv/bin/forksync" directed run --help
 ```
 
-For a normal update, run `forksync directed run --target` with the local commit ID in the maintenance checkout. ForkSync finds its root. When settings are missing, the published CLI at `5e5b3a8` accepts a trusted file or a previous ordinary checkout with retained settings. The [settings contract](contracts/config.md#who-supplies-each-input) explains the import. The separately supplied patch below adds interactive selection for a fresh installation.
+For a normal update, run `forksync directed run --target` with the local commit ID in the maintenance checkout. ForkSync finds its root. When settings are missing, it offers interactive OpenCode selection. Existing trusted settings files and checkout imports remain optional. See the [settings contract](contracts/config.md#who-supplies-each-input).
 
 ### OpenCode ten-commit trial
 
@@ -26,20 +26,19 @@ Use the **existing clone** at `~/git/forksync-opencode` for this attempt. Leave 
 |---|---|
 | `~/git/opencode` | Original development checkout. It can supply a missing Git object. Its local hook configuration blocks direct ForkSync use. |
 | `~/git/forksync-opencode` | The newly created ordinary clone. Run here or select it with `--checkout`. Its old journal was removed when the directory was replaced. |
-| OpenCode runtime | Select the independent executable and existing profile. On unpatched main, `--settings-source` or the import prompt still requires an external trusted file or a different checkout with settings. |
+| OpenCode runtime | Use the existing native build in the original development checkout and the existing native profile. ForkSync's maintained repository is the clone. |
 
-The example assumes a clean `dev-next-clean` at `cff22b3`, no active work in this clone and the existing independent Mac executable and profile. The [native recipe](https://github.com/DmytroOrlov/opencode/blob/cff22b357b78121d994a355a0809b5ac9a731cbf/script/n.py) checks Bash 5 or later, Bun 1.4.4 and Node v26.4.0. Its durable Node cache is outside the checkout. The operator's [earlier observations](../../docs/v0.2-experiment/coordination.md#native-validation-onboarding-and-first-use-boundary-2026-12-12) identify the independent executable. Admission checks its actual hash and version.
+The example assumes a clean `dev-next-clean` at `cff22b3`, no active work in this clone and the existing independent Mac executable and profile. The [native recipe](https://github.com/DmytroOrlov/opencode/blob/cff22b357b78121d994a355a0809b5ac9a731cbf/script/n.py) checks Bash 5 or later, Bun 1.4.4 and Node v26.4.0. Its durable Node cache is outside the checkout. Admission records the identity of the newly selected executable, then verifies it on reuse. The [earlier experimental executable](../../docs/v0.2-experiment/coordination.md#native-validation-onboarding-and-first-use-boundary-2026-12-12) remains historical evidence.
 
 ### First use without a settings file
 
-**Patch only.** The operator requested documentation in `main` and code as a separate patch. Pulling this documentation alone does not change the CLI. The following assumes the supplied `forksync-first-use.patch` is in Downloads and the ForkSync source has not yet been patched. Apply it once. The editable installation picks up the changes.
+Update the ForkSync source once to use the published correction. If the old executable-selection prompt is open, press Ctrl+D at the empty prompt to decline selection and release the lock first. The existing editable installation picks up the new source.
 
 ```sh
-git -C "$HOME/git/forksync" apply --check "$HOME/Downloads/forksync-first-use.patch" &&
-git -C "$HOME/git/forksync" apply "$HOME/Downloads/forksync-first-use.patch"
+git -C "$HOME/git/forksync" pull --ff-only
 ```
 
-Run in the existing clone. A previous journal, external settings file, coordinator launcher and separate `init` are unnecessary with this patch. For unpatched main, the same command works if you already have a trusted source to select at the import prompt.
+Run in the existing clone. A previous journal, external settings file, coordinator launcher and separate `init` are unnecessary.
 
 ```sh
 cd "$HOME/git/forksync-opencode" &&
@@ -52,9 +51,13 @@ target=2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491 &&
   --destination forksync/first-10
 ```
 
-On the first interactive launch with the patch, check the path before pressing Enter. The executable will run with `--version`. ForkSync suggests the previously pinned standalone binary under `~/git/forksync-v02-live-inputs` if present and verifies its SHA256 before execution. Otherwise it offers `opencode` from PATH or asks for a trusted absolute executable path. Select only an independent build you trust outside the maintained checkout.
+On the first interactive launch the CLI asks for the trusted OpenCode executable. In a local clone from `~/git/opencode`, the proposed path on arm64 macOS is `~/git/opencode/packages/cli/dist/cli-darwin-arm64/bin/opencode` if the direct native build exists. The path follows the local Git origin and [OpenCode's build output](https://github.com/DmytroOrlov/opencode/blob/cff22b357b78121d994a355a0809b5ac9a731cbf/packages/cli/script/build.ts). It falls back to the resolved `opencode` on PATH. If no suitable default exists, enter the absolute path to the trusted native executable. The executable must be outside the maintained clone. No historical experiment artifact is a built-in default.
 
-The second prompt proposes `opencode-go/muse-ember-1.1-free#max` for both roles. Enter accepts that model. You may type another `provider/model#variant`. The plan shows independent build and plan roles, the existing HOME/XDG profile and database, no additional runtime configuration files, native tool discovery, a 7,200-second validation timeout and no optional batch or whole-turn caps. Check the choices before approval. `--yes` cannot select a new executable. Saved settings and explicit imports keep their existing behavior.
+1. At `Trusted OpenCode executable to check with --version [...]`, press Enter to accept the displayed correct executable, or type the correct absolute path. The selected executable will be checked with `--version`.
+2. At `OpenCode model for build and plan [opencode-go/muse-ember-1.1-free#max]:`, press Enter to accept that model or enter another `provider/model#variant`.
+3. At `Approve this exact plan? [y/N]`, review the plan against the table below. Answer `y` only if it matches. Answer `n` to decline.
+
+The plan shows independent build and plan roles, the existing HOME/XDG profile and database, no additional runtime configuration files, native tool discovery, a 7,200-second validation timeout and no optional batch or whole-turn caps. ForkSync captures the actual executable hash/version and rechecks them on reuse. Avoid rebuilding the selected executable during the update. `--yes` cannot select a new executable. Saved settings and explicit imports keep their existing behavior.
 
 The object check runs in the clone. If missing there, the command requests only that object and its required history from the local source. If neither holds the target, fetch it into the clone from upstream and retry the same command.
 
@@ -89,7 +92,7 @@ Run `"$HOME/git/forksync/.venv/bin/forksync" directed status --checkout "$HOME/g
 | `GIT_UNSUPPORTED_CONFIG` naming `core.hookspath` | Verify the selected checkout. `git config --local --show-origin --get core.hooksPath` reads the local setting. Preserve development hooks. Use a separate, suitable ordinary clone. |
 | No dedicated clone exists | With a clean source on the intended branch, `git clone --no-hardlinks "$HOME/git/opencode" "$HOME/git/forksync-opencode"` creates one in an unused location. Preserve any existing directory and choose another unused path if needed. |
 | `no directed batch` and the older suggestion to run `init` | Expected on a new clone. The target command handles initialization. This message establishes neither Git eligibility nor runtime readiness. |
-| `prior checkout has no retained directed settings` or `DIRECTED_SETTINGS_REQUIRED` | With the patch, omit `--settings-source` and `--yes` and select OpenCode interactively. Otherwise use an existing trusted source. A Git clone carries tracked files and objects. It does not restore the directed journal, frozen evidence or local approvals. |
+| `prior checkout has no retained directed settings` or `DIRECTED_SETTINGS_REQUIRED` | Omit `--settings-source` and `--yes` and select OpenCode interactively, or use an existing trusted source. A Git clone carries tracked files and objects. It does not restore the directed journal, frozen evidence or local approvals. |
 | The selected executable, version, profile, model or configuration differs | Stop before approval. Verify the intended runtime. Keep credentials with OpenCode. A probe config, receipt ZIP or private batch manifest cannot substitute for an approved settings choice. |
 
 ### Pre-batch measurement recovery versus batch resume

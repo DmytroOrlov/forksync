@@ -104,17 +104,30 @@ class FirstRunTests(unittest.TestCase):
             profile = f.config["runtime"]["profile"]
             home = Path(profile["home"])
             sha = digest(f.executable.read_bytes())
-            known = home / "git/forksync-v02-live-inputs" / ("opencode-" + sha[:16])
-            known.parent.mkdir(parents=True)
-            f.executable.rename(known)
+            built = original / "packages/cli/dist" / f"cli-{sys.platform}-arm64/bin/opencode"
+            built.parent.mkdir(parents=True)
+            f.executable.rename(built)
+            # A stale experimental copy and another installed executable must not
+            # displace the native build in the original checkout.
+            obsolete = home / "git/forksync-v02-live-inputs/opencode-4f5b28145fb9ca47"
+            obsolete.parent.mkdir(parents=True)
+            obsolete.write_text("#!/bin/sh\nexit 99\n")
+            obsolete.chmod(0o700)
+            installed = home / "bin/opencode"
+            installed.parent.mkdir()
+            installed.write_text("#!/bin/sh\nexit 98\n")
+            installed.chmod(0o700)
             environment = {key.upper(): value for key, value in profile.items() if key != "database"}
-            environment.update(OPENCODE_DB=profile["database"], FIXTURE_PROFILE=str(f.profile))
-            with patch.dict(os.environ, environment), patch.object(first_run, "OPENCODE_SHA256", sha):
+            environment.update(OPENCODE_DB=profile["database"], FIXTURE_PROFILE=str(f.profile),
+                               PATH=str(installed.parent) + os.pathsep + os.environ["PATH"])
+            with patch.dict(os.environ, environment), patch.object(first_run.platform, "machine", return_value="arm64"):
                 code, missing, _ = run_cli(args + ["--yes"], cwd=clone, with_checkout=False, terminal=True)
                 self.assertEqual((code, missing["blocker"]["code"]), (3, "DIRECTED_SETTINGS_REQUIRED"))
                 code, held, plan = run_cli(args, cwd=clone, stdin_text="\n\nn\n", with_checkout=False, terminal=True)
                 self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_APPROVAL_REQUIRED"))
-                self.assertIn(str(known), plan)
+                self.assertIn(str(built), plan)
+                self.assertNotIn(str(obsolete), plan)
+                self.assertNotIn(str(installed), plan)
                 self.assertIn(profile["database"], plan)
                 self.assertIn("muse-ember-1.1-free", plan)
                 self.assertEqual(f.native.calls, [])
@@ -129,6 +142,7 @@ class FirstRunTests(unittest.TestCase):
                 with store(f) as journal:
                     runtime = journal.local_get("settings")["settings"]["runtime"]
                     self.assertEqual(runtime["executable"]["sha256"], sha)
+                    self.assertEqual(runtime["executable"]["path"], str(built.resolve()))
                     self.assertEqual(runtime["config_files"], [])
                     self.assertEqual(runtime["implement"]["agent"], "build")
                     self.assertEqual(runtime["accept"]["agent"], "plan")
@@ -144,22 +158,20 @@ class FirstRunTests(unittest.TestCase):
     def test_first_use_requires_a_trusted_external_executable_and_existing_profile(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             home = f.root / "fresh-home"
-            known = home / "git/forksync-v02-live-inputs" / ("opencode-" + first_run.OPENCODE_SHA256[:16])
-            known.parent.mkdir(parents=True)
             marker = f.root / "executed"
-            known.write_text(f'#!/bin/sh\ntouch "{marker}"\necho 9.8.7\n')
-            known.chmod(0o700)
+            outside = f.root / "selected-opencode"
+            outside.write_text(f'#!/bin/sh\ntouch "{marker}"\necho 9.8.7\n')
+            outside.chmod(0o700)
             inside = f.repository.path / ".git/unsafe"
-            inside.symlink_to(known)
+            inside.symlink_to(outside)
             args = ["run", "--target", f.endpoint]
             database = home / ".local/share/opencode/opencode.db"
             with patch.dict(os.environ, HOME=str(home), OPENCODE_DB="", XDG_DATA_HOME="",
                             XDG_CACHE_HOME="", XDG_STATE_HOME=""):
-                for path in ("", str(inside), str(known)):
-                    code, held, _ = run_cli(args, cwd=f.repository.path, stdin_text=f"{path}\n\ny\n",
-                                            with_checkout=False, terminal=True)
-                    self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_SETTINGS_INVALID"))
-                    self.assertFalse(marker.exists())
+                code, held, _ = run_cli(args, cwd=f.repository.path, stdin_text=f"{inside}\n\ny\n",
+                                        with_checkout=False, terminal=True)
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_SETTINGS_INVALID"))
+                self.assertFalse(marker.exists())
                 for path in (database.parent, home / ".cache", home / ".local/state"):
                     path.mkdir(parents=True)
                 answer = f"{f.executable}\nfixture/editor#max\nn\n"
@@ -174,6 +186,29 @@ class FirstRunTests(unittest.TestCase):
                 self.assertIn("'model_id': 'editor'", plan)
                 self.assertIn(str(database), plan)
                 self.assertEqual(f.native.calls, [])
+
+    def test_default_opencode_falls_back_to_resolved_path_without_selecting_managed_files(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            repo = GitRepository.open(f.repository.path)
+            external = f.root / "bin/opencode"
+            external.parent.mkdir()
+            external.symlink_to(f.executable)
+            with patch.dict(os.environ, PATH=str(external.parent) + os.pathsep + os.environ["PATH"]):
+                self.assertEqual(first_run.default_opencode(repo), f.executable.resolve())
+            # An unavailable local build falls back to the same installed command.
+            f.repository.git("remote", "add", "origin", str(f.root / "source"))
+            repo = GitRepository.open(f.repository.path)
+            real_which = first_run.shutil.which
+            def installed_opencode(path):
+                return lambda name, *args, **kwargs: path if name == "opencode" else real_which(name, *args, **kwargs)
+            with patch.object(first_run.shutil, "which", side_effect=installed_opencode(str(external))):
+                self.assertEqual(first_run.default_opencode(repo), f.executable.resolve())
+            internal = f.repository.path / ".git/opencode"
+            internal.symlink_to(f.executable)
+            with patch.object(first_run.shutil, "which", side_effect=installed_opencode(str(internal))):
+                self.assertIsNone(first_run.default_opencode(repo))
+            with patch.object(first_run.shutil, "which", side_effect=installed_opencode(None)):
+                self.assertIsNone(first_run.default_opencode(repo))
 
     def test_clean_first_run_reuses_prior_checkout_settings_then_second_update_without_source(self):
         with DirectedFixture(conflict=False, skip=True) as f:

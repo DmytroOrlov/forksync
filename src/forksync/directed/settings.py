@@ -147,7 +147,7 @@ def local_settings(store, repository):
     return validated
 
 
-def propose_opencode(repository, executable, model, *, expected_sha256=None):
+def propose_opencode(repository, executable, model):
     """Build an unapproved first-use proposal from an independent OpenCode installation."""
     home = Path.home()
     data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
@@ -164,8 +164,7 @@ def propose_opencode(repository, executable, model, *, expected_sha256=None):
         _invalid("invalid OpenCode model", next_action="use provider/model#variant")
     role = {"provider_id": provider, "model_id": name, "variant": variant}
     try:
-        selected = identify_executable(executable, maintained_roots=(repository.checkout,),
-                                       expected_sha256=expected_sha256)
+        selected = identify_executable(executable, maintained_roots=(repository.checkout,))
     except ForksyncError as exc:
         _invalid(exc.message, next_action="select a trusted independent OpenCode executable outside the checkout")
     runtime = {

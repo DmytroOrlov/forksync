@@ -8,7 +8,7 @@ and model-assisted engineering.
 
 The [OpenCode ten-commit trial](specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) uses the **existing maintenance clone** at `~/git/forksync-opencode`. Keep the development checkout and its hooks intact. Use the [installed console command](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) from a clean, eligible ordinary checkout with the target available locally.
 
-**First use on main.** The published CLI can assemble the update, but a fresh clone still requires a trusted configuration or another checkout that retains settings. A separate [proposed CLI patch](specs/001-directed-maintenance/quickstart.md#first-use-without-a-settings-file) lets the operator select OpenCode directly. Only the documentation was published here. If you have neither settings nor the patch, the command stops before the plan.
+**First use.** The [interactive CLI](specs/001-directed-maintenance/quickstart.md#first-use-without-a-settings-file) proposes the native OpenCode build in the local clone's source repository, or the installed command on PATH. Select the executable and model, then approve the plan. No external settings file or historical experiment directory is required.
 
 ```sh
 cd "$HOME/git/forksync-opencode" &&
@@ -21,7 +21,7 @@ After approval ForkSync obtains any missing baseline measurement, runs engineeri
 
 ## Current design
 
-The [first Mac attempt](specs/001-directed-maintenance/research.md#operator-admission-failure-2026-12-17) stopped on repository-local `core.hooksPath` before the plan. The [proposed correction](specs/001-directed-maintenance/research.md#first-use-patch-verification-2026-12-17) has passed a disposable exercise. The live trial still needs confirmation. See [recovery](specs/001-directed-maintenance/quickstart.md#pre-batch-measurement-recovery-versus-batch-resume) if an approved measurement stops.
+The [first Mac attempt](specs/001-directed-maintenance/research.md#operator-admission-failure-2026-12-17) stopped on repository-local `core.hooksPath` before the plan. The [first-use correction and runtime selection](specs/001-directed-maintenance/research.md#normal-opencode-runtime-selection-2026-12-17) have passed disposable exercises. The live trial still needs confirmation. See [recovery](specs/001-directed-maintenance/quickstart.md#pre-batch-measurement-recovery-versus-batch-resume) if an approved measurement stops.
 
 The replacement clone has a new history of ForkSync operations. The [previous record](specs/001-directed-maintenance/research.md#t031-bounded-implement-recovery-2026-12-16) documents acceptance at `16d786e` on `c617e09` and a later HOLD at `309b440` toward `978d8a8` with F1 and F2 open. The old journal is unavailable at that path. Recovery from a backup is unverified.
 
