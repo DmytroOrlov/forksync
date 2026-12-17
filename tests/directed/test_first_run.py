@@ -191,21 +191,65 @@ class FirstRunTests(unittest.TestCase):
         with DirectedFixture(conflict=False, skip=True) as f:
             from tests.support.directed_fixture import CASE_IDENTITIES
             f.write_profile(failures=[CASE_IDENTITIES[0]])
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, implement])
             code, held, _ = run_cli(
                 ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, held)
-            self.assertEqual(held["blocker"]["code"], "DIRECTED_INHERITED_RED_FORBIDDEN")
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_NO_PROGRESS")
             self.assertEqual(held["f0_qualification"]["status"], "unmeasured")
             self.assertEqual(held["validation_qualification"]["exit_code"], 1)
             self.assertTrue(held["validation_qualification"]["execution_complete"])
             self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"), f.f0)
             self.assertEqual(f.batch()["authority"]["references"], {})
             self.assertEqual(held["consumption"]["validation_runs"], 1)
+            self.assertEqual([t["role"] for t in f.batch()["details"]["turns"]], ["implement", "implement"])
             with store(f) as journal:
                 self.assertIsNone(journal.local_get("measurement"))
                 self.assertIsNone(journal.local_get("evidence"))
+
+    def test_red_profile_routes_to_focused_repair_and_controller_rechecks_once(self):
+        from tests.support.directed_fixture import CASE_IDENTITIES
+        for green_on_retry in (True, False):
+            with self.subTest(green_on_retry=green_on_retry), DirectedFixture(conflict=False, skip=True) as f:
+                f.write_profile(failures=[CASE_IDENTITIES[0]])
+                seen_candidates = []
+                def repair(state):
+                    self.assertEqual(state["latest_validation"]["exit_code"], 1)
+                    seen_candidates.append(state["current_checkpoint"])
+                    if green_on_retry:
+                        f.write_profile()
+                    result, changes = implement(state)
+                    result["summary"] = f"Focused failed-lane check passed on retry {len(seen_candidates)}"
+                    return result, changes
+
+                def after_post():
+                    if len(f.native.calls) in (2, 3) and len(seen_candidates) > 0:
+                        sid = f.native.calls[-1]["sessionID"]
+                        if f.native.sessions[sid]["agent"] != "build":
+                            return
+                        message = f.native.history[sid][-2]
+                        message["content"].append(dict(type="tool", id=f"focused-{len(seen_candidates)}", name="shell",
+                            state=dict(status="completed", input={"command": "fixture-test failed-lane"},
+                                       metadata={"exit": 0}, output=f"affected lane passed {len(seen_candidates)}")))
+
+                f.native.after_post = after_post
+                f.native.steps.extend([implement, repair, review if green_on_retry else repair])
+                code, result, _ = run_cli(
+                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                    cwd=f.repository.path, with_checkout=False)
+                roles = [turn["role"] for turn in f.batch()["details"]["turns"]]
+                self.assertEqual(result["consumption"]["validation_runs"], 2)
+                self.assertEqual(len(f.batch()["details"]["same_tree_validation_retries"]), 1)
+                if green_on_retry:
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(roles, ["implement", "implement", "accept"])
+                    self.assertEqual(result["accepted_fork"], seen_candidates[0])
+                    self.assertEqual(result["validation_qualification"]["exit_code"], 0)
+                else:
+                    self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+                    self.assertEqual(roles, ["implement", "implement", "implement"])
+                    self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"), f.f0)
 
     def test_explicit_config_cannot_declare_unmeasured_f0(self):
         with DirectedFixture(conflict=False, skip=True) as f:

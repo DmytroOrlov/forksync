@@ -1169,6 +1169,28 @@ class Controller:
         self.batch["next_operation"] = "checkpoint"
         self.store.save(self.batch)
 
+    def repair_red_validation(self):
+        """Ordinary target updates require green validation before independent ACCEPT."""
+        return ((self.authority.get("internal_config") or self.authority.get("repeat_from"))
+                and not self.config["validation"]["policy"]["allow_inherited_preexisting"])
+
+    def revalidate_unchanged_candidate(self, record, workspace):
+        receipt = self.verified_validation(workspace)
+        candidate = self.details["final_candidate"]
+        retries = self.details.setdefault("same_tree_validation_retries", {})
+        if candidate["tree"] in retries:
+            hold("DIRECTED_NO_PROGRESS", "the unchanged tree already received a focused-evidence retry; repair the cause")
+        focused = record.get("focused_commands")
+        commands = unique_json(read_evidence(focused))["commands"] if focused else []
+        if (not any(item.get("exit_scope") == "shell" and item.get("exit_code") == 0
+                    for item in commands)
+                or not new_observations(record, self.details["turns"][:-1])):
+            hold("DIRECTED_NO_PROGRESS", "retrying the unchanged red candidate requires new successful focused evidence")
+        # Keep the real first red receipt; a focused pass is not a full-profile pass.
+        retries[candidate["tree"]] = dict(receipt_id=receipt["receipt_id"], turn_id=record["turn_id"],
+                                          focused_commands=focused)
+        self.details["final_review"] = None
+
     def finish_turn(self, effect, observation, report, native_export, observed, focused):
         intent = effect["intent"]
         invocation = intent["invocation"]
@@ -1230,7 +1252,12 @@ class Controller:
                             hold("DIRECTED_NO_PROGRESS", "repair returned to the rejected tree")
                         if self.details.get("last_validation") and not self.details["last_validation"]["execution_complete"]:
                             hold("DIRECTED_NO_PROGRESS", "incomplete validation requires a repaired candidate")
-                        if invocation["manifest"].get("engineering_context") and not blocking_ids:
+                        receipt = self.details.get("last_validation")
+                        if (self.repair_red_validation() and receipt and receipt["exit_code"] != 0
+                                and not blocking_ids):
+                            self.revalidate_unchanged_candidate(record, workspace)
+                            next_operation = "validation"
+                        elif invocation["manifest"].get("engineering_context") and not blocking_ids:
                             # The note may arrive after shaping or validation.
                             # Reuse only a complete, still-bound receipt.
                             receipt = self.details.get("last_validation")
@@ -1414,7 +1441,12 @@ class Controller:
             self.details["deferred_hold"] = dict(
                 code="DIRECTED_VALIDATION_INCOMPLETE",
                 message="the retained validation receipt has unresolved execution or coverage gaps")
-        self.complete(pending, "accept" if receipt["execution_complete"] else "validation",
+        next_operation = "accept" if receipt["execution_complete"] else "validation"
+        if receipt["execution_complete"] and receipt["exit_code"] != 0 and self.repair_red_validation():
+            self.progress("Final validation red | returning to IMPLEMENT for focused repair")
+            self.details["final_review"] = None
+            next_operation = "implement"
+        self.complete(pending, next_operation,
                       {"receipt": self.details["validation_ref"], "exit_code": receipt["exit_code"]})
 
     def verified_validation(self, workspace):

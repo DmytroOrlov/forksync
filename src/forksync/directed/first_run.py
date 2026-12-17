@@ -1060,7 +1060,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     if defer_f0:
         scope_candidate += (
             "\nF0 TIMING (FR-011): The operator approves deferral of the initial full F0 measurement, "
-            "including the timing requirement in the tracked validation guide. F0 has no observed pass or fail. "
+            "including any such timing requirement in the tracked validation guide. F0 has no observed pass or fail. "
             "Use exact F0 comparisons only when needed to resolve a material uncertainty; never infer or waive "
             "a preexisting failure. Full exact final native validation must exit zero with complete execution and "
             "verified cleanup, followed by independent final ACCEPT. Preserve every other validation obligation."

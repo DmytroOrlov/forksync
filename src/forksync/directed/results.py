@@ -375,6 +375,13 @@ def build_invocation(controller, role, turn_id, binding):
         "installation and focused checks. Do not invoke a raw installer that can mutate Git configuration "
         "through lifecycle scripts. Preserve actual command exits. Never change repository refs or config.\n"
     )
+    coverage_guidance += (
+        "Full native profile runs (recipe with no arguments) belong to the controller, not to either agent. "
+        "Do not start a duplicate full profile or launch shell jobs in the background. Use only proportionate "
+        "foreground focused commands; wait for their real exit and cleanup before your terminal result. "
+        "If evidence is missing, report actionable findings/readiness or HOLD using the required result schema; "
+        "never end with an interim status promising a future verdict.\n"
+    )
     if "f0_qualification" in authority:
         coverage_guidance += (
             "F0 is unmeasured, not green. The operator's exact approved scope defers only the timing "
@@ -402,10 +409,28 @@ def build_invocation(controller, role, turn_id, binding):
             "Adapt validation_recipe at its working path for native project changes. Restore a valid regular "
             "file there before use. Its working bytes may change during this turn.\n"
             if role == "implement" else
-            "Use the exact prepared validation_recipe used for full validation. Compare its source_copy to "
+            "Inspect the exact prepared validation_recipe and its retained controller receipt; use its argv only with focused native arguments. Compare its source_copy to "
             "original_recipe.path and assess changed procedures, dependencies, assertions, exclusions and "
             "execution conditions against frozen obligations and each reference's applicability.\n"
         )
+    if (role == "implement" and receipt and receipt["execution_complete"] and receipt["exit_code"] != 0
+            and controller.repair_red_validation()):
+        coverage_guidance += (
+            "The last complete final native profile is red. Read the retained validation evidence first. "
+            "Find the actual failed lane/test; repair a substantive defect without weakening assertions or exclusions. "
+            "If this is a demonstrated intermittent failure, do not invent a code edit. Establish the changed "
+            "premise with a successful affected native lane, preserve actual outcomes, and explain the failed "
+            "observation and new evidence in the normal ready_for_acceptance summary. Only a green complete "
+            "controller receipt permits independent final ACCEPT. Never run the entire profile yourself. "
+        )
+        if details["current_checkpoint"]["tree"] in details.get("same_tree_validation_retries", {}):
+            coverage_guidance += (
+                "The unchanged-tree retry has already been used. Repair a material cause or return a concrete blocker.\n"
+            )
+        else:
+            coverage_guidance += (
+                "One controller revalidation of this same tree is available after new successful focused evidence.\n"
+            )
     if role == "implement" and receipt and not receipt["execution_complete"]:
         coverage_guidance += (
             "The last full native profile stopped before mandatory execution completed. Writer cleanup was "
