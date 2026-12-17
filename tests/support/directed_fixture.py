@@ -166,6 +166,8 @@ def review(state, **changes):
 
 
 class DirectedFixture:
+    server_script = "import sys; db=open(sys.argv[1]); print(1,flush=True); sys.stdin.buffer.read()"
+
     def __init__(self, *, conflict=True, skip=False, agents=True, observe_database=False):
         self.repository = DisposableRepository()
         self.stack = ExitStack()
@@ -230,7 +232,7 @@ class DirectedFixture:
         intent = enclosing["reopen"] if nested else enclosing
         if "runtime" in intent:
             return self.native, intent["runtime"]
-        process = subprocess.Popen([sys.executable, "-c", "import sys; db=open(sys.argv[1]); print(1,flush=True); sys.stdin.buffer.read()", intent["database"]],
+        process = subprocess.Popen([sys.executable, "-c", self.server_script, intent["database"]],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
         assert process.stdout.readline() == b'1\n'

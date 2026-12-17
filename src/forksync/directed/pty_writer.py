@@ -84,17 +84,21 @@ def socket_directory(uid):
     return Path(f"/tmp/opencode-pty-{uid}").resolve()
 
 
-def observe_idle_child(record, child, profile, lsof_fields, *, close_idle=False):
-    """Only the embedded, directly owned and fully idle native helper is allowed."""
+def observe_idle_child(record, observed, profile, lsof_fields, *, close_idle=False):
+    """Return verified PTY counts, or None for a command that must exit."""
     parent = record["pid"]
+    child = observed.pid
     uid = record["owner_uid"]
-    require(uid == os.getuid() and profile["database"] == record["database"],
+    require(uid == os.getuid() == observed.owner_uid and profile["database"] == record["database"],
             "native PTY owner/profile differs from the verified runtime")
-    observed = observe_process(child)
     executable = Path(observed.executable_realpath)
     cache = Path(profile["xdg_cache_home"]) / "opencode/bin/opencode-pty"
+    if not executable.is_relative_to(cache):
+        # Ordinary runtime children can still be finishing at a writer gate.
+        # Never query their sockets or send them a PTY shutdown request.
+        return None
     relative = executable.relative_to(cache)
-    require(observed.owner_uid == uid and len(relative.parts) == 2
+    require(len(relative.parts) == 2
             and relative.name == "opencode-pty"
             and re.fullmatch(r"[0-9A-Za-z._+-]+-[0-9a-f]{16}", relative.parts[0]),
             "unexpected native runtime child executable")

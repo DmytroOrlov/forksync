@@ -161,6 +161,14 @@ class ObservedWriter(Hold):
         super().__init__(message, code="DIRECTED_WRITER_ACTIVE", stage="directed")
 
 
+class PendingChildren(ObservedWriter):
+    """Live processes that block the next operation until checked again."""
+
+    def __init__(self, message, children):
+        super().__init__("Waiting for " + message)
+        self.children = children
+
+
 def ensure_quiet(client, sessions, seconds):
     deadline = time.monotonic() + seconds
     for session in set(sessions):
@@ -197,9 +205,11 @@ def verify_missing_children(children, helper):
     for child in children:
         pid = child["pid"]
         if helper and pid == helper["pid"]:
-            if child["start"] is not None and child["start"] != helper["process_start"]:
+            if child.get("must_exit") or (child["start"] is not None and child["start"] != helper["process_start"]):
                 hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", f"child PID {pid} was reused")
         elif not _gone(pid):
+            if child.get("must_exit"):
+                raise PendingChildren(f"runtime child PID {pid} and its process group to exit", [child])
             hold("DIRECTED_WRITER_UNRECONCILED", f"cannot verify exit of child PID {pid} and its process group")
 
 
@@ -222,15 +232,24 @@ def verify_runtime_writers(record, *, profile=None, close_idle=False):
     # the identity read. The child can exit between those two kernel calls.
     verify_database_binding(record["database"], pid)
     members, children = observe_process_family(pid)
+    if pid not in members:
+        hold("DIRECTED_RUNTIME_UNRECONCILED", "runtime absent from its process group")
     if members != {pid} or len(children) > 1:
-        hold("DIRECTED_WRITER_ACTIVE", f"unreconciled runtime family: members={sorted(members)}, children={sorted(children)}")
+        pending = sorted((members - {pid}) | children)
+        raise PendingChildren(f"runtime processes {pending} to settle",
+                              [{"pid": child, "start": None} for child in pending])
     if children:
         child = next(iter(children))
+        helper = observe_process(child)
         try:
-            helper = observe_process(child)
-            counts = observe_idle_child(record, child, profile, lsof_fields, close_idle=close_idle)
+            counts = observe_idle_child(record, helper, profile, lsof_fields, close_idle=close_idle)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            hold("DIRECTED_WRITER_ACTIVE", f"owned child {child} could not be reconciled ({type(exc).__name__})")
+            hold("DIRECTED_WRITER_UNRECONCILED",
+                 f"native PTY verification failed for child PID {child} ({type(exc).__name__})")
+        if counts is None:
+            name = Path(helper.executable_realpath).name
+            raise PendingChildren(f"runtime child PID {child} ({ascii(name)}) to exit",
+                                  [{"pid": child, "start": helper.process_start, "must_exit": True}])
         if observe_process(pid) != current:
             hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "runtime identity changed during native PTY observation")
         verify_database_binding(record["database"], pid)

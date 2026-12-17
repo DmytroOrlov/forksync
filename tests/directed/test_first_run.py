@@ -1,6 +1,7 @@
 """First directed update through the public CLI with disposable fixtures."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from io import StringIO
 import json
 import os
@@ -88,14 +89,29 @@ def ref_absent(f, name):
 
 
 class FirstRunTests(unittest.TestCase):
-    def run_target(self, f):
-        f.config["runtime"]["limits"]["quiescence_seconds"] = 3
+    # Keep an ordinary command alive through the first writer inventory. The
+    # server reaps it when the test releases one byte, or on fixture teardown.
+    server_with_child = """
+import subprocess, sys
+db = open(sys.argv[1])
+child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+                         stdin=subprocess.PIPE, start_new_session=True)
+print(1, flush=True)
+sys.stdin.buffer.read(1)
+child.stdin.close()
+child.wait()
+sys.stdin.buffer.read()
+"""
+
+    def run_target(self, f, *, seconds=3):
+        f.config["runtime"]["limits"]["quiescence_seconds"] = seconds
         f.write_config()
         return run_cli(["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path),
                         "--destination", "forksync/first-10", "--yes"], cwd=f.repository.path)
 
     def test_ten_commits_finish_in_one_run_despite_transient_process_reads(self):
         with DirectedFixture(conflict=False) as f:
+            f.server_script = self.server_with_child
             original = f.repository.path
             f.repository.switch("upstream")
             for number in range(3, 11):
@@ -114,6 +130,7 @@ class FirstRunTests(unittest.TestCase):
             family = native.observe_process_family
             vanished = {}
             missing_runtime = []
+            startup_child = []
 
             def observe(pid):
                 if not missing_runtime:
@@ -123,7 +140,18 @@ class FirstRunTests(unittest.TestCase):
                 return process_api.observe_process(pid)
 
             def inventory(pid):
+                if startup_child and not vanished:
+                    process = f.native_processes[pid]
+                    process.stdin.write(b"x")
+                    process.stdin.flush()
+                    deadline = time.monotonic() + 3
+                    while family(pid)[1] and time.monotonic() < deadline:
+                        time.sleep(0.01)
                 members, children = family(pid)
+                if children:
+                    if not startup_child:
+                        startup_child.extend(children)
+                    return members, children
                 # Exercise startup, IMPLEMENT completion and independent review.
                 turns = len(f.native.calls)
                 if turns not in vanished:
@@ -139,6 +167,9 @@ class FirstRunTests(unittest.TestCase):
                     ["run", "--target", target[:10], "--destination", "forksync/first-10"],
                     cwd=clone, with_checkout=False, stdin_text=f"{f.executable}\n\ny\n", terminal=True)
             self.assertEqual(code, 0, result.get("blocker"))
+            self.assertEqual(len(startup_child), 1)
+            self.assertIn(f"Waiting for runtime child PID {startup_child[0]}", progress)
+            self.assertTrue(native._gone(startup_child[0]))
             self.assertIn(f"runtime PID {missing_runtime[0]}", progress)
             self.assertEqual(set(vanished), {0, 1, 2})
             for pid in vanished.values():
@@ -155,6 +186,57 @@ class FirstRunTests(unittest.TestCase):
             self.assertEqual(f.repository.rev_parse("HEAD^"), target)
             self.assertEqual(f.repository.rev_parse("main"), f.f0)
             self.assertEqual((clone / "next.txt").read_text(), "revision 10\n")
+
+    def test_pending_startup_child_never_permits_early_dispatch_or_shutdown(self):
+        for scenario in ("persistent", "session", "stop", "reused"):
+            with self.subTest(scenario=scenario), DirectedFixture(conflict=False) as f:
+                f.server_script = self.server_with_child
+                observations = []
+
+                def observe(pid):
+                    sample = process_api.observe_process(pid)
+                    if pid in f.native_processes:
+                        return sample
+                    observations.append(pid)
+                    if scenario == "reused" and len(observations) > 1:
+                        return replace(sample, process_start="recycled")
+                    if scenario == "stop" and len(observations) == 2:
+                        signal.raise_signal(signal.SIGINT)
+                    return sample
+
+                def sessions(**kwargs):
+                    return ["ses_busy"] if scenario == "session" and observations else []
+
+                with patch.object(native, "observe_process", observe), \
+                        patch.object(f.native, "active_sessions", sessions), \
+                        patch("forksync.directed.pty_writer.request") as request:
+                    code, result, progress = self.run_target(f, seconds=0.4)
+                self.assertEqual(code, 3)
+                self.assertIn(f"Waiting for runtime child PID {observations[0]}", progress)
+                self.assertEqual(result["blocker"]["stop_requested"], scenario == "stop")
+                if scenario == "reused":
+                    self.assertEqual(result["blocker"]["code"], "DIRECTED_RUNTIME_IDENTITY_CHANGED")
+                else:
+                    self.assertEqual(result["blocker"]["release"]["work"], "still running")
+                    if scenario == "session":
+                        self.assertIn("active writer", result["blocker"]["message"])
+                self.assertEqual(f.native.calls, [])
+                self.assertEqual(result["destination_tip"], f.f0)
+                self.assertEqual(result["consumption"]["validation_runs"], 0)
+                request.assert_not_called()
+                native.stop_client.assert_not_called()
+
+    def test_invalid_pty_evidence_is_not_a_waitable_command(self):
+        with DirectedFixture(conflict=False) as f:
+            f.server_script = self.server_with_child
+            with patch.object(native, "observe_idle_child", side_effect=ValueError("private reply")):
+                code, result, progress = self.run_target(f)
+            self.assertEqual(code, 3)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_WRITER_UNRECONCILED")
+            self.assertEqual(result["blocker"]["release"]["work"], "unknown")
+            self.assertNotIn("private reply", str(result) + progress)
+            self.assertNotIn("Waiting for runtime child", progress)
+            self.assertEqual(f.native.calls, [])
 
     def test_missing_runtime_path_rechecks_activity_before_first_dispatch(self):
         with DirectedFixture(conflict=False) as f:

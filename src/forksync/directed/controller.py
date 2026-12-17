@@ -829,7 +829,18 @@ class Controller:
             self.client = native.reattach(record, native.limits(self.runtime))
         return self.client
 
-    def require_quiet(self, *, wait_for_writers=False):
+    def remember_child(self, child):
+        children = self.details.setdefault("unverified_children", [])
+        for prior in children:
+            if prior["pid"] == child["pid"]:
+                if prior["start"] and child["start"] and prior["start"] != child["start"]:
+                    hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", f"child PID {child['pid']} was reused")
+                if child["start"]:
+                    prior.update(child)
+                return
+        children.append(child)
+
+    def require_quiet(self, *, wait_for_writers=False, releasing=False):
         native.verify_profile(self.config)
         client = self.connect()
         if client:
@@ -838,6 +849,7 @@ class Controller:
             # Two short backoffs let a just-exited child be reaped without
             # waiting out a full model deadline. Never replay a side effect.
             rechecks = 0
+            waiting_for_children = False
             # A terminal message can precede the last child exit. Stay attached
             # within the quiescence budget, but leave a persistent row on HOLD.
             deadline = time.monotonic() + seconds
@@ -853,16 +865,26 @@ class Controller:
                     native.check_incomplete_sample(record, exc)
                     role = "runtime" if exc.pid == record["pid"] else "child"
                     if role == "child":
-                        children = self.details.setdefault("unverified_children", [])
-                        child = {"pid": exc.pid, "start": exc.info[2] if exc.info else None}
-                        if child not in children:
-                            children.append(child)
+                        self.remember_child({"pid": exc.pid, "start": exc.info[2] if exc.info else None})
                     delay = 0.05 * (rechecks + 1)
                     if rechecks >= 2 or self.interrupted() or deadline - time.monotonic() <= delay:
                         raise
                     rechecks += 1
                     self.progress(f"Identity unavailable | {role} PID {exc.pid} | "
                                   f"rechecking sessions and writers ({rechecks}/2)", permanent=True)
+                except native.PendingChildren as exc:
+                    # Startup commands and tool descendants can outlive the
+                    # HTTP response. Stay in this gate, even before turn one.
+                    for child in exc.children:
+                        self.remember_child(child)
+                    remaining = deadline - time.monotonic()
+                    if releasing or self.interrupted() or remaining <= 0.05:
+                        raise
+                    # Probe promptly, then limit expensive OS inventories to
+                    # twice per second, reserving time for the last check.
+                    delay = min(0.5 if waiting_for_children else 0.05, remaining - 0.025)
+                    self.progress(exc.message, periodic=waiting_for_children, permanent=not waiting_for_children)
+                    waiting_for_children = True
                 except native.ObservedWriter:
                     if not wait_for_writers or self.interrupted() or deadline - time.monotonic() <= 0.5:
                         raise
@@ -1658,7 +1680,7 @@ class Controller:
                         bounded or intent.get("interrupted") or "reopen" in intent or "terminal_workspace" in intent):
                     native.interrupt_prompt(self, pending)
                 self.client = native.reattach(record, native.limits(self.runtime))
-                self.require_quiet()
+                self.require_quiet(releasing=True)
                 outcome["runtime"] = "idle"
                 # A delayed POST can still admit work. A nested recovery launch
                 # cannot safely be replaced again inside the same effect.

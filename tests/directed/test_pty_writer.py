@@ -96,7 +96,7 @@ class PtyWriterTests(unittest.TestCase):
                 registration_path.write_text(json.dumps(registration))
                 registration_path.chmod(0o600)
                 parent = SimpleNamespace(owner_uid=uid, process_start="start")
-                child = SimpleNamespace(owner_uid=uid, process_start="child-start", executable_realpath=executable)
+                child = SimpleNamespace(pid=200, owner_uid=uid, process_start="child-start", executable_realpath=executable)
                 closed = False
                 def family(pid):
                     if pid == 100:
@@ -123,7 +123,7 @@ class PtyWriterTests(unittest.TestCase):
                           patch.object(pty, "request", side_effect=response) as request,
                           patch.object(pty.os, "killpg", side_effect=ProcessLookupError) as group):
                         if scenario in ("idle", "close"):
-                            self.assertEqual(pty.observe_idle_child(record, 200, profile, lambda *args: fields, close_idle=scenario == "close"), {"pipe": 0, "pty": 0})
+                            self.assertEqual(pty.observe_idle_child(record, child, profile, lambda *args: fields, close_idle=scenario == "close"), {"pipe": 0, "pty": 0})
                             self.assertEqual(closed, scenario == "close")
                             if closed:
                                 group.assert_called_once_with(200, 0)
@@ -131,10 +131,34 @@ class PtyWriterTests(unittest.TestCase):
                                 group.assert_not_called()
                         else:
                             with self.assertRaises(Hold):
-                                pty.observe_idle_child(record, 200, profile, lambda *args: fields, close_idle=True)
+                                pty.observe_idle_child(record, child, profile, lambda *args: fields, close_idle=True)
                             self.assertFalse(closed)
                             group.assert_not_called()
                         self.assertEqual(any(c.args[1] == {"op": "shutdown"} for c in request.call_args_list), scenario == "close")
+
+    def test_shutdown_never_treats_an_ordinary_child_as_the_pty_service(self):
+        import os
+        from types import SimpleNamespace
+        from forksync.directed import native
+
+        uid = os.getuid()
+        profile = {"database": "fixture", "xdg_cache_home": "/cache"}
+        record = dict(pid=100, owner_uid=uid, process_start="start", database="fixture",
+                      port=9000, executable_realpath="/runtime")
+        parent = SimpleNamespace(**record)
+        child = SimpleNamespace(pid=200, owner_uid=uid, process_start="child-start",
+                                executable_realpath="/other/bin/opencode-pty")
+        with (patch.object(native, "observe_process", side_effect=[parent, child]),
+              patch.object(native, "observe_process_family", return_value=({100}, {200})),
+              patch.object(native, "verify_database_binding"), patch.object(native, "verify_listener"),
+              patch.object(pty, "request") as request, self.assertRaises(native.PendingChildren) as pending):
+            native.verify_runtime_writers(record, profile=profile, close_idle=True)
+        request.assert_not_called()
+        with patch.object(native, "_gone", return_value=False), self.assertRaises(native.PendingChildren):
+            native.verify_missing_children(pending.exception.children, None)
+        with self.assertRaises(Hold) as reused:
+            native.verify_missing_children(pending.exception.children, {"pid": 200, "process_start": "child-start"})
+        self.assertEqual(reused.exception.code, "DIRECTED_RUNTIME_IDENTITY_CHANGED")
 
     def test_directed_gate_preserves_idle_daemon_and_refuses_other_children(self):
         from types import SimpleNamespace
@@ -154,7 +178,7 @@ class PtyWriterTests(unittest.TestCase):
                 if permitted:
                     native.verify_runtime_writers(record, profile=profile)
                     if children:
-                        verify.assert_called_once_with(record, 200, profile, native.lsof_fields, close_idle=False)
+                        verify.assert_called_once_with(record, observation, profile, native.lsof_fields, close_idle=False)
                     else:
                         verify.assert_not_called()
                 else:

@@ -19,7 +19,7 @@ Check the repository, source, base, target, destination, roles, limits and scope
 
 After approval ForkSync reuses exact available F0 evidence or, on first use, records F0 as unmeasured and proceeds without the duplicate full initial run. Use `--measure-f0` when full baseline measurement is needed before engineering. The final exact candidate still requires complete green validation and independent ACCEPT. On a complete red profile, ordinary target updates automatically return to IMPLEMENT for focused diagnosis/repair. One unchanged-tree controller retry is allowed after genuinely new successful focused evidence; persistent red requires a material repair or a blocker. Neither model role runs the full profile or leaves background jobs. ForkSync generates a compact validation qualification from the actual receipt; subsequent updates reuse the accepted receipt automatically. Keep the maintenance checkout exclusive while work may still write. Ordinary OpenCode work can continue in other projects. Subsequent updates reuse settings and the accepted pair in the **same** repository.
 
-A brief gap in process information during a writer check triggers automatic [rechecks in the same invocation](specs/001-directed-maintenance/quickstart.md#automatic-process-rechecks). Leave the command running. Successful delivery ends with `Accepted | work stopped | private runtime stopped`.
+ForkSync [rechecks process information and waits for short-lived commands](specs/001-directed-maintenance/quickstart.md#automatic-process-rechecks) inside the same run. If you see `Waiting for runtime child PID`, leave the command running. Successful delivery ends with `Accepted | work stopped | private runtime stopped`.
 
 ## Current design
 
