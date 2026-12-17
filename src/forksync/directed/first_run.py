@@ -108,7 +108,48 @@ def _mandatory_repair_text(scope, repair):
             + ". The measured F0 receipt is not a PASS and the named defect must be resolved before final ACCEPT.")
 
 
-def _prompt_line(prompt):
+def _cancel_admission():
+    hold("DIRECTED_INTERRUPTED", "update cancelled before approval; no new maintenance work was started",
+         "rerun directed run when ready")
+
+
+def _prompt_line(prompt, *, interrupted):
+    """A stop must unwind blocking input before any update effect is admitted.
+
+    The run-wide signal handler only records intent so ongoing effects can
+    reconcile. That is insufficient for an unanswered readline(). Raise once
+    during the pre-approval prompt, then restore cooperative handling before
+    releasing the repository lock or emitting the outcome.
+    """
+    previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGUSR1)}
+    waiting = True
+
+    def cancel(signum, frame):
+        nonlocal waiting
+        if waiting:
+            waiting = False
+            _cancel_admission()
+        # Repeated signals during unwinding still reach the run-wide handler.
+        handler = previous[signum]
+        if callable(handler):
+            handler(signum, frame)
+
+    try:
+        for signum in previous:
+            signal.signal(signum, cancel)
+        if interrupted():
+            _cancel_admission()
+        answer = _read_prompt_line(prompt)
+    finally:
+        waiting = False
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    if interrupted():
+        _cancel_admission()
+    return answer
+
+
+def _read_prompt_line(prompt):
     try:
         print(prompt, file=sys.stderr, end="", flush=True)
         stream = sys.stdin
@@ -158,31 +199,33 @@ def default_opencode(repository):
     return None
 
 
-def first_settings(repository, *, approve):
+def first_settings(repository, *, approve, interrupted):
     """Never turn --yes or a pipe into consent to discover and run a binary."""
     if not approve and sys.stdin.isatty():
         candidate = default_opencode(repository)
         hint = f" [{candidate}]" if candidate else ""
         answer = _prompt_line(
             f"Trusted OpenCode executable to check with --version{hint}\n"
-            "Enter its path, accept the displayed default, or import a settings file or checkout: ")
+            "Enter its path, accept the displayed default, or import a settings file or checkout: ",
+            interrupted=interrupted)
         if answer and (answer.strip() or candidate):
             path = Path(answer.strip() or candidate).expanduser()
             if path.is_dir() or not os.access(path, os.X_OK):
                 return load_source(path, repository)
-            choice = _prompt_line(f"OpenCode model for build and plan [{DEFAULT_MODEL}]: ")
+            choice = _prompt_line(f"OpenCode model for build and plan [{DEFAULT_MODEL}]: ",
+                                  interrupted=interrupted)
             if choice:
                 return propose_opencode(repository, path, choice.strip() or DEFAULT_MODEL)
     elif not approve:
         # Retain scripted path imports. Only interactive input may select a new executable.
-        source = _prompt_line("Trusted settings file or previous checkout: ").strip()
+        source = _prompt_line("Trusted settings file or previous checkout: ", interrupted=interrupted).strip()
         if source:
             return load_source(source, repository)
     _invalid("DIRECTED_SETTINGS_REQUIRED", "no approved local settings are retained",
              "run interactively without --yes to select OpenCode, or pass --settings-source PATH")
 
 
-def confirm_plan(plan, *, approve):
+def confirm_plan(plan, *, approve, interrupted):
     """Print the plan and obtain one approval (or equivalent --yes authority)."""
     lines = [
         "ForkSync directed update plan",
@@ -212,9 +255,11 @@ def confirm_plan(plan, *, approve):
         print("\n".join(lines), file=sys.stderr, flush=True)
     except (OSError, ValueError):
         pass
+    if interrupted():
+        _cancel_admission()
     if approve:
         return
-    answer = _prompt_line("Approve this exact plan? [y/N] ")
+    answer = _prompt_line("Approve this exact plan? [y/N] ", interrupted=interrupted)
     if answer.strip().lower() not in {"y", "yes"}:
         _invalid("DIRECTED_APPROVAL_REQUIRED",
                  "the proposed directed update was not approved; no work was started",
@@ -800,7 +845,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
             print(file=sys.stderr, flush=True)
         except (OSError, ValueError):
             pass
-        answer = _prompt_line("Enter the verified common base U0 commit: ").strip()
+        answer = _prompt_line("Enter the verified common base U0 commit: ", interrupted=interrupted).strip()
         if not answer:
             _invalid("DIRECTED_BASE_AMBIGUOUS",
                      "the unique common base is ambiguous: " + ", ".join(bases),
@@ -847,7 +892,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     elif retained is not None:
         settings = retained
     else:
-        settings = first_settings(repository, approve=approve)
+        settings = first_settings(repository, approve=approve, interrupted=interrupted)
 
     runtime = settings["settings"]["runtime"]
     env = settings["settings"]["validation"]["environment"]
@@ -991,7 +1036,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         "f0_evidence": evidence_info,
         "mandatory_repair": mandatory_repair.strip() if mandatory_repair else None,
     }
-    confirm_plan(plan, approve=approve)
+    confirm_plan(plan, approve=approve, interrupted=interrupted)
     if interrupted():
         hold("DIRECTED_INTERRUPTED", "stopped before starting the first update", "rerun directed run to approve and start")
     remember_settings(store, settings)

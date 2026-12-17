@@ -37,7 +37,7 @@ def _lock(checkout):
 
 def _config_for_init(path, repository, store, *, target=None, scope=None, approve=False,
                      settings_source=None, destination=None, upstream=None,
-                     mandatory_repair=None, evidence=None):
+                     mandatory_repair=None, evidence=None, interrupted):
     latest = store.batch()
     if latest and (latest["status"] not in {"accepted", "retired"} or latest["next_operation"] != "done"):
         pending = store.pending()
@@ -172,7 +172,10 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
         }
         # Existing explicit --scope automation remains noninteractive; an
         # inferred full-contract update asks once for the plan approval.
-        confirm_plan(plan, approve=True if explicit_scope else approve)
+        confirm_plan(plan, approve=True if explicit_scope else approve, interrupted=interrupted)
+        if interrupted():
+            hold("DIRECTED_INTERRUPTED", "stopped before starting the next update",
+                 "rerun directed run when ready")
         if refresh_bindings and retained is not None:
             remember_settings(store, {
                 "schema_version": 1,
@@ -233,7 +236,7 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                 config, previous = _config_for_init(
                     config_path, repository, store, target=target, scope=scope, approve=approve,
                     settings_source=settings_source, destination=destination, upstream=upstream,
-                    mandatory_repair=mandatory_repair, evidence=evidence)
+                    mandatory_repair=mandatory_repair, evidence=evidence, interrupted=interrupted)
             values = config.data
             fork, upstream = values["accepted_fork"], values["accepted_upstream"]
             for key in ("accepted_fork", "accepted_upstream", "endpoint", "ultimate_target"):

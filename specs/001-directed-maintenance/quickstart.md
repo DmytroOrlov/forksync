@@ -32,7 +32,7 @@ The example assumes a clean `dev-next-clean` at `cff22b3`, no active work in thi
 
 ### First use without a settings file
 
-Update the ForkSync source once to use the published correction. If the old executable-selection prompt is open, press Ctrl+D at the empty prompt to decline selection and release the lock first. The existing editable installation picks up the new source.
+Update the ForkSync source once to use the published corrections. If an old invocation (commit `0aae342` or earlier) is still waiting at an unanswered executable-selection prompt, press Ctrl+D on an empty input line to decline selection and release the lock first. Updating the files does not repair a process already waiting on input. The existing editable installation picks up the new source on the next invocation.
 
 ```sh
 git -C "$HOME/git/forksync" pull --ff-only
@@ -56,6 +56,8 @@ On the first interactive launch the CLI asks for the trusted OpenCode executable
 1. At `Trusted OpenCode executable to check with --version [...]`, press Enter to accept the displayed correct executable, or type the correct absolute path. The selected executable will be checked with `--version`.
 2. At `OpenCode model for build and plan [opencode-go/muse-ember-1.1-free#max]:`, press Enter to accept that model or enter another `provider/model#variant`.
 3. At `Approve this exact plan? [y/N]`, review the plan against the table below. Answer `y` only if it matches. Answer `n` to decline.
+
+**Cancel before approval.** At the executable, model, settings-source, merge-base or plan prompt, press Ctrl+C once. ForkSync returns `DIRECTED_INTERRUPTED` (exit 3), releases the repository lock and starts no new baseline measurement, batch or model work. The same applies to the repeat-update approval prompt. Run the same target command again when ready, rather than resuming a nonexistent new batch. From another terminal, `forksync directed interrupt` in the same checkout also cancels an unanswered prompt. A successful interrupt command confirms delivery; wait for the foreground command to return.
 
 The plan shows independent build and plan roles, the existing HOME/XDG profile and database, no additional runtime configuration files, native tool discovery, a 7,200-second validation timeout and no optional batch or whole-turn caps. ForkSync captures the actual executable hash/version and rechecks them on reuse. Avoid rebuilding the selected executable during the update. `--yes` cannot select a new executable. Saved settings and explicit imports keep their existing behavior.
 
@@ -90,6 +92,7 @@ Run `"$HOME/git/forksync/.venv/bin/forksync" directed status --checkout "$HOME/g
 | Observation | Action |
 |---|---|
 | `GIT_UNSUPPORTED_CONFIG` naming `core.hookspath` | Verify the selected checkout. `git config --local --show-origin --get core.hooksPath` reads the local setting. Preserve development hooks. Use a separate, suitable ordinary clone. |
+| `DIRECTED_INTERRUPTED` at a selection or plan prompt | The update was cancelled before approval. Retry the same target command once the foreground invocation exits. An earlier accepted pair is unchanged. |
 | No dedicated clone exists | With a clean source on the intended branch, `git clone --no-hardlinks "$HOME/git/opencode" "$HOME/git/forksync-opencode"` creates one in an unused location. Preserve any existing directory and choose another unused path if needed. |
 | `no directed batch` and the older suggestion to run `init` | Expected on a new clone. The target command handles initialization. This message establishes neither Git eligibility nor runtime readiness. |
 | `prior checkout has no retained directed settings` or `DIRECTED_SETTINGS_REQUIRED` | Omit `--settings-source` and `--yes` and select OpenCode interactively, or use an existing trusted source. A Git clone carries tracked files and objects. It does not restore the directed journal, frozen evidence or local approvals. |
@@ -275,6 +278,7 @@ The note is plain UTF-8. Resubmitting identical bytes is safe. The controller re
 
 Watch the foreground `run` or `resume` terminal. The elapsed clock starts with this invocation. A waiting line may repeat the last observation. Press **Ctrl+C once** and leave the terminal open through the release report. From a second terminal, `forksync directed interrupt --checkout "$FORK_CHECKOUT" --json` can signal a verified active controller. Exit 0 from that command confirms signal delivery only.
 
+- **Cancelled before approval** means the foreground command returned `DIRECTED_INTERRUPTED`. No new maintenance work or batch was started. Retry the same target command when ready. An older accepted batch can still appear in status.
 - **Work stopped** means the controller verified release within its observation boundary. Check the separate runtime field for shutdown or a retained idle runtime. Inspect the pending effect and next action. Use the same authorized `directed resume` command above when ready. A missing terminal record can still HOLD.
 - **Still running or unknown** means keep the checkout exclusive. Use `directed status` and the batch progress log. Inspect the owned session and descendant job inventory or the recipe's retained stderr, exit and lane cleanup evidence. Preserve unknown work and reconcile the cause before continuing. Once the controller exits, `directed interrupt` cannot reach detached work. Leave your other OpenCode sessions and service running.
 

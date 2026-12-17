@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 import pty
 import select
 import signal
@@ -12,9 +13,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from forksync.directed import controller, native
-from forksync.directed.state import DirectedStore
+from forksync.directed.state import DirectedStore, state_directory
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
+from forksync.store import RepositoryLock
 from tests.support.directed_fixture import DirectedFixture, implement, review
 
 
@@ -51,6 +53,126 @@ def foreground_case():
 
 
 class ForegroundTests(unittest.TestCase):
+    def cancel_admission(self, f, target, exchanges, *, options=(), remote=False, terminal=True):
+        """Exercise actual input and the public CLI before approving work."""
+        checkout = f.repository.path
+        layout = GitRepository.open(checkout).layout
+        refs = f.repository.text("show-ref")
+        head = f.repository.text("status", "--porcelain", "--branch")
+        before = (None, None, None, None)
+        if (state_directory(layout) / "state.db").exists():
+            with DirectedStore(layout) as journal:
+                before = (journal.batch(), journal.local_get("settings"),
+                          journal.local_get("measurement"), journal.local_get("evidence"))
+        profile = f.config["runtime"]["profile"]
+        environment = dict(os.environ, HOME=profile["home"], OPENCODE_DB=profile["database"],
+                           **{key.upper(): value for key, value in profile.items() if key.startswith("xdg_")})
+        root = Path(__file__).resolve().parents[2]
+        environment["PYTHONPATH"] = os.pathsep.join(
+            [str(root / "src"), str(root), environment.get("PYTHONPATH", "")])
+        # Keep the terminal on stdin, with stderr in a file. A full output PTY
+        # must never be mistaken for a stuck controller during this test.
+        harness = "import sys; from forksync.cli import main; sys.exit(main(sys.argv[1:]))"
+        if terminal:
+            harness = ("import fcntl, os, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+                       "os.tcsetpgrp(0, os.getpgrp()); " + harness)
+            master, slave = pty.openpty()
+        else:
+            slave, master = os.pipe()
+            # An incomplete line makes redirected readline block after select.
+            os.write(master, b"incomplete")
+        log = f.root / "admission-stderr"
+        try:
+            with log.open("wb") as stderr:
+                child = subprocess.Popen(
+                    [sys.executable, "-B", "-c", harness, "directed", "run", "--target", target,
+                     "--checkout", str(checkout), "--json", *options],
+                    stdin=slave, stdout=subprocess.PIPE, stderr=stderr, env=environment,
+                    cwd=checkout, start_new_session=True)
+                os.close(slave)
+                slave = None
+                try:
+                    for prompt, response in exchanges:
+                        deadline = time.monotonic() + 15
+                        while prompt not in log.read_bytes():
+                            self.assertIsNone(child.poll(), log.read_bytes())
+                            self.assertLess(time.monotonic(), deadline, log.read_bytes())
+                            time.sleep(.01)
+                        if response is not None:
+                            os.write(master, response)
+                    owner = RepositoryLock.read_owner_without_lock(checkout)
+                    self.assertEqual(owner["pid"], child.pid)
+                    start = time.monotonic()
+                    if remote:
+                        self.assertEqual(f.command("interrupt")[0], 0)
+                    else:
+                        os.write(master, b"\x03")
+                    try:
+                        stdout, _ = child.communicate(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        self.fail("stop did not release the unanswered prompt: " + repr(log.read_bytes()))
+                    self.assertLess(time.monotonic() - start, 4)
+                    self.assertEqual(child.returncode, 3, (stdout, log.read_bytes()))
+                    self.assertEqual(json.loads(stdout)["blocker"]["code"], "DIRECTED_INTERRUPTED")
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.communicate(timeout=5)
+                    child.stdout.close()
+        finally:
+            os.close(master)
+            if slave is not None:
+                os.close(slave)
+        self.assertIsNone(RepositoryLock.read_owner_without_lock(checkout))
+        with RepositoryLock.acquire(checkout), DirectedStore(layout) as journal:
+            self.assertEqual((journal.batch(), journal.local_get("settings"),
+                              journal.local_get("measurement"), journal.local_get("evidence")), before)
+            self.assertIsNone(journal.pending())
+        self.assertEqual(f.repository.text("show-ref"), refs)
+        self.assertEqual(f.repository.text("status", "--porcelain", "--branch"), head)
+
+    def test_ctrl_c_at_executable_selection_without_enter(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.cancel_admission(f, f.endpoint, [(b"import a settings file or checkout: ", None)])
+
+    def test_ctrl_c_at_model_selection_without_enter(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.cancel_admission(f, f.endpoint, [
+                (b"import a settings file or checkout: ", os.fsencode(f.executable) + b"\n"),
+                (b"OpenCode model for build and plan", None)])
+
+    def test_stop_at_first_plan_confirmation(self):
+        for remote in (False, True):
+            with self.subTest(remote=remote), DirectedFixture(conflict=False, skip=True) as f:
+                self.cancel_admission(f, f.endpoint, [(b"Approve this exact plan? [y/N]", None)],
+                                      options=("--settings-source", str(f.config_path)), remote=remote)
+
+    def test_directed_interrupt_at_incomplete_redirected_settings_input(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.cancel_admission(f, f.endpoint, [(b"Trusted settings file or previous checkout: ", None)],
+                                  remote=True, terminal=False)
+
+    def test_ctrl_c_at_ambiguous_base_selection(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            tree = f.repository.rev_parse("HEAD^{tree}")
+            def commit(parents, message):
+                args = ["commit-tree", tree]
+                for parent in parents:
+                    args.extend(["-p", parent])
+                return f.repository.git(*args, input_bytes=message.encode()).stdout.decode().strip()
+            left, right = commit([f.u0], "left"), commit([f.u0], "right")
+            fork, target = commit([left, right], "fork"), commit([right, left], "target")
+            f.repository.git("branch", "prepared", fork)
+            f.repository.switch("prepared")
+            self.cancel_admission(f, target, [(b"Enter the verified common base U0 commit: ", None)])
+
+    def test_ctrl_c_at_repeat_plan_confirmation(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(review)
+            self.assertEqual(f.command("run")[0], 0)
+            self.cancel_admission(f, f.target, [(b"Approve this exact plan? [y/N]", None)])
+
     def test_ctrl_c_during_slow_read(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
