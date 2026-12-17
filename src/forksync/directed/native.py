@@ -182,6 +182,27 @@ def ensure_quiet(client, sessions, seconds):
         raise ObservedWriter("the runtime reports an active writer")
 
 
+def check_incomplete_sample(record, sample):
+    """Never retry a known mismatch just because another field was unavailable."""
+    if sample.pid == record["pid"]:
+        if ((sample.info and sample.info[1:] != (record["owner_uid"], record["process_start"]))
+                or (sample.path and str(sample.path.resolve()) != record["executable_realpath"])):
+            hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "incomplete runtime sample contradicts its recorded identity")
+    elif sample.info and sample.info[1] != record["owner_uid"]:
+        hold("DIRECTED_WRITER_ACTIVE", f"child PID {sample.pid} has an unexpected owner")
+
+
+def verify_missing_children(children, helper):
+    # A different family snapshot alone cannot prove that a child exited.
+    for child in children:
+        pid = child["pid"]
+        if helper and pid == helper["pid"]:
+            if child["start"] is not None and child["start"] != helper["process_start"]:
+                hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", f"child PID {pid} was reused")
+        elif not _gone(pid):
+            hold("DIRECTED_WRITER_UNRECONCILED", f"cannot verify exit of child PID {pid} and its process group")
+
+
 def verify_runtime_writers(record, *, profile=None, close_idle=False):
     """Require actual writer quiescence, including the native persistent shell owner.
 
@@ -197,10 +218,12 @@ def verify_runtime_writers(record, *, profile=None, close_idle=False):
             or str(current.executable_realpath) != str(record["executable_realpath"])):
         hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "writer identity changed during quiescence checks")
     verify_listener(pid, record["port"])
+    # Do not put a potentially slow lsof call between the child list and
+    # the identity read. The child can exit between those two kernel calls.
+    verify_database_binding(record["database"], pid)
     members, children = observe_process_family(pid)
     if members != {pid} or len(children) > 1:
         hold("DIRECTED_WRITER_ACTIVE", f"unreconciled runtime family: members={sorted(members)}, children={sorted(children)}")
-    verify_database_binding(record["database"], pid)
     if children:
         child = next(iter(children))
         try:

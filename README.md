@@ -6,7 +6,7 @@ and model-assisted engineering.
 
 ## First update
 
-The [OpenCode ten-commit trial](specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) uses the **existing maintenance clone** at `~/git/forksync-opencode`. Keep the development checkout and its hooks intact. Use the [installed console command](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) from a clean, eligible ordinary checkout with the target available locally.
+The [OpenCode ten-commit trial](specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) uses a dedicated maintenance clone. The example assumes `~/git/forksync-opencode` is available for a new batch. Preserve any checkout with an unresolved batch and use a separate directory for an independent trial. Keep the development checkout and its hooks intact. Use the [installed console command](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) from a clean, eligible ordinary checkout with the target available locally.
 
 **First use.** The [interactive CLI](specs/001-directed-maintenance/quickstart.md#first-use-without-a-settings-file) proposes the native OpenCode build in the local clone's source repository, or the installed command on PATH. Select the executable and model, then approve the plan. No external settings file or historical experiment directory is required.
 
@@ -18,6 +18,8 @@ cd "$HOME/git/forksync-opencode" &&
 Check the repository, source, base, target, destination, roles, limits and scope in the plan before approving. At any unanswered selection or approval prompt, one Ctrl+C cancels immediately, releases the lock and starts no new maintenance work. Retry the same command when ready. After approval, request a stop and wait for the controller's release report.
 
 After approval ForkSync reuses exact available F0 evidence or, on first use, records F0 as unmeasured and proceeds without the duplicate full initial run. Use `--measure-f0` when full baseline measurement is needed before engineering. The final exact candidate still requires complete green validation and independent ACCEPT. On a complete red profile, ordinary target updates automatically return to IMPLEMENT for focused diagnosis/repair. One unchanged-tree controller retry is allowed after genuinely new successful focused evidence; persistent red requires a material repair or a blocker. Neither model role runs the full profile or leaves background jobs. ForkSync generates a compact validation qualification from the actual receipt; subsequent updates reuse the accepted receipt automatically. Keep the maintenance checkout exclusive while work may still write. Ordinary OpenCode work can continue in other projects. Subsequent updates reuse settings and the accepted pair in the **same** repository.
+
+A brief gap in process information during a writer check triggers automatic [rechecks in the same invocation](specs/001-directed-maintenance/quickstart.md#automatic-process-rechecks). Leave the command running. Successful delivery ends with `Accepted | work stopped | private runtime stopped`.
 
 ## Current design
 

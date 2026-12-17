@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..git_engine import GitRepository
 from ..outcomes import ForksyncError, Hold
-from ..runtime.native import observe_process
+from ..runtime.native import ProcessIdentityUnavailable, observe_process
 from ..runtime.session import export_session, observe_quiescence, prepare_prompt_intent, verify_export
 from ..selected_endpoint import verify_endpoint_interval
 from ..store import RepositoryLock
@@ -834,6 +834,10 @@ class Controller:
         client = self.connect()
         if client:
             seconds = self.runtime["limits"]["quiescence_seconds"]
+            record = self.details["runtime"]
+            # Two short backoffs let a just-exited child be reaped without
+            # waiting out a full model deadline. Never replay a side effect.
+            rechecks = 0
             # A terminal message can precede the last child exit. Stay attached
             # within the quiescence budget, but leave a persistent row on HOLD.
             deadline = time.monotonic() + seconds
@@ -841,15 +845,32 @@ class Controller:
                 try:
                     native.ensure_quiet(client, self.details["session_history"],
                                         min(seconds, 3) if self.interrupted() else seconds)
-                    break
+                    helper = native.verify_runtime_writers(record)
+                    native.verify_missing_children(self.details.get("unverified_children", ()), helper)
+                    self.details.pop("unverified_children", None)
+                    return
+                except ProcessIdentityUnavailable as exc:
+                    native.check_incomplete_sample(record, exc)
+                    role = "runtime" if exc.pid == record["pid"] else "child"
+                    if role == "child":
+                        children = self.details.setdefault("unverified_children", [])
+                        child = {"pid": exc.pid, "start": exc.info[2] if exc.info else None}
+                        if child not in children:
+                            children.append(child)
+                    delay = 0.05 * (rechecks + 1)
+                    if rechecks >= 2 or self.interrupted() or deadline - time.monotonic() <= delay:
+                        raise
+                    rechecks += 1
+                    self.progress(f"Identity unavailable | {role} PID {exc.pid} | "
+                                  f"rechecking sessions and writers ({rechecks}/2)", permanent=True)
                 except native.ObservedWriter:
                     if not wait_for_writers or self.interrupted() or deadline - time.monotonic() <= 0.5:
                         raise
                     self.progress("Waiting for owned writers | native activity observed", periodic=True)
-                    time.sleep(0.5)
-                    seconds = deadline - time.monotonic()
-                    self.check_stop()
-            native.verify_runtime_writers(self.details["runtime"])
+                    delay = 0.5
+                time.sleep(delay)
+                seconds = deadline - time.monotonic()
+                self.check_stop()
 
     def ensure_runtime(self, role, pending):
         next_operation = self.batch["next_operation"]

@@ -20,6 +20,7 @@ from forksync.directed import first_run, native
 from forksync.directed.settings import load_source
 from forksync.directed.state import DirectedStore, canonical, digest
 from forksync.git_engine import GitRepository
+from forksync.runtime import native as process_api
 from tests.support.directed_fixture import DirectedFixture, implement, review
 
 
@@ -87,6 +88,154 @@ def ref_absent(f, name):
 
 
 class FirstRunTests(unittest.TestCase):
+    def run_target(self, f):
+        f.config["runtime"]["limits"]["quiescence_seconds"] = 3
+        f.write_config()
+        return run_cli(["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path),
+                        "--destination", "forksync/first-10", "--yes"], cwd=f.repository.path)
+
+    def test_ten_commits_finish_in_one_run_despite_transient_process_reads(self):
+        with DirectedFixture(conflict=False) as f:
+            original = f.repository.path
+            f.repository.switch("upstream")
+            for number in range(3, 11):
+                f.repository.write("next.txt", f"revision {number}\n".encode())
+                target = f.repository.commit(f"upstream {number}")
+            f.repository.switch("main")
+            clone = f.root / "maintenance"
+            f.repository.git("clone", "--no-hardlinks", "--branch", "main", str(original), str(clone))
+            f.repository.path = clone
+            self.assertEqual(f.repository.text("rev-list", "--count", f"{f.u0}..{target}"), "10")
+            f.config_path.unlink()
+            profile = f.config["runtime"]["profile"]
+            environment = {key.upper(): value for key, value in profile.items() if key != "database"}
+            environment.update(OPENCODE_DB=profile["database"], FIXTURE_PROFILE=str(f.profile))
+            f.native.steps.extend([implement, review])
+            family = native.observe_process_family
+            vanished = {}
+            missing_runtime = []
+
+            def observe(pid):
+                if not missing_runtime:
+                    missing_runtime.append(pid)
+                    with patch.object(process_api, "_pid_path", return_value=None):
+                        return process_api.observe_process(pid)
+                return process_api.observe_process(pid)
+
+            def inventory(pid):
+                members, children = family(pid)
+                # Exercise startup, IMPLEMENT completion and independent review.
+                turns = len(f.native.calls)
+                if turns not in vanished:
+                    # Return a stale kernel listing for a real, already reaped PID.
+                    with subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True) as child:
+                        vanished[turns] = child.pid
+                    return members, {child.pid}
+                return members, children
+
+            with patch.dict(os.environ, environment), patch.object(native, "observe_process", observe), \
+                    patch.object(native, "observe_process_family", inventory):
+                code, result, progress = run_cli(
+                    ["run", "--target", target[:10], "--destination", "forksync/first-10"],
+                    cwd=clone, with_checkout=False, stdin_text=f"{f.executable}\n\ny\n", terminal=True)
+            self.assertEqual(code, 0, result.get("blocker"))
+            self.assertIn(f"runtime PID {missing_runtime[0]}", progress)
+            self.assertEqual(set(vanished), {0, 1, 2})
+            for pid in vanished.values():
+                self.assertIn(f"child PID {pid}", progress)
+            self.assertNotIn("HOLD", progress)
+            self.assertIn("Accepted | work stopped | private runtime stopped", progress)
+            self.assertEqual((len(f.native_processes), len(f.native.calls)), (1, 2))
+            self.assertTrue(all(process.poll() == 0 for process in f.native_processes.values()))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(result["accepted_upstream"], target)
+            self.assertEqual(result["destination_tip"], result["accepted_fork"])
+            self.assertEqual(result["f0_qualification"]["status"], "unmeasured")
+            self.assertEqual(f.repository.text("branch", "--show-current"), "forksync/first-10")
+            self.assertEqual(f.repository.rev_parse("HEAD^"), target)
+            self.assertEqual(f.repository.rev_parse("main"), f.f0)
+            self.assertEqual((clone / "next.txt").read_text(), "revision 10\n")
+
+    def test_missing_runtime_path_rechecks_activity_before_first_dispatch(self):
+        with DirectedFixture(conflict=False) as f:
+            missing = []
+
+            def transient(pid):
+                if not missing:
+                    missing.append(pid)
+                    with patch.object(process_api, "_pid_path", return_value=None):
+                        return process_api.observe_process(pid)
+                return process_api.observe_process(pid)
+
+            def sessions(**kwargs):
+                return ["ses_busy"] if missing else []
+
+            with patch.object(native, "observe_process", transient), \
+                    patch.object(f.native, "active_sessions", sessions):
+                code, result, progress = self.run_target(f)
+            self.assertEqual(code, 3)
+            self.assertIn(f"runtime PID {missing[0]}", progress)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_WRITER_ACTIVE")
+            self.assertEqual(result["blocker"]["release"]["work"], "still running")
+            self.assertEqual(f.native.calls, [])
+
+    def test_unavailable_runtime_is_bounded_and_never_admits_work(self):
+        with DirectedFixture(conflict=False) as f:
+            def unavailable(pid):
+                with patch.object(process_api, "_pid_path", return_value=None):
+                    return process_api.observe_process(pid)
+
+            with patch.object(native, "observe_process", side_effect=unavailable) as observe:
+                code, result, _ = self.run_target(f)
+            self.assertEqual(code, 3)
+            self.assertEqual(result["blocker"]["code"], "RUNTIME_PROCESS_UNVERIFIED")
+            self.assertEqual(result["blocker"]["release"]["work"], "unknown")
+            self.assertEqual(observe.call_count, 6)  # Three reads each for admission and release.
+            self.assertEqual(f.native.calls, [])
+            self.assertEqual(result["destination_tip"], f.f0)
+
+    def test_changed_runtime_start_with_missing_path_is_not_retried(self):
+        with DirectedFixture(conflict=False) as f:
+            def changed(pid):
+                with patch.object(process_api, "_pid_path", return_value=None), \
+                        patch.object(process_api, "_bsd_info", return_value=(pid, os.getuid(), "changed")):
+                    return process_api.observe_process(pid)
+
+            with patch.object(native, "observe_process", changed):
+                code, result, progress = self.run_target(f)
+            self.assertEqual(code, 3)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_RUNTIME_IDENTITY_CHANGED")
+            self.assertNotIn("rechecking sessions", progress)
+            self.assertEqual(f.native.calls, [])
+
+    def test_child_missing_from_next_inventory_still_needs_exit_proof(self):
+        with DirectedFixture(conflict=False) as f:
+            family = native.observe_process_family
+            child = os.getpid()  # An independently live PID that a new family listing omits.
+            first = True
+
+            def inventory(pid):
+                nonlocal first
+                if first:
+                    first = False
+                    return {pid}, {child}
+                return family(pid)
+
+            def transient(pid):
+                if pid == child:
+                    with patch.object(process_api, "_pid_path", return_value=None):
+                        return process_api.observe_process(pid)
+                return process_api.observe_process(pid)
+
+            with patch.object(native, "observe_process_family", inventory), \
+                    patch.object(native, "observe_process", transient):
+                code, result, _ = self.run_target(f)
+            self.assertEqual(code, 3)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_WRITER_UNRECONCILED")
+            self.assertEqual(result["blocker"]["release"]["work"], "unknown")
+            self.assertEqual(f.native.calls, [])
+            self.assertEqual(result["destination_tip"], f.f0)
+
     def test_fresh_clone_selects_opencode_once_without_a_config_or_previous_journal(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             original = f.repository.path

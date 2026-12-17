@@ -264,22 +264,32 @@ def _pid_path(pid: int) -> Path | None:
     return Path(buffer.value.decode("utf-8", "replace"))
 
 
-def observe_process(pid: int) -> ProcessObservation:
-    info = _bsd_info(pid)
-    path = _pid_path(pid)
-    if info is None or path is None:
-        raise SecurityViolation(
+class ProcessIdentityUnavailable(SecurityViolation):
+    """An incomplete kernel sample, distinct from an observed identity change."""
+
+    def __init__(self, pid: int, info: tuple[int, int, str] | None, path: Path | None):
+        self.pid = pid
+        self.info = info
+        self.path = path
+        super().__init__(
             f"owned process identity is unavailable for PID {pid}",
             code="RUNTIME_PROCESS_UNVERIFIED",
             stage="runtime",
         )
-    observed_pid, owner_uid, process_start = info
-    if observed_pid != pid:
+
+
+def observe_process(pid: int) -> ProcessObservation:
+    info = _bsd_info(pid)
+    if info is not None and info[0] != pid:
         raise SecurityViolation(
             "process identity changed while observing it",
             code="RUNTIME_PROCESS_UNVERIFIED",
             stage="runtime",
         )
+    path = _pid_path(pid)
+    if info is None or path is None:
+        raise ProcessIdentityUnavailable(pid, info, path)
+    observed_pid, owner_uid, process_start = info
     return ProcessObservation(
         pid=observed_pid,
         owner_uid=owner_uid,
