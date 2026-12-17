@@ -6,44 +6,68 @@ native evidence are always reported separately (FR-018).
 
 ## Operator quickstart: first update from a prepared fork
 
-Use Python 3.15 or later in the selected environment. Install the console command once. An existing editable installation already follows the local ForkSync source.
+**Already installed in `~/git/forksync/.venv`?** Skip installation. In a new terminal, activate it once with `source "$HOME/git/forksync/.venv/bin/activate"` to use `forksync` directly. The trial command below also works without activation.
+
+For a first installation with `python` at 3.15 or later, create a project environment. This works with a Homebrew-managed interpreter that refuses a system install (`externally-managed-environment`). Leave that protection enabled.
 
 ```sh
-python -m pip install --editable ~/git/forksync
+python -m venv "$HOME/git/forksync/.venv" &&
+"$HOME/git/forksync/.venv/bin/python" -m pip install --editable "$HOME/git/forksync" &&
+"$HOME/git/forksync/.venv/bin/forksync" directed run --help
 ```
 
-For an ordinary run, enter the prepared fork and use `forksync directed run --target` with an unambiguous local commit ID. ForkSync finds the checkout root. If there are no retained settings, select an existing trusted checkout or approved directed configuration when prompted. Review the plan and answer `y` to authorize the update. Without approval, the controller stops before measurement, branch changes or model dispatch. Use `--yes` only for intentional noninteractive approval.
+For a normal update, run `forksync directed run --target` with the local commit ID in the maintenance checkout. ForkSync finds its root. When settings are missing, the published CLI at `5e5b3a8` accepts a trusted file or a previous ordinary checkout with retained settings. The [settings contract](contracts/config.md#who-supplies-each-input) explains the import. The separately supplied patch below adds interactive selection for a fresh installation.
 
 ### OpenCode ten-commit trial
 
-This example uses the prepared `~/git/opencode` on a clean `dev-next-clean`. It assumes no previous directed batch in that repository. Check the current state if unsure.
+Use the **existing clone** at `~/git/forksync-opencode` for this attempt. Leave `~/git/opencode` available for development with its local `core.hooksPath`. The trial creates and switches branches only in the maintenance clone. Do not delete or reclone a directory to clear a HOLD.
+
+| Role | What belongs there |
+|---|---|
+| `~/git/opencode` | Original development checkout. It can supply a missing Git object. Its local hook configuration blocks direct ForkSync use. |
+| `~/git/forksync-opencode` | The newly created ordinary clone. Run here or select it with `--checkout`. Its old journal was removed when the directory was replaced. |
+| OpenCode runtime | Select the independent executable and existing profile. On unpatched main, `--settings-source` or the import prompt still requires an external trusted file or a different checkout with settings. |
+
+The example assumes a clean `dev-next-clean` at `cff22b3`, no active work in this clone and the existing independent Mac executable and profile. The [native recipe](https://github.com/DmytroOrlov/opencode/blob/cff22b357b78121d994a355a0809b5ac9a731cbf/script/n.py) checks Bash 5 or later, Bun 1.4.4 and Node v26.4.0. Its durable Node cache is outside the checkout. The operator's [earlier observations](../../docs/v0.2-experiment/coordination.md#native-validation-onboarding-and-first-use-boundary-2026-12-12) identify the independent executable. Admission checks its actual hash and version.
+
+### First use without a settings file
+
+**Patch only.** The operator requested documentation in `main` and code as a separate patch. Pulling this documentation alone does not change the CLI. The following assumes the supplied `forksync-first-use.patch` is in Downloads and the ForkSync source has not yet been patched. Apply it once. The editable installation picks up the changes.
 
 ```sh
-cd ~/git/opencode
-git status --short --branch
-git rev-parse HEAD
-forksync directed status
+git -C "$HOME/git/forksync" apply --check "$HOME/Downloads/forksync-first-use.patch" &&
+git -C "$HOME/git/forksync" apply "$HOME/Downloads/forksync-first-use.patch"
 ```
 
-Before any batch, `hold` with `no directed batch` is expected. If a batch or measurement exists, follow its status before starting work. The older checkout at `~/git/forksync-opencode` is only a source of approved settings. Leave its HOLD and findings intact. No new clone, source export, JSON preparation, receipt copying, separate init or manual destination creation is needed.
-
-Use the existing Mac profile and independent OpenCode executable. This [OpenCode recipe](https://github.com/DmytroOrlov/opencode/blob/cff22b357b78121d994a355a0809b5ac9a731cbf/script/n.py) uses Bash 5 or later, Bun 1.4.4 and Node v26.4.0. The recipe checks the approved tool paths and Node cache. The chosen upstream commit must exist locally. If missing, fetch that exact object from the upstream repository before starting.
+Run in the existing clone. A previous journal, external settings file, coordinator launcher and separate `init` are unnecessary with this patch. For unpatched main, the same command works if you already have a trusted source to select at the import prompt.
 
 ```sh
-git cat-file -e '2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491^{commit}' 2>/dev/null ||
-  git fetch --no-tags --no-write-fetch-head https://github.com/anomalyco/opencode.git 2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491
-```
-
-Run this once from the prepared fork. The two explicit options select the existing settings and the proposed trial branch. Omitting `--destination` selects `forksync/maintenance`. Future updates in this repository keep the established destination.
-
-```sh
-forksync directed run --target 2a8604c \
-  --settings-source "$HOME/git/forksync-opencode" \
+cd "$HOME/git/forksync-opencode" &&
+target=2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491 &&
+(
+  git cat-file -e "$target^{commit}" 2>/dev/null ||
+  git fetch --no-tags --no-write-fetch-head --no-recurse-submodules "$HOME/git/opencode" "$target"
+) &&
+"$HOME/git/forksync/.venv/bin/forksync" directed run --target "$target" \
   --destination forksync/first-10
 ```
 
+On the first interactive launch with the patch, check the path before pressing Enter. The executable will run with `--version`. ForkSync suggests the previously pinned standalone binary under `~/git/forksync-v02-live-inputs` if present and verifies its SHA256 before execution. Otherwise it offers `opencode` from PATH or asks for a trusted absolute executable path. Select only an independent build you trust outside the maintained checkout.
+
+The second prompt proposes `opencode-go/muse-ember-1.1-free#max` for both roles. Enter accepts that model. You may type another `provider/model#variant`. The plan shows independent build and plan roles, the existing HOME/XDG profile and database, no additional runtime configuration files, native tool discovery, a 7,200-second validation timeout and no optional batch or whole-turn caps. Check the choices before approval. `--yes` cannot select a new executable. Saved settings and explicit imports keep their existing behavior.
+
+The object check runs in the clone. If missing there, the command requests only that object and its required history from the local source. If neither holds the target, fetch it into the clone from upstream and retry the same command.
+
+```sh
+git -C "$HOME/git/forksync-opencode" fetch --no-tags --no-write-fetch-head --no-recurse-submodules \
+  https://github.com/anomalyco/opencode.git 2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491
+```
+
+**Approve only the expected plan.** Answer `y` to start. Declining leaves the plan unapproved and starts no measurement or model work. The explicit `--yes` option is for intentional noninteractive approval. The default destination without `--destination` is `forksync/maintenance`.
+
 | Check the plan before approving | Expected value |
 |---|---|
+| Repository | The ordinary maintenance clone at `~/git/forksync-opencode` |
 | Source branch and fork tip F0 | `dev-next-clean` at `cff22b357b78121d994a355a0809b5ac9a731cbf` |
 | Common upstream base U0 | `c617e0993708983edb469fef5508c0d023507d25` |
 | Endpoint and target E = T | `2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491` |
@@ -52,9 +76,21 @@ forksync directed run --target 2a8604c \
 
 The [comparison](https://github.com/DmytroOrlov/opencode/compare/cff22b357b78121d994a355a0809b5ac9a731cbf...2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491) has five fork commits and ten upstream commits. The F4 one-Enter correction is already present in this F0. An older receipt for `16d786e` cannot qualify it. If the short ID is ambiguous, use the full target above. Decline a plan with an unexpected identity, model, budget or scope.
 
-After approval, ForkSync reuses verified exact F0 evidence or runs the tracked `script/n.py`. A complete nonzero result requires inspection and an explicit `--mandatory-repair` naming the defect and required outcome. The controller retains that receipt. A mandatory repair must be resolved before final acceptance. Missing or incomplete evidence cannot be waived.
+After approval, ForkSync retains the selected settings in this repository. Keep the executable, profile and referenced runtime files available. ForkSync reuses verified exact F0 evidence or runs the tracked `script/n.py`. A complete nonzero result requires inspection and an explicit `--mandatory-repair` naming the defect and required outcome. The controller retains that receipt. A mandatory repair must be resolved before final acceptance. Missing or incomplete evidence cannot be waived.
 
 During the update ForkSync switches this checkout to a work branch. Leave its files and Git refs to the controller. You can continue ordinary OpenCode work in other projects. Watch the foreground terminal or use `forksync directed status` in another terminal in the same repository. Press Ctrl+C once to request a stop and wait for release information.
+
+### If there is no plan
+
+Run `"$HOME/git/forksync/.venv/bin/forksync" directed status --checkout "$HOME/git/forksync-opencode"` to inspect the maintenance clone. The reported Git refusal created no measurement to recover or batch to resume. An existing measurement or batch takes priority over a new attempt.
+
+| Observation | Action |
+|---|---|
+| `GIT_UNSUPPORTED_CONFIG` naming `core.hookspath` | Verify the selected checkout. `git config --local --show-origin --get core.hooksPath` reads the local setting. Preserve development hooks. Use a separate, suitable ordinary clone. |
+| No dedicated clone exists | With a clean source on the intended branch, `git clone --no-hardlinks "$HOME/git/opencode" "$HOME/git/forksync-opencode"` creates one in an unused location. Preserve any existing directory and choose another unused path if needed. |
+| `no directed batch` and the older suggestion to run `init` | Expected on a new clone. The target command handles initialization. This message establishes neither Git eligibility nor runtime readiness. |
+| `prior checkout has no retained directed settings` or `DIRECTED_SETTINGS_REQUIRED` | With the patch, omit `--settings-source` and `--yes` and select OpenCode interactively. Otherwise use an existing trusted source. A Git clone carries tracked files and objects. It does not restore the directed journal, frozen evidence or local approvals. |
+| The selected executable, version, profile, model or configuration differs | Stop before approval. Verify the intended runtime. Keep credentials with OpenCode. A probe config, receipt ZIP or private batch manifest cannot substitute for an approved settings choice. |
 
 ### Pre-batch measurement recovery versus batch resume
 

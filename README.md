@@ -6,28 +6,28 @@ and model-assisted engineering.
 
 ## First update
 
-Run ForkSync from the prepared fork. With the console command installed and the target available locally, the [December 17 OpenCode trial](specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) starts with an interactive plan.
+The [OpenCode ten-commit trial](specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) uses the **existing maintenance clone** at `~/git/forksync-opencode`. Keep the development checkout and its hooks intact. Use the [installed console command](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) from a clean, eligible ordinary checkout with the target available locally.
+
+**First use on main.** The published CLI can assemble the update, but a fresh clone still requires a trusted configuration or another checkout that retains settings. A separate [proposed CLI patch](specs/001-directed-maintenance/quickstart.md#first-use-without-a-settings-file) lets the operator select OpenCode directly. Only the documentation was published here. If you have neither settings nor the patch, the command stops before the plan.
 
 ```sh
-cd ~/git/opencode
-forksync directed run --target 2a8604c \
-  --settings-source "$HOME/git/forksync-opencode" \
-  --destination forksync/first-10
+cd "$HOME/git/forksync-opencode" &&
+"$HOME/git/forksync/.venv/bin/forksync" directed run --target 2a8604c --destination forksync/first-10
 ```
 
-These options select the approved settings source and trial branch. Future updates keep the established destination. Inspect the baseline, destination, models, limits and scope before approval. Use `forksync directed status` to inspect work already in progress.
+Check the repository, source, base, target, destination, roles, limits and scope in the plan before approving.
 
-ForkSync prepares the inputs, obtains any missing baseline measurement, runs engineering and independent review, and advances a local branch only after acceptance. The operator can continue ordinary OpenCode work in other projects. Keep the maintenance checkout exclusive while work may still write.
+After approval ForkSync obtains any missing baseline measurement, runs engineering and independent review and promotes the local result after acceptance. Keep the maintenance checkout exclusive while work may still write. Ordinary OpenCode work can continue in other projects. Subsequent updates reuse settings and the accepted pair in the **same** repository.
 
 ## Current design
 
-The [December 17 review](specs/001-directed-maintenance/research.md#first-update-verification-2026-12-17) supports starting the ten-commit trial. The real Mac run is still outstanding. Read the [recovery instructions](specs/001-directed-maintenance/quickstart.md#pre-batch-measurement-recovery-versus-batch-resume) if baseline measurement stops before a batch exists.
+The [first Mac attempt](specs/001-directed-maintenance/research.md#operator-admission-failure-2026-12-17) stopped on repository-local `core.hooksPath` before the plan. The [proposed correction](specs/001-directed-maintenance/research.md#first-use-patch-verification-2026-12-17) has passed a disposable exercise. The live trial still needs confirmation. See [recovery](specs/001-directed-maintenance/quickstart.md#pre-batch-measurement-recovery-versus-batch-resume) if an approved measurement stops.
 
-The earlier supervised checkout has its own history. Its last documented acceptance was `16d786e` on `c617e09`. The later attempt toward `978d8a8` remains on HOLD at `309b440` with F1 and F2 open in the [last recorded snapshot](specs/001-directed-maintenance/research.md#t031-bounded-implement-recovery-2026-12-16). Selecting its settings leaves that work untouched.
+The replacement clone has a new history of ForkSync operations. The [previous record](specs/001-directed-maintenance/research.md#t031-bounded-implement-recovery-2026-12-16) documents acceptance at `16d786e` on `c617e09` and a later HOLD at `309b440` toward `978d8a8` with F1 and F2 open. The old journal is unavailable at that path. Recovery from a backup is unverified.
 
 T031, SC-005 and SC-006 remain open. A small trial can establish operability. Substantial wanted work, independent acceptance and actual effort without routine coordinator intervention are still required to establish usefulness. Weekly updates and completion within roughly half a day are practical targets.
 
-See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [coordinator retrospective](design-history/forksync-decision-retrospective-2026-12-11.md#the-coordinator-became-a-first-run-dependency-2026-12-17).
+See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [coordinator retrospective](design-history/forksync-decision-retrospective-2026-12-11.md#the-operator-could-not-reach-the-plan-2026-12-17).
 
 ## Existing implementation
 
