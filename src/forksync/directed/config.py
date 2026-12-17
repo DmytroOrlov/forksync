@@ -113,6 +113,7 @@ def process_limits(runtime):
 class DirectedConfig:
     data: dict
     repeat_from: str | None = None
+    internal_config: bool = False
 
     @property
     def limits(self):
@@ -384,6 +385,10 @@ def freeze(config, repository, path, *, store=None):
                 {k: v["sha256"] for k, v in prior["authority"]["runtime_files"].items()}):
             raise ValueError("runtime configuration changed since acceptance")
         authority["repeat_from"] = config.repeat_from
+    if config.internal_config:
+        # First-update batches were built from locally confirmed settings and
+        # evidence; resume uses this frozen copy without an external JSON file.
+        authority["internal_config"] = True
     write_once(path / "authority.json", canonical(authority).encode())
     return authority
 

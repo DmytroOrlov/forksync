@@ -14,7 +14,7 @@ T027–T030 retain their completed engineering results. T031 delivered an assist
 
 A small first run can demonstrate operability. SC-005 still requires substantial wanted work delivered to an independently accepted local branch without bespoke routine coordination. Count every rescue and repeat, even when the eventual delivery succeeds.
 
-See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [first-use evidence](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13).
+See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [first-use evidence](docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13). For the public first-update commands and one-time install, see the [operator quickstart](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork).
 
 **First useful delivery:** complete a wanted update through engineering, focused checks, final native validation and independent ACCEPT without routine human copying between agents. The operator normally updates weekly and would welcome completion within half a day; this is a usefulness target, not a mandatory timeout. App installation, evolution of fork features between updates, sleep/lid recovery and new resource scheduling are outside this first delivery. See the scope above for the exact boundary and existing recovery guarantees.
 

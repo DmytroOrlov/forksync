@@ -35,7 +35,7 @@ def _lock(checkout):
     })
 
 
-def _config_for_init(path, repository, store, *, target=None, scope=None):
+def _config_for_init(path, repository, store, *, target=None, scope=None, approve=False, settings_source=None):
     latest = store.batch()
     if latest and (latest["status"] not in {"accepted", "retired"} or latest["next_operation"] != "done"):
         pending = store.pending()
@@ -46,7 +46,88 @@ def _config_for_init(path, repository, store, *, target=None, scope=None):
     if target is not None:
         if not accepted or store.pending():
             hold("DIRECTED_ACCEPTED_REQUIRED", "repeat use requires a completed local acceptance and no pending effect")
-        return DirectedConfig.repeat(repository, store, accepted, latest, target, scope), latest
+        from .first_run import confirm_plan, default_scope, resolve_target_commit
+        full_target = resolve_target_commit(repository, target)
+        explicit_scope = scope is not None
+        if explicit_scope and not str(scope).strip():
+            hold("DIRECTED_SCOPE_REQUIRED", "supply a nonempty --scope for the update")
+        latest_config = latest["authority"]["config"]
+        effective_scope = scope if explicit_scope else default_scope(
+            latest_config.get("knowledge"), latest_config.get("validation"))
+        config = DirectedConfig.repeat(repository, store, accepted, latest, full_target, effective_scope)
+        observation = repository.observe()
+        if (observation.branch is None or observation.head != config.data["accepted_fork"]
+                or not observation.clean):
+            hold("DIRECTED_START_DIRTY",
+                 "the accepted-pair update requires a clean checkout at the recorded accepted fork",
+                 "check out the exact accepted fork without local changes before retrying")
+        from .settings import load_source, local_settings, same_settings, settings_core_from_config
+        retained = local_settings(store, repository)
+        if settings_source is not None:
+            selected_settings = load_source(settings_source, repository)
+            if retained is None or not same_settings(retained, selected_settings):
+                hold("DIRECTED_SETTINGS_DRIFT",
+                     "the selected settings source differs from the retained local settings",
+                     "use an explicit directed configuration for changed settings")
+        if retained is not None:
+            if canonical(retained["settings"]) != canonical(settings_core_from_config(config.data)):
+                hold("DIRECTED_SETTINGS_DRIFT",
+                     "retained local settings differ from the accepted update settings",
+                     "use an explicit directed configuration for changed settings")
+            runtime_files = latest["authority"].get("runtime_files")
+            if isinstance(runtime_files, dict) and retained["config_files"] != {
+                    name: ref["sha256"] for name, ref in runtime_files.items()}:
+                hold("DIRECTED_SETTINGS_DRIFT",
+                     "configuration files differ from the retained accepted settings",
+                     "restore the approved configuration files or use an explicit directed configuration")
+        runtime = config.data["runtime"]
+        reference = latest["details"].get("last_validation") or {}
+        plan = {
+            "kind": "repeat_update",
+            "repository": str(repository.checkout),
+            "source_branch": "(recorded accepted fork)",
+            "baseline": {"U0": config.data["accepted_upstream"], "F0": config.data["accepted_fork"]},
+            "endpoint": full_target,
+            "ultimate_target": config.data["ultimate_target"],
+            "destination_branch": config.data["destination_branch"],
+            "roles": {"implement": runtime["implement"], "accept": runtime["accept"]},
+            "limits": {"batch": config.data["limits"], "runtime": runtime["limits"]},
+            "runtime": {
+                "executable": runtime["executable"], "profile": runtime["profile"],
+                "config_dir": runtime["config_dir"], "config_files": runtime["config_files"],
+                "config_files_sha256": {name: ref.get("sha256") for name, ref in
+                                         latest["authority"].get("runtime_files", {}).items()},
+            },
+            "validation": {
+                "authority": config.data["validation"]["authority"],
+                "recipe": config.data["validation"]["recipe"],
+                "protocol": "accepted pair recipe",
+                "environment": config.data["validation"]["environment"],
+                "timeout_seconds": config.data["validation"]["timeout_seconds"],
+                "allow_inherited_preexisting": config.data["validation"]["policy"]["allow_inherited_preexisting"],
+            },
+            "knowledge": config.data["knowledge"],
+            "scope": effective_scope,
+            "settings": {
+                "reused": True,
+                "source": (retained.get("source") if retained else {"kind": "accepted pair"}),
+                "retention": "local" if retained else "accepted history",
+            },
+            "f0_evidence": {
+                "reused": True,
+                "source": "accepted validation receipt",
+                "commit": config.data["accepted_fork"],
+                "tree": repository.tree_of(config.data["accepted_fork"]),
+                "exit_code": reference.get("exit_code"),
+                "execution_complete": reference.get("execution_complete"),
+                "cleanup_verified": reference.get("writers_reconciled"),
+            },
+            "mandatory_repair": None,
+        }
+        # Existing explicit --scope automation remains noninteractive; an
+        # inferred full-contract update asks once for the plan approval.
+        confirm_plan(plan, approve=True if explicit_scope else approve)
+        return config, latest
     if latest and latest["status"] == "retired" and accepted is None:
         # The first batch has no accepted row. Its frozen U0 still binds later init.
         accepted = latest["authority"]["config"]
@@ -68,7 +149,9 @@ def _read_context(engineering_context):
 
 
 def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=None,
-               engineering_context=None, interrupted=None):
+               engineering_context=None, interrupted=None, settings_source=None,
+               destination=None, upstream=None, mandatory_repair=None, evidence=None,
+               approve=False):
     signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
     with signals as interrupted, _lock(checkout) as lock:
         repository = GitRepository.open(lock.layout.checkout)
@@ -79,7 +162,21 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
             check_legacy(lock, repository)
         with DirectedStore(lock.layout, lock=lock) as store:
             native.require_probe_cleanup(repository.layout)
-            config, previous = _config_for_init(config_path, repository, store, target=target, scope=scope)
+            if target is not None and store.batch() is None:
+                if store.db.execute("SELECT 1 FROM accepted_state LIMIT 1").fetchone():
+                    hold("DIRECTED_ACCEPTED_CHANGED", "accepted state exists without a recorded batch",
+                         "inspect the repository state before starting a new update")
+                from .first_run import prepare_first_run
+                config = prepare_first_run(
+                    repository, store, lock, target=target, scope=scope,
+                    settings_source=settings_source, destination=destination, upstream=upstream,
+                    mandatory_repair=mandatory_repair, approve=approve, evidence=evidence,
+                    interrupted=interrupted)
+                previous = None
+            else:
+                config, previous = _config_for_init(
+                    config_path, repository, store, target=target, scope=scope, approve=approve,
+                    settings_source=settings_source)
             values = config.data
             fork, upstream = values["accepted_fork"], values["accepted_upstream"]
             for key in ("accepted_fork", "accepted_upstream", "endpoint", "ultimate_target"):
@@ -109,7 +206,9 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                                           observation.branch, fork, observation.branch, fork)
             repository.verify_admission(lock, starting, require_clean=True)
             try:
-                authority = freeze(config, repository, store.root / "inputs" / batch_id, store=store)
+                authority = (freeze(config, repository, store.root / "inputs" / batch_id, store=store)
+                             if config.repeat_from else
+                             freeze(config, repository, store.root / "inputs" / batch_id))
             except (OSError, ValueError, TypeError, KeyError, SyntaxError) as exc:
                 hold("DIRECTED_FREEZE_FAILED", str(exc))
             details = dict(initial_branch=observation.branch, initial_destination=destination_tip,
@@ -266,7 +365,8 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
                  "retain the original batch and reconcile its recorded runtime and effects with the operator")
         pair = {key: frozen[key] for key in ("accepted_upstream", "accepted_fork")}
         if config_path is None:
-            if run_id != batch["batch_id"] or not batch["authority"].get("repeat_from"):
+            if run_id != batch["batch_id"] or not (
+                    batch["authority"].get("repeat_from") or batch["authority"].get("internal_config")):
                 hold("DIRECTED_CONFIG_REQUIRED", "supply --config or the exact --run-id for a --target batch")
             config = DirectedConfig(frozen)
         else:
@@ -399,7 +499,30 @@ def status(checkout):
         with store.db:
             store.db.execute("BEGIN")
             batch = store.batch()
-            accepted = store.accepted(batch["project_id"]) if batch else None
+            if batch is None:
+                measurement = store.local_get("measurement")
+                settings = store.local_get("settings")
+                evidence = store.local_get("evidence")
+                result = _status(repository, None, None, None)
+                if isinstance(measurement, dict) and measurement.get("status") in {"pending", "incomplete"}:
+                    code = ("DIRECTED_MEASUREMENT_UNRESOLVED" if measurement["status"] == "pending"
+                            else "DIRECTED_MEASUREMENT_INCOMPLETE")
+                    message = ("an earlier F0 measurement has no reconciled outcome; it is never replayed"
+                               if measurement["status"] == "pending" else
+                               "an earlier incomplete F0 measurement blocks migration")
+                    action = f"inspect the retained measurement at {measurement.get('streams')}"
+                    result.update(status="hold", operation="measurement", detail=message, next_action=action,
+                                  blocker={"code": code, "stage": "directed", "message": message,
+                                           "next_action": action},
+                                  settings_retained=settings is not None,
+                                  evidence_records=len(evidence.get("records", [])) if isinstance(evidence, dict) else 0)
+                elif settings is not None:
+                    result.update(detail="confirmed local settings retained; no directed batch",
+                                  next_action="run forksync directed run --target <commit>",
+                                  settings_retained=True,
+                                  evidence_records=len(evidence.get("records", [])) if isinstance(evidence, dict) else 0)
+                return result
+            accepted = store.accepted(batch["project_id"])
             pending = store.pending()
         activity = None
         if pending and pending["kind"] == "prompt":
@@ -1483,7 +1606,9 @@ class Controller:
                 blocker["next_action"] = f"keep the checkout exclusive and check directed status and {evidence} before resuming"
             elif requested and blocker["code"] in {"DIRECTED_INTERRUPTED", "DIRECTED_PROMPT_NOT_DISPATCHED",
                                                    "DIRECTED_TURN_UNRESOLVED"}:
-                blocker["next_action"] = "use directed resume to reconcile and continue the same batch"
+                blocker["next_action"] = (
+                    f"forksync directed resume --checkout {self.repository.checkout} "
+                    f"--run-id {self.batch['batch_id']}")
             self.progress(f"HOLD | work {release['work']} | private runtime {release['runtime']} | {blocker['code']}",
                           permanent=True)
             if release["work"] != "stopped":

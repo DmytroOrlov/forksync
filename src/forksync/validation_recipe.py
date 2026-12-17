@@ -61,6 +61,19 @@ def prepare_validation(
     return prepared
 
 
+def validate_environment(settings: Any) -> dict[str, str]:
+    """Validate nonsecret public recipe settings without changing interpreter authority."""
+    if not isinstance(settings, Mapping):
+        raise ValueError("validation.environment must be an object of nonsecret string settings")
+    for key, value in settings.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key) or not isinstance(value, str) or "\x00" in value:
+            raise ValueError("invalid validation.environment setting")
+        # Settings belong to the recipe, not the Python/Git loader or inherited user credentials.
+        if key in {"PATH", "HOME", "TMPDIR", "ENV", "BASH_ENV"} or key.startswith(("PYTHON", "DYLD_", "LD_", "GIT_")):
+            raise ValueError(f"validation.environment may not replace interpreter authority: {key}")
+    return dict(settings)
+
+
 def resolve_validation(repository: Path, accepted_commit: str, input_dir: Path,
                        validation: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], bytes]:
     """Derive exact invocation and source without creating or repairing protected files."""
@@ -73,15 +86,7 @@ def resolve_validation(repository: Path, accepted_commit: str, input_dir: Path,
     relative = PurePosixPath(recipe)
     if relative.is_absolute() or ".." in relative.parts or relative.suffix != ".py" or str(relative) != recipe:
         raise ValueError("validation.recipe must name a repository-relative Python file")
-    settings = validation.get("environment", {})
-    if not isinstance(settings, Mapping):
-        raise ValueError("validation.environment must be an object of nonsecret string settings")
-    for key, value in settings.items():
-        if not isinstance(key, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key) or not isinstance(value, str) or "\x00" in value:
-            raise ValueError("invalid validation.environment setting")
-        # Settings belong to the recipe, not the Python/Git loader or inherited user credentials.
-        if key in {"PATH", "HOME", "TMPDIR", "ENV", "BASH_ENV"} or key.startswith(("PYTHON", "DYLD_", "LD_", "GIT_")):
-            raise ValueError(f"validation.environment may not replace interpreter authority: {key}")
+    settings = validate_environment(validation.get("environment", {}))
     repository = Path(repository).resolve(strict=True)
     # Resolve an exact commit, not an untrusted command-line option or moving ref.
     if not isinstance(accepted_commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", accepted_commit):

@@ -1,6 +1,9 @@
 """Directed operator commands registered by the existing CLI."""
 
+import os
 import sqlite3
+import subprocess
+import sys
 
 from ..git_engine import GitRepository
 from ..outcomes import ForksyncError
@@ -15,16 +18,26 @@ def register(subparsers):
     commands = directed.add_subparsers(dest="directed_command", required=True)
     for name in ("probe", "init", "run", "resume", "status", "interrupt", "retire"):
         parser = commands.add_parser(name)
-        parser.add_argument("--checkout", required=True)
+        parser.add_argument("--checkout", help="repository checkout (default: current Git checkout root)")
         parser.add_argument("--json", dest="json_output", action="store_true")
         if name in {"probe", "init", "resume"}:
             parser.add_argument("--config", required=name != "resume")
         if name == "run":
             source = parser.add_mutually_exclusive_group(required=True)
             source.add_argument("--config")
-            source.add_argument("--target", metavar="COMMIT", help="start a fresh update from the accepted pair")
+            source.add_argument("--target", metavar="COMMIT", help="local commit abbreviation for the wanted endpoint")
             parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--scope", help="authorize this update under the full fork contract, local delivery only")
+            parser.add_argument("--settings-source", "--settings", dest="settings_source", metavar="PATH",
+                                help="one-time trusted settings source: directed config JSON or prior checkout")
+            parser.add_argument("--destination", metavar="BRANCH", help="separate local destination branch")
+            parser.add_argument("--upstream", metavar="COMMIT", help="explicit common base when the merge base is ambiguous")
+            parser.add_argument("--mandatory-repair", metavar="TEXT",
+                                help="explicit named mandatory repair for a measured failing F0 (FR-011)")
+            parser.add_argument("--f0-evidence", "--evidence", dest="f0_evidence", metavar="ZIP",
+                                help="existing complete verified native F0 receipt archive")
+            parser.add_argument("--yes", "--approve", dest="approve", action="store_true",
+                                help="explicit noninteractive approval of the printed plan")
         if name == "retire":
             parser.add_argument("--run-id", required=True)
             parser.add_argument("--reason", required=True)
@@ -45,12 +58,27 @@ def handle(args):
     return _handle(args)
 
 
+def _checkout(value):
+    if value is not None:
+        return value
+    try:
+        completed = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=os.getcwd(),
+                                   capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        hold("DIRECTED_CHECKOUT_REQUIRED", f"could not determine the current Git checkout root: {exc}")
+    if completed.returncode != 0 or not completed.stdout.strip():
+        hold("DIRECTED_CHECKOUT_REQUIRED", "run from a Git checkout or supply --checkout",
+             "cd to the prepared fork checkout or pass --checkout PATH")
+    return completed.stdout.strip()
+
+
 def _handle(args, interrupted=None):
     from ..cli import _emit, _error_payload, _state_path, cmd_interrupt, check_legacy_effects
 
     name = args.directed_command
     command = f"directed {name}"
     try:
+        args.checkout = _checkout(args.checkout)
         if name == "init":
             payload = init_batch(args.checkout, args.config,
                                  check_legacy=lambda lock, repo: check_legacy_effects(lock, _state_path(None)))
@@ -58,9 +86,15 @@ def _handle(args, interrupted=None):
                 payload["status"] = "partial"
         elif name == "run" and args.target is not None:
             payload = init_batch(args.checkout, None, target=args.target, scope=args.scope,
-                                 engineering_context=args.engineering_context, interrupted=interrupted)
-        elif name == "run" and (args.scope is not None or args.engineering_context is not None):
-            hold("DIRECTED_CONFIG_INVALID", "--scope and initial --engineering-context require --target")
+                                 engineering_context=args.engineering_context, interrupted=interrupted,
+                                 settings_source=args.settings_source, destination=args.destination,
+                                 upstream=args.upstream, mandatory_repair=args.mandatory_repair,
+                                 evidence=args.f0_evidence, approve=args.approve)
+        elif name == "run" and (args.scope is not None or args.engineering_context is not None
+                                or args.settings_source is not None or args.destination is not None
+                                or args.upstream is not None or args.mandatory_repair is not None
+                                or args.f0_evidence is not None):
+            hold("DIRECTED_CONFIG_INVALID", "--scope, --settings-source and target options require --target")
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, interrupted=interrupted, run_id=getattr(args, "run_id", None),
                                   recover_prompt=getattr(args, "recover_prompt", None),
@@ -91,11 +125,22 @@ def _handle(args, interrupted=None):
         }.get(payload["status"], 6)
         if payload.get("blocker") and name != "status":
             code = 3
+        if (not args.json and payload.get("next_action")
+                and payload.get("status") in {"hold", "failed", "security_failure"}):
+            try:
+                print(f"Next: {payload['next_action']}", file=sys.stderr, flush=True)
+            except (OSError, ValueError):
+                pass
         return _emit(dict(payload, command=command, exit_code=code), as_json=args.json)
     except ForksyncError as exc:
         payload = _error_payload(command, exc)
         if payload["exit_code"] == 3:
             payload.update(blocker=exc.as_dict(), next_action=exc.next_action)
+        if exc.next_action:
+            try:
+                print(f"Next: {exc.next_action}", file=sys.stderr, flush=True)
+            except (OSError, ValueError):
+                pass
         return _emit(payload, as_json=args.json)
     except (OSError, ValueError, sqlite3.Error) as exc:
         return _emit({"command": command, "status": "failed", "exit_code": 2,

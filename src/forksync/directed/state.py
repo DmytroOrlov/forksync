@@ -125,6 +125,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS pending_effect ON effects ((1)) WHERE status =
 CREATE TABLE IF NOT EXISTS accepted_state (
     project_id TEXT PRIMARY KEY, value_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS local_state (
+    key TEXT PRIMARY KEY, value_json TEXT NOT NULL
+);
 """
 
 
@@ -148,8 +151,7 @@ class DirectedStore:
                 schema = self.db.execute("SELECT sql FROM sqlite_master WHERE name='batches'").fetchone()
                 if schema and "check(statusin('active','hold','accepted'))" in "".join(schema[0].lower().split()):
                     self._allow_retirement()
-                else:
-                    self.db.executescript(SCHEMA)
+                self.db.executescript(SCHEMA)
             except BaseException:
                 self.db.close()
                 raise
@@ -302,6 +304,19 @@ class DirectedStore:
     def accepted(self, project_id):
         value = self.accepted_json(project_id)
         return unique_json(value) if value is not None else None
+
+    def local_get(self, key):
+        """Read per-repository confirmed settings/evidence, independent of run history."""
+        try:
+            row = self.db.execute("SELECT value_json FROM local_state WHERE key=?", (key,)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        return unique_json(row[0]) if row is not None else None
+
+    def local_set(self, key, value):
+        with self.transaction():
+            self.db.execute("INSERT INTO local_state VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                            (key, canonical(value)))
 
     def receipt(self, batch_id, data, suffix="json"):
         return write_once(self.root / "receipts" / batch_id / f"{digest(data)}.{suffix}", data)

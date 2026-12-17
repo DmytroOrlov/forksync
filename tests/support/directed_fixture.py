@@ -28,11 +28,15 @@ def build_directed_repository(repository: DisposableRepository, *, conflict=True
     repository.write("feature.txt", b"base\n")
     for name in ("contract", "keepers", "seams", "validation"):
         repository.write(f"docs/{name}.md", f"# Fixture {name}\n".encode())
+        repository.write(f"docs/fork/{name}.md", f"# Fixture {name}\n".encode())
     repository.write("docs/contract.md", f"# Fixture contract\n{RETIREMENT_AUTHORITY}\n".encode())
     repository.write("docs/validation.md", b"# Fixture validation\nNative recipe owns its lanes.\n")
+    repository.write("docs/fork/contract.md", f"# Fixture contract\n{RETIREMENT_AUTHORITY}\n".encode())
+    repository.write("docs/fork/validation.md", b"# Fixture validation\nNative recipe owns its lanes.\n")
+    repository.write(".specify/memory/constitution.md", b"# Fixture constitution\n")
+    repository.write("script/n.py", Path(__file__).with_name("directed_recipe.py").read_bytes())
     if agents:
         repository.write("AGENTS.md", b"# Fixture instructions\n")
-    repository.write(".specify/memory/constitution.md", b"# Fixture constitution\n")
     repository.write("validation.py", Path(__file__).with_name("directed_recipe.py").read_bytes())
     upstream = repository.commit("accepted upstream")
     repository.switch("upstream", create_from=upstream)

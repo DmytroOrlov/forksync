@@ -4,6 +4,66 @@ Runnable proof scenarios for `specs/001-directed-maintenance`. This guide define
 scenario is executed and what decisive outcome is required. Synthetic evidence and real
 native evidence are always reported separately (FR-018).
 
+## Operator quickstart: first update from a prepared fork
+
+One-time installation in the selected Python environment (Python >= 3.15):
+
+```sh
+python -m pip install --editable ~/git/forksync
+```
+
+No per-run `PYTHONPATH`, interpreter flag, environment export, coordinator script, hand-written JSON,
+archive copy or separate init step is needed. From a clean prepared fork checkout root:
+
+```sh
+cd ~/git/opencode
+forksync directed run --target <unambiguous-local-commit-abbrev>
+```
+
+`--target` accepts an unambiguous local commit abbreviation and resolves/pins its full commit
+before showing the plan. If this repository has no retained approved settings yet, ForkSync asks
+once for a trusted settings source (an existing directed config JSON path or a prior checkout with
+approved directed state); `--settings-source PATH` supplies that choice directly. The selected
+executable, profile, effective role bindings, configuration files, validation environment and
+limits are validated and then retained locally so the old checkout/source may go away.
+
+The concise plan shows the exact baseline (`U0`, current clean branch tip `F0`), full endpoint and
+target (`E=T=target`), separate local destination (default `forksync/maintenance`; use
+`--destination` to choose another unused/at-`F0` branch), roles, limits, validation authority and
+recipe, reused settings and F0 evidence, and the full tracked Contract/Keepers/Seams validation
+scope. Confirm with `y`; `--yes` is explicit noninteractive approval. Without approval nothing
+starts. Ambiguous merge bases or missing choices are shown rather than guessed. The source branch
+is left intact.
+
+If no complete verified evidence for this exact `F0`, commit tree and `script/n.py` recipe is
+already retained (or supplied with `--f0-evidence ZIP`), ForkSync runs the approved native F0
+measurement after plan approval and retains its commit, tree, recipe, exit, completion and cleanup
+evidence. An incomplete measurement blocks migration and is never replayed. A complete nonzero
+measurement requires an explicit named repair, for example `--mandatory-repair "Fix the named F0
+defect before final ACCEPT."`; it is not an automatic waiver.
+
+After an accepted local delivery, run the same command with the next wanted target:
+
+```sh
+forksync directed run --target <next-unambiguous-commit-abbrev>
+```
+
+It reuses the retained local settings, verified F0 evidence, accepted pair and tracked
+recipe/knowledge without any external configuration or old settings source. Settings changes use
+the existing explicit `--config` workflow (`directed init --config` then `directed run --config`),
+which remains unchanged.
+
+On interruption, print the preserved status and use the exact next command (the batch ID is in the
+JSON/status output; resume needs no external config because frozen inputs are retained):
+
+```sh
+forksync directed status
+forksync directed resume --run-id <batch-id>
+```
+
+Never start a second writer or re-run an ambiguous invocation. The status `next_action` and
+progress log name the retained evidence and actionable next step.
+
 ## Prerequisites
 - Python ≥ 3.15 (`pyproject.toml`), git ≥ 2.40. The controller uses the standard library.
 - Use local packaging tools only where their behavior changed; retain sufficient installed-package evidence for unchanged instruction resources.
