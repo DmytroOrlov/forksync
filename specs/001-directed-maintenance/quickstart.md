@@ -38,23 +38,36 @@ is left intact.
 If no complete verified evidence for this exact `F0`, commit tree and `script/n.py` recipe is
 already retained (or supplied with `--f0-evidence ZIP`), ForkSync runs the approved native F0
 measurement after plan approval and retains its commit, tree, recipe, exit, completion and cleanup
-evidence. An incomplete measurement blocks migration and is never replayed. A complete nonzero
-measurement requires an explicit named repair, for example `--mandatory-repair "Fix the named F0
-defect before final ACCEPT."`; it is not an automatic waiver.
+evidence. Foreground output and `forksync directed status` report the live measurement and its
+retained `progress.log` path. An incomplete measurement blocks migration and is never replayed. A
+complete nonzero measurement requires an explicit named repair, for example
+`--mandatory-repair "Fix the named F0 defect before final ACCEPT."`; it is not an automatic waiver.
 
-After an accepted local delivery, run the same command with the next wanted target:
+### Pre-batch measurement recovery versus batch resume
 
-```sh
-forksync directed run --target <next-unambiguous-commit-abbrev>
-```
+Before a batch exists, `forksync directed resume --run-id ...` does not apply. Inspect
+`forksync directed status`:
 
-It reuses the retained local settings, verified F0 evidence, accepted pair and tracked
-recipe/knowledge without any external configuration or old settings source. Settings changes use
-the existing explicit `--config` workflow (`directed init --config` then `directed run --config`),
-which remains unchanged.
+- A live measurement reports `operation=measurement` and its progress log. Wait for completion or
+  press **Ctrl+C once** in the foreground run.
+- A conclusively stopped incomplete measurement reports `DIRECTED_MEASUREMENT_INCOMPLETE` with
+  `recoverable: true` and authoritative exit, lane-cleanup and workspace proof. Supply a verified
+  exact F0 receipt with `--f0-evidence ZIP`, or explicitly authorize a fresh attempt after that
+  stopped attempt (prior evidence is preserved in `measurement_history` and its retained
+  directory):
 
-On interruption, print the preserved status and use the exact next command (the batch ID is in the
-JSON/status output; resume needs no external config because frozen inputs are retained):
+  ```sh
+  forksync directed run --target <same-unambiguous-commit-abbrev> --recover-measurement
+  ```
+
+  The same explicit `--recover-measurement` choice can accompany `directed init --config ...` to
+  abandon a conclusively stopped pre-batch measurement before an explicit batch.
+- Unknown writers, missing exit evidence, lingering lane groups or changed workspace identity are
+  a `DIRECTED_MEASUREMENT_UNRESOLVED` HOLD. Neither `--recover-measurement` nor a replacement
+  `--f0-evidence` ZIP clears unknown writers; keep the checkout exclusive and inspect the retained
+  log before doing anything else.
+
+After a batch has been created, use batch resume instead:
 
 ```sh
 forksync directed status

@@ -22,6 +22,10 @@ def register(subparsers):
         parser.add_argument("--json", dest="json_output", action="store_true")
         if name in {"probe", "init", "resume"}:
             parser.add_argument("--config", required=name != "resume")
+        if name in {"init", "run"}:
+            parser.add_argument("--recover-measurement", "--retry-measurement", dest="recover_measurement",
+                                action="store_true",
+                                help="explicitly authorize recovery of a conclusively stopped pre-batch measurement")
         if name == "run":
             source = parser.add_mutually_exclusive_group(required=True)
             source.add_argument("--config")
@@ -81,7 +85,8 @@ def _handle(args, interrupted=None):
         args.checkout = _checkout(args.checkout)
         if name == "init":
             payload = init_batch(args.checkout, args.config,
-                                 check_legacy=lambda lock, repo: check_legacy_effects(lock, _state_path(None)))
+                                 check_legacy=lambda lock, repo: check_legacy_effects(lock, _state_path(None)),
+                                 recover_measurement=args.recover_measurement)
             if payload["status"] == "active":
                 payload["status"] = "partial"
         elif name == "run" and args.target is not None:
@@ -89,11 +94,12 @@ def _handle(args, interrupted=None):
                                  engineering_context=args.engineering_context, interrupted=interrupted,
                                  settings_source=args.settings_source, destination=args.destination,
                                  upstream=args.upstream, mandatory_repair=args.mandatory_repair,
-                                 evidence=args.f0_evidence, approve=args.approve)
+                                 evidence=args.f0_evidence, approve=args.approve,
+                                 recover_measurement=args.recover_measurement)
         elif name == "run" and (args.scope is not None or args.engineering_context is not None
                                 or args.settings_source is not None or args.destination is not None
                                 or args.upstream is not None or args.mandatory_repair is not None
-                                or args.f0_evidence is not None):
+                                or args.f0_evidence is not None or args.recover_measurement):
             hold("DIRECTED_CONFIG_INVALID", "--scope, --settings-source and target options require --target")
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, interrupted=interrupted, run_id=getattr(args, "run_id", None),

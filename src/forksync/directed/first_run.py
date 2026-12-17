@@ -43,25 +43,30 @@ def _invalid(code, message, next_action="supply the missing or unambiguous choic
 
 
 def resolve_target_commit(repository, value):
-    """Resolve an unambiguous local commit abbreviation and pin its full OID."""
+    """Resolve an unambiguous local commit abbreviation by object ID, never a same-named ref."""
     if not isinstance(value, str) or not TARGET_ABBREVIATION.fullmatch(value.strip()):
         _invalid("DIRECTED_TARGET_INVALID", "target must be a local hexadecimal commit abbreviation",
                  "supply an unambiguous local commit ID (not a branch name or HEAD)")
     text = value.strip().lower()
-    resolved = repository.run(["rev-parse", "--verify", "--end-of-options", text], allowed=(0, 1, 128))
-    if resolved.returncode != 0:
-        candidates = repository.run(["rev-parse", "--disambiguate=" + text], allowed=(0, 1)).stdout.decode().split()
-        if candidates:
-            _invalid("DIRECTED_TARGET_AMBIGUOUS",
-                     "target abbreviation is ambiguous: " + ", ".join(candidates),
-                     "supply a longer unambiguous local commit abbreviation")
-        _invalid("DIRECTED_TARGET_INVALID", "target is not an unambiguous local commit",
-                 "fetch or select an available local commit")
-    full = resolved.stdout.decode("ascii", "replace").strip()
-    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", full) or repository.object_type(full) != "commit":
-        _invalid("DIRECTED_TARGET_INVALID", "target does not identify a local commit",
+    matches = repository.run(["rev-parse", "--disambiguate=" + text], allowed=(0, 1)).stdout.decode().split()
+    objects = []
+    for candidate in matches:
+        candidate = candidate.strip().lower()
+        if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", candidate):
+            objects.append(candidate)
+    objects = list(dict.fromkeys(objects))
+    commits = [candidate for candidate in objects if repository.object_type(candidate) == "commit"]
+    if not objects:
+        _invalid("DIRECTED_TARGET_INVALID", "target is not a local commit object",
+                 "fetch or select an available local commit by object ID")
+    if len(objects) > 1:
+        _invalid("DIRECTED_TARGET_AMBIGUOUS",
+                 "target abbreviation is ambiguous among local objects: " + ", ".join(objects),
+                 "supply a longer unambiguous local commit abbreviation")
+    if len(commits) != 1:
+        _invalid("DIRECTED_TARGET_INVALID", "target does not identify a local commit object",
                  "supply an exact local commit ID")
-    return full
+    return commits[0]
 
 
 def merge_base_candidates(repository, fork, target):
@@ -251,19 +256,242 @@ def _new_evidence_record(store, fork, tree, recipe_sha, raw, exit_code, source):
     return record
 
 
-def _execute_measurement(store, lock, repository, fork, tree, environment, timeout, interrupted):
-    """Run the exact F0 native recipe with intent-before-effect and no replay."""
+
+def _group_absent(pid):
+    return type(pid) is int and pid > 0 and group_gone(pid)
+
+
+def _inspect_process(process):
+    if not isinstance(process, dict) or type(process.get("pid")) is not int:
+        return "unknown", "measurement process identity is unavailable"
+    pid = process["pid"]
+    try:
+        observed = observe_process(pid)
+    except ForksyncError as exc:
+        if _group_absent(pid):
+            return "gone", None
+        return "unknown", f"process identity unavailable ({getattr(exc, 'code', type(exc).__name__)}); process group may remain"
+    expected_start = process.get("process_start")
+    expected_uid = process.get("owner_uid")
+    expected_executable = process.get("executable")
+    if (expected_start is not None and observed.process_start == expected_start
+            and expected_uid is not None and observed.owner_uid == expected_uid):
+        # The prepared invocation may exec through /usr/bin/env before the
+        # recipe interpreter; stable process start and owner still bind it.
+        return "live", {
+            "pid": pid, "process_start": observed.process_start,
+            "owner_uid": observed.owner_uid, "executable": str(observed.executable_realpath),
+        }
+    if _group_absent(pid):
+        return "gone", None
+    return "unknown", "recorded PID is reused or its identity differs while its process group remains"
+
+
+def _measurement_log(record):
+    root = record.get("streams")
+    return str(Path(root) / "progress.log") if isinstance(root, str) else None
+
+
+def measurement_state(record, repository=None, *, live_lock_owner=None):
+    """Classify a retained measurement from durable receipt and current process evidence."""
+    status = record.get("status")
+    result = {
+        "effect_id": record.get("effect_id"), "status": status,
+        "log_path": record.get("progress_log") or _measurement_log(record),
+        "target": record.get("target"), "repository": record.get("repository"),
+        "commit": record.get("commit"), "tree": record.get("tree"),
+        "recipe_sha256": record.get("recipe_sha256"), "recoverable": False,
+    }
+    if status in {"completed", "not_started"}:
+        result["state"] = status
+        return result
+    process = record.get("process")
+    if status == "pending":
+        if live_lock_owner is not None:
+            result.update(state="starting", owner=live_lock_owner)
+        else:
+            result.update(state="lost",
+                          reason="measurement launch intent has no observed process or receipt")
+        return result
+    if status == "running":
+        kind, detail = _inspect_process(process)
+        if kind == "live":
+            result.update(state="live", process=detail)
+        elif kind == "gone":
+            result.update(state="lost",
+                          reason="measurement process ended without a durable receipt or exit observation")
+        else:
+            result.update(state="unknown_writer", reason=detail)
+        return result
+    if status == "incomplete":
+        receipt = record.get("receipt") if isinstance(record.get("receipt"), dict) else {}
+        reasons = []
+        kind, detail = _inspect_process(process)
+        if kind == "live":
+            reasons.append(f"recorded measurement process is still live (pid {detail.get('pid')})")
+        elif kind == "unknown":
+            reasons.append(detail)
+        elif process is None:
+            reasons.append("measurement process identity was not recorded")
+        if receipt.get("exit_observed") is not True or type(receipt.get("exit_code")) is not int:
+            reasons.append("measurement exit was not durably observed")
+        if receipt.get("safe_release") is not True:
+            reasons.append("exit, lane cleanup and workspace identity were not positively established")
+        groups = receipt.get("observed_lane_groups")
+        if not isinstance(groups, list):
+            reasons.append("observed lane groups were not retained")
+        else:
+            for pid in groups:
+                if not _group_absent(pid):
+                    reasons.append(f"observed lane group {pid} is still present or unknown")
+        if isinstance(process, dict) and type(process.get("pid")) is int and not _group_absent(process["pid"]):
+            reasons.append(f"measurement process group {process['pid']} is still present")
+        if repository is not None:
+            try:
+                current = repository.observe()
+                if not current.clean or identity(current.snapshot()) != receipt.get("workspace_after_sha256"):
+                    reasons.append("checkout workspace differs from the stopped measurement snapshot")
+                if receipt.get("git_after") != _git_identity(repository):
+                    reasons.append("repository refs or local configuration differ from the stopped measurement")
+            except (ForksyncError, OSError) as exc:
+                reasons.append(f"workspace identity cannot be verified ({getattr(exc, 'code', type(exc).__name__)})")
+        if reasons:
+            result.update(state="unknown_incomplete", recoverable=False,
+                          reason="; ".join(dict.fromkeys(reasons)))
+        else:
+            result.update(state="stopped_incomplete", recoverable=True)
+        result["receipt"] = receipt
+        return result
+    result.update(state="unknown_incomplete", recoverable=False,
+                  reason=f"unrecognized measurement state {status!r}")
+    return result
+
+
+def measurement_command(record):
+    command = "forksync directed run"
+    if isinstance(record.get("repository"), str) and record["repository"]:
+        command += f" --checkout {record['repository']}"
+    if isinstance(record.get("target"), str) and record["target"]:
+        command += f" --target {record['target']}"
+    return command + " --recover-measurement"
+
+
+def _measurement_history(store):
+    value = store.local_get("measurement_history")
+    if value is None:
+        return []
+    if (not isinstance(value, dict) or value.get("schema_version") != 1
+            or not isinstance(value.get("records"), list)):
+        hold("DIRECTED_MEASUREMENT_HISTORY_INVALID",
+             "retained measurement history is malformed",
+             "inspect retained measurement files before starting new work")
+    return list(value["records"])
+
+
+def archive_measurement(store, record, resolution):
+    """Preserve an old attempt in immutable local history before replacing its slot."""
+    history = _measurement_history(store)
+    history.append(dict(record, archived_at=time.time(), resolution=resolution))
+    store.local_set("measurement_history", {"schema_version": 1, "records": history})
+    store.local_delete("measurement")
+
+
+def _require_released_measurement(record, repository):
+    state = measurement_state(record, repository)
+    if state["state"] in {"live", "starting", "pending"}:
+        code = "DIRECTED_MEASUREMENT_ACTIVE" if state["state"] in {"live", "starting"} else "DIRECTED_MEASUREMENT_UNRESOLVED"
+        message = ("an F0 measurement is still running" if state["state"] in {"live", "starting"}
+                   else "an earlier F0 measurement launch has no reconciled outcome")
+        action = (f"wait for the foreground measurement to finish or press Ctrl+C once, then inspect directed status and {state['log_path']}"
+                  if state["state"] in {"live", "starting"} else
+                  f"inspect directed status and retained logs at {state['log_path']}; the ambiguous launch is not replayed")
+        hold(code, message, action)
+    if state["state"] in {"lost", "unknown_writer"}:
+        hold("DIRECTED_MEASUREMENT_UNRESOLVED",
+             f"an earlier F0 measurement outcome or writer is unknown: {state.get('reason')}",
+             f"keep the checkout exclusive and inspect directed status and retained logs at {state['log_path']}; no fresh attempt or replacement evidence is accepted")
+    if state["state"] == "unknown_incomplete":
+        hold("DIRECTED_MEASUREMENT_UNRESOLVED",
+             f"an earlier F0 measurement lacks positive release proof: {state.get('reason')}",
+             f"keep the checkout exclusive and inspect directed status and retained logs at {state['log_path']}; no fresh attempt or replacement --f0-evidence is accepted until cleanup is established")
+    return state
+
+
+def require_measurement_clear_for_mutation(store, repository, *, recover=False):
+    """Refuse explicit init/repeat mutations while a pre-batch measurement is unresolved."""
+    record = store.local_get("measurement")
+    if not isinstance(record, dict):
+        return
+    state = measurement_state(record, repository)
+    if state["state"] in {"completed", "not_started"}:
+        return
+    state = _require_released_measurement(record, repository)
+    if state["state"] == "stopped_incomplete":
+        if recover:
+            archive_measurement(store, record, "operator-authorized-fresh-attempt")
+            return
+        hold("DIRECTED_MEASUREMENT_INCOMPLETE",
+             "an earlier stopped pre-batch measurement needs explicit recovery before mutating the repository",
+             f"inspect retained logs at {state['log_path']}; rerun with --recover-measurement to authorize abandoning it, or resolve it with {measurement_command(record)}")
+
+
+def _reusable_measurement_receipt(record, fork, tree, recipe_sha):
+    if (record.get("commit"), record.get("tree"), record.get("recipe_sha256")) != (fork, tree, recipe_sha):
+        return None
+    receipt = record.get("receipt")
+    if not isinstance(receipt, dict):
+        return None
+    archive = receipt.get("archive")
+    if not isinstance(archive, dict) or not isinstance(archive.get("path"), str) or not isinstance(archive.get("sha256"), str):
+        return None
+    exit_code = receipt.get("exit_code")
+    if type(exit_code) is not int:
+        return None
+    raw = read_evidence(archive)
+    _verify_evidence_archive(raw, fork, tree, recipe_sha, expected_exit=exit_code)
+    return raw, exit_code
+
+
+class _MeasurementProgress:
+    def __init__(self, root, effect_id, interrupted):
+        self.path = root / "progress.log"
+        self.effect_id = effect_id
+        self.started = time.monotonic()
+        self.last = 0.0
+        self.tty = False
+        try:
+            self.tty = sys.stderr.isatty()
+        except (AttributeError, OSError, ValueError):
+            pass
+        self.interval = 2 if self.tty else 15
+        self(f"Measurement F0 | Ctrl+C to stop | {effect_id} | log {self.path}", permanent=True)
+
+    def __call__(self, message, *, permanent=False):
+        elapsed = time.monotonic() - self.started
+        line = f"+{elapsed:.1f}s {message}"
+        try:
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+            with os.fdopen(os.open(self.path, flags, 0o600), "a") as log:
+                log.write(f"{time.time():.3f} {line}\n")
+        except OSError:
+            pass
+        try:
+            if permanent or elapsed - self.last >= self.interval:
+                print(line, file=sys.stderr, flush=True)
+                self.last = elapsed
+        except (OSError, ValueError):
+            pass
+
+
+def _execute_measurement(store, lock, repository, fork, tree, environment, timeout, interrupted,
+                         *, target=None):
+    """Run the exact F0 native recipe with durable intent, observable progress and no replay."""
     prior = store.local_get("measurement")
-    if isinstance(prior, dict):
-        status = prior.get("status")
-        if status == "pending":
-            _invalid("DIRECTED_MEASUREMENT_UNRESOLVED",
-                     "an earlier F0 measurement has no reconciled outcome; it is never replayed",
-                     f"inspect the retained measurement at {prior.get('streams')} before explicit recovery")
-        if status == "incomplete":
-            _invalid("DIRECTED_MEASUREMENT_INCOMPLETE",
-                     "an earlier incomplete F0 measurement blocks migration",
-                     f"inspect the retained measurement at {prior.get('streams')}")
+    if isinstance(prior, dict) and prior.get("status") != "not_started":
+        _require_released_measurement(prior, repository)
+        if prior.get("status") == "completed":
+            hold("DIRECTED_MEASUREMENT_UNRESOLVED", "a completed measurement record already exists",
+                 "inspect directed status before starting another measurement")
     observation = repository.observe()
     if observation.head != fork or observation.tree != tree or not observation.clean or observation.branch is None:
         _invalid("DIRECTED_START_DIRTY", "F0 measurement requires a clean checkout at the accepted fork tip",
@@ -271,6 +499,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
     effect_id = uuid4().hex
     root = store.root / "local" / "measurements" / effect_id
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    progress = _MeasurementProgress(root, effect_id, interrupted)
     try:
         recipe = prepare_validation(repository.checkout, fork, root,
                                     {"recipe": RECIPE, "environment": environment, "timeout_seconds": timeout})
@@ -285,11 +514,14 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
         "effect_id": effect_id,
         "commit": fork,
         "tree": tree,
+        "target": target,
+        "repository": str(repository.checkout),
         "recipe_sha256": recipe["sha256"],
         "recipe_metadata_sha256": identity(recipe),
         "argv": recipe["argv"],
         "cwd": str(repository.checkout),
         "streams": str(root),
+        "progress_log": str(progress.path),
         "started_at": time.time(),
     }
     # Intent is durable before any external invocation. A lost outcome blocks
@@ -299,20 +531,25 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
     started = time.monotonic()
     code = None
     error = None
+    spawned = False
     child_gone = False
     lane_groups = []
     process = None
     child = None
+    last_size = 0
     try:
         with stdout_path.open("xb") as stdout, stderr_path.open("xb") as stderr:
             if interrupted():
-                record.update(status="not_started", error="measurement stopped before launch")
+                record.update(status="not_started", error="measurement stopped before launch",
+                              finished_at=time.time())
                 store.local_set("measurement", record)
+                progress("Measurement stopped before launch", permanent=True)
                 hold("DIRECTED_INTERRUPTED", "stopped before launching the F0 measurement",
                      "rerun directed run to approve and measure F0")
             child = subprocess.Popen(recipe["argv"], cwd=str(repository.checkout), stdin=subprocess.DEVNULL,
                                      stdout=stdout, stderr=stderr, start_new_session=True,
                                      pass_fds=(lock._fd,))
+            spawned = True
             process = {"pid": child.pid, "pgid": child.pid, "started_at": time.time()}
             try:
                 observed = observe_process(child.pid)
@@ -320,8 +557,9 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
                                executable=str(observed.executable_realpath))
             except ForksyncError:
                 pass
-            record.update(process=process)
+            record.update(status="running", process=process)
             store.local_set("measurement", record)
+            progress(f"Measurement running | pid {child.pid} | log {progress.path}")
             while True:
                 try:
                     code = child.wait(timeout=0.2)
@@ -329,8 +567,14 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
                         error = "measurement interrupted"
                     break
                 except subprocess.TimeoutExpired:
+                    size = (os.fstat(stdout.fileno()).st_size if not stdout.closed else 0) + \
+                           (os.fstat(stderr.fileno()).st_size if not stderr.closed else 0)
+                    if size != last_size or time.monotonic() - started >= progress.last + progress.interval:
+                        progress(f"Measurement waiting | pid {child.pid} | {size} bytes output | log {progress.path}")
+                        last_size = size
                     if interrupted() or time.monotonic() - started >= timeout:
                         error = "measurement interrupted" if interrupted() else "measurement timed out"
+                        progress(f"{error} | checking process and lane release", permanent=True)
                         try:
                             _, children = observe_process_family(child.pid)
                             lane_groups = [pid for pid in children if os.getpgid(pid) == pid]
@@ -345,8 +589,6 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
                             code = child.wait(timeout=5)
                         break
             child_gone = group_gone(child.pid)
-            if lane_groups is None or not all(group_gone(pid) for pid in lane_groups):
-                child_gone = False
     except ForksyncError:
         raise
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -356,6 +598,13 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
         git_after = _git_identity(repository)
     stdout_data = stdout_path.read_bytes() if stdout_path.exists() else b""
     stderr_data = stderr_path.read_bytes() if stderr_path.exists() else b""
+    workspace_preserved = (identity(before.snapshot()) == identity(after.snapshot()) and after.clean)
+    git_preserved = git_after == git_before
+    own_group_absent = bool(spawned and child_gone)
+    lanes_observed = lane_groups is not None
+    lanes_absent = bool(lanes_observed and all(_group_absent(pid) for pid in lane_groups))
+    safe_release = bool(spawned and type(code) is int and own_group_absent and lanes_absent
+                        and workspace_preserved and git_preserved)
     receipt = {
         "receipt_id": effect_id,
         "batch_id": "local-f0-measurement",
@@ -366,6 +615,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
         "argv": recipe["argv"],
         "cwd": str(repository.checkout),
         "exit_code": code,
+        "exit_observed": type(code) is int,
         "process": process,
         "stdout": _retain_artifact(store, stdout_data, "log"),
         "stderr": _retain_artifact(store, stderr_data, "log"),
@@ -373,21 +623,37 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
         "gaps": [],
         "execution_complete": False,
         "cleanup_verified": False,
+        "archive_cleanup_verified": False,
+        "process_cleanup_verified": safe_release,
+        "safe_release": safe_release,
+        "spawned": spawned,
+        "process_group_absent": own_group_absent,
+        "observed_lane_groups": lane_groups,
+        "lane_groups_observed": lanes_observed,
+        "lane_groups_absent": lanes_absent,
         "workspace_before_sha256": identity(before.snapshot()),
         "workspace_after_sha256": identity(after.snapshot()),
+        "workspace_preserved": workspace_preserved,
+        "git_before": git_before,
+        "git_after": git_after,
+        "git_preserved": git_preserved,
         "created_at": time.time(),
         "active_seconds": time.monotonic() - started,
-        "observed_lane_groups": lane_groups if error else [],
+        "progress_log": str(progress.path),
     }
     if error:
         receipt["gaps"].append(error)
-    if not child_gone or code is None:
+    if not own_group_absent or type(code) is not int:
         receipt["gaps"].append(error or "measurement exit or child cleanup is unknown")
-    if receipt["workspace_before_sha256"] != receipt["workspace_after_sha256"] or not after.clean:
+    if not lanes_observed:
+        receipt["gaps"].append("observed measurement lane inventory is unknown")
+    elif not lanes_absent:
+        receipt["gaps"].append("an observed measurement lane group remains")
+    if not workspace_preserved:
         receipt["gaps"].append("measurement did not preserve the exact workspace")
-    if git_after != git_before:
+    if not git_preserved:
         receipt["gaps"].append("measurement changed repository refs or local configuration")
-    evidence_clean = False
+    archive_clean = False
     archive_raw = None
     try:
         path, = stdout_data.decode().splitlines()
@@ -396,50 +662,59 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
         if isinstance(code, int):
             verified = extract_archive(archive_raw, fork, tree, recipe["sha256"], exit_code=code)
             receipt["gaps"].extend(verified["gaps"])
-            evidence_clean = verified["cleanup_verified"]
+            archive_clean = verified["cleanup_verified"]
+            receipt["archive_cleanup_verified"] = archive_clean
             receipt["execution_complete"] = verified["execution_complete"]
         else:
             receipt["gaps"].append("measurement has no durable child exit")
     except (OSError, ValueError) as exc:
         receipt["gaps"].append(f"measurement archive unavailable: {exc}")
-    receipt["cleanup_verified"] = bool(child_gone and evidence_clean and code is not None)
-    receipt["execution_complete"] = bool(receipt["execution_complete"] and not receipt["gaps"])
+    receipt["cleanup_verified"] = bool(archive_clean and safe_release)
+    receipt["execution_complete"] = bool(receipt["execution_complete"] and receipt["cleanup_verified"]
+                                         and not receipt["gaps"] and isinstance(code, int))
     receipt_ref = write_once(root / "receipt.json", canonical(receipt).encode())
-    store.local_set("measurement", dict(record, status="incomplete", receipt=receipt, receipt_ref=receipt_ref))
+    completed_record = None
+    if receipt["execution_complete"]:
+        source = {"kind": "measurement", "effect_id": effect_id, "path": str(root)}
+        evidence = _new_evidence_record(store, fork, tree, recipe["sha256"], archive_raw, code, source)
+        completed_record = dict(record, status="completed", process=process, receipt=receipt,
+                                receipt_ref=receipt_ref, finished_at=time.time(),
+                                result={"exit_code": code, "execution_complete": True,
+                                        "cleanup_verified": True, "safe_release": True})
+        store.local_set("measurement", completed_record)
+        progress(f"Measurement complete | exit {code} | cleanup verified | log {progress.path}", permanent=True)
+        return evidence, code
+    record.update(status="incomplete", process=process, receipt=receipt, receipt_ref=receipt_ref,
+                  finished_at=time.time(), safe_release=safe_release)
+    store.local_set("measurement", record)
+    if error:
+        progress(f"Measurement incomplete | {error} | exit {code} | safe_release={safe_release} | log {progress.path}",
+                 permanent=True)
+    else:
+        progress(f"Measurement incomplete | exit {code} | safe_release={safe_release} | log {progress.path}",
+                 permanent=True)
     if interrupted() or error == "measurement interrupted":
+        action = (f"inspect retained logs at {progress.path}; rerun {measurement_command(record)} to authorize a fresh attempt after the stopped measurement"
+                  if safe_release else
+                  f"keep the checkout exclusive and inspect retained logs at {progress.path}; no fresh attempt or replacement evidence is accepted while process, lane cleanup or workspace proof is unknown")
         hold("DIRECTED_MEASUREMENT_INTERRUPTED",
-             "the F0 measurement was interrupted before a complete verified receipt",
-             f"inspect the retained measurement at {root}; an incomplete measurement blocks migration and is not replayed")
-    if not (receipt["execution_complete"] and receipt["cleanup_verified"] and not receipt["gaps"]
-            and isinstance(code, int)):
-        detail = "; ".join(receipt["gaps"][:3]) or "measurement execution or cleanup is incomplete"
+             "the F0 measurement was interrupted before a complete verified receipt", action)
+    detail = "; ".join(receipt["gaps"][:3]) or "measurement execution or cleanup is incomplete"
+    if safe_release:
         hold("DIRECTED_F0_INCOMPLETE",
              f"the F0 measurement did not produce a complete verified receipt: {detail}",
-             f"inspect retained logs and archive at {root}; an incomplete measurement blocks migration and is never replayed")
-    source = {"kind": "measurement", "effect_id": effect_id, "path": str(root)}
-    evidence = _new_evidence_record(store, fork, tree, recipe["sha256"], archive_raw, code, source)
-    store.local_set("measurement", dict(record, status="completed", receipt=receipt, receipt_ref=receipt_ref,
-                                        result={"exit_code": code, "execution_complete": True,
-                                                "cleanup_verified": True}))
-    return evidence, code
+             f"inspect retained logs at {progress.path}; authorize a fresh attempt with {measurement_command(record)}, or supply a verified exact --f0-evidence ZIP")
+    hold("DIRECTED_MEASUREMENT_UNRESOLVED",
+         f"the F0 measurement is incomplete and writer release is not positively established: {detail}",
+         f"keep the checkout exclusive and inspect retained logs at {progress.path}; no fresh attempt or replacement evidence is accepted until cleanup is proven")
 
 
 def prepare_first_run(repository, store, lock, *, target, scope=None, settings_source=None,
                       destination=None, upstream=None, mandatory_repair=None, approve=False,
-                      evidence=None, interrupted=lambda: False):
-    """Discover inputs, obtain approval, retain settings/evidence and build config."""
+                      evidence=None, recover_measurement=False, interrupted=lambda: False):
+    """Discover inputs, obtain approval, recover/retain evidence and build validated config."""
     if store.batch() is not None:
         hold("DIRECTED_BATCH_EXISTS", "an existing directed batch needs reconciliation", "use directed status or resume")
-    previous_measurement = store.local_get("measurement")
-    if isinstance(previous_measurement, dict):
-        if previous_measurement.get("status") == "pending":
-            hold("DIRECTED_MEASUREMENT_UNRESOLVED",
-                 "an earlier F0 measurement has no reconciled outcome; it is never replayed",
-                 f"inspect the retained measurement at {previous_measurement.get('streams')} before explicit recovery")
-        if previous_measurement.get("status") == "incomplete":
-            hold("DIRECTED_MEASUREMENT_INCOMPLETE",
-                 "an earlier incomplete F0 measurement blocks migration",
-                 f"inspect the retained measurement at {previous_measurement.get('streams')}")
     observation = repository.observe()
     if observation.branch is None:
         _invalid("DIRECTED_SOURCE_BRANCH_REQUIRED", "the prepared fork must be on a local source branch",
@@ -535,11 +810,21 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
                  "prepare the tracked native recipe at the prepared fork tip")
     recipe_sha = recipe_plan["sha256"]
 
-    explicit_path = evidence
+    previous_measurement = store.local_get("measurement")
+    if not isinstance(previous_measurement, dict):
+        previous_measurement = None
+    stopped_incomplete = None
+    if previous_measurement is not None:
+        mstate = measurement_state(previous_measurement, repository)
+        if mstate["state"] in {"pending", "starting", "lost", "live", "unknown_writer", "unknown_incomplete"}:
+            _require_released_measurement(previous_measurement, repository)
+        if mstate["state"] == "stopped_incomplete":
+            stopped_incomplete = previous_measurement
+
     explicit_evidence = None
-    if explicit_path is not None:
+    if evidence is not None:
         try:
-            candidate = Path(explicit_path).expanduser()
+            candidate = Path(evidence).expanduser()
             if not candidate.is_absolute():
                 candidate = Path.cwd() / candidate
             resolved = candidate.resolve(strict=True)
@@ -555,6 +840,37 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     local_evidence = None
     if explicit_evidence is None:
         local_evidence = _lookup_local_evidence(store, fork, tree, recipe_sha)
+
+    recovery_plan = None
+    measurement_resolution = None
+    reusable_payload = None
+    if stopped_incomplete is not None:
+        prior_log = measurement_state(stopped_incomplete, repository).get("log_path")
+        if explicit_evidence is not None:
+            recovery_plan = {"action": "external-verified-evidence", "prior_effect_id": stopped_incomplete.get("effect_id"),
+                             "prior_log": prior_log}
+            measurement_resolution = "superseded-by-verified-f0-evidence"
+        elif local_evidence is not None:
+            recovery_plan = {"action": "retained-verified-evidence", "prior_effect_id": stopped_incomplete.get("effect_id"),
+                             "prior_log": prior_log}
+            measurement_resolution = "superseded-by-retained-f0-evidence"
+        else:
+            reusable_payload = _reusable_measurement_receipt(stopped_incomplete, fork, tree, recipe_sha)
+            if reusable_payload is not None:
+                recovery_plan = {"action": "reused-complete-receipt", "prior_effect_id": stopped_incomplete.get("effect_id"),
+                                 "prior_log": prior_log}
+                measurement_resolution = "reused-verified-measurement-receipt"
+            elif recover_measurement:
+                recovery_plan = {"action": "fresh-attempt", "prior_effect_id": stopped_incomplete.get("effect_id"),
+                                 "prior_log": prior_log}
+                measurement_resolution = "operator-authorized-fresh-attempt"
+            else:
+                retry_command = (f"forksync directed run --checkout {repository.checkout} "
+                                 f"--target {target} --recover-measurement")
+                hold("DIRECTED_MEASUREMENT_INCOMPLETE",
+                     "an earlier stopped F0 measurement needs explicit operator recovery before migration",
+                     f"inspect retained logs at {prior_log}; rerun with {retry_command} to authorize a fresh attempt, or supply a verified exact --f0-evidence ZIP")
+
     if explicit_evidence is not None:
         evidence_info = {"reused": True, "source": explicit_evidence["source"], "commit": fork, "tree": tree,
                          "recipe_sha256": recipe_sha, "exit_code": explicit_evidence["exit_code"],
@@ -567,11 +883,21 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
                          "execution_complete": True, "cleanup_verified": True,
                          "archive": record["archive"]}
         known_exit = record["exit_code"]
+    elif reusable_payload is not None:
+        raw, exit_code = reusable_payload
+        evidence_info = {"reused": True,
+                         "source": {"kind": "measurement-recovery", "effect_id": stopped_incomplete.get("effect_id")},
+                         "commit": fork, "tree": tree, "recipe_sha256": recipe_sha,
+                         "exit_code": exit_code, "execution_complete": True, "cleanup_verified": True}
+        known_exit = exit_code
     else:
         evidence_info = {"reused": False, "measurement_required": True, "commit": fork, "tree": tree,
                          "recipe": RECIPE, "recipe_sha256": recipe_sha,
-                         "environment": env, "timeout_seconds": timeout}
+                         "environment": env, "timeout_seconds": timeout,
+                         "log_directory": str(store.root / "local" / "measurements")}
         known_exit = None
+    if recovery_plan is not None:
+        evidence_info["recovery"] = recovery_plan
     if known_exit is not None and known_exit != 0 and not (mandatory_repair and mandatory_repair.strip()):
         _invalid("DIRECTED_F0_REPAIR_REQUIRED",
                  f"the verified F0 evidence has exit {known_exit}; it requires an explicit named mandatory repair under FR-011",
@@ -618,20 +944,48 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     if interrupted():
         hold("DIRECTED_INTERRUPTED", "stopped before starting the first update", "rerun directed run to approve and start")
     remember_settings(store, settings)
-    if explicit_evidence is not None:
-        record = _new_evidence_record(store, fork, tree, recipe_sha, explicit_evidence["raw"],
-                                      explicit_evidence["exit_code"], explicit_evidence["source"])
-        evidence_record, exit_code = record, explicit_evidence["exit_code"]
+    if stopped_incomplete is not None:
+        if reusable_payload is not None:
+            raw, exit_code = reusable_payload
+            evidence_record = _new_evidence_record(
+                store, fork, tree, recipe_sha, raw, exit_code,
+                {"kind": "measurement-recovery", "effect_id": stopped_incomplete.get("effect_id")})
+            evidence_record_exit = exit_code
+        elif explicit_evidence is not None:
+            evidence_record = _new_evidence_record(store, fork, tree, recipe_sha, explicit_evidence["raw"],
+                                                   explicit_evidence["exit_code"], explicit_evidence["source"])
+            evidence_record_exit = explicit_evidence["exit_code"]
+        elif local_evidence is not None:
+            evidence_record, _ = local_evidence
+            evidence_record_exit = evidence_record["exit_code"]
+        else:
+            evidence_record = None
+            evidence_record_exit = None
+        archive_measurement(store, stopped_incomplete, measurement_resolution)
+    elif explicit_evidence is not None:
+        evidence_record = _new_evidence_record(store, fork, tree, recipe_sha, explicit_evidence["raw"],
+                                               explicit_evidence["exit_code"], explicit_evidence["source"])
+        evidence_record_exit = explicit_evidence["exit_code"]
     elif local_evidence is not None:
-        record, _ = local_evidence
-        evidence_record, exit_code = record, record["exit_code"]
+        evidence_record, _ = local_evidence
+        evidence_record_exit = evidence_record["exit_code"]
     else:
+        evidence_record = None
+        evidence_record_exit = None
+        if previous_measurement is not None and previous_measurement.get("status") == "not_started":
+            archive_measurement(store, previous_measurement, "abandoned-not-started")
+        elif previous_measurement is not None and previous_measurement.get("status") == "completed":
+            hold("DIRECTED_EVIDENCE_INVALID", "the completed measurement has no reusable retained evidence",
+                 "inspect retained measurement files before starting another update")
+    if evidence_record is None:
         evidence_record, exit_code = _execute_measurement(
-            store, lock, repository, fork, tree, env, timeout, interrupted)
+            store, lock, repository, fork, tree, env, timeout, interrupted, target=target)
         if exit_code != 0 and not (mandatory_repair and mandatory_repair.strip()):
             _invalid("DIRECTED_F0_REPAIR_REQUIRED",
                      f"the measured F0 receipt has exit {exit_code}; it requires an explicit named mandatory repair under FR-011",
                      "rerun with --mandatory-repair TEXT naming the mandatory F0 defect (no automatic waiver)")
+    else:
+        exit_code = evidence_record_exit
     if interrupted():
         hold("DIRECTED_INTERRUPTED", "stopped before creating the directed batch",
              "rerun directed run; retained settings and verified F0 evidence will be reused")
@@ -681,4 +1035,4 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         hold("DIRECTED_CONFIG_INVALID", exc.message, exc.next_action)
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
         _invalid("DIRECTED_CONFIG_INVALID", str(exc))
-    return DirectedConfig(data, None, True)
+    return DirectedConfig(data, None, True, approved_runtime_files=settings["config_files"])

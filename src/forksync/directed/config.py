@@ -114,6 +114,7 @@ class DirectedConfig:
     data: dict
     repeat_from: str | None = None
     internal_config: bool = False
+    approved_runtime_files: dict | None = None
 
     @property
     def limits(self):
@@ -345,8 +346,17 @@ def freeze(config, repository, path, *, store=None):
             raise ValueError(f"{role} instructions did not match their frozen digest")
         instructions[role] = write_once(path / name, data)
     runtime_files = {}
+    approved_files = getattr(config, "approved_runtime_files", None)
+    if approved_files is not None and (
+            not isinstance(approved_files, dict)
+            or set(runtime["config_files"]) != set(approved_files)):
+        raise ValueError("approved runtime configuration file set changed before freeze")
     for name in runtime["config_files"]:
         data = protected_bytes(Path(runtime["config_dir"]) / name)
+        checksum = digest(data)
+        if approved_files is not None and approved_files.get(name) != checksum:
+            raise ValueError(f"approved runtime configuration file changed before freeze: {name}")
+        # The exact bytes checked here are the only bytes retained for dispatch.
         runtime_files[name] = write_once(path / "runtime-config" / name, data)
     references = {}
     reference_sources = set()

@@ -318,5 +318,9 @@ class DirectedStore:
             self.db.execute("INSERT INTO local_state VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
                             (key, canonical(value)))
 
+    def local_delete(self, key):
+        with self.transaction():
+            self.db.execute("DELETE FROM local_state WHERE key=?", (key,))
+
     def receipt(self, batch_id, data, suffix="json"):
         return write_once(self.root / "receipts" / batch_id / f"{digest(data)}.{suffix}", data)
