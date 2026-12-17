@@ -167,7 +167,7 @@ def _read_prompt_line(prompt):
         return ""
 
 
-DEFAULT_MODEL = "opencode-go/muse-ember-1.1-free#max"
+DEFAULT_MODEL = "opencode-go/muse-ember-1.1#max"
 
 
 def default_opencode(repository):

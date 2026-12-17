@@ -129,7 +129,8 @@ class FirstRunTests(unittest.TestCase):
                 self.assertNotIn(str(obsolete), plan)
                 self.assertNotIn(str(installed), plan)
                 self.assertIn(profile["database"], plan)
-                self.assertIn("muse-ember-1.1-free", plan)
+                self.assertIn("OpenCode model for build and plan [opencode-go/muse-ember-1.1#max]", plan)
+                self.assertNotIn("muse-ember-1.1-free", plan)
                 self.assertEqual(f.native.calls, [])
                 self.assertTrue(ref_absent(f, "forksync/first-10"))
                 with store(f) as journal:
@@ -146,6 +147,10 @@ class FirstRunTests(unittest.TestCase):
                     self.assertEqual(runtime["config_files"], [])
                     self.assertEqual(runtime["implement"]["agent"], "build")
                     self.assertEqual(runtime["accept"]["agent"], "plan")
+                    for role in ("implement", "accept"):
+                        self.assertEqual(runtime[role]["provider_id"], "opencode-go")
+                        self.assertEqual(runtime[role]["model_id"], "muse-ember-1.1")
+                        self.assertEqual(runtime[role]["variant"], "max")
                 f.native.steps.extend([implement, review])
                 code, repeated, _ = run_cli(["run", "--target", f.target[:10], "--yes"],
                                             cwd=clone, with_checkout=False)
