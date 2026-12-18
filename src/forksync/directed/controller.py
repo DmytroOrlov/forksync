@@ -57,13 +57,15 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
         if destination is not None and destination != latest_config["destination_branch"]:
             hold("DIRECTED_DESTINATION_CHANGED",
                  "an accepted-pair update keeps the recorded destination branch",
-                 "use an explicit directed configuration to change the destination")
+                 "keep the recorded destination, or start a fresh clone of the desired fork branch "
+                 "with --settings-source pointing to this checkout")
         if upstream is not None:
             selected_upstream = resolve_target_commit(repository, upstream)
             if selected_upstream != accepted["accepted_upstream"]:
                 hold("DIRECTED_UPSTREAM_CHANGED",
                      "an accepted-pair update cannot rebind the recorded accepted upstream",
-                     "use an explicit directed configuration or select the recorded accepted pair")
+                     "select the recorded accepted upstream, or start a fresh clone of the intended fork branch "
+                     "with --settings-source pointing to this checkout")
         if evidence is not None:
             hold("DIRECTED_EVIDENCE_CHANGED",
                  "an accepted-pair update uses the recorded accepted validation receipt; --f0-evidence is not accepted",
@@ -78,11 +80,15 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
             effective_scope = _mandatory_repair_text(effective_scope, mandatory_repair)
         config = DirectedConfig.repeat(repository, store, accepted, latest, full_target, effective_scope)
         observation = repository.observe()
-        if (observation.branch is None or observation.head != config.data["accepted_fork"]
-                or not observation.clean):
+        if observation.branch is None or not observation.clean:
             hold("DIRECTED_START_DIRTY",
                  "the accepted-pair update requires a clean checkout at the recorded accepted fork",
-                 "check out the exact accepted fork without local changes before retrying")
+                 "preserve any local changes and check out the exact accepted fork on a local branch before retrying")
+        if observation.head != config.data["accepted_fork"]:
+            hold("DIRECTED_START_DIRTY",
+                 "the clean source branch differs from the recorded accepted fork",
+                 "for a new product-commit baseline, start a fresh clone of this branch with --settings-source "
+                 "pointing to this checkout; otherwise check out the recorded accepted fork")
         from .settings import (load_source, local_settings, remember_settings,
                                same_settings, settings_core_from_config)
         retained = local_settings(store, repository)

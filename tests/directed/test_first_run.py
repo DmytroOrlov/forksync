@@ -1309,6 +1309,9 @@ sys.stdin.buffer.read()
                         cwd=f.repository.path, with_checkout=False)
                     self.assertEqual(code, 3, refused)
                     self.assertEqual(refused["blocker"]["code"], code_name)
+                    if code_name in {"DIRECTED_DESTINATION_CHANGED", "DIRECTED_UPSTREAM_CHANGED"}:
+                        self.assertIn("fresh clone", refused["blocker"]["next_action"])
+                        self.assertIn("--settings-source", refused["blocker"]["next_action"])
                     self.assertEqual(f.repository.text("show-ref"), refs)
                     self.assertEqual(f.native.calls, calls)
                     self.assertEqual(f.batch()["batch_id"], accepted_batch["batch_id"])
@@ -1329,6 +1332,56 @@ sys.stdin.buffer.read()
                              f.target)
             self.assertTrue(ref_absent(f, "forksync/other"))
             self.assertEqual(len(f.native.calls), len(calls) + 3)
+
+    def test_product_commits_start_a_new_baseline_without_rebinding_acceptance(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            original = f.repository.path
+            f.native.steps.extend([implement, readiness, review])
+            code, first, _ = run_cli(
+                ["run", "--target", f.endpoint, "--settings-source", str(f.config_path), "--yes"],
+                cwd=original, with_checkout=False)
+            self.assertEqual(code, 0, first)
+            accepted_batch = f.batch()
+            with store(f) as journal:
+                accepted = journal.accepted(accepted_batch["project_id"])
+
+            f.repository.switch("product", create_from=first["accepted_fork"])
+            f.repository.write("product.txt", b"new product behavior\n")
+            product = f.repository.commit("New product behavior")
+            refs = f.repository.text("show-ref")
+            calls = list(f.native.calls)
+            code, refused, _ = run_cli(["run", "--target", f.target, "--yes"],
+                                       cwd=original, with_checkout=False)
+            self.assertEqual((code, refused["blocker"]["code"]), (3, "DIRECTED_START_DIRTY"))
+            self.assertIn("fresh clone of this branch", refused["blocker"]["next_action"])
+            self.assertIn("--settings-source", refused["blocker"]["next_action"])
+            self.assertEqual(f.repository.text("show-ref"), refs)
+            self.assertEqual(f.native.calls, calls)
+            self.assertEqual(f.batch()["batch_id"], accepted_batch["batch_id"])
+
+            clone = f.root / "next-maintenance"
+            f.repository.git("clone", "--no-hardlinks", "--branch", "product", str(original), str(clone))
+            f.repository.path = clone
+            try:
+                f.native.steps.extend([implement, readiness, review])
+                code, second, _ = run_cli(
+                    ["run", "--target", f.target, "--upstream", f.endpoint,
+                     "--destination", "forksync/next", "--settings-source", str(original), "--yes"],
+                    cwd=clone, with_checkout=False)
+                self.assertEqual(code, 0, second)
+                self.assertEqual(second["accepted_upstream"], f.target)
+                self.assertEqual(f.repository.rev_parse(second["accepted_fork"] + "^"), f.target)
+                self.assertEqual(second["f0_qualification"]["commit"], product)
+                self.assertEqual(second["f0_qualification"]["status"], "unmeasured")
+                self.assertEqual(second["consumption"]["validation_runs"], 1)
+                self.assertEqual(f.batch()["authority"]["references"], {})
+                self.assertEqual((clone / "product.txt").read_bytes(), b"new product behavior\n")
+                self.assertEqual(f.repository.rev_parse("refs/heads/product"), product)
+            finally:
+                f.repository.path = original
+            self.assertEqual(f.repository.text("show-ref"), refs)
+            with store(f) as journal:
+                self.assertEqual(journal.accepted(accepted_batch["project_id"]), accepted)
 
     def test_target_resolves_commit_object_id_not_same_named_ref(self):
         with DirectedFixture(conflict=False, skip=True) as f:

@@ -247,9 +247,13 @@ true"""
             self.assertEqual(len({call["sessionID"] for call in fixture.native.calls}), 3)
             for turn in fixture.batch()["details"]["turns"]:
                 prompt = read_evidence(turn["prompt"]).decode()
-                for phrase in ("whole selected update", "trusted keyboard", "negative control",
-                               "affected native lane", "lane exit 1", "shell exit 0"):
+                # New instructions keep the transferable evidence principle without
+                # prescribing a historical OpenCode-specific keyboard investigation.
+                for phrase in ("whole selected update", "discriminating witness", "negative control",
+                               "affected native lane", "shell exit covers only the surrounding invocation"):
                     self.assertIn(phrase, prompt)
+                frozen = fixture.batch()["authority"]["instructions"][turn["role"]]
+                self.assertTrue(prompt.startswith(read_evidence(frozen).decode()))
 
     def test_live_status_is_read_only_and_scoped_to_pending_prompt(self):
         with DirectedFixture() as fixture:

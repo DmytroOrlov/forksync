@@ -270,7 +270,7 @@ Read `forksync directed status --checkout "$checkout" --json`. Confirm the exact
 forksync directed retire --checkout "$checkout" --run-id "$batch_id" --reason "$operator_reason" --json
 ```
 
-If retirement is pending, reconcile the reported blocker and repeat that exact command. Preserve unknown files and all refs. A stop request alone cannot prove shutdown. Check for `retired/done` and the recorded reason before separately authorizing init. Init keeps the same project, destination and U0/F0, even if no accepted row exists. Omit instruction overrides to use IMPLEMENT v4 and ACCEPT v3. No model, validation or promotion runs during retirement.
+If retirement is pending, reconcile the reported blocker and repeat that exact command. Preserve unknown files and all refs. A stop request alone cannot prove shutdown. Check for `retired/done` and the recorded reason before separately authorizing init. Init keeps the same project, destination and U0/F0, even if no accepted row exists. Omit instruction overrides to use IMPLEMENT v5 and ACCEPT v4. No model, validation or promotion runs during retirement.
 
 ## C. First real migration (product usefulness, SC-005)
 ### Repeat maintenance
@@ -284,6 +284,48 @@ forksync directed run --target "$TARGET"
 The controller reuses the accepted delivery's exact green receipt, effective authorized models, profile, configuration and limits. It reloads tracked knowledge and the recipe at the accepted fork. A later retired experiment cannot supply a different baseline. No external JSON, previous settings source or separate init is needed.
 
 For existing automation, an explicit nonempty `--scope` on a repeat authorizes that scope without another prompt. Use `--mandatory-repair` to include specific required work and `--engineering-context` for supporting evidence. The target path rejects destination changes, upstream rebinding, `--measure-f0` and alternate F0 archives on repeats. Repeat updates already avoid a second full F0 run by reusing the preceding green final receipt; the new deferral saves time for a first-use checkout without such a receipt. Changed settings or an exceptional policy require the explicit workflow within the recorded pair and destination constraints.
+
+### Next update after product commits
+
+Reuse the delivered fork as a real development base. The [accepted ten-commit update](research.md#accepted-ten-commit-update-2026-12-18) has accepted fork `c6b8f73543c45938ebbc07257be615aa2c3166f6` and upstream `2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491`. Its receipt qualifies that exact tree.
+
+In the development repository, create a product branch from the delivered `forksync/first-10` branch (the operator already pushed it to this local repository).
+
+```sh
+git -C "$HOME/git/opencode" switch -c product/next forksync/first-10
+```
+
+Develop, test and commit the wanted product changes there. Keep the fork contract, keepers, seams, constitution and validation authority aligned with those changes, including the actual native recipe. The old accepted branch and its journal need no mutation. After committing the product changes, run the following block. Enter a wanted upstream commit ID from the newer upstream history. The target must be a strict descendant of the accepted upstream and available locally or through the source repository/upstream.
+
+```sh
+(
+  set -e
+  fs="$HOME/git/forksync"
+  source_repo="$HOME/git/opencode"
+  branch=product/next
+  base=2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491
+  printf 'Next upstream target (commit ID): '
+  read -r target
+  test -n "$target"
+  git -C "$fs" pull --ff-only
+  checkout=$(mktemp -d "$HOME/git/forksync-opencode-next.XXXXXX")
+  git clone --no-hardlinks --branch "$branch" "$source_repo" "$checkout"
+  cd "$checkout"
+  git cat-file -e "$target^{commit}" 2>/dev/null ||
+    git fetch --no-tags --no-write-fetch-head --no-recurse-submodules "$source_repo" "$target" ||
+    git fetch --no-tags --no-write-fetch-head --no-recurse-submodules https://github.com/anomalyco/opencode.git "$target"
+  target=$(git rev-parse --verify "$target^{commit}")
+  test "$target" != "$base"
+  test "$(git merge-base --all HEAD "$target")" = "$base"
+  printf 'Maintenance checkout %s; product F0 %s\n' "$checkout" "$(git rev-parse HEAD)"
+  "$fs/.venv/bin/forksync" directed run --target "$target" --upstream "$base" \
+    --destination forksync/next --settings-source "$HOME/git/forksync-opencode"
+)
+```
+
+Approve only if U0 is the previous endpoint, F0 is the committed product tip, E=T is the new target, and the runtime, roles, recipe and scope are correct. The settings import carries executable, model, environment and limit choices, not accepted history or qualification. Retain the two useful project-specific lessons from the [review](opencode-first-10.md#accepted-update-review) in the product branch’s tracked seams when applicable, or supply the note with `--engineering-context "$fs/specs/001-directed-maintenance/opencode-first-10.md"` in the launch block as attributed evidence. If the old executable/configuration changed, select current trusted settings interactively instead of importing stale settings. The new F0 is unmeasured by default; choose `--measure-f0` when a new baseline measurement is materially useful. The exact final candidate still requires the complete green native profile and final ACCEPT. On success, push the new destination back to the development repository if wanted. Continue using the same accepted pair in the old maintenance journal only when the checkout is at its exact recorded accepted fork.
+
+The same workflow applies if you reorganize the fork delta into product commits: preserve the intended fork behavior and verify the actual common base and resulting F0 before the new run. The old acceptance cannot certify a changed tree. If the common base differs, choose the actual verified one rather than asserting the previous endpoint.
 
 ### Choosing the first independent update
 
