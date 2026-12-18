@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from forksync.directed import controller
-from tests.support.directed_fixture import CASE_IDENTITIES, DirectedFixture, review
+from tests.support.directed_fixture import CASE_IDENTITIES, DirectedFixture, readiness, review
 
 ASSESSMENT = ("Observed failures match the applicable executed reference evidence; "
               "frozen policy permits this inherited red and required behavior remains established.")
@@ -53,7 +53,7 @@ class ValidationGateTests(unittest.TestCase):
             fixture.write_profile(failures=[first])
             self.assertEqual(fixture.command("init")[0], 1)
 
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             code, rejected = fixture.command("run")
 
             self.assertEqual(code, 3, rejected)
@@ -70,7 +70,7 @@ class ValidationGateTests(unittest.TestCase):
             self.assertNotEqual(fixture.destination(), fixture.f0)
             self.assertEqual(accepted["last_validation"]["receipt_id"], receipt)
             self.assertEqual(accepted["consumption"]["validation_runs"], 1)
-            self.assertEqual(len(fixture.native.calls), 2)
+            self.assertEqual(len(fixture.native.calls), 3)
 
     def test_complete_red_requires_policy_reference_and_assessment(self):
         first, second, _ = CASE_IDENTITIES
@@ -90,11 +90,18 @@ class ValidationGateTests(unittest.TestCase):
                 policy = fixture.config["validation"]["policy"]
                 policy["reference_receipts"] = [ref for ref in policy["reference_receipts"] if ref["id"] == "f0"]
                 fixture.write_config()
+                # The scripted reviewer deliberately misclassifies a different
+                # failing case here. The gate checks authority and attribution.
+                # The next test exercises a reviewer who detects the difference.
                 fixture.write_profile(failures=[second])
                 self.assertEqual(fixture.command("init")[0], 1)
                 self.assertEqual(set(fixture.batch()["authority"]["references"]), {"f0"})
-                fixture.native.steps.append(
-                    lambda state: review(state, validation_assessment=assessment))
+
+                def assess(state):
+                    self.assertIs(state["allow_inherited_preexisting"], allow)
+                    return review(state, validation_assessment=assessment)
+
+                fixture.native.steps.extend([readiness, assess])
                 code, result = fixture.command("run")
                 self.assertEqual(code, 0 if blocker is None else 3, result)
                 if blocker:
@@ -112,7 +119,31 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertEqual(status_code, 0, status)
                 self.assertEqual(status["last_validation"]["exit_code"], 1)
 
-    def test_incomplete_execution_is_not_eligible_for_review(self):
+    def test_final_reviewer_can_block_unrelated_red_despite_identical_failure_counts(self):
+        from zipfile import ZipFile
+
+        first, second, _ = CASE_IDENTITIES
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.reference(first)
+            fixture.write_profile(failures=[second])
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def compare(state):
+                self.assertEqual(state["review_purpose"], "final")
+                with (ZipFile(state["reference_evidence"]["f0"]["archive"]) as baseline,
+                      ZipFile(state["latest_validation"]["raw_receipt_ref"]) as candidate):
+                    self.assertIn(b"(fail) first", baseline.read("logs/unit.log"))
+                    self.assertIn(b"(fail) second", candidate.read("logs/unit.log"))
+                return review(state, verdict="hold", validation_assessment="Only the first case failed on F0.")
+
+            fixture.native.steps.extend([readiness, compare])
+            code, held = fixture.command("run")
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_ACCEPT_HOLD")
+            self.assertEqual(held["consumption"]["validation_runs"], 1)
+            self.assertEqual(fixture.destination(), fixture.f0)
+
+    def test_incomplete_execution_is_not_eligible_for_final_review(self):
         for patches in (
             {"receipt_patch": {"status": "HOLD", "error": "setup failed"}},
             {"receipt_patch": {"pending": ["unit"]}},
@@ -128,6 +159,7 @@ class ValidationGateTests(unittest.TestCase):
             with self.subTest(patches=patches), DirectedFixture(conflict=False, skip=True) as fixture:
                 fixture.write_profile(**patches)
                 self.assertEqual(fixture.command("init")[0], 1)
+                fixture.native.steps.append(readiness)
                 code, result = fixture.command("run")
                 self.assertEqual(code, 3, result)
                 receipt_patch = patches.get("receipt_patch", {})
@@ -142,11 +174,12 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertTrue(result["last_validation"]["gaps"])
                 if unknown:
                     self.assertEqual(result["pending_effect"]["kind"], "validation")
-                self.assertFalse(fixture.native.calls)
+                self.assertEqual(len(fixture.native.calls), 1)
 
     def test_lost_exit_never_runs_validation_again_or_moves_destination(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(readiness)
             execute = controller.execute_recipe
 
             def lost_exit(*args):
@@ -180,6 +213,7 @@ class ValidationGateTests(unittest.TestCase):
                                        pending=["browser", "browser-inventory" if scenario == "overlap" else "later"]),
                     actual_exit=1, trace=("[unknown] starting\n" if scenario == "unpaired" else "") + trace)
                 self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(readiness)
                 with patch.object(controller, "reconcile_validation_stop", return_value=False):
                     code, held = f.command("run")
                 self.assertEqual(code, 3, held)
@@ -196,18 +230,19 @@ class ValidationGateTests(unittest.TestCase):
                     f.write_profile()
                     return implement(state, changes={"feature.txt": b"repaired"})
 
-                f.native.steps.extend([repair, review])
+                f.native.steps.extend([repair, readiness, review])
                 code, result = f.command("resume")
                 if scenario == "reconcile":
                     self.assertEqual(code, 0, result)
                     self.assertEqual(result["consumption"]["validation_runs"], 2)
-                    self.assertEqual([t["role"] for t in f.batch()["details"]["turns"]], ["implement", "accept"])
+                    self.assertEqual([t["purpose"] for t in f.batch()["details"]["turns"]],
+                                     ["readiness", "implement", "readiness", "final"])
                     self.assertNotEqual(result["last_validation"]["candidate_tree"], prior["candidate_tree"])
                 else:
                     self.assertEqual(code, 3, result)
                     self.assertEqual(result["pending_effect"], held["pending_effect"])
                     self.assertEqual(result["last_validation"], prior)
-                    self.assertFalse(f.native.calls)
+                    self.assertEqual(len(f.native.calls), 1)
 
     def test_generated_drift_recovers_only_a_proven_stop_before_the_next_command(self):
         from tests.support.directed_fixture import implement
@@ -225,6 +260,7 @@ class ValidationGateTests(unittest.TestCase):
                     actual_exit=1, corrupt_command_log=problem == "bad_log",
                     trace=("[later] starting\n" if problem == "unpaired" else "") + stopped + error)
                 self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(readiness)
                 with patch.object(controller, "reconcile_validation_stop", return_value=False):
                     code, held = f.command("run")
                 self.assertEqual(code, 3, held)
@@ -240,7 +276,7 @@ class ValidationGateTests(unittest.TestCase):
                     f.write_profile()
                     return implement(state, changes={} if problem == "unchanged" else {"feature.txt": b"regenerated"})
 
-                f.native.steps.extend([repair, review])
+                f.native.steps.extend([repair, readiness, review])
                 if problem == "live":
                     with patch("forksync.directed.validation.group_gone", return_value=False):
                         code, result = f.command("resume")
@@ -250,7 +286,8 @@ class ValidationGateTests(unittest.TestCase):
                     self.assertEqual(code, 0, result)
                     self.assertEqual(result["consumption"]["validation_runs"], 2)
                     self.assertNotEqual(result["last_validation"]["candidate_tree"], prior["candidate_tree"])
-                    self.assertEqual([t["role"] for t in f.batch()["details"]["turns"]], ["implement", "accept"])
+                    self.assertEqual([t["purpose"] for t in f.batch()["details"]["turns"]],
+                                     ["readiness", "implement", "readiness", "final"])
                 elif problem == "unchanged":
                     self.assertEqual(code, 3, result)
                     self.assertEqual(result["blocker"]["code"], "DIRECTED_NO_PROGRESS")
@@ -261,7 +298,7 @@ class ValidationGateTests(unittest.TestCase):
                     self.assertEqual(result["pending_effect"], held["pending_effect"])
                     self.assertEqual(result["last_validation"], prior)
                     self.assertEqual(f.destination(), f.f0)
-                    self.assertFalse(f.native.calls)
+                    self.assertEqual(len(f.native.calls), 1)
 
     def test_unknown_native_cleanup_keeps_original_effect_and_blocks_retry(self):
         for patches in (
@@ -275,6 +312,7 @@ class ValidationGateTests(unittest.TestCase):
             with self.subTest(patches=patches), DirectedFixture(conflict=False, skip=True) as fixture:
                 fixture.write_profile(**patches)
                 self.assertEqual(fixture.command("init")[0], 1)
+                fixture.native.steps.append(readiness)
                 code, result = fixture.command("run")
                 self.assertEqual(code, 3, result)
                 self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_WRITER_UNKNOWN")
@@ -321,7 +359,7 @@ class ValidationGateTests(unittest.TestCase):
                     self.assertEqual(state["reference_evidence"]["target"]["exit_code"], 1)
                     return review(state, validation_assessment=ASSESSMENT)
 
-                fixture.native.steps.append(assessment)
+                fixture.native.steps.extend([readiness, assessment])
                 code, result = fixture.command("run")
                 self.assertEqual(code, 0 if qualify else 3, result)
                 self.assertEqual(result["last_validation"]["exit_code"], 1)
@@ -336,7 +374,7 @@ class ValidationGateTests(unittest.TestCase):
             fixture.reference(CASE_IDENTITIES[0])
             fixture.write_profile(failures=[CASE_IDENTITIES[0]])
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             code, rejected = fixture.command("run")
             self.assertEqual(code, 3, rejected)
             self.assertEqual(rejected["blocker"]["code"], "DIRECTED_VALIDATION_ASSESSMENT_MISSING")
@@ -357,6 +395,6 @@ class ValidationGateTests(unittest.TestCase):
             self.assertEqual(accepted["consumption"]["validation_runs"], 1)
             self.assertEqual(accepted["last_validation"], rejected["last_validation"])
             self.assertEqual(accepted["last_validation"]["exit_code"], 1)
-            self.assertEqual(len(fixture.native.calls), 2)
-            self.assertNotEqual(fixture.native.calls[0]["sessionID"], fixture.native.calls[1]["sessionID"])
+            self.assertEqual(len(fixture.native.calls), 3)
+            self.assertNotEqual(fixture.native.calls[-2]["sessionID"], fixture.native.calls[-1]["sessionID"])
             self.assertEqual(fixture.destination(), rejected["final_candidate"]["commit"])

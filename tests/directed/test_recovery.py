@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from forksync.directed import controller, native
 from forksync.git_engine import GitRepository
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 class InjectedCrash(RuntimeError):
@@ -20,7 +20,7 @@ class RecoveryTests(unittest.TestCase):
 
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             fixture.native.ack_loss = "admitted"
 
             code, result = fixture.command("run")
@@ -39,7 +39,11 @@ class RecoveryTests(unittest.TestCase):
 
             code, result = fixture.command("resume")
             self.assertEqual(code, 0, result)
-            self.assertEqual([call["id"] for call in fixture.native.calls], [submitted])
+            turns = fixture.batch()["details"]["turns"]
+            self.assertEqual([turn["purpose"] for turn in turns], ["readiness", "final"])
+            self.assertEqual(turns[0]["prompt_message_id"], submitted)
+            self.assertEqual([call["id"] for call in fixture.native.calls], [turn["prompt_message_id"] for turn in turns])
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
             self.assertNotEqual(fixture.destination(), fixture.f0)
             self.assertIsNone(result["pending_effect"])
 
@@ -50,7 +54,7 @@ class RecoveryTests(unittest.TestCase):
                     fixture.config["runtime"]["limits"].update(wait_seconds=5, request_seconds=0.5)
                     fixture.write_config()
                 self.assertEqual(fixture.command("init")[0], 1)
-                fixture.native.steps.append(review)
+                fixture.native.steps.extend([readiness, review])
                 fixture.native.ack_loss = "delayed" if delayed else "admitted"
                 code, response = fixture.command("run")
                 self.assertEqual(code, 3, response)
@@ -60,8 +64,9 @@ class RecoveryTests(unittest.TestCase):
                 submitted = fixture.native.calls[0]["id"]
                 code, response = fixture.command("resume")
                 self.assertEqual(code, 3 if delayed else 0, response)
-                self.assertEqual([call["id"] for call in fixture.native.calls], [submitted])
+                self.assertEqual(sum(call["id"] == submitted for call in fixture.native.calls), 1)
                 if delayed:
+                    self.assertEqual(response["consumption"]["validation_runs"], 0)
                     self.assertEqual(fixture.destination(), fixture.f0)
                     self.assertEqual(response["pending_effect"]["kind"], "prompt")
                     self.assertEqual(fixture.native.active, {})
@@ -70,6 +75,8 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(len(fixture.native.calls), 1)
                     self.assertEqual(fixture.destination(), fixture.f0)
                 else:
+                    self.assertEqual(response["consumption"]["validation_runs"], 1)
+                    self.assertEqual(len(fixture.native.calls), 2)
                     self.assertEqual(fixture.batch()["details"]["turns"][0]["prompt_message_id"], submitted)
                     self.assertNotEqual(fixture.destination(), fixture.f0)
 
@@ -182,7 +189,7 @@ class RecoveryTests(unittest.TestCase):
                     fixture.config["limits"]["max_active_seconds"] = 120
                     fixture.write_config()
                 self.assertEqual(fixture.command("init")[0], 1)
-                fixture.native.steps.append(review)
+                fixture.native.steps.extend([readiness, review])
                 attempts = []
 
                 def crash(repository, lock, ref, new_commit, expected_old, **kwargs):
@@ -235,7 +242,7 @@ class RecoveryTests(unittest.TestCase):
                                                      "--reason", "too late")[0], 3)
                     self.assertEqual(fixture.batch(), accepted)
                     self.assertEqual(result["pending_effect"], None)
-                    self.assertEqual(len(fixture.native.calls), 1)
+                    self.assertEqual(len(fixture.native.calls), 2)
 
     def test_init_activation_shaping_staging_and_return_reconcile(self):
         for operation in ("destination_init", "draft", "activate", "shape", "checkpoint", "return_checkout"):
@@ -260,7 +267,8 @@ class RecoveryTests(unittest.TestCase):
                     with patch.object(current, "complete", side_effect=InjectedCrash("after external Git effect")):
                         return original(current, kind)
 
-                fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"recovered\n"}), review])
+                fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"recovered\n"}),
+                                             readiness, review])
                 initializing = operation in controller.INIT_OPERATIONS
                 if not initializing:
                     self.assertEqual(fixture.command("init")[0], 1)
@@ -273,14 +281,14 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(code, 0, result)
                 self.assertEqual(fixture.repository.text("branch", "--show-current"), "destination")
                 self.assertNotEqual(fixture.destination(), fixture.f0)
-                self.assertEqual(len(fixture.native.calls), 2)
+                self.assertEqual(len(fixture.native.calls), 3)
                 self.assertIsNone(result["pending_effect"])
 
     def test_session_create_and_runtime_launch_reconcile_exact_existing_instance(self):
         for operation in ("runtime_start", "session_create"):
             with self.subTest(operation=operation), DirectedFixture(conflict=False, skip=True) as fixture:
                 self.assertEqual(fixture.command("init")[0], 1)
-                fixture.native.steps.append(review)
+                fixture.native.steps.extend([readiness, review])
                 if operation == "runtime_start":
                     start = fixture.start_client
 
@@ -300,7 +308,7 @@ class RecoveryTests(unittest.TestCase):
                 code, result = fixture.command("resume")
                 self.assertEqual(code, 0, result)
                 self.assertEqual(len(fixture.native.sessions), 1)
-                self.assertEqual(len(fixture.native.calls), 1)
+                self.assertEqual(len(fixture.native.calls), 2)
 
     def test_session_creation_recovery_and_dispatch_require_exact_permission_readback(self):
         for boundary, injected in (("create", None), ("recover", []), ("dispatch", [
@@ -429,11 +437,12 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(fixture.native.calls)
             self.assertEqual(fixture.destination(), fixture.f0)
             old_session, = fixture.native.sessions
-            fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"repaired\n"}), review])
+            fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"repaired\n"}),
+                                         readiness, review])
             code, result = fixture.command("resume", "--replace-model", "implement=fixture/new-editor#max")
             self.assertEqual(code, 0, result)
-            self.assertEqual(result["consumption"]["turns"], 3)
-            self.assertEqual(len(fixture.native.calls), 2)
+            self.assertEqual(result["consumption"]["turns"], 4)
+            self.assertEqual(len(fixture.native.calls), 3)
             self.assertTrue(fixture.batch()["details"]["turns"][0]["manifest"]["engineering_context"])
             self.assertNotEqual(fixture.native.calls[0]["sessionID"], old_session)
             self.assertEqual(fixture.native.sessions[fixture.native.calls[0]["sessionID"]]["model"]["id"], "new-editor")
@@ -469,7 +478,7 @@ class RecoveryTests(unittest.TestCase):
                 (checkout / "runner.sh").chmod(0o755)
                 return implement(state)
 
-            fixture.native.steps.extend([shell_changes, review])
+            fixture.native.steps.extend([shell_changes, readiness, review])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             final = fixture.destination()
@@ -485,7 +494,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(fixture.command("init")[0], 1)
             for reference in fixture.config["validation"]["policy"]["reference_receipts"]:
                 Path(reference["path"]).unlink()
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             code, result = fixture.command("resume")
             self.assertEqual(code, 0, result)
             self.assertNotEqual(fixture.destination(), fixture.f0)
@@ -496,7 +505,7 @@ class RecoveryTests(unittest.TestCase):
 
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.append(readiness)
             fixture.native.ack_loss = "admitted"
             code, result = fixture.command("run")
             self.assertEqual(code, 3, result)
@@ -655,8 +664,12 @@ class RecoveryTests(unittest.TestCase):
             fixture.config["runtime"]["profile"]["database"] = str(database)
             fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
-            fixture.native.ack_loss = "admitted"
+
+            def lose_final_ack(state):
+                fixture.native.ack_loss = "admitted"
+                return readiness(state)
+
+            fixture.native.steps.extend([lose_final_ack, review])
             code, held = fixture.command("run")
             self.assertEqual(code, 3, held)
             self.assertEqual(held["pending_effect"]["kind"], "prompt")
@@ -712,7 +725,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(fixture.batch()["details"]["runtime"], successor)
             self.assertIsNone(accepted["pending_effect"])
             self.assertNotEqual(fixture.destination(), fixture.f0)
-            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(len(fixture.native.calls), 2)
             self.assertEqual(reopened.calls, [])
             details = fixture.batch()["details"]
             self.assertEqual(details["runtime_history"], [old])
@@ -725,11 +738,39 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(completed["intent"][key], original["intent"][key])
 
 class ContinuationTests(unittest.TestCase):
+    def test_new_context_after_readiness_requires_reassessment_before_first_profile(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(readiness)
+            with patch.object(controller.Controller, "validation", side_effect=InjectedCrash("before launch")):
+                self.assertEqual(f.command("run")[0], 6)
+            batch = f.batch()
+            self.assertEqual(batch["next_operation"], "validation")
+            self.assertEqual(batch["details"]["consumption"]["validation_runs"], 0)
+            candidate = batch["details"]["final_candidate"]
+
+            note = f.root / "note.md"
+            note.write_text("Check the existing negative control for the fork.")
+
+            def reassess(state):
+                self.assertEqual(state["final_candidate"], candidate)
+                self.assertIsNone(state["latest_validation"])
+                self.assertTrue(state["engineering_context"])
+                return readiness(state)
+
+            f.native.steps.extend([implement, reassess, review])
+            code, result = f.command("resume", "--engineering-context", str(note))
+            self.assertEqual(code, 0, result)
+            turns = f.batch()["details"]["turns"]
+            self.assertEqual([turn["purpose"] for turn in turns], ["readiness", "implement", "readiness", "final"])
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(f.destination(), candidate["commit"])
+
     def test_context_at_promotion_reconciles_tip_first(self):
         for performed in (True, False):
             with self.subTest(performed=performed), DirectedFixture(conflict=False, skip=True) as f:
                 self.assertEqual(f.command("init")[0], 1)
-                f.native.steps.append(review)
+                f.native.steps.extend([readiness, review])
                 update = GitRepository.update_ref_cas
 
                 def crash(repo, lock, ref, new, old, **kwargs):
@@ -750,7 +791,7 @@ class ContinuationTests(unittest.TestCase):
                 self.assertEqual(code, 3 if performed else 0, result)
                 self.assertEqual(f.batch()["status"], "accepted")
                 self.assertEqual(f.batch()["details"]["consumption"]["validation_runs"], 1)
-                self.assertEqual(len(f.native.calls), 1 if performed else 3)
+                self.assertEqual(len(f.native.calls), 2 if performed else 4)
                 self.assertNotEqual(f.destination(), f.f0)
                 if performed:
                     self.assertEqual(f.destination(), tip)
@@ -774,7 +815,9 @@ class ContinuationTests(unittest.TestCase):
                 self.assertEqual((f.repository.path / "feature.txt").read_text(), "resolved")
                 return implement(state)
 
-            f.native.steps.extend([lambda s: implement(s, changes={"feature.txt": b"resolved"}), reassess, review])
+            f.native.steps.extend([
+                lambda s: implement(s, changes={"feature.txt": b"resolved"}), reassess, readiness, review,
+            ])
             original = f.native.export_session
             class Handler(BaseHTTPRequestHandler):
                 def log_message(self, *args):
@@ -824,12 +867,13 @@ class ContinuationTests(unittest.TestCase):
             code, done = f.command("resume", *args)
             self.assertEqual(code, 0, done)
             turns = f.batch()["details"]["turns"]
-            self.assertEqual([t["role"] for t in turns], ["implement", "implement", "accept"])
+            self.assertEqual([t["purpose"] for t in turns], ["implement", "implement", "readiness", "final"])
             self.assertEqual(turns[0]["result"]["status"], "ready_for_acceptance")
             self.assertGreater(Path(turns[0]["export"]["path"]).stat().st_size, 2**21)
-            self.assertEqual(turns[1]["manifest"]["engineering_context"], turns[2]["manifest"]["engineering_context"])
-            self.assertEqual(len(f.native.calls), 3)
+            for turn in turns[2:]:
+                self.assertEqual(turns[1]["manifest"]["engineering_context"], turn["manifest"]["engineering_context"])
+            self.assertEqual(len(f.native.calls), 4)
             self.assertEqual(f.command("resume", *args)[0], 0)
-            self.assertEqual(len(f.native.calls), 3)
+            self.assertEqual(len(f.native.calls), 4)
             note.write_text("New evidence cannot amend an accepted batch")
             self.assertEqual(f.command("resume", *args)[0], 3)

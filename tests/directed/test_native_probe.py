@@ -186,13 +186,13 @@ class NativeProbeTests(unittest.TestCase):
     def test_shared_profile_with_owned_job_blocks_checkpoint_until_drained(self):
         from pathlib import Path
         from unittest.mock import patch
-        from tests.support.directed_fixture import DirectedFixture, implement, review
+        from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
         with DirectedFixture(observe_database=True) as fixture:
             database = Path(fixture.config["runtime"]["profile"]["database"])
             with database.open("rb"), Path(str(database) + "-wal").open("wb"):
                 self.assertEqual(fixture.command("init")[0], 1)
-                fixture.native.steps.extend([lambda s: implement(s, changes={"feature.txt": b"resolved"}), review])
+                fixture.native.steps.extend([lambda s: implement(s, changes={"feature.txt": b"resolved"}), readiness, review])
                 def jobs(session, **kwargs):
                     return [{"id": "child"}] if fixture.native.calls else []
                 with patch.object(fixture.native, "running_jobs", side_effect=jobs):
@@ -203,11 +203,11 @@ class NativeProbeTests(unittest.TestCase):
                 self.assertEqual(fixture.destination(), fixture.f0)
                 code, accepted = fixture.command("resume")
                 self.assertEqual(code, 0, accepted)
-                self.assertEqual(len(fixture.native.calls), 2)
+                self.assertEqual(len(fixture.native.calls), 3)
 
     def test_probe_writer_blocks_init_and_promotion_until_reconciled(self):
         from forksync.directed.state import canonical, state_directory, write_once
-        from tests.support.directed_fixture import DirectedFixture, review
+        from tests.support.directed_fixture import DirectedFixture, readiness, review
 
         with DirectedFixture(conflict=False, skip=True) as fixture:
             layout = GitRepository.open(fixture.repository.path).layout
@@ -228,7 +228,7 @@ class NativeProbeTests(unittest.TestCase):
                 write_once(attempts / "before-cas" / "profile-start.json", marker)
                 return review(state)
 
-            fixture.native.steps.append(final_review)
+            fixture.native.steps.extend([readiness, final_review])
             code, rejected = fixture.command("run")
             self.assertEqual(code, 3, rejected)
             self.assertEqual(rejected["blocker"]["code"], "DIRECTED_PROBE_WRITER_UNKNOWN")
@@ -236,20 +236,20 @@ class NativeProbeTests(unittest.TestCase):
             write_once(attempts / "before-cas" / "attempt.json", closed)
             code, result = fixture.command("resume")
             self.assertEqual(code, 0, result)
-            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(len(fixture.native.calls), 2)
 
     def test_shared_database_allows_promotion_after_final_accept(self):
         from pathlib import Path
         from unittest.mock import patch
 
         from forksync.directed.controller import Controller
-        from tests.support.directed_fixture import DirectedFixture, review
+        from tests.support.directed_fixture import DirectedFixture, readiness, review
 
         gate = Controller.evaluate_promotion_gate
         for stopped in (False, True):
             with self.subTest(stopped=stopped), DirectedFixture(conflict=False, skip=True, observe_database=True) as fixture:
                 self.assertEqual(fixture.command("init")[0], 1)
-                fixture.native.steps.append(review)
+                fixture.native.steps.extend([readiness, review])
                 database = Path(fixture.config["runtime"]["profile"]["database"])
 
                 def evaluate(controller):
@@ -261,7 +261,7 @@ class NativeProbeTests(unittest.TestCase):
                 with patch.object(Controller, "evaluate_promotion_gate", evaluate):
                     code, accepted = fixture.command("run")
                 self.assertEqual(code, 0, accepted)
-                self.assertEqual(len(fixture.native.calls), 1)
+                self.assertEqual(len(fixture.native.calls), 2)
 
     def test_supervisor_launch_reattach_and_shutdown_with_local_process(self):
         from pathlib import Path

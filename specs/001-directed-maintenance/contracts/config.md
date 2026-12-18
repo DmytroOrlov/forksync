@@ -63,7 +63,7 @@ For repeat use in the same repository, select the actual accepted delivery, incl
   },
   "instructions": {
     "implement": {"path": "<packaged default>", "sha256": "af3421103382e66838bfe436083c18cc0d41f3ebf5ef5204d42ac0a9ad1fe554"},
-    "accept": {"path": "<packaged default>", "sha256": "1a4d24d011b061a46f32d4cf5c2d4533a7f410adf42525fab6c38d0b9cdaf857"}
+    "accept": {"path": "<packaged default>", "sha256": "fbe182819dbd48864d6ab4690f7d79a0c6cee757dd7dacd1724f4aef8e3431fa"}
   },
   "skip_implement": false,
   "limits": {"max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null}
@@ -107,9 +107,11 @@ For repeat use in the same repository, select the actual accepted delivery, incl
   different project locator requires an approved matching instruction version,
   not a contradictory second locator in a footer. Do not require this layout
   for every project.
-- New admissions default to IMPLEMENT v4 and ACCEPT v2 above. Explicit
+- New admissions default to IMPLEMENT v4 and ACCEPT v3 above. Explicit
   version pins may also select the retained IMPLEMENT v3
   (`382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de`)
+  or earlier ACCEPT versions, including v2
+  (`1a4d24d011b061a46f32d4cf5c2d4533a7f410adf42525fab6c38d0b9cdaf857`)
   and Alternative ACCEPT
   (`e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73`).
   On resume an omitted version resolves from that batch's original config.
@@ -148,7 +150,11 @@ For repeat use in the same repository, select the actual accepted delivery, incl
   native entrypoints and exclusions.
 - Reuse native mechanical limits, not its mandatory 1800-second whole-turn default. In measurement-only mode use bounded observations without arbitrary whole-turn expiry. Explicit deadlines remain cumulative, not renewed by polling chunks.
 - `skip_implement` applies only to an explicitly requested initially clean
-  draft; any FINDINGS must dispatch IMPLEMENT. It never skips final review.
+  draft. It skips neither independent readiness review nor final review.
+  FINDINGS still dispatches IMPLEMENT.
+- The controller freezes `review_before_validation` for all new batches.
+  Previously admitted batches keep their earlier order on resume. This is
+  internal state. The operator supplies no additional setting.
 - Copy the approved packaged instruction resources into frozen inputs; include
   them in the installed package (`pyproject.toml` package data). The experimental
   files in docs retain exact historical provenance, not a second runtime owner.

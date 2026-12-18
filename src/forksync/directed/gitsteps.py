@@ -159,7 +159,10 @@ def git_step(controller, kind):
         details["validation_ref"] = None
         details["final_review"] = None
         details.pop("review_followup", None)
-        controller.complete(effect, "validation", {"candidate": new, "retained_ref": kept.ref})
+        details.pop("readiness_turn_id", None)
+        details.pop("validation_retry", None)
+        controller.complete(effect, "accept" if controller.review_before_validation else "validation",
+                            {"candidate": new, "retained_ref": kept.ref})
         return
 
     if kind == "checkpoint":

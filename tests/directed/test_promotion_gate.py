@@ -6,7 +6,7 @@ from unittest.mock import patch
 from forksync import cli
 from forksync.directed import controller
 from forksync.directed.config import LOCATOR
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 class PromotionGateTests(unittest.TestCase):
@@ -24,35 +24,47 @@ class PromotionGateTests(unittest.TestCase):
 
                 def intermediate(*args):
                     invocation = original(*args)
-                    invocation["purpose"] = "intermediate"
+                    if invocation["purpose"] != "readiness":
+                        invocation["purpose"] = "intermediate"
                     return invocation
 
                 purpose = "final" if self_label else "intermediate"
-                fixture.native.steps.append(lambda state: review(state, purpose=purpose))
+                fixture.native.steps.extend([readiness, lambda state: review(state, purpose=purpose)])
                 with patch.object(controller, "build_invocation", side_effect=intermediate):
                     self.assert_held(fixture, blocker)
+
+    def test_readiness_must_identify_the_candidate_and_cannot_declare_final_acceptance(self):
+        for field, wrong, blocker in (("purpose", "final", "DIRECTED_REVIEW_PURPOSE"),
+                                      ("candidate_tree", "b" * 40, "DIRECTED_REVIEW_STALE")):
+            with self.subTest(field=field), DirectedFixture(conflict=False, skip=True) as fixture:
+                self.assertEqual(fixture.command("init")[0], 1)
+                fixture.native.steps.append(lambda state: review(state, **{field: wrong}))
+                self.assert_held(fixture, blocker)
+                self.assertEqual(fixture.batch()["details"]["consumption"]["validation_runs"], 0)
 
     def test_stale_candidate_tree_and_narrower_scope_hold(self):
         for field, wrong in (("candidate_commit", "a" * 40), ("candidate_tree", "b" * 40)):
             with self.subTest(field=field), DirectedFixture(conflict=False, skip=True) as fixture:
                 self.assertEqual(fixture.command("init")[0], 1)
-                fixture.native.steps.append(lambda state: review(state, **{field: wrong}))
+                fixture.native.steps.extend([readiness, lambda state: review(state, **{field: wrong})])
                 self.assert_held(fixture, "DIRECTED_REVIEW_STALE")
 
-        # Scope is supplied by the controller, not transcribed by the model.
-        # A narrowed dispatch still cannot authorize promotion.
+        # A narrowed dispatch cannot authorize a full run or promotion.
         original = controller.build_invocation
-        with DirectedFixture(conflict=False, skip=True) as fixture:
-            self.assertEqual(fixture.command("init")[0], 1)
+        for purpose, runs in (("readiness", 0), ("final", 1)):
+            with self.subTest(purpose=purpose), DirectedFixture(conflict=False, skip=True) as fixture:
+                self.assertEqual(fixture.command("init")[0], 1)
 
-            def narrow(*args):
-                invocation = original(*args)
-                invocation["scope"] = "one file"
-                return invocation
+                def narrow(*args):
+                    invocation = original(*args)
+                    if invocation["purpose"] == purpose:
+                        invocation["scope"] = "one file"
+                    return invocation
 
-            fixture.native.steps.append(review)
-            with patch.object(controller, "build_invocation", side_effect=narrow):
-                self.assert_held(fixture, "DIRECTED_REVIEW_STALE")
+                fixture.native.steps.extend([readiness, review])
+                with patch.object(controller, "build_invocation", side_effect=narrow):
+                    self.assert_held(fixture, "DIRECTED_REVIEW_STALE")
+                self.assertEqual(fixture.batch()["details"]["consumption"]["validation_runs"], runs)
 
     def test_review_envelope_retry_keeps_full_scope_and_receipt(self):
         from forksync.directed.state import canonical
@@ -64,7 +76,7 @@ class PromotionGateTests(unittest.TestCase):
             fixture.config_path.write_text(canonical(fixture.config))
             self.assertEqual(fixture.command("init")[0], 1)
             # An extra model-controlled scope is not a v3 result.
-            fixture.native.steps.append(lambda state: review(state, scope="one file"))
+            fixture.native.steps.extend([readiness, lambda state: review(state, scope="one file")])
             self.assert_held(fixture, "DIRECTED_RESULT_INCOMPLETE")
             rejected = fixture.batch()["details"]
             self.assertEqual(rejected["turns"][-1]["scope"], scope)
@@ -86,10 +98,10 @@ class PromotionGateTests(unittest.TestCase):
             self.assertEqual(accepted["consumption"]["validation_runs"], 1)
             self.assertNotEqual(fixture.destination(), fixture.f0)
             turns = fixture.batch()["details"]["turns"]
-            self.assertEqual(len(turns), 2)
-            self.assertNotEqual(turns[0]["prompt_message_id"], turns[1]["prompt_message_id"])
-            self.assertEqual(turns[1]["scope"], scope)
-            self.assertNotIn("scope", turns[1]["result"])
+            self.assertEqual(len(turns), 3)
+            self.assertNotEqual(turns[-2]["prompt_message_id"], turns[-1]["prompt_message_id"])
+            self.assertEqual(turns[-1]["scope"], scope)
+            self.assertNotIn("scope", turns[-1]["result"])
 
     def test_retained_v2_scope_and_dispatched_schema_remain_exact(self):
         from forksync.directed import results
@@ -134,7 +146,7 @@ class PromotionGateTests(unittest.TestCase):
         # not manufacture one, and the Constitution stays mandatory.
         with DirectedFixture(conflict=False, skip=True, agents=False) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             self.assertNotEqual(fixture.destination(), fixture.f0)
@@ -173,7 +185,7 @@ class PromotionGateTests(unittest.TestCase):
                 self.assertEqual(repo.text("ls-tree", "HEAD", "--", "AGENTS.md"), "")
                 return implement(state)
 
-            f.native.steps.extend([first, reassess, review])
+            f.native.steps.extend([first, reassess, readiness, review])
             f.native.ack_loss = "admitted"
             self.assertEqual(f.command("run")[0], 3)
             # The old gate rejected even the required absence, after completing the prompt.
@@ -191,7 +203,7 @@ class PromotionGateTests(unittest.TestCase):
             code, done = f.command("resume", *args)
             self.assertEqual(code, 0, done)
             self.assertEqual(f.batch()["details"]["turns"][0], original)
-            self.assertEqual(len(f.native.calls), 3)
+            self.assertEqual(len(f.native.calls), 4)
 
     def test_controller_recipe_tamper_before_promotion_is_not_waived(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
@@ -203,7 +215,7 @@ class PromotionGateTests(unittest.TestCase):
                 Path(recipe).write_text("pass\n")
                 return review(state)
 
-            fixture.native.steps.append(tamper)
+            fixture.native.steps.extend([readiness, tamper])
             self.assert_held(fixture, "DIRECTED_INPUT_CHANGED")
 
     def test_legacy_mutating_entry_points_refuse_directed_owner(self):
@@ -227,7 +239,7 @@ class PromotionGateTests(unittest.TestCase):
         original = controller.git_step
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
 
             def wrong_parent(current, operation):
                 original(current, operation)
@@ -245,7 +257,7 @@ class PromotionGateTests(unittest.TestCase):
         update = GitRepository.update_ref_cas
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
 
             def stop_at_cas(repository, lock, ref, new, old, **kwargs):
                 if ref == "refs/heads/destination":

@@ -4,7 +4,7 @@ from unittest.mock import patch
 from forksync.directed import native
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 class ConsumedContextTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class ConsumedContextTests(unittest.TestCase):
             note = fixture.root / "context.md"
             note.write_text("Reassess the existing evidence")
             args = ("--engineering-context", str(note))
-            fixture.native.steps.extend([implement, review])
+            fixture.native.steps.extend([implement, readiness, review])
             with patch.object(native, "stop_client", side_effect=Hold(
                     "fixture cleanup interruption", code="FIXTURE_STOP", stage="fixture")):
                 code, held = fixture.command("resume", *args)
@@ -43,7 +43,7 @@ class ConsumedContextTests(unittest.TestCase):
             note = fixture.root / "context.md"
             note.write_text("Reassess the existing evidence")
             args = ("--engineering-context", str(note))
-            fixture.native.steps.extend([implement, review])
+            fixture.native.steps.extend([implement, readiness, review])
             original = GitRepository.update_ref_cas
 
             def crash(repo, lock, ref, new, old, **kwargs):

@@ -6,6 +6,8 @@
 
 ## Summary
 
+**Current update, 2026-12-18.** The [ten-commit trial](research.md#ten-commit-trial-outcome-2026-12-18) ended in HOLD. Keep its original checkout and receipts. For a fresh batch follow the [operator guide](quickstart.md#opencode-ten-commit-trial). The dated trial instructions below describe earlier attempts. In new batches, ACCEPT reviews the complete candidate before full validation. Existing frozen batches retain their recorded order.
+
 **Runtime correction status, 2026-12-14:** [FR-006](spec.md) requires ordinary user OpenCode work to remain available. Whole-profile exclusivity is superseded by the [causal finding](../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14). The [selected correction](research.md#selected-runtime-correction-and-execution-map-2026-12-14) retains the existing owned native stdio runtime and replaces profile-wide absence checks with positive owned-runtime/database/session/job/process-family/PTY checks. The installed pair sustained a concurrent session-tagged shell command through a disposable owned HOLD, recovery and shutdown on December 14. See the T031 measurements in R16. Preserve the pending effect, original frozen authority and writer guarantees while replacing the faulty premise. This remains T031 and continuation of the already-authorized batch, not another migration or planning program.
 
 Retain the existing directed loop and demonstrated safety invariants. Default to the wanted target, useful internal slices, complete final native invocation and independent ACCEPT. Correct first-use discrepancies in the existing feature: mandatory experimental cutoffs and frozen recipe evolution, then the observed lifecycle/handoff/progress limitations where needed for real use. No new controller, mandatory planner or validation scheduler. The next wanted update tests usefulness.
@@ -105,7 +107,7 @@ specs/001-directed-maintenance/
 | `settings.py` | Validate reusable runtime and role settings, configuration file hashes, validation environment and limits. Import from the selected source and retain locally. |
 | `config.py` | Load and normalize `DirectedConfig`, verify approved file bytes during freeze and derive repeat inputs from the accepted batch. |
 | `state.py` | `DirectedStore` (SQLite) stores local settings, measurement intent and history, batch/next operation, runtime identity, pending effect, turns, checkpoints, raw validation receipts, findings, accepted pair and amendments. It provides immutable receipt helpers. No test inventory or disposition registry. |
-| `instructions/implement-v4.md`, `instructions/accept-v2.md` and retained v3/Alternative bodies | Byte-exact packaged instruction bodies (sha256 in contracts/config.md; test asserts hashes). |
+| `instructions/implement-v4.md`, `instructions/accept-v3.md` and retained earlier bodies | Packaged instruction bodies with SHA256 digests in [the configuration contract](contracts/config.md) and corresponding tests. |
 | `results.py` | Dispatch-text assembly, `batch-state.json`/`history.json` generation, IMPLEMENT/ACCEPT envelope parsing + mechanical checks (contracts/operation-results.md). No semantics. |
 | `native.py` | `DirectedNativeRuntime`: `prepare_directed_environment`, server start/stop via `NativeProcess`, `wait_for_model` for both bindings, session create/verify (`session_identity`), mini-dispatch (admission quiescence → `client.prompt` → ack check → `PromptDispatch`), chunked `observe_turn`, `interrupt_and_reconcile`, `export_session`, and `probe_runtime`. The *only* directed consumer of `NativeHTTPClient`. |
 | `gitsteps.py` | Directed Git sequencing over existing `GitRepository` ops: init/destination, draft retention, turn checkpoint, shaping (`create_provisional_commit`+adopt), safe restore to anchor with turn-path allowlist. Protected/unsafe checks live here. |
@@ -163,16 +165,17 @@ For `run --target`, hold the repository lock from admission through execution. B
    requested clean draft, never after FINDINGS.
 4. Shape one endpoint-parent commit with the adaptation tree and approved
    knowledge updates. Record exact identities before adopting; retain history.
-5. Prepare/pin the candidate recipe using the existing helper, retaining original F0 recipe/metadata and each invocation. Run the exact full invocation at final readiness and retain genuine native evidence/completion/cleanup. ACCEPT checks equivalence against frozen authority. Reference validation checks each receipt's own recipe identity and applicability, not equality with the final recipe. Incomplete execution cannot promote.
-6. Fresh final ACCEPT (targeted final follow-up may retain independent review
-   context) with exact purpose/scope, candidate, authority, evidence references
-   and outstanding findings. Explicitly close old findings; new actionable
-   findings go verbatim to IMPLEMENT; plan-only, contradictory, stale or
-   missing result is incomplete. Keep knowledge proposals pending if not in
-   the final reviewed tree. Preserve all rejected candidates and receipts.
-   When only evidence was missing, return directly to fresh final followup
-   with the new observations and the rechecked, still applicable receipt.
-   Changed material premises invalidate affected validation.
+5. Pin the candidate recipe and retain original F0 metadata. Dispatch
+   independent ACCEPT for `readiness`. Verify the fork delta, witnesses,
+   changed procedures and exclusions under frozen authority. Route findings
+   directly to IMPLEMENT. Review evidence-only repairs before any full run.
+6. After readiness PASS, the controller runs the exact full invocation and
+   retains actual execution, exit and cleanup evidence. Apply the
+   [retry and reference policy](contracts/validation-receipt.md). The same reviewer checks
+   the receipt, changed premises and outstanding findings under the full
+   approved scope. Require explicit closure and preserve rejected candidates
+   and reports. Reuse an applicable receipt for evidence-only follow-up.
+   Keep knowledge proposals pending until included in the reviewed tree.
 7. Single final promotion gate; persist CAS intent, perform and observe CAS,
    atomically reconcile accepted pair and verified knowledge. Record safe
    return to destination separately; no unrecorded checkout mutation. Next

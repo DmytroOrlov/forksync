@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from forksync.directed import controller
 from forksync.directed.state import digest, identity, read_evidence
 from tests.directed.test_findings_loop import FINDING
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 class RecipeEvolutionTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class RecipeEvolutionTests(unittest.TestCase):
                 states.append(state)
                 return review(state, resolved_finding_ids=[state["open_findings"][0]["id"]])
 
-            fixture.native.steps.extend([omit, reject, repair, accept])
+            fixture.native.steps.extend([omit, readiness, reject, repair, readiness, accept])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             details = fixture.batch()["details"]
@@ -57,9 +57,14 @@ class RecipeEvolutionTests(unittest.TestCase):
                 if state["role"] == "implement":
                     self.assertEqual(invocation["argv_prefix"][-1], str(working))
                     self.assertNotIn("sha256", invocation)
-            for index, expected in ((1, omitted), (3, repaired)):
-                state = states[index]
-                manifest = details["turns"][index]["manifest"]
+            _, first, rejected, _, second, accepted = details["turns"]
+            for state, prior, final, expected in (
+                (states[1], first, rejected, omitted),
+                (states[3], second, accepted, repaired),
+            ):
+                manifest = final["manifest"]
+                self.assertEqual(prior["manifest"]["candidate_recipe"], manifest["candidate_recipe"])
+                self.assertIsNone(prior["manifest"]["validation"])
                 recipe = json.loads(read_evidence(manifest["candidate_recipe"]))
                 receipt = json.loads(read_evidence(manifest["validation"]))
                 self.assertEqual(recipe["baseline"], state["final_candidate"]["commit"])
@@ -72,7 +77,7 @@ class RecipeEvolutionTests(unittest.TestCase):
                 self.assertEqual(state["latest_validation"]["recipe_sha256"], digest(expected))
                 with ZipFile(receipt["archive"]["path"]) as archive:
                     self.assertEqual(json.loads(archive.read("receipt.json"))["recipe_sha256"], digest(expected))
-                    self.assertEqual(b"(pass) third" in archive.read("logs/unit.log"), index == 3)
+                    self.assertEqual(b"(pass) third" in archive.read("logs/unit.log"), expected == repaired)
 
     def test_historical_external_recipe_does_not_authorize_red(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
@@ -90,7 +95,7 @@ class RecipeEvolutionTests(unittest.TestCase):
                     self.assertEqual(reference["recipe_sha256"], digest(evolved))
                 return review(state, validation_assessment="Different bytes alone are insufficient.")
 
-            fixture.native.steps.append(assess)
+            fixture.native.steps.extend([readiness, assess])
             code, result = fixture.command("run")
             self.assertEqual(code, 3, result)
             self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_REFERENCE_MISSING")
@@ -102,15 +107,17 @@ class RecipeEvolutionTests(unittest.TestCase):
             path = fixture.repository.path / "validation.py"
             evolved = path.read_bytes() + b"\n# repaired after continuation\n"
 
+            def partial(state):
+                result, changes = implement(state, status="continue", changes={"validation.py": b"unfinished ("})
+                result["remaining_obligations"] = ["Restore the working validation recipe and verify its syntax."]
+                return result, changes
+
             def restore(state):
                 self.assertEqual(state["validation_recipe"]["path"], str(path))
                 self.assertEqual(path.read_bytes(), b"unfinished (")
                 return implement(state, changes={"validation.py": evolved})
 
-            fixture.native.steps.extend([
-                lambda state: implement(state, status="continue", changes={"validation.py": b"unfinished ("}),
-                restore, review,
-            ])
+            fixture.native.steps.extend([partial, restore, readiness, review])
             complete = controller.Controller.complete
             shaped = {}
 
@@ -171,7 +178,7 @@ class RecipeEvolutionTests(unittest.TestCase):
             self.assertEqual(fixture.command("init")[0], 1)
             source = (fixture.repository.path / "validation.py").read_bytes()
             changed = source.replace(b"sys.exit(main())", b'code = main()\n    Path(__file__).write_text("pass")\n    sys.exit(code)')
-            fixture.native.steps.append(lambda state: implement(state, changes={"validation.py": changed}))
+            fixture.native.steps.extend([lambda state: implement(state, changes={"validation.py": changed}), readiness])
             for command in ("run", "resume"):
                 code, result = fixture.command(command)
                 self.assertEqual(code, 3, result)
@@ -187,6 +194,7 @@ class RecipeEvolutionTests(unittest.TestCase):
     def test_changed_validation_intent_cannot_launch_another_command(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(readiness)
             begin = controller.DirectedStore.begin
             marker = fixture.root / "wrong-command"
 
@@ -211,7 +219,7 @@ class RecipeEvolutionTests(unittest.TestCase):
                 Path(state["validation_recipe"]["path"]).write_text("pass")
                 return review(state)
 
-            fixture.native.steps.append(replace)
+            fixture.native.steps.extend([readiness, replace])
             code, result = fixture.command("run")
             self.assertEqual(code, 3, result)
             self.assertEqual(result["blocker"]["code"], "DIRECTED_INPUT_CHANGED")
@@ -297,7 +305,7 @@ class RecipeEvolutionTests(unittest.TestCase):
 
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             update = GitRepository.update_ref_cas
 
             def stop(repository, lock, ref, *args, **kwargs):

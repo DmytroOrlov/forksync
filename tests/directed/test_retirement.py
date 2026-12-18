@@ -13,7 +13,7 @@ from forksync.directed.config import INSTRUCTIONS, LEGACY_INSTRUCTIONS
 from forksync.directed.state import DirectedStore, identity, state_directory
 from forksync.git_engine import GitRepository
 from tests.directed.test_findings_loop import FINDING
-from tests.support.directed_fixture import DirectedFixture, review
+from tests.support.directed_fixture import DirectedFixture, readiness, review
 
 
 observations = []
@@ -141,10 +141,10 @@ class DirectedRetirementTests(unittest.TestCase):
     def test_retirement_retries_preserve_one_intent_and_exhausted_review_history(self):
         real_stop = native.stop_client
         with DirectedFixture(conflict=False, skip=True, observe_database=True) as f:
-            f.config["limits"].update(max_model_turns=1, max_validation_runs=1)
+            f.config["limits"].update(max_model_turns=2, max_validation_runs=1)
             f.write_config()
             self.assertEqual(f.command("init")[0], 1)
-            f.native.steps.append(lambda state: review(state, verdict="findings", findings=[FINDING]))
+            f.native.steps.extend([readiness, lambda state: review(state, verdict="findings", findings=[FINDING])])
             code, held = f.command("run")
             self.assertEqual(code, 3, held)
             self.assertEqual(held["open_findings"], 1)
@@ -201,7 +201,7 @@ class DirectedRetirementTests(unittest.TestCase):
             self.assertEqual(after["refs"], before["refs"])
             self.assertEqual(after["effects"][-1][1], pending[1])
             self.assertEqual(after["effects"][:-1], before["effects"])
-            self.assertEqual(len(f.native.calls), 1)
+            self.assertEqual(len(f.native.calls), 2)
             self.assertEqual(len(f.native_processes), 1)
             self.assertEqual(f.batch()["details"], dict({k: v for k, v in details.items() if k != "blocker"},
                                                        retirement_reason="Replace experiment"))

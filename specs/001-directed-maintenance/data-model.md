@@ -75,7 +75,7 @@ Per-kind intent/observation:
   Persist exact written tree/commit and expected/intended refs before a
   dependent ref mutation. A dirty workspace is not itself attribution proof.
 - `shape`: intent `{anchor, tree, parent=E}`; record observed created commit/details and exact old/new work ref before adopting. For new batches persist the content-addressed `candidate_recipe` metadata reference before adoption. Keep the protected copy under the batch inputs by shaped commit.
-- `validation`: intent `{receipt_id, candidate_commit/tree, recipe_sha256, argv_sha256, candidate_recipe (new batches)}`;
+- `validation`: intent `{receipt_id, candidate_commit/tree, recipe_sha256, argv_sha256, candidate_recipe, readiness_turn_id (new batches)}`;
   observed = receipt file refs + real exit.
 - `promotion`: intent `{destination_ref, expected_old=F0, new_value=final_commit, gate_sha256, final_tree}`.
   Reconcile: obs==expected_old → not performed (re-gate before issuing);
@@ -85,8 +85,7 @@ Per-kind intent/observation:
 
 ### Turn (`turns`)
 One row per dispatched model prompt: `turn_id`, `batch_id`, `effect_id`,
-`role` (`implement|accept`), `purpose` (`implement|final|final_followup`;
-ACCEPT `intermediate` exists only as a rejected-gate fixture value),
+`role` (`implement|accept`), `purpose` (`implement|readiness|final|final_followup`),
 `session_id`, `prompt_message_id`, `attempt_id`, `request_hash`,
 requested binding vs actual `{provider, model, variant, agent}`,
 `status` (`succeeded|failed|interrupted|incomplete`),
@@ -97,6 +96,14 @@ prompt, assistant, call and workspace snapshots. An evidence-only continuation
 adds a turn without a checkpoint. A same-candidate evidence followup binds
 finding IDs and the new turn-to-receipt digest map in the review manifest.
 Cancellation/interrupt acknowledgement alone never sets `succeeded`.
+
+New batches freeze `review_before_validation=true` in authority. Record
+the independent `readiness` turn on the shaped candidate and pinned recipe
+before starting a full validation. The manifest links the readiness decision
+by `readiness_turn_id`. Its PASS permits that run only. A retry on unchanged
+source requires a fresh readiness decision on the red receipt and the new focused evidence. Preserve the earlier
+turns and receipts. Only `final` or `final_followup` can bind the applicable
+receipt to a promotion verdict. Resume keeps the order frozen at admission.
 
 ### Checkpoint (`checkpoints`)
 `checkpoint_id`, `batch_id`, `seq`, `commit`, `tree`, `parent`, `kind`

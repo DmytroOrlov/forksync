@@ -1,6 +1,6 @@
 import unittest
 
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 FINDING = dict(id="F1", requirement="Preserve fork behavior", owner="feature.txt",
@@ -37,14 +37,14 @@ class FindingsLoopTests(unittest.TestCase):
                 result, changes = implement(state)
                 return dict(result, knowledge_proposals={"keepers": "Retain the behavior"}), changes
 
-            fixture.native.steps.extend([repair, review])
+            fixture.native.steps.extend([repair, readiness, review])
             code, done = fixture.command("resume")
             self.assertEqual(code, 0, done)
             self.assertEqual(done["consumption"]["validation_runs"], 1)
             details = fixture.batch()["details"]
             self.assertEqual(details["turns"][0], prior)
-            self.assertEqual([t["role"] for t in details["turns"]], ["implement", "implement", "accept"])
-            self.assertEqual(len({call["id"] for call in fixture.native.calls}), 3)
+            self.assertEqual([t["role"] for t in details["turns"]], ["implement", "implement", "accept", "accept"])
+            self.assertEqual(len({call["id"] for call in fixture.native.calls}), 4)
             self.assertEqual(details["pending_knowledge"], [
                 {"turn_id": details["turns"][1]["turn_id"], "proposals": {"keepers": "Retain the behavior"}}
             ])
@@ -85,6 +85,8 @@ class FindingsLoopTests(unittest.TestCase):
                 rejected = []
 
                 def findings(state):
+                    self.assertEqual(state["review_purpose"], "readiness")
+                    self.assertIsNone(state["latest_validation"])
                     rejected.append(state["final_candidate"]["commit"])
                     return review(state, verdict="findings", findings=[FINDING])
 
@@ -106,17 +108,17 @@ class FindingsLoopTests(unittest.TestCase):
                     self.assertEqual(fixture.batch()["details"]["findings"][finding_id]["status"], "addressed")
                     return review(state, resolved_finding_ids=[finding_id] if close else [])
 
-                fixture.native.steps.extend((findings, repair, final))
+                fixture.native.steps.extend((findings, repair, readiness, final))
                 exit_code, result = fixture.command("run")
                 self.assertEqual(exit_code, 0 if close else 3, result)
                 self.assertEqual(fixture.destination() == fixture.f0, not close)
                 self.assertEqual(result["open_findings"], 0 if close else 1)
-                self.assertEqual(result["consumption"]["validation_runs"], 2)
+                self.assertEqual(result["consumption"]["validation_runs"], 1)
                 self.assertEqual([turn["role"] for turn in fixture.batch()["details"]["turns"]],
-                                 ["accept", "implement", "accept"])
+                                 ["accept", "implement", "accept", "accept"])
                 self.assertTrue(fixture.repository.object_exists(rejected[0]))
-                self.assertGreaterEqual(len(list((fixture.repository.path / ".git/forksync-directed/receipts"
-                                                   / result["batch_id"]).glob("*.zip"))), 2)
+                self.assertEqual(len(list((fixture.repository.path / ".git/forksync-directed/receipts"
+                                          / result["batch_id"]).glob("*.zip"))), 1)
 
     def test_plan_only_with_attributable_change_saves_a_checkpoint_but_holds(self):
         with DirectedFixture() as fixture:
@@ -158,11 +160,11 @@ class FindingsLoopTests(unittest.TestCase):
             fixture.native.steps.extend([
                 lambda state: review(state, verdict="findings", findings=[FINDING]),
                 lambda state: implement(state, changes={"feature.txt": b"corrected\n"}),
-                review,
+                readiness, review,
             ])
 
             def suppress_current_review():
-                if len(fixture.native.calls) == 3:
+                if len(fixture.native.calls) == 4:
                     session = fixture.native.calls[-1]["sessionID"]
                     self.assertEqual(session, fixture.native.calls[0]["sessionID"])
                     del fixture.native.history[session][-3:]
@@ -173,4 +175,4 @@ class FindingsLoopTests(unittest.TestCase):
             self.assertEqual(result["blocker"]["code"], "DIRECTED_TURN_UNRESOLVED")
             self.assertEqual(result["pending_effect"]["kind"], "prompt")
             self.assertEqual(fixture.destination(), fixture.f0)
-            self.assertEqual(len(fixture.native.calls), 3)
+            self.assertEqual(len(fixture.native.calls), 4)

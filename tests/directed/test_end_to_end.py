@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from forksync.directed.state import state_directory
 from forksync.git_engine import GitRepository
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 class DirectedEndToEnd(unittest.TestCase):
@@ -21,7 +21,9 @@ class DirectedEndToEnd(unittest.TestCase):
                 self.assertEqual(fixture.destination(), fixture.f0)
                 return review(state)
 
-            fixture.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"resolved\n"}), final_review])
+            fixture.native.steps.extend([
+                lambda state: implement(state, changes={"feature.txt": b"resolved\n"}), readiness, final_review,
+            ])
             update = GitRepository.update_ref_cas
             promotions = []
 
@@ -37,10 +39,16 @@ class DirectedEndToEnd(unittest.TestCase):
             self.assertEqual(promotions, [(fixture.f0, final)])
             batch = fixture.batch()
             self.assertEqual(set(batch["authority"]["references"]), {"f0"})
-            implement_turn, accept_turn = batch["details"]["turns"]
-            self.assertNotEqual(implement_turn["session_id"], accept_turn["session_id"])
+            implement_turn, readiness_turn, accept_turn = batch["details"]["turns"]
+            self.assertNotEqual(implement_turn["session_id"], readiness_turn["session_id"])
+            self.assertEqual(readiness_turn["session_id"], accept_turn["session_id"])
+            self.assertEqual(readiness_turn["purpose"], "readiness")
+            self.assertEqual(readiness_turn["candidate"], accept_turn["candidate"])
+            self.assertIsNone(readiness_turn["manifest"]["validation"])
+            self.assertEqual(accept_turn["manifest"]["readiness_turn_id"], readiness_turn["turn_id"])
+            self.assertEqual(accept_turn["manifest"]["validation"], batch["details"]["validation_ref"])
             self.assertEqual(accept_turn["purpose"], "final")
-            for turn in (implement_turn, accept_turn):
+            for turn in (implement_turn, readiness_turn, accept_turn):
                 self.assertNotIn("probe_sha256", turn["manifest"])
             self.assertFalse((state_directory(GitRepository.open(fixture.repository.path).layout) / "probes").exists())
             self.assertNotEqual(final, fixture.f0)
@@ -57,21 +65,21 @@ class DirectedEndToEnd(unittest.TestCase):
             code, result = fixture.command("init")
             self.assertEqual(code, 1, result)
             self.assertEqual(fixture.destination(), final)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             self.assertEqual(fixture.repository.rev_parse(fixture.destination() + "^"), fixture.target)
             self.assertEqual(fixture.repository.rev_parse("refs/heads/main"), fixture.f0)
-            self.assertEqual(result["consumption"]["turns"], 1)
+            self.assertEqual(result["consumption"]["turns"], 2)
 
     def test_mechanical_only_still_validates_and_reviews(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
             self.assertEqual(fixture.destination(), fixture.f0)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
-            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(len(fixture.native.calls), 2)
             self.assertEqual(result["consumption"]["validation_runs"], 1)
             self.assertNotEqual(fixture.destination(), fixture.f0)
 
@@ -104,7 +112,10 @@ class DirectedEndToEnd(unittest.TestCase):
                 self.assertTrue(Path(latest["raw_receipt_ref"]).is_file())
                 self.assertTrue(Path(latest["stdout_ref"]).is_file())
                 self.assertTrue(Path(latest["stderr_ref"]).is_file())
-                engineering, = json.loads(Path(state["history"]).read_text())
+                engineering, prior_review = json.loads(Path(state["history"]).read_text())
+                self.assertEqual(prior_review["purpose"], "readiness")
+                self.assertEqual(state["readiness_review"], prior_review)
+                self.assertEqual(prior_review["report"], state["previous_review"])
                 focused = json.loads(Path(engineering["focused_commands"]).read_text())
                 self.assertEqual(focused["turn_id"], engineering["turn_id"])
                 self.assertEqual(focused["prompt_message_id"], fixture.native.calls[0]["id"])
@@ -115,7 +126,7 @@ class DirectedEndToEnd(unittest.TestCase):
                 self.assertEqual((command["command"], command["exit_code"]), ("fixture-test focused", 7))
                 return review(state)
 
-            fixture.native.steps.append(assess)
+            fixture.native.steps.extend([readiness, assess])
             original_messages = fixture.native.messages
 
             def add_shell_events(*args, **kwargs):
@@ -189,6 +200,7 @@ import forksync.directed
 assert Path(forksync.directed.__file__).resolve().is_relative_to(Path(sys.argv[1]))
 for name, expected in (
     ("implement-v4.md", "af3421103382e66838bfe436083c18cc0d41f3ebf5ef5204d42ac0a9ad1fe554"),
+    ("accept-v3.md", "fbe182819dbd48864d6ab4690f7d79a0c6cee757dd7dacd1724f4aef8e3431fa"),
     ("accept-v2.md", "1a4d24d011b061a46f32d4cf5c2d4533a7f410adf42525fab6c38d0b9cdaf857"),
     ("implement-v3.md", "382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de"),
     ("accept-alternative.md", "e4fb4fbb15a1279e186d8377d3e354efe50c8a0646cf8aa4d64a797779de4e73"),

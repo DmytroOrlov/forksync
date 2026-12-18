@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 
 from forksync import cli
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 def command(f, name, *args):
@@ -20,7 +20,7 @@ def command(f, name, *args):
 class RepeatTests(unittest.TestCase):
     def accept_first(self, f):
         self.assertEqual(f.command("init")[0], 1)
-        f.native.steps.append(review)
+        f.native.steps.extend([readiness, review])
         code, result = f.command("run")
         self.assertEqual(code, 0, result)
         return f.batch()
@@ -41,7 +41,7 @@ class RepeatTests(unittest.TestCase):
             self.assertEqual(code, 0, result)
             f.config_path.unlink()
             f.native.ack_loss = "admitted"
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             code, result = command(f, "run", *args)
             self.assertEqual(code, 3, result)
             self.assertEqual(result["blocker"]["code"], "FIXTURE_LOST_ACK", result)
@@ -61,8 +61,8 @@ class RepeatTests(unittest.TestCase):
             policy = last["authority"]["config"]["validation"]["policy"]
             self.assertFalse(policy["allow_inherited_preexisting"])
             self.assertEqual(policy["qualification"]["endpoint"], f.target)
-            self.assertEqual([t["scope"] for t in last["details"]["turns"]], [args[-1], args[-1]])
-            self.assertEqual((len(f.native.calls), result["consumption"]["validation_runs"]), (3, 1))
+            self.assertEqual([t["scope"] for t in last["details"]["turns"]], [args[-1]] * 3)
+            self.assertEqual((len(f.native.calls), result["consumption"]["validation_runs"]), (5, 1))
             self.assertEqual(f.repository.rev_parse(f.destination() + "^"), f.target)
             self.assertEqual(result["accepted_fork"], f.destination())
 
@@ -84,14 +84,14 @@ class RepeatTests(unittest.TestCase):
             self.assertEqual(result["diagnostics"][0]["code"], "DIRECTED_EVIDENCE_CHANGED", result)
             self.assertNotEqual(code, 0, result)
             self.assertEqual(f.batch(), first)
-            self.assertEqual(len(f.native.calls), 1)
+            self.assertEqual(len(f.native.calls), 2)
             self.assertEqual(f.destination(), tip)
 
     def test_target_runs_through_independent_review_in_one_invocation(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             self.accept_first(f)
             f.config_path.unlink()
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             evidence = f.root / "reader.md"
             evidence.write_text("One input, then observe readiness.")
             code, result = command(f, "run", "--target", f.target, "--scope", "Full accepted fork",
@@ -100,7 +100,12 @@ class RepeatTests(unittest.TestCase):
             self.assertEqual(result["accepted_upstream"], f.target)
             self.assertEqual(result["consumption"]["validation_runs"], 1)
             details = f.batch()["details"]
-            self.assertEqual([t["role"] for t in details["turns"]], ["implement", "accept"])
+            self.assertEqual([t["purpose"] for t in details["turns"]], ["implement", "readiness", "final"])
+            editor, ready, final = details["turns"]
+            self.assertNotEqual(editor["session_id"], ready["session_id"])
+            self.assertEqual(ready["session_id"], final["session_id"])
+            self.assertIsNone(ready["manifest"]["validation"])
+            self.assertEqual(final["manifest"]["validation"], details["validation_ref"])
             note, = details["engineering_context"].values()
             self.assertEqual(Path(note["receipt"]["path"]).read_bytes(), evidence.read_bytes())
             for turn in details["turns"]:
@@ -118,7 +123,7 @@ class RepeatTests(unittest.TestCase):
             self.assertEqual(code, 3, result)
             self.assertEqual(result["blocker"]["code"], "DIRECTED_FREEZE_FAILED")
             self.assertEqual(f.batch(), first)
-            self.assertEqual(len(f.native.calls), 1)
+            self.assertEqual(len(f.native.calls), 2)
 
     def test_stop_during_first_prompt_cannot_start_validation(self):
         with DirectedFixture(conflict=False, skip=True) as f:
@@ -131,5 +136,5 @@ class RepeatTests(unittest.TestCase):
             self.assertTrue(result["blocker"]["stop_requested"])
             self.assertEqual(f.destination(), old)
             self.assertEqual(result["consumption"]["validation_runs"], 0)
-            self.assertEqual((len(f.native.calls), f.native.interrupts), (2, 1))
+            self.assertEqual((len(f.native.calls), f.native.interrupts), (3, 1))
             self.assertEqual((f.repository.path / "feature.txt").read_bytes(), b"preserved\n")

@@ -697,6 +697,8 @@ class Controller:
         self.progress = Progress(store.root, batch, interrupted)
         pending = self.store.pending()
         self.charged_at = (self.details.get("charged_at", time.time()) if pending else time.time())
+        # A resume retains the admission order frozen with the original batch.
+        self.review_before_validation = self.authority.get("review_before_validation") is True
         self.recipe_evolution = self.authority.get("recipe_evolution") is True
         self.protected_paths = native.protected_paths(self.config, recipe_evolution=self.recipe_evolution)
 
@@ -818,6 +820,8 @@ class Controller:
             if old != new:
                 self.details["amendments"].append(dict(role=role, old=old, new=new, at=time.time()))
                 self.details["sessions"].pop(role, None)
+                if role == "accept" and self.review_before_validation and self.batch["next_operation"] == "validation":
+                    self.batch["next_operation"] = "accept"
         self.store.save(self.batch)
 
     def check_stop(self):
@@ -1090,7 +1094,8 @@ class Controller:
                 hold("DIRECTED_PROMPT_NOT_DISPATCHED", "the turn stopped before prompt admission")
             intent = dict(intent, sent=True, admission=quiet.as_dict(), writer_contract="exclusive_checkout")
             self.store.amend_intent(pending, intent)
-            self.progress(f"dispatch {role.upper()} {prompt.prompt_message_id}")
+            purpose = f" {invocation['purpose']}" if role == "accept" else ""
+            self.progress(f"dispatch {role.upper()}{purpose} {prompt.prompt_message_id}")
             if self.interrupted():
                 # Still on the synchronous side of POST. No admission is possible.
                 self.charge_time()
@@ -1217,9 +1222,26 @@ class Controller:
         self.store.save(self.batch)
 
     def repair_red_validation(self):
-        """Ordinary target updates require green validation before independent ACCEPT."""
+        """Ordinary target updates require green validation before final ACCEPT."""
         return ((self.authority.get("internal_config") or self.authority.get("repeat_from"))
                 and not self.config["validation"]["policy"]["allow_inherited_preexisting"])
+
+    def needs_readiness(self):
+        # A red receipt remains visible during the independent retry decision.
+        receipt = self.details.get("last_validation")
+        return self.review_before_validation and (
+            receipt is None or (self.repair_red_validation() and receipt["exit_code"] != 0))
+
+    def recent_evidence(self):
+        """Look back through contiguous IMPLEMENT slices on this candidate and receipt only."""
+        turns = self.details["turns"]
+        for index in reversed(range(len(turns))):
+            turn = turns[index]
+            if (turn["role"] != "implement" or turn["manifest"]["checkpoint"] != self.details["final_candidate"]
+                    or turn["manifest"]["validation"] != self.details["validation_ref"]):
+                break
+            if turn["status"] == "succeeded" and turn.get("focused_commands"):
+                yield turn, turns[:index]
 
     def revalidate_unchanged_candidate(self, record, workspace):
         receipt = self.verified_validation(workspace)
@@ -1227,15 +1249,22 @@ class Controller:
         retries = self.details.setdefault("same_tree_validation_retries", {})
         if candidate["tree"] in retries:
             hold("DIRECTED_NO_PROGRESS", "retry exhausted on this tree. Fix a proven fork regression or report the blocker")
-        focused = record.get("focused_commands")
-        commands = unique_json(read_evidence(focused))["commands"] if focused else []
-        if (not any(item.get("exit_scope") == "shell" and item.get("exit_code") == 0
-                    for item in commands)
-                or not new_observations(record, self.details["turns"][:-1])):
-            hold("DIRECTED_NO_PROGRESS", "retrying the unchanged red candidate requires new successful focused evidence")
         # Keep the real first red receipt; a focused pass is not a full-profile pass.
-        retries[candidate["tree"]] = dict(receipt_id=receipt["receipt_id"], turn_id=record["turn_id"],
-                                          focused_commands=focused)
+        if self.review_before_validation:
+            witness = next((turn for turn, prior in self.recent_evidence()
+                            if new_observations(turn, prior, successful_shell=True)), None)
+            if not witness:
+                hold("DIRECTED_NO_PROGRESS", "retrying the unchanged red candidate requires new successful focused evidence")
+            self.details["validation_retry"] = dict(receipt_id=receipt["receipt_id"], turn_id=witness["turn_id"],
+                                                    focused_commands=witness["focused_commands"])
+        else:
+            focused = record.get("focused_commands")
+            commands = unique_json(read_evidence(focused))["commands"] if focused else []
+            if (not any(item.get("exit_scope") == "shell" and item.get("exit_code") == 0 for item in commands)
+                    or not new_observations(record, self.details["turns"][:-1])):
+                hold("DIRECTED_NO_PROGRESS", "retrying the unchanged red candidate requires new successful focused evidence")
+            retries[candidate["tree"]] = dict(receipt_id=receipt["receipt_id"], turn_id=record["turn_id"],
+                                              focused_commands=focused)
         self.details["final_review"] = None
 
     def finish_turn(self, effect, observation, report, native_export, observed, focused):
@@ -1300,26 +1329,25 @@ class Controller:
                         if self.details.get("last_validation") and not self.details["last_validation"]["execution_complete"]:
                             hold("DIRECTED_NO_PROGRESS", "incomplete validation requires a repaired candidate")
                         receipt = self.details.get("last_validation")
+                        outstanding = self.unchanged_findings(blocking_ids)
                         if (self.repair_red_validation() and receipt and receipt["exit_code"] != 0
-                                and not blocking_ids):
+                                and (self.review_before_validation or not blocking_ids)):
                             self.revalidate_unchanged_candidate(record, workspace)
-                            next_operation = "validation"
-                        elif invocation["manifest"].get("engineering_context") and not blocking_ids:
+                            next_operation = "accept" if self.review_before_validation else "validation"
+                        elif invocation["manifest"].get("engineering_context") and not outstanding:
                             # The note may arrive after shaping or validation.
-                            # Reuse only a complete, still-bound receipt.
-                            receipt = self.details.get("last_validation")
-                            if receipt and receipt["execution_complete"]:
+                            if receipt:
                                 self.verified_validation(workspace)
-                                next_operation = "accept"
-                            else:
-                                next_operation = "validation"
+                            next_operation = "accept" if receipt or self.review_before_validation else "validation"
                         else:
-                            self.evidence_followup(record, blocking_ids, workspace)
+                            self.evidence_followup(record, outstanding, workspace)
                             next_operation = "accept"
                     else:
                         next_operation = "shape"
                 elif result["status"] == "hold":
                     hold("DIRECTED_IMPLEMENT_HOLD", "IMPLEMENT recorded unresolved blockers")
+                elif self.review_before_validation and (not result["remaining_obligations"] or result["blockers"]):
+                    hold("DIRECTED_NO_PROGRESS", "a partial slice needs concrete remaining obligations and no blocker")
                 elif not preserve_delta and (not result["remaining_obligations"] or result["blockers"]
                                              or not new_observations(record, self.details["turns"][:-1])):
                     hold("DIRECTED_NO_PROGRESS", "continuation needs new observations and remaining obligations")
@@ -1330,12 +1358,21 @@ class Controller:
                 if verdict == "findings":
                     self.record_findings(turn_id, result["findings"])
                     next_operation = "implement"
+                elif verdict == "pass" and invocation["purpose"] == "readiness":
+                    if not blocking_ids <= set(result["resolved_finding_ids"]):
+                        hold("DIRECTED_FINDINGS_OPEN", "readiness review omitted explicit finding closure")
+                    if self.details.get("validation_retry") and not (result["validation_assessment"] or "").strip():
+                        hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING", "explain the affected check before a repeat")
+                    next_operation = "validation"
                 elif verdict == "pass":
                     self.details["final_review"] = record
                     next_operation = "promotion"
                 else:
                     hold("DIRECTED_ACCEPT_HOLD", "ACCEPT recorded unresolved evidence or behavior")
             if intent.get("interrupted"):
+                if role == "accept":
+                    self.details["final_review"] = None
+                    next_operation = "accept"
                 hold("DIRECTED_INTERRUPTED", "operator interrupted the recorded native turn")
         except ForksyncError as exc:
             blocker = exc.as_dict()
@@ -1350,29 +1387,32 @@ class Controller:
         self.complete(effect, next_operation, {"turn_id": turn_id, "observation": observed, "report": report,
                                                "export": native_export})
 
-    def evidence_followup(self, record, blocking_ids, workspace):
-        # Only the reviewer can classify a defect as missing evidence alone.
-        previous = self.details["turns"][:-1]
-        reviews = {turn["turn_id"]: turn for turn in previous if turn["role"] == "accept"}
-        for key in blocking_ids:
+    def unchanged_findings(self, blocking_ids):
+        """Keep verified repairs open for final closure without asking for the same edit twice."""
+        candidate = self.details["final_candidate"]
+        reviews = {turn["turn_id"]: turn for turn in self.details["turns"] if turn["role"] == "accept"}
+        outstanding = blocking_ids.copy()
+        if self.review_before_validation:
+            for review in reviews.values():
+                if review["status"] == "succeeded" and review["candidate"] == candidate:
+                    outstanding.difference_update(review["result"]["resolved_finding_ids"])
+        # A retry cannot bypass a requested source change, even after a red run.
+        for key in outstanding:
             finding = self.details["findings"][key]
             review = reviews[finding["source_turn_id"]]
-            if (review["candidate"] != self.details["final_candidate"]
+            if (review["candidate"] != candidate
                     or finding["payload"]["id"] not in review["result"]["missing_evidence"]):
                 hold("DIRECTED_NO_PROGRESS", "a rejected implementation requires a changed candidate")
-        # A prior evidence-only slice since FINDINGS can support the ready report.
-        # Never carry evidence across another review or a source checkpoint.
-        evidence = {}
-        for turn in reversed(self.details["turns"]):
-            if turn["role"] != "implement" or turn["manifest"]["checkpoint"] != self.details["final_candidate"]:
-                break
-            if turn["status"] == "succeeded" and turn.get("focused_commands"):
-                if turn is record and not new_observations(record, previous):
-                    continue
-                evidence[turn["turn_id"]] = turn["focused_commands"]["sha256"]
+        return outstanding
+
+    def evidence_followup(self, record, blocking_ids, workspace):
+        # A completed evidence-only slice since FINDINGS already demonstrated progress.
+        evidence = {turn["turn_id"]: turn["focused_commands"]["sha256"] for turn, prior in self.recent_evidence()
+                    if turn is not record or new_observations(record, prior)}
         if not blocking_ids or not evidence:
             hold("DIRECTED_NO_PROGRESS", "unchanged candidate requires new evidence for the finding")
-        self.verified_validation(workspace)
+        if not self.needs_readiness():
+            self.verified_validation(workspace)
         self.details["review_followup"] = dict(evidence=evidence, findings=sorted(blocking_ids))
         self.details["final_review"] = None
 
@@ -1457,10 +1497,27 @@ class Controller:
             candidate = self.details["final_candidate"]
             before = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
             recipe = self.shaped_recipe(candidate)
+            approval = {}
+            if self.review_before_validation:
+                # Do not spend a full run when no turn remains to assess its result.
+                self.budget("turns")
+                turns = self.details["turns"]
+                review = turns[-1] if turns else None
+                if not self.needs_readiness():
+                    hold("DIRECTED_VALIDATION_STALE", "an applicable receipt already exists")
+                self.verify_review(review, readiness=True)
+                if self.details.get("last_validation"):
+                    previous = self.verified_validation(before)
+                    retry = self.details.get("validation_retry")
+                    if (not retry or retry["receipt_id"] != previous["receipt_id"]
+                            or candidate["tree"] in self.details["same_tree_validation_retries"]):
+                        hold("DIRECTED_NO_PROGRESS", "no independent permission for a repeat on this tree")
+                approval["readiness_turn_id"] = review["turn_id"]
             remaining = self.budget("validation_runs")
             self.check_stop()
             self.details["consumption"]["validation_runs"] += 1
             pending = self.store.begin(self.batch, "validation", dict(
+                **approval,
                 **({"candidate_recipe": self.details["candidate_recipe"]} if self.recipe_evolution else {}),
                 candidate=candidate, before=before.snapshot(), git_before=self.git_identity(),
                 argv=recipe["argv"], cwd=self.config["checkout"], recipe_sha256=recipe["sha256"], argv_sha256=identity(recipe["argv"]),
@@ -1472,6 +1529,10 @@ class Controller:
             evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(receipt))
             self.store.amend_intent(pending, dict(pending["intent"], validation_receipt=evidence))
         self.progress(f"validation child exit {receipt['exit_code']}")
+        if self.review_before_validation:
+            self.details["readiness_turn_id"] = pending["intent"]["readiness_turn_id"]
+            if retry := self.details.pop("validation_retry", None):
+                self.details["same_tree_validation_retries"][receipt["candidate_tree"]] = retry
         self.details["last_validation"] = receipt
         self.details["validation_ref"] = pending["intent"]["validation_receipt"]
         self.validation_binding(pending["intent"], receipt)
@@ -1488,7 +1549,8 @@ class Controller:
             self.details["deferred_hold"] = dict(
                 code="DIRECTED_VALIDATION_INCOMPLETE",
                 message="the retained validation receipt has unresolved execution or coverage gaps")
-        next_operation = "accept" if receipt["execution_complete"] else "validation"
+        next_operation = "accept" if receipt["execution_complete"] else (
+            "implement" if self.review_before_validation else "validation")
         if receipt["execution_complete"] and receipt["exit_code"] != 0 and self.repair_red_validation():
             self.progress("Final validation red | returning to IMPLEMENT to check the fork delta")
             self.details["final_review"] = None
@@ -1504,6 +1566,10 @@ class Controller:
                 or validation["intent"].get("validation_receipt") != self.details["validation_ref"]):
             hold("DIRECTED_VALIDATION_STALE", "missing matching completed validation effect")
         self.validation_binding(validation["intent"], receipt)
+        if self.review_before_validation and (
+                not self.details.get("readiness_turn_id")
+                or validation["intent"].get("readiness_turn_id") != self.details["readiness_turn_id"]):
+            hold("DIRECTED_VALIDATION_STALE", "validation belongs to another readiness review")
         if (receipt != self.details["last_validation"]
                 or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
                 or not receipt["writers_reconciled"]):
@@ -1516,17 +1582,12 @@ class Controller:
             hold("DIRECTED_VALIDATION_INCOMPLETE", "validation exit is unknown")
         return receipt
 
-    def evaluate_promotion_gate(self):
-        self.lock.require_held(self.repository.layout)
-        self.budget()
-        verify_originals(self.authority)
-        check_locator(self.repository, self.details["visible"])
-        native.require_probe_cleanup(self.repository.layout)
-        self.require_quiet()
-        review = self.details.get("final_review")
+    def verify_review(self, review, *, readiness=False):
+        """Check the latest independent turn at both boundaries, before spending a run or moving a ref."""
         candidate = self.details["final_candidate"]
-        if not review or review["role"] != "accept" or review["purpose"] not in {"final", "final_followup"}:
-            hold("DIRECTED_REVIEW_PURPOSE", "promotion requires a controller-dispatched final ACCEPT")
+        purposes = {"readiness"} if readiness else {"final", "final_followup"}
+        if not review or review["role"] != "accept" or review["purpose"] not in purposes:
+            hold("DIRECTED_REVIEW_PURPOSE", "a current independent ACCEPT is required for this operation")
         if (review["status"] != "succeeded" or review != self.details["turns"][-1]
                 or review["session_id"] != self.details["sessions"].get("accept")
                 or any(turn["session_id"] == review["session_id"] and turn["role"] == "implement"
@@ -1546,21 +1607,23 @@ class Controller:
                 or result["candidate_commit"] != candidate["commit"] or result["candidate_tree"] != candidate["tree"]
                 or result["verdict"] != "pass" or result["missing_evidence"]
                 or any(finding["blocking"] for finding in result["findings"])):
-            hold("DIRECTED_REVIEW_STALE", "final review does not cover the exact candidate and mandatory scope")
+            hold("DIRECTED_REVIEW_STALE", "review does not cover the exact candidate and mandatory scope")
         if review["actual_binding"] != native.execution_identity(self.binding("accept")):
-            hold("DIRECTED_REVIEW_STALE", "final review used a different role binding")
+            hold("DIRECTED_REVIEW_STALE", "review used a different role binding")
         manifest = review["manifest"]
         if (identity(manifest) != review["manifest_sha256"] or manifest["candidate"] != candidate
                 or manifest["checkpoint"] != self.details["current_checkpoint"]
                 or (self.recipe_evolution and manifest.get("candidate_recipe") != self.details.get("candidate_recipe"))
                 or manifest.get("engineering_context", {}) != self.details.get("engineering_context", {})
                 or manifest["validation"] != self.details["validation_ref"]
+                or manifest.get("readiness_turn_id") != self.details.get("readiness_turn_id")
+                or manifest.get("validation_retry") != self.details.get("validation_retry")
                 or manifest["authority_sha256"] != self.batch["authority_sha256"]
                 or manifest["references"] != self.authority["references"]
                 or manifest["knowledge"] != self.details["candidate_knowledge"]
                 or manifest.get("review_followup") != self.details.get("review_followup")
                 or manifest["findings"] != self.details["findings"]):
-            hold("DIRECTED_EVIDENCE_STALE", "the final review evidence manifest changed")
+            hold("DIRECTED_EVIDENCE_STALE", "the review evidence manifest changed")
         for note in manifest.get("engineering_context", {}).values():
             read_evidence(note["receipt"])
         for key in ("prompt", "report", "export", "observation"):
@@ -1570,7 +1633,7 @@ class Controller:
                 or observed["identity"] != review["actual_binding"]
                 or any(observed[key] != review[key] for key in ("session_id", "prompt_message_id", "attempt_id", "request_hash"))
                 or review["prompt"]["sha256"] != review["request_hash"]):
-            hold("DIRECTED_REVIEW_STALE", "native observation does not identify the dispatched final turn")
+            hold("DIRECTED_REVIEW_STALE", "native observation does not identify the dispatched review turn")
         if parse_result(observed["assistant_text"], review, set(self.details["findings"])) != result:
             hold("DIRECTED_REVIEW_STALE", "native result differs from the recorded verdict")
         if candidate["parent"] != self.config["endpoint"]:
@@ -1579,14 +1642,31 @@ class Controller:
         knowledge = self.candidate_knowledge(candidate["commit"])
         if knowledge != manifest["knowledge"]:
             hold("DIRECTED_KNOWLEDGE_STALE", "final knowledge did not receive exact-tree review")
-        workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
-        if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
-            hold("DIRECTED_DESTINATION_MOVED", "the destination CAS expected tip changed")
-        receipt = self.verified_validation(workspace)
         # Recheck the originals behind the reviewed links, even on CAS recovery.
         for name, evidence in review["visible"].items():
             if name.startswith(("focused-", "report-")):
                 read_evidence(evidence)
+        blocking = {key for key, item in self.details["findings"].items()
+                    if item["status"] != "closed" and item["payload"]["blocking"]}
+        if not blocking <= set(result["resolved_finding_ids"]):
+            hold("DIRECTED_FINDINGS_OPEN", "the independent review omitted explicit finding closure")
+        return knowledge
+
+    def evaluate_promotion_gate(self):
+        self.lock.require_held(self.repository.layout)
+        self.budget()
+        verify_originals(self.authority)
+        check_locator(self.repository, self.details["visible"])
+        native.require_probe_cleanup(self.repository.layout)
+        self.require_quiet()
+        review = self.details.get("final_review")
+        candidate = self.details["final_candidate"]
+        knowledge = self.verify_review(review)
+        result = review["result"]
+        workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+        if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
+            hold("DIRECTED_DESTINATION_MOVED", "the destination CAS expected tip changed")
+        receipt = self.verified_validation(workspace)
         if receipt["exit_code"] != 0:
             policy = self.config["validation"]["policy"]
             if not policy["allow_inherited_preexisting"]:
@@ -1600,10 +1680,6 @@ class Controller:
             if not isinstance(assessment, str) or not assessment.strip():
                 hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING",
                      "nonzero PASS requires an explicit validation assessment")
-        open_blocking = {key for key, item in self.details["findings"].items()
-                         if item["status"] != "closed" and item["payload"]["blocking"]}
-        if not open_blocking <= set(result["resolved_finding_ids"]):
-            hold("DIRECTED_FINDINGS_OPEN", "the independent final review omitted explicit finding closure")
         return dict(candidate=candidate, review=review["turn_id"], proof=review["manifest_sha256"],
                     validation=receipt["receipt_id"], knowledge=knowledge,
                     closed=result["resolved_finding_ids"],
@@ -1772,6 +1848,7 @@ class Controller:
                 if replacements and pending is None:
                     self.replace_models(replacements)
                     replacements = ()
+                    operation = self.batch["next_operation"]
                 if operation == "done":
                     self.details["blocker"] = None
                     self.store.save(self.batch)

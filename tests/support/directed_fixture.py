@@ -165,6 +165,14 @@ def review(state, **changes):
                 findings=[], validation_assessment=None) | changes
 
 
+def readiness(state):
+    """Approve a complete candidate for one controller run in the scripted session."""
+    assert state["review_purpose"] == "readiness"
+    retry = state.get("validation_retry")
+    return review(state, resolved_finding_ids=[item["id"] for item in state["open_findings"]],
+                  validation_assessment="The focused check exercised the failed lane." if retry else None)
+
+
 class DirectedFixture:
     server_script = "import sys; db=open(sys.argv[1]); print(1,flush=True); sys.stdin.buffer.read()"
 

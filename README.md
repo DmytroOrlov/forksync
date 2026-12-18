@@ -17,7 +17,17 @@ cd "$HOME/git/forksync-opencode" &&
 
 Check the repository, source, base, target, destination, roles, limits and scope in the plan before approving. At any unanswered selection or approval prompt, one Ctrl+C cancels immediately, releases the lock and starts no new maintenance work. Retry the same command when ready. After approval, request a stop and wait for the controller's release report.
 
-After approval ForkSync reuses exact available F0 evidence or, on first use, records F0 as unmeasured and proceeds without the duplicate full initial run. Use `--measure-f0` when full baseline measurement is needed before engineering. The final exact candidate still requires complete green validation and independent ACCEPT. On a complete red profile, ordinary target updates return to IMPLEMENT to check the fork delta against upstream evidence. One retry on the same tree requires new successful evidence tied to the failure. Persistent red requires a material fork repair or a blocker. Neither model role runs the full profile or leaves background jobs. ForkSync generates a compact validation qualification from the actual receipt; subsequent updates reuse the accepted receipt automatically. Keep the maintenance checkout exclusive while work may still write. Ordinary OpenCode work can continue in other projects. Subsequent updates reuse settings and the accepted pair in the **same** repository.
+ForkSync reuses exact baseline evidence when available. Otherwise the first update can start with F0 unmeasured. Use `--measure-f0` for a full baseline check before engineering.
+
+**What happens after approval**
+
+1. IMPLEMENT works through as many slices as needed, retaining checkpoints and focused checks. Unfinished work stays with IMPLEMENT.
+2. Independent ACCEPT reviews the whole shaped update and its validation recipe. Findings go back to IMPLEMENT before a full run.
+3. After readiness PASS, the controller runs the full native profile on that exact candidate. Only the controller runs it. The same reviewer checks the actual results against the approved scope and prior review. Delivery requires a complete green profile, independent final PASS and the protected local branch update.
+
+A complete red result returns to IMPLEMENT to check the fork delta. A single retry on the same tree requires new successful focused evidence and independent review of its relevance. See the [operator guide](specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) for retry and reuse rules.
+
+Keep the maintenance checkout exclusive while work may still write. Ordinary OpenCode work can continue in other projects. Subsequent updates in the **same** repository reuse settings, the accepted pair and its receipt.
 
 ForkSync [rechecks process information and waits for short-lived commands](specs/001-directed-maintenance/quickstart.md#automatic-process-rechecks) inside the same run. If you see `Waiting for runtime child PID`, leave the command running. Successful delivery ends with `Accepted | work stopped | private runtime stopped`.
 

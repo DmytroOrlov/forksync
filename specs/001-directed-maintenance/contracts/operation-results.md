@@ -4,11 +4,11 @@
 ```
 <instruction body bytes, sha256 == frozen hash>
 ## Controller invocation
-Batch: <batch_id>  Role: implement|accept  Purpose: implement|final|final_followup
+Batch: <batch_id>  Role: implement|accept  Purpose: implement|readiness|final|final_followup
 Current checkpoint: <commit> (tree <tree>)        [implement]
 Final candidate: <commit> (tree <tree>, parent <E>) [accept]
 Batch state: <actual instruction-pair locator> (contains verbatim outstanding findings and evidence references)
-<ACCEPT only: actual full-run exit, applicable raw evidence references and frozen exception policy>
+<guidance for the dispatched purpose, available evidence and frozen policy>
 Respond normally, then end with exactly one fenced JSON object
 <<<IMPLEMENT_RESULT_SCHEMA or ACCEPT_RESULT_SCHEMA>>>. No text after it.
 ```
@@ -34,8 +34,12 @@ the historical instruction bodies remain unchanged and do not prove its reliabil
 {
   "schema_version": 1, "batch_id": "...", "role": "implement|accept",
   "repository": "/absolute/checkout", "work_branch": "...",
-  "review_scope": "<controller-owned full or targeted scope>", "review_purpose": "null for IMPLEMENT; final|final_followup for ACCEPT",
+  "review_scope": "<full approved scope>", "review_purpose": "null for IMPLEMENT, readiness|final|final_followup for ACCEPT",
   "U0": "...", "F0": "...", "E": "...", "T": "...",
+  "allow_inherited_preexisting": false,
+  "remaining_obligations": [],
+  "validation_retry": null,
+  "readiness_review": {"turn_id": "...", "role": "accept", "purpose": "readiness", "status": "succeeded", "request_hash": "...", "report": "<path>", "candidate": {"commit": "...", "tree": "...", "parent": "<E>"}},
   "draft": {"commit": "...", "tree": "...", "clean": true, "conflicted_paths": [], "evidence_ref": "<absolute draft evidence path>"},
   "current_checkpoint": "<commit>", "current_tree": "<tree>",
   "final_candidate": {"commit": "...", "tree": "...", "parent": "<E>"} ,
@@ -48,7 +52,7 @@ the historical instruction bodies remain unchanged and do not prove its reliabil
   },
   "validation_recipe": {"path": "<absolute prepared recipe for this invocation>", "argv_prefix": ["<python>", "<absolute prepared recipe>"], "command": "...", "environment": {}, "sha256": "..."},
   "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}},
-  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 1, "execution_complete": true, "writers_reconciled": true, "raw_receipt_ref": "<absolute archive path>", "stdout_ref": "<absolute path>", "stderr_ref": "<absolute path>"},
+  "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 0, "execution_complete": true, "writers_reconciled": true, "raw_receipt_ref": "<absolute archive path>", "stdout_ref": "<absolute path>", "stderr_ref": "<absolute path>"},
   "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "archive": "<absolute protected archive path>"}},
   "review_followup": {"rejected_turn_id": "...", "code": "...", "message": "..."},
   "previous_implementation": "reports/<turn>.md",
@@ -61,7 +65,18 @@ the historical instruction bodies remain unchanged and do not prove its reliabil
   "boundaries": {"protected_paths": [".git/**", "<agent-inputs-dir>/**", "<validation authority>"], "git_mutations": "forbidden", "live_services": "forbidden"}
 }
 ```
-The recipe example shows ACCEPT. For new batches, both roles receive `original_recipe` with F0 metadata and a protected readable copy at `path`. IMPLEMENT receives the configured working path in `validation_recipe`, using the original interpreter and environment. Its bytes may change during engineering, so no dispatch hash represents command-time source. Restore valid regular source before use. ACCEPT receives the pinned invocation with `metadata_sha256` and a readable `source_copy` for comparison. Its manifest includes the exact `candidate_recipe` metadata reference. Each `reference_evidence` entry includes its own recorded `recipe_sha256`. The latest validation retains its own `argv`, `recipe_sha256` and `recipe_metadata_sha256` across repairs. Authorities without the evolution marker retain the original protected project path and F0-only invocation.
+The example shows ACCEPT with a receipt. For new batches,
+`remaining_obligations` carries the last successful IMPLEMENT turn's remaining
+work. Before the first full run on a candidate, `latest_validation` is null.
+When set, `validation_retry` identifies the previous red receipt by
+`receipt_id`, the IMPLEMENT turn by `turn_id` and the visible evidence path
+by `focused_commands`. A focused check may come from an earlier IMPLEMENT
+slice on the same candidate and receipt since the last review. Check the
+affected behavior against those observations.
+At final review, `readiness_review` links the applicable turn in the history.
+The controller supplies `allow_inherited_preexisting` from frozen policy.
+
+For new batches, both roles receive `original_recipe` with F0 metadata and a protected readable copy at `path`. IMPLEMENT receives the configured working path in `validation_recipe`, using the original interpreter and environment. Its bytes may change during engineering, so no dispatch hash represents command-time source. Restore valid regular source before use. ACCEPT receives the pinned invocation with `metadata_sha256` and a readable `source_copy` for comparison. Its manifest includes the exact `candidate_recipe` metadata reference. Each `reference_evidence` entry includes its own recorded `recipe_sha256`. The latest validation retains its own `argv`, `recipe_sha256` and `recipe_metadata_sha256` across repairs. Authorities without the evolution marker retain the original protected project path and F0-only invocation.
 
 Use resolvable paths from the actual checkout, not paths relative to an
 unspecified base. The `authority` and `validation_recipe` maps above follow
@@ -94,9 +109,14 @@ knowledge or satisfy an outstanding obligation.
 ```
 Controller checks: schema exact, status enum, non-empty summary;
 `hold` requires reasons; `findings_addressed` entries must reference open
-findings. A `succeeded` native turn with no valid envelope, or `ready`
+findings. A `succeeded` native turn with no valid envelope, or `ready_for_acceptance`
 with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete* (HOLD), never acceptance. A repair claim is not closure; retain the finding until independent verification.
-Use `continue` for justified remaining engineering, including evidenced new knowledge without source edit. No full profile on continuation; `ready_for_acceptance` covers the whole selected update, not isolated green repeats or an untested hypothesis. Retain attributable checkpoints even with incomplete result. Unchanged unsuccessful or unsupported premises HOLD. Handoff relevant retained tool results with provenance, not a cleanup shell's exit as a native child result. Authorized additional engineering facts travel through current invocation inputs, not edited history. Candidate recipe evolution uses exact prepared invocation references and retained original authority/delta; no new semantic result schema or mandatory reviewer.
+Use `continue` for a useful partial slice with no blocker. List concrete
+`remaining_obligations`. Keep checkpoints and new observations available to
+the next IMPLEMENT turn. A continuation schedules neither ACCEPT nor the
+full profile. `ready_for_acceptance` requests independent review of the
+whole selected update after known repairs and focused checks. Preserve
+attributable checkpoints even when the result envelope is incomplete.
 
 Without an edit, explain the changed premise in `summary`, list remaining
 obligations and supply a new correlated observation. Neither a new call ID
@@ -105,8 +125,9 @@ nor a shell exit alone establishes progress. The roles judge relevance.
 For a blocking defect limited to missing evidence, ACCEPT includes the local
 finding ID in `missing_evidence` on FINDINGS. IMPLEMENT can provide new
 observations in one or more turns and address the assigned IDs. On the same
-candidate, every blocking finding must qualify. Recheck the complete receipt,
-exact invocation and workspace before reuse. The followup includes `findings`
+candidate, every blocking finding must qualify. Before validation, send the new
+evidence back for readiness review. After validation, recheck the complete
+receipt, exact invocation and workspace before reuse. The followup includes `findings`
 and `evidence` keyed by turn ID. Independent final ACCEPT must assess the
 evidence, unchanged material premises and explicit closure. Changes to
 source or procedure require fresh applicable validation. Hold on unresolved
@@ -115,21 +136,33 @@ environment drift. Approval of new red remains outside both roles.
 ## ACCEPT result (`forksync-accept-result/3`)
 ```json
 {"schema_version": "forksync-accept-result/3", "verdict": "pass|findings|hold",
- "purpose": "final|final_followup|intermediate",
+ "purpose": "readiness|final|final_followup",
  "candidate_commit": "<shaped final>", "candidate_tree": "<tree>",
  "findings": [{"id": "F1", "requirement": "...", "owner": "...",
     "evidence": "...", "required_outcome": "...", "decisive_verification": "...", "blocking": true}],
  "missing_evidence": ["..."], "resolved_finding_ids": ["<controller-assigned prior finding id>"],
- "validation_assessment": "<evidence-linked explanation; required for nonzero PASS, otherwise optional or null>",
+ "validation_assessment": "<explain retry approval or permitted nonzero final PASS, otherwise optional or null>",
  "knowledge_proposals": {"keepers": "...", "seams": "..."}}
 ```
-Controller mechanical checks (semantic judgment remains ACCEPT's): exact
-schema; `candidate_commit/tree` equal the shaped final candidate;
-purpose must equal the controller-dispatched purpose. The controller's
-recorded invocation scope must equal the frozen approved scope (promotion
-accepts only `final` or `final_followup` covering all mandatory obligations); `pass` requires empty blocking findings, empty missing evidence
-and explicit closure of every previously open blocking finding on the new
-candidate. A missing finding from the response is not closure. Namespace
+For new batches the controller dispatches two kinds of review to the same
+independent role under the full approved scope.
+
+- `readiness` evaluates the shaped update, focused witnesses and exact
+  recipe against the frozen requirements. The pending full profile is
+  expected. PASS permits the controller to run it. A retry requires a
+  separate decision that the new evidence addresses the actual failure.
+  With `validation_retry`, explain the failed check, new witness and reason
+  for the one repeat in `validation_assessment`.
+- `final` or `final_followup` checks the actual receipt and changed premises.
+  Reuse applicable semantic conclusions. Account for all outstanding findings,
+  failures and material coverage gaps. Only this review can authorize promotion
+  subject to the remaining mechanical checks.
+
+The controller verifies the exact schema. The reported commit and tree must
+match the shaped candidate and the purpose must match the dispatch. The
+recorded scope must equal the approved scope. Both readiness and final
+`pass` require empty blocking findings, empty missing evidence and explicit
+resolution of each open blocking ID on the exact candidate. A missing finding from the response is not closure. Namespace
 new finding IDs by source turn; preserve the verbatim agent finding and
 controller identity. `findings` requires at least one actionable blocking
 finding; reviewer session is distinct from all IMPLEMENT sessions. Bind the

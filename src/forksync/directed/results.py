@@ -223,14 +223,15 @@ def focused_command_outcomes(export, observation, shell_action):
     return commands
 
 
-def new_observations(turn, previous):
+def new_observations(turn, previous, *, successful_shell=False):
     """Compare observed facts on this checkpoint, ignoring fresh dispatch identifiers."""
     def facts(record):
         if not record.get("focused_commands"):
             return set()
         evidence = unique_json(read_evidence(record["focused_commands"]))
         return {identity({k: v for k, v in item.items() if k not in {"call_id", "assistant_message_id"}})
-                for item in evidence["commands"] if item.get("output") or item.get("output_sha256")}
+                for item in evidence["commands"] if (item.get("output") or item.get("output_sha256"))
+                and (not successful_shell or (item.get("exit_scope") == "shell" and item.get("exit_code") == 0))}
 
     current = facts(turn)
     for prior in reversed(previous):
@@ -251,12 +252,21 @@ def build_invocation(controller, role, turn_id, binding):
     config = authority["config"]
     candidate = details.get("final_candidate") if role == "accept" else None
     scope = config["validation"]["policy"]["qualification"]["approved_scope"]
-    purpose = ("final_followup" if details["findings"] or details.get("review_followup") else "final") if role == "accept" else "implement"
+    purpose = "implement"
+    if role == "accept":
+        if controller.needs_readiness():
+            purpose = "readiness"
+        else:
+            purpose = "final_followup" if details["findings"] or details.get("review_followup") else "final"
     manifest = {"candidate": candidate, "checkpoint": details["current_checkpoint"],
                 "validation": details.get("validation_ref"), "references": authority["references"],
-                "authority_sha256": batch["authority_sha256"], "findings": details["findings"],
+                "authority_sha256": batch["authority_sha256"],
+                "findings": {key: item.copy() for key, item in details["findings"].items()},
                 "knowledge": details.get("candidate_knowledge"), "binding": binding,
                 "review_followup": details.get("review_followup")}
+    if candidate and controller.review_before_validation:
+        manifest["readiness_turn_id"] = details.get("readiness_turn_id")
+        manifest["validation_retry"] = details.get("validation_retry")
     if candidate and controller.recipe_evolution:
         manifest["candidate_recipe"] = details["candidate_recipe"]
     if notes := details.get("engineering_context"):
@@ -326,6 +336,19 @@ def build_invocation(controller, role, turn_id, binding):
                  execution_boundaries="Use the authorized checkout and exact frozen project inputs.",
                  validation_environment=f"Run the frozen argv from {config['checkout']}.",
                  boundaries={"protected_paths": controller.protected_paths, "git_mutations": "forbidden", "live_services": "forbidden"})
+    state["allow_inherited_preexisting"] = config["validation"]["policy"]["allow_inherited_preexisting"]
+    if controller.review_before_validation:
+        state["validation_retry"] = None
+        if retry := details.get("validation_retry"):
+            name = f"focused-{retry['turn_id']}.json"
+            if visible.get(name) != retry["focused_commands"]:
+                hold("DIRECTED_EVIDENCE_STALE", "retry evidence does not match the retained turn")
+            state["validation_retry"] = dict(retry, focused_commands=str(directory / name))
+        state["readiness_review"] = next((entry for entry in index
+                                         if entry["turn_id"] == details.get("readiness_turn_id")), None)
+        prior = next((turn["result"] for turn in reversed(details["turns"])
+                      if turn["role"] == "implement" and turn["status"] == "succeeded"), None)
+        state["remaining_obligations"] = prior["remaining_obligations"] if prior else []
     if "f0_qualification" in authority:
         state["f0_qualification"] = authority["f0_qualification"]
         state["boundaries"]["git_mutations"] = (
@@ -413,7 +436,7 @@ def build_invocation(controller, role, turn_id, binding):
             "Adapt validation_recipe at its working path for native project changes. Restore a valid regular "
             "file there before use. Its working bytes may change during this turn.\n"
             if role == "implement" else
-            "Inspect the exact prepared validation_recipe and its retained controller receipt; use its argv only with focused native arguments. Compare its source_copy to "
+            "Inspect the exact prepared validation_recipe. Use its argv only with focused native arguments. Compare its source_copy to "
             "original_recipe.path and assess changed procedures, dependencies, assertions, exclusions and "
             "execution conditions against frozen obligations and each reference's applicability.\n"
         )
@@ -453,7 +476,37 @@ def build_invocation(controller, role, turn_id, binding):
             "only because of its terminal result envelope, inspect the retained checkpoint and report, "
             "reuse sufficient checks and valid work, and correct the envelope without repeating the task.\n"
         )
-    if role == "accept":
+    if controller.review_before_validation and role == "implement":
+        coverage_guidance += (
+            "For a partial slice use continue and name concrete remaining_obligations. The controller "
+            "preserves your checkpoint and continues IMPLEMENT without a whole-update review or full run. "
+            "Read remaining_obligations and previous_implementation on continuation. Use ready_for_acceptance "
+            "only when the entire selected update is ready for independent source and evidence review. "
+            "Finish known repairs and decisive focused checks first. A readiness PASS is required before "
+            "the controller may spend a full run.\n"
+        )
+    if purpose == "readiness":
+        coverage_guidance += (
+            "Review the complete shaped update before full validation. PASS here authorizes only the next "
+            "controller run. The pending full profile is expected, never report its absence as a gap. "
+            "Resolve every verified blocking ID in resolved_finding_ids. For an evidence-only gap use the "
+            "local finding ID in missing_evidence. Reuse earlier work on followup. Never accept or promote "
+            "on a readiness verdict. Do not copy review_scope into the JSON result.\n"
+        )
+        if details.get("validation_retry"):
+            coverage_guidance += (
+                "Review validation_retry against latest_validation and the exact focused commands in history. "
+                "Require a successful check of the affected behavior and a material reason to repeat. Explain "
+                "both in validation_assessment for PASS. Reject unrelated output or masked failures.\n"
+            )
+    if role == "accept" and purpose != "readiness":
+        if controller.review_before_validation:
+            coverage_guidance += (
+                "Read readiness_review and latest_validation. Reuse the independent semantic review, "
+                "checking its continued applicability. Focus on the actual receipt, the frozen validation "
+                "guide, changed evidence and explicit closure of verified findings. Reopen source review "
+                "only where new information warrants it. Give the final verdict on the whole candidate.\n"
+            )
         coverage_guidance += (
             "Assess the actual native validation evidence and applicable reference receipts. "
             "Account for every observed failure and material missing or changed coverage. "

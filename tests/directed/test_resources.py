@@ -8,7 +8,7 @@ from forksync.directed.state import DirectedStore
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
 from tests.directed.test_findings_loop import FINDING
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 def pending_prompt(fixture):
@@ -17,7 +17,7 @@ def pending_prompt(fixture):
 
 
 class ResourceTests(unittest.TestCase):
-    def test_useful_continuations_and_revalidated_repairs_without_caps(self):
+    def test_useful_continuations_and_readiness_repairs_spend_one_profile_without_caps(self):
         with DirectedFixture(conflict=False) as fixture:
             del fixture.config["limits"]
             del fixture.config["runtime"]["limits"]["wait_seconds"]
@@ -31,12 +31,21 @@ class ResourceTests(unittest.TestCase):
 
             def add_case(state):
                 index = len(fixture.native.calls)
-                return implement(state, status="continue" if index <= 13 else "ready_for_acceptance",
-                                 changes={f"cases/square-{index}.py": f"assert {index}**2 == {index**2}\n".encode()})
+                expected = [] if index == 1 else [f"Cover inputs {index} through 14"]
+                self.assertEqual(state["remaining_obligations"], expected)
+                result, changes = implement(state, changes={
+                    f"cases/square-{index}.py": f"assert {index}**2 == {index**2}\n".encode()})
+                if index < 14:
+                    result.update(status="continue", remaining_obligations=[f"Cover inputs {index + 1} through 14"])
+                return result, changes
 
             missing_cases = iter(range(1, 7))
 
             def inspect(state):
+                self.assertEqual(state["review_purpose"], "readiness")
+                self.assertEqual(state["remaining_obligations"], [])
+                self.assertIsNone(state["latest_validation"])
+                self.assertEqual(state["budget"]["validation_runs"], 0)
                 missing = next(missing_cases)
                 return review(state, verdict="findings", findings=[dict(
                     FINDING, id=f"case{missing}", owner=f"cases/square-{missing}.py",
@@ -50,21 +59,26 @@ class ResourceTests(unittest.TestCase):
                                                   + f"assert (-{index})**2 == {index**2}\n".encode()})
 
             def final(state):
+                self.assertEqual(state["review_purpose"], "final_followup")
+                self.assertEqual(state["readiness_review"]["candidate"], state["final_candidate"])
+                self.assertEqual(state["latest_validation"]["candidate_commit"], state["final_candidate"]["commit"])
                 return review(state, resolved_finding_ids=[item["id"] for item in state["open_findings"]])
 
-            fixture.native.steps.extend([add_case] * 14 + [inspect, repair] * 6 + [final])
+            fixture.native.steps.extend([add_case] * 14 + [inspect, repair] * 6 + [readiness, final])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
-            self.assertEqual(result["consumption"]["turns"], 27)
-            self.assertEqual(result["consumption"]["validation_runs"], 7)
-            self.assertEqual(len(fixture.batch()["details"]["turns"]), 27)
+            self.assertEqual(result["consumption"]["turns"], 28)
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            turns = fixture.batch()["details"]["turns"]
+            self.assertEqual(len(turns), 28)
+            self.assertEqual([turn["role"] for turn in turns[:14]], ["implement"] * 14)
             with DirectedStore(GitRepository.open(fixture.repository.path).layout) as store:
                 validations = [store.effect(row[0]) for row in store.db.execute(
                     "SELECT effect_id FROM effects WHERE kind='validation'")]
-            self.assertEqual(len({v["intent"]["candidate"]["tree"] for v in validations}), 7)
-            for effect in validations:
-                self.assertEqual(effect["observed"]["exit_code"], 0)
-                self.assertTrue(effect["observed"]["receipt"]["sha256"])
+            validation, = validations
+            self.assertEqual(validation["intent"]["candidate"]["commit"], fixture.destination())
+            self.assertEqual(validation["observed"]["exit_code"], 0)
+            self.assertTrue(validation["observed"]["receipt"]["sha256"])
 
     def test_null_caps_survive_lost_ack_and_long_observation(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
@@ -73,7 +87,7 @@ class ResourceTests(unittest.TestCase):
             fixture.write_config()
             code, result = fixture.command("init")
             self.assertEqual(code, 1, result)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             fixture.native.ack_loss = "delayed"
             self.assertEqual(fixture.command("run")[0], 3)
             original = pending_prompt(fixture)
@@ -85,6 +99,8 @@ class ResourceTests(unittest.TestCase):
 
             def wait(session, *, deadline_seconds):
                 nonlocal offset
+                if len(fixture.native.calls) == 2:
+                    return 204
                 if offset:
                     self.assertIn("last event=", progress.getvalue())
                     self.assertIn("poll=", progress.getvalue())
@@ -103,15 +119,17 @@ class ResourceTests(unittest.TestCase):
             self.assertNotIn("password", progress.getvalue())
             self.assertIsNone(original["deadline"])
             self.assertGreater(result["consumption"]["active_seconds"], 1800)
-            self.assertEqual(result["consumption"]["turns"], 1)
-            self.assertEqual([call["id"] for call in fixture.native.calls], [original["prompt"]["prompt_message_id"]])
+            self.assertEqual(result["consumption"]["turns"], 2)
+            observed = [call["id"] for call in fixture.native.calls]
+            self.assertEqual(observed[0], original["prompt"]["prompt_message_id"])
+            self.assertEqual(len(set(observed)), 2)
 
     def test_omitted_wait_with_count_caps_does_not_expire_mid_turn(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             del fixture.config["runtime"]["limits"]["wait_seconds"]
             fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             wall, monotonic = time.time, time.monotonic
             offset = 0
             terminal = []
@@ -124,6 +142,7 @@ class ResourceTests(unittest.TestCase):
                     offset = 1900
                     raise Hold("poll expired", code="RUNTIME_HTTP_DEADLINE", stage="runtime")
                 fixture.native.history[session].extend(terminal)
+                terminal.clear()
                 return 204
 
             with patch("time.time", lambda: wall() + offset), patch("time.monotonic", lambda: monotonic() + offset), \
@@ -139,7 +158,7 @@ class ResourceTests(unittest.TestCase):
             fixture.write_config()
             code, result = fixture.command("init")
             self.assertEqual(code, 1, result)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             with patch.object(fixture.native, "prompt", wraps=fixture.native.prompt) as post:
                 code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
@@ -148,7 +167,7 @@ class ResourceTests(unittest.TestCase):
     def test_post_and_wait_use_request_bound(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             with patch.object(fixture.native, "prompt", wraps=fixture.native.prompt) as post, \
                     patch.object(fixture.native, "wait", wraps=fixture.native.wait) as wait:
                 code, result = fixture.command("run")
@@ -159,7 +178,7 @@ class ResourceTests(unittest.TestCase):
     def test_wait_transport_failure_preserves_pending_prompt(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.extend([readiness, review])
             failure = Hold("connection failed", code="RUNTIME_HTTP_FAILED", stage="runtime")
             with patch.object(fixture.native, "wait", side_effect=failure):
                 code, result = fixture.command("run")
@@ -167,7 +186,7 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(result["blocker"]["code"], failure.code)
             self.assertTrue(pending_prompt(fixture)["sent"])
             self.assertEqual(fixture.command("resume")[0], 0)
-            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(len(fixture.native.calls), 2)
 
     def test_legacy_omission_preserves_frozen_wait_and_expired_admission(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
@@ -177,8 +196,12 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(fixture.command("init")[0], 1)
             del bounds["wait_seconds"]
             fixture.write_config()
-            fixture.native.steps.append(review)
-            fixture.native.ack_loss = "delayed"
+
+            def delay_final(state):
+                fixture.native.ack_loss = "delayed"
+                return readiness(state)
+
+            fixture.native.steps.extend([delay_final, review])
             code, result = fixture.command("run")
             self.assertEqual(result["blocker"]["code"], "FIXTURE_LOST_ACK")
             original = pending_prompt(fixture)
@@ -197,7 +220,7 @@ class ResourceTests(unittest.TestCase):
                 fixture.native.delayed()
                 self.assertEqual(fixture.command("resume")[0], 0)
                 wait.assert_not_called()
-            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(len(fixture.native.calls), 2)
 
     def test_active_cap_bounds_prompt_but_allows_terminal_reconciliation(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
@@ -205,7 +228,7 @@ class ResourceTests(unittest.TestCase):
             del fixture.config["runtime"]["limits"]["wait_seconds"]
             fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.append(review)
+            fixture.native.steps.append(readiness)
             fixture.native.ack_loss = "admitted"
             self.assertEqual(fixture.command("run")[0], 3)
             intent = pending_prompt(fixture)
@@ -217,19 +240,34 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(len(fixture.batch()["details"]["turns"]), 1)
             self.assertEqual(fixture.destination(), fixture.f0)
 
+    def test_no_full_profile_if_readiness_used_the_last_model_turn(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.config["limits"]["max_model_turns"] = 1
+            fixture.write_config()
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(readiness)
+            for command in ("run", "resume"):
+                code, held = fixture.command(command)
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_BUDGET_EXHAUSTED"))
+                self.assertEqual(held["consumption"]["turns"], 1)
+                self.assertEqual(held["consumption"]["validation_runs"], 0)
+                self.assertEqual(fixture.destination(), fixture.f0)
+
     def test_validation_cap_stops_before_second_candidate_run(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             fixture.config["limits"]["max_validation_runs"] = 1
             fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
-            fixture.native.steps.extend([lambda state: review(state, verdict="findings", findings=[FINDING]),
-                                         lambda state: implement(state, changes={"feature.txt": b"fixed\n"})])
+            fixture.native.steps.extend([
+                readiness, lambda state: review(state, verdict="findings", findings=[FINDING]),
+                lambda state: implement(state, changes={"feature.txt": b"fixed\n"}), readiness,
+            ])
             for command in ("run", "resume"):
                 code, result = fixture.command(command)
                 self.assertEqual(code, 3, result)
                 self.assertEqual(result["blocker"]["code"], "DIRECTED_BUDGET_EXHAUSTED")
                 self.assertEqual(result["consumption"]["validation_runs"], 1)
-                self.assertEqual(len(fixture.native.calls), 2)
+                self.assertEqual(len(fixture.native.calls), 4)
 
     def test_invalid_limits_fail_closed(self):
         with DirectedFixture() as fixture:

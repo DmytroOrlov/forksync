@@ -17,7 +17,7 @@ from forksync.directed.state import DirectedStore, state_directory
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
 from forksync.store import RepositoryLock
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 def foreground_case():
@@ -169,7 +169,7 @@ class ForegroundTests(unittest.TestCase):
     def test_ctrl_c_at_repeat_plan_confirmation(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             self.assertEqual(f.command("init")[0], 1)
-            f.native.steps.append(review)
+            f.native.steps.extend([readiness, review])
             self.assertEqual(f.command("run")[0], 0)
             self.cancel_admission(f, f.target, [(b"Approve this exact plan? [y/N]", None)])
 
@@ -226,6 +226,7 @@ class ForegroundTests(unittest.TestCase):
             marker = f.root / "lane.pid"
             f.write_profile(slow_lane=str(marker))
             self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(readiness)
 
             def send_request():
                 deadline = time.monotonic() + 30
@@ -265,7 +266,7 @@ class ForegroundTests(unittest.TestCase):
             self.assertEqual(code, 3, again)
             self.assertEqual(again["pending_effect"], held["pending_effect"])
             self.assertEqual(again["consumption"]["validation_runs"], 1)
-            self.assertFalse(f.native.calls)
+            self.assertEqual(len(f.native.calls), 1)
             self.assertEqual(f.destination(), f.f0)
 
     def test_stop_at_gate_intent_and_after_actual_cas(self):
@@ -275,7 +276,7 @@ class ForegroundTests(unittest.TestCase):
         for boundary in ("gate", "intent", "performed"):
             with self.subTest(boundary=boundary), DirectedFixture(conflict=False, skip=True) as f:
                 self.assertEqual(f.command("init")[0], 1)
-                f.native.steps.append(review)
+                f.native.steps.extend([readiness, review])
                 updates = []
 
                 def evaluate(current):
@@ -311,12 +312,13 @@ class ForegroundTests(unittest.TestCase):
                     code, accepted = f.command("resume")
                     self.assertEqual(code, 0, accepted)
                     self.assertEqual(updates, [f.destination()])
-                    self.assertEqual(len(f.native.calls), 1)
+                    self.assertEqual(len(f.native.calls), 2)
                     self.assertEqual(accepted["consumption"]["validation_runs"], 1)
 
     def test_stop_after_validation_intent_does_not_launch(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(readiness)
             begin = DirectedStore.begin
 
             def stop(store, batch, kind, intent):
@@ -332,7 +334,7 @@ class ForegroundTests(unittest.TestCase):
             self.assertEqual(result["consumption"]["validation_runs"], 0)
             self.assertIsNone(result["pending_effect"])
             self.assertIsNone(result["last_validation"])
-            self.assertFalse(f.native.calls)
+            self.assertEqual(len(f.native.calls), 1)
             self.assertEqual(f.destination(), f.f0)
 
     def test_changed_session_blocks_both_stop_requests(self):

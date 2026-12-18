@@ -6,7 +6,7 @@ import unittest
 from forksync.directed.state import read_evidence
 from tests.directed.test_findings_loop import FINDING
 from tests.directed.test_resources import pending_prompt
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 def observe(fixture, name, inputs, output, **metadata):
@@ -58,12 +58,12 @@ class ReadinessTests(unittest.TestCase):
                     return implement(state, changes={"feature.txt": b"resolved\n"})
 
                 fixture.native.after_post = native_content
-                fixture.native.steps.extend([investigate, repair, review])
+                fixture.native.steps.extend([investigate, repair, readiness, review])
                 code, result = fixture.command("run")
                 self.assertEqual(code, 0, result.get("blocker"))
                 self.assertEqual(result["consumption"]["validation_runs"], 1)
                 self.assertEqual([t["role"] for t in fixture.batch()["details"]["turns"]],
-                                 ["implement", "implement", "accept"])
+                                 ["implement", "implement", "accept", "accept"])
 
     def test_native_notices_and_unrelated_parts_do_not_make_progress(self):
         from types import SimpleNamespace
@@ -100,9 +100,11 @@ class ReadinessTests(unittest.TestCase):
             checkpoints = []
 
             def slice_one(state):
-                return implement(state, changes={"feature.txt": b"fork behavior\n"}, status="continue")
+                result, changes = implement(state, changes={"feature.txt": b"fork behavior\n"}, status="continue")
+                return dict(result, remaining_obligations=["Inspect fork behavior"]), changes
 
             def read_source(state):
+                self.assertEqual(state["remaining_obligations"], ["Inspect fork behavior"])
                 checkpoints.append(state["current_checkpoint"])
                 return investigate(state)
 
@@ -114,7 +116,8 @@ class ReadinessTests(unittest.TestCase):
             def slice_two(state):
                 self.assertEqual(checkpoints, [state["current_checkpoint"]])
                 self.assertEqual(state["budget"]["validation_runs"], 0)
-                return implement(state, changes={"integration.txt": b"connected\n"}, status="continue")
+                result, changes = implement(state, changes={"integration.txt": b"connected\n"}, status="continue")
+                return dict(result, remaining_obligations=["Check integration"]), changes
 
             def ready(state):
                 self.assertNotEqual(checkpoints[0], state["current_checkpoint"])
@@ -122,13 +125,13 @@ class ReadinessTests(unittest.TestCase):
                 return implement(state)
 
             fixture.native.after_post = record_read
-            fixture.native.steps.extend([slice_one, read_source, slice_two, ready, review])
+            fixture.native.steps.extend([slice_one, read_source, slice_two, ready, readiness, review])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result.get("blocker"))
             details = fixture.batch()["details"]
             self.assertEqual(len(details["checkpoints"]), 3)
             self.assertEqual(result["consumption"]["validation_runs"], 1)
-            self.assertEqual(result["consumption"]["turns"], 5)
+            self.assertEqual(result["consumption"]["turns"], 6)
             self.assertEqual(details["final_review"]["candidate"]["commit"], fixture.destination())
             self.assertEqual(result["last_validation"]["candidate_commit"], fixture.destination())
 
@@ -148,7 +151,7 @@ class ReadinessTests(unittest.TestCase):
                 return result, changes
 
             def record_check():
-                if len(fixture.native.calls) == 2:
+                if len(fixture.native.calls) == 3:
                     run = subprocess.run(["grep", "-x", "fork", "feature.txt"], cwd=fixture.repository.path,
                                          capture_output=True, text=True)
                     observe(fixture, "shell", {"command": "grep -x fork feature.txt"}, run.stdout, exit=run.returncode)
@@ -161,12 +164,12 @@ class ReadinessTests(unittest.TestCase):
                 return review(state, resolved_finding_ids=[state["open_findings"][0]["id"]])
 
             fixture.native.after_post = record_check
-            fixture.native.steps.extend([missing, witness, close])
+            fixture.native.steps.extend([readiness, missing, witness, close])
             code, result = fixture.command("run")
             self.assertEqual(code, 0, result.get("blocker"))
             self.assertEqual(result["consumption"]["validation_runs"], 1)
             self.assertEqual(result["open_findings"], 0)
-            self.assertEqual(len(fixture.native.calls), 3)
+            self.assertEqual(len(fixture.native.calls), 4)
 
     def test_cleanup_does_not_hide_failed_child_across_lost_ack_and_replacement(self):
         with DirectedFixture(conflict=False) as fixture:
@@ -215,14 +218,14 @@ true"""
                 return review(state)
 
             state_dir = str(fixture.repository.path)
-            fixture.native.steps.extend([diagnostic, inspect, inspect])
+            fixture.native.steps.extend([diagnostic, inspect, inspect, inspect])
             fixture.native.ack_loss = "immediate"
             fixture.native.after_post = attach_output
             code, result = fixture.command("run")
             self.assertEqual(result["blocker"]["code"], "FIXTURE_LOST_ACK")
             code, result = fixture.command("resume", "--replace-model", "implement=fixture/new#max")
             self.assertEqual(code, 0, result.get("blocker"))
-            self.assertEqual(result["consumption"]["turns"], 3)
+            self.assertEqual(result["consumption"]["turns"], 4)
             self.assertEqual(len({call["sessionID"] for call in fixture.native.calls}), 3)
             for turn in fixture.batch()["details"]["turns"]:
                 prompt = read_evidence(turn["prompt"]).decode()
@@ -268,7 +271,25 @@ true"""
                     fixture.write_config()
                 fixture.native.ack_loss = "delayed"
                 fixture.native.steps.extend([implement, review])
-                with patch.object(config, "INSTRUCTIONS", config.LEGACY_INSTRUCTIONS):
+                # Simulate the frozen authority issued before the readiness stage existed.
+                original_write = config.write_once
+
+                def previous_write(path, data):
+                    if path.name == "authority.json":
+                        from forksync.directed.state import canonical
+                        authority = json.loads(data)
+                        del authority["review_before_validation"]
+                        data = canonical(authority).encode()
+                    return original_write(path, data)
+
+                def previous_freeze(*args, **kwargs):
+                    authority = config.freeze(*args, **kwargs)
+                    del authority["review_before_validation"]
+                    return authority
+
+                with (patch.object(config, "INSTRUCTIONS", config.LEGACY_INSTRUCTIONS),
+                      patch.object(config, "write_once", previous_write),
+                      patch("forksync.directed.controller.freeze", previous_freeze)):
                     self.assertEqual(fixture.command("init")[0], 1)
                     self.assertEqual(fixture.command("run")[0], 3)
                 original = fixture.batch()
@@ -306,7 +327,42 @@ true"""
             self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
             self.assertEqual(result["open_findings"], 1)
             self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+
+    def test_preflight_and_final_witness_do_not_reopen_a_verified_repair(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.config["limits"]["max_model_turns"] = 10
+            fixture.write_config()
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def missing(state):
+                prior = [item["id"] for item in state["open_findings"]]
+                self.assertEqual(state["budget"]["validation_runs"], int(state["review_purpose"] != "readiness"))
+                return review(state, verdict="findings", resolved_finding_ids=prior,
+                              findings=[dict(FINDING, id="witness")], missing_evidence=["witness"])
+
+            def observe_witness():
+                if len(fixture.native.calls) in (4, 7):
+                    observe(fixture, "read", {"filePath": "feature.txt"}, f"witness {len(fixture.native.calls)}")
+
+            def close(state):
+                self.assertEqual(state["review_purpose"], "final_followup")
+                self.assertEqual(state["readiness_review"]["candidate"], state["final_candidate"])
+                self.assertEqual(len(state["open_findings"]), 3)
+                return review(state, resolved_finding_ids=[item["id"] for item in state["open_findings"]])
+
+            fixture.native.after_post = observe_witness
+            fixture.native.steps.extend([
+                lambda state: review(state, verdict="findings", findings=[FINDING]),
+                lambda state: implement(state, changes={"feature.txt": b"corrected\n"}),
+                missing, implement, readiness, missing, investigate,
+                # A separate ready turn can reuse the preceding slice's new focused evidence.
+                implement, close,
+            ])
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result.get("blocker"))
             self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(result["open_findings"], 0)
 
     def test_followup_needs_new_evidence_and_explicit_closure_and_checks_originals(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
@@ -331,7 +387,7 @@ true"""
             code, result = fixture.command("resume")
             self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_FINDINGS_OPEN"))
             self.assertEqual(fixture.destination(), fixture.f0)
-            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
 
             def tamper(state):
                 turns = fixture.batch()["details"]["turns"]
@@ -341,5 +397,5 @@ true"""
             fixture.native.steps.append(tamper)
             code, result = fixture.command("resume")
             self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_EVIDENCE_CHANGED"))
-            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
             self.assertEqual(fixture.destination(), fixture.f0)

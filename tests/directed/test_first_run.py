@@ -22,7 +22,7 @@ from forksync.directed.settings import load_source
 from forksync.directed.state import DirectedStore, canonical, digest
 from forksync.git_engine import GitRepository
 from forksync.runtime import native as process_api
-from tests.support.directed_fixture import DirectedFixture, implement, review
+from tests.support.directed_fixture import CASE_IDENTITIES, DirectedFixture, implement, readiness, review
 
 
 class Cwd:
@@ -126,7 +126,7 @@ sys.stdin.buffer.read()
             profile = f.config["runtime"]["profile"]
             environment = {key.upper(): value for key, value in profile.items() if key != "database"}
             environment.update(OPENCODE_DB=profile["database"], FIXTURE_PROFILE=str(f.profile))
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             family = native.observe_process_family
             vanished = {}
             missing_runtime = []
@@ -171,12 +171,12 @@ sys.stdin.buffer.read()
             self.assertIn(f"Waiting for runtime child PID {startup_child[0]}", progress)
             self.assertTrue(native._gone(startup_child[0]))
             self.assertIn(f"runtime PID {missing_runtime[0]}", progress)
-            self.assertEqual(set(vanished), {0, 1, 2})
+            self.assertEqual(set(vanished), {0, 1, 2, 3})
             for pid in vanished.values():
                 self.assertIn(f"child PID {pid}", progress)
             self.assertNotIn("HOLD", progress)
             self.assertIn("Accepted | work stopped | private runtime stopped", progress)
-            self.assertEqual((len(f.native_processes), len(f.native.calls)), (1, 2))
+            self.assertEqual((len(f.native_processes), len(f.native.calls)), (1, 3))
             self.assertTrue(all(process.poll() == 0 for process in f.native_processes.values()))
             self.assertEqual(result["consumption"]["validation_runs"], 1)
             self.assertEqual(result["accepted_upstream"], target)
@@ -371,7 +371,7 @@ sys.stdin.buffer.read()
                 with store(f) as journal:
                     self.assertIsNone(journal.local_get("settings"))
                     self.assertIsNone(journal.local_get("measurement"))
-                f.native.steps.extend([implement, review])
+                f.native.steps.extend([implement, readiness, review])
                 code, accepted, _ = run_cli(args, cwd=clone, stdin_text="\n\ny\n", with_checkout=False, terminal=True)
                 self.assertEqual(code, 0, accepted)
                 self.assertEqual(accepted["accepted_upstream"], f.endpoint)
@@ -403,7 +403,7 @@ sys.stdin.buffer.read()
                         self.assertEqual(runtime[role]["provider_id"], "opencode-go")
                         self.assertEqual(runtime[role]["model_id"], "muse-ember-1.1")
                         self.assertEqual(runtime[role]["variant"], "max")
-                f.native.steps.extend([implement, review])
+                f.native.steps.extend([implement, readiness, review])
                 code, repeated, _ = run_cli(["run", "--target", f.target[:10], "--yes"],
                                             cwd=clone, with_checkout=False)
                 self.assertEqual(code, 0, repeated)
@@ -420,9 +420,8 @@ sys.stdin.buffer.read()
 
     def test_unmeasured_f0_cannot_promote_red_candidate(self):
         with DirectedFixture(conflict=False, skip=True) as f:
-            from tests.support.directed_fixture import CASE_IDENTITIES
             f.write_profile(failures=[CASE_IDENTITIES[0]])
-            f.native.steps.extend([implement, implement])
+            f.native.steps.extend([implement, readiness, implement])
             code, held, _ = run_cli(
                 ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
                 cwd=f.repository.path, with_checkout=False)
@@ -434,17 +433,18 @@ sys.stdin.buffer.read()
             self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"), f.f0)
             self.assertEqual(f.batch()["authority"]["references"], {})
             self.assertEqual(held["consumption"]["validation_runs"], 1)
-            self.assertEqual([t["role"] for t in f.batch()["details"]["turns"]], ["implement", "implement"])
+            self.assertEqual([t["purpose"] for t in f.batch()["details"]["turns"]],
+                             ["implement", "readiness", "implement"])
             with store(f) as journal:
                 self.assertIsNone(journal.local_get("measurement"))
                 self.assertIsNone(journal.local_get("evidence"))
 
     def test_red_profile_routes_to_focused_repair_and_controller_rechecks_once(self):
-        from tests.support.directed_fixture import CASE_IDENTITIES
         for green_on_retry in (True, False):
             with self.subTest(green_on_retry=green_on_retry), DirectedFixture(conflict=False, skip=True) as f:
                 f.write_profile(failures=[CASE_IDENTITIES[0]])
                 seen_candidates = []
+
                 def repair(state):
                     self.assertEqual(state["latest_validation"]["exit_code"], 1)
                     seen_candidates.append(state["current_checkpoint"])
@@ -452,10 +452,18 @@ sys.stdin.buffer.read()
                         f.write_profile()
                     result, changes = implement(state)
                     result["summary"] = f"Focused failed-lane check passed on retry {len(seen_candidates)}"
+                    if green_on_retry:
+                        result.update(status="continue", remaining_obligations=["Assess the failed-lane evidence"])
+                    return result, changes
+
+                def summarize(state):
+                    self.assertEqual(state["remaining_obligations"], ["Assess the failed-lane evidence"])
+                    result, changes = implement(state)
+                    result["summary"] = "The affected lane passed under the restored prerequisites."
                     return result, changes
 
                 def after_post():
-                    if len(f.native.calls) in (2, 3) and len(seen_candidates) > 0:
+                    if seen_candidates and len(f.native.calls) == 3:
                         sid = f.native.calls[-1]["sessionID"]
                         if f.native.sessions[sid]["agent"] != "build":
                             return
@@ -464,13 +472,26 @@ sys.stdin.buffer.read()
                             state=dict(status="completed", input={"command": "fixture-test failed-lane"},
                                        metadata={"exit": 0}, output=f"affected lane passed {len(seen_candidates)}")))
 
+                def retry_readiness(state):
+                    self.assertEqual(state["latest_validation"]["exit_code"], 1)
+                    self.assertEqual(state["budget"]["validation_runs"], 1)
+                    self.assertEqual(state["current_checkpoint"], seen_candidates[0])
+                    self.assertEqual(state["validation_retry"]["receipt_id"], state["latest_validation"]["receipt_id"])
+                    witness = json.loads(Path(state["history"]).read_text())[2]
+                    self.assertEqual(state["validation_retry"]["turn_id"], witness["turn_id"])
+                    self.assertEqual(state["validation_retry"]["focused_commands"], witness["focused_commands"])
+                    return readiness(state)
+
                 f.native.after_post = after_post
-                f.native.steps.extend([implement, repair, review if green_on_retry else repair])
+                f.native.steps.extend([implement, readiness, repair])
+                if green_on_retry:
+                    f.native.steps.append(summarize)
+                f.native.steps.extend([retry_readiness, review if green_on_retry else repair])
                 code, result, _ = run_cli(
                     ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
                     cwd=f.repository.path, with_checkout=False)
                 turns = f.batch()["details"]["turns"]
-                roles = [turn["role"] for turn in turns]
+                purposes = [turn["purpose"] for turn in turns]
                 for turn in turns:
                     prompt = Path(turn["prompt"]["path"]).read_text()
                     self.assertIn("Migrate only the fork delta", prompt)
@@ -479,13 +500,59 @@ sys.stdin.buffer.read()
                 self.assertEqual(len(f.batch()["details"]["same_tree_validation_retries"]), 1)
                 if green_on_retry:
                     self.assertEqual(code, 0, result)
-                    self.assertEqual(roles, ["implement", "implement", "accept"])
+                    self.assertEqual(purposes, ["implement", "readiness", "implement", "implement", "readiness", "final"])
                     self.assertEqual(result["accepted_fork"], seen_candidates[0])
                     self.assertEqual(result["validation_qualification"]["exit_code"], 0)
                 else:
                     self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
-                    self.assertEqual(roles, ["implement", "implement", "implement"])
+                    self.assertEqual(purposes, ["implement", "readiness", "implement", "readiness", "implement"])
                     self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"), f.f0)
+
+    def test_retry_requires_new_success_and_independent_review_of_relevance(self):
+        for scenario, expected in (("old success", "DIRECTED_NO_PROGRESS"),
+                                   ("unrelated", "DIRECTED_ACCEPT_HOLD"),
+                                   ("unexplained pass", "DIRECTED_VALIDATION_ASSESSMENT_MISSING")):
+            with self.subTest(scenario=scenario), DirectedFixture(conflict=False) as f:
+                f.write_profile(failures=[CASE_IDENTITIES[0]])
+                repeated = scenario == "old success"
+
+                def propose_retry(state):
+                    result, changes = implement(state)
+                    result["summary"] = "The working directory is correct. Please retry."
+                    return result, changes
+
+                def record_checks():
+                    turn = len(f.native.calls)
+                    if turn != 3 and not (repeated and turn == 2):
+                        return
+                    sid = f.native.calls[-1]["sessionID"]
+                    parts = f.native.history[sid][-2]["content"]
+                    parts.insert(0, dict(type="tool", id=f"pwd-{turn}", name="shell", state=dict(
+                        status="completed", input={"command": "pwd"}, metadata={"exit": 0},
+                        output=str(f.repository.path))))
+                    if repeated and turn == 3:
+                        # The read is new, but the successful shell observation is unchanged.
+                        parts.insert(1, dict(type="tool", id="read", name="read", state=dict(
+                            status="completed", input={"path": "feature.txt"}, output="fork")))
+
+                def assess_retry(state):
+                    self.assertEqual(state["review_purpose"], "readiness")
+                    self.assertEqual(state["latest_validation"]["exit_code"], 1)
+                    repair = json.loads(Path(state["history"]).read_text())[-1]
+                    observed, = json.loads(Path(repair["focused_commands"]).read_text())["commands"]
+                    self.assertEqual((observed["command"], observed["exit_code"]), ("pwd", 0))
+                    if scenario == "unexplained pass":
+                        return review(state, validation_assessment=" ")
+                    return review(state, verdict="hold", missing_evidence=["No check exercised the failed unit case"])
+
+                f.native.after_post = record_checks
+                f.native.steps.extend([implement, readiness, propose_retry, assess_retry])
+                code, held, _ = self.run_target(f)
+                self.assertEqual((code, held["blocker"]["code"]), (3, expected))
+                self.assertEqual(len(f.native.calls), 3 if repeated else 4)
+                self.assertEqual(held["consumption"]["validation_runs"], 1)
+                self.assertEqual(held["last_validation"]["exit_code"], 1)
+                self.assertEqual(f.repository.ref_value("refs/heads/forksync/first-10"), f.f0)
 
     def test_explicit_config_cannot_declare_unmeasured_f0(self):
         with DirectedFixture(conflict=False, skip=True) as f:
@@ -559,7 +626,7 @@ sys.stdin.buffer.read()
     def test_clean_first_run_reuses_prior_checkout_settings_then_second_update_without_source(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             prior = prior_checkout_with_settings(f, f.root / "prior-checkout")
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             original = first_run._execute_measurement
             measurements = []
 
@@ -599,7 +666,7 @@ sys.stdin.buffer.read()
                 path.unlink() if path.is_file() else path.rmdir()
             prior.rmdir()
             f.config_path.unlink()
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             with patch.object(first_run, "_execute_measurement", measure):
                 code, second, _ = run_cli(
                     ["run", "--target", f.target[:10], "--yes"],
@@ -612,12 +679,12 @@ sys.stdin.buffer.read()
             self.assertEqual(second["accepted_fork"], next_tip)
             self.assertEqual(f.batch()["authority"]["repeat_from"], first_id)
             self.assertEqual(f.repository.rev_parse("refs/heads/main"), f.f0)
-            self.assertEqual(len(f.native.calls), 4)
+            self.assertEqual(len(f.native.calls), 6)
 
     def test_interruption_and_resume_from_frozen_inputs_without_duplicate_work(self):
         for measure_first in (False, True):
             with self.subTest(measure_first=measure_first), DirectedFixture(conflict=False, skip=True) as f:
-                f.native.steps.extend([implement, review])
+                f.native.steps.extend([implement, readiness, review])
                 original_measure = first_run._execute_measurement
                 measurements = []
 
@@ -644,7 +711,7 @@ sys.stdin.buffer.read()
                 self.assertTrue(held["blocker"]["stop_requested"])
                 self.assertEqual(held["consumption"]["validation_runs"], 0)
                 self.assertEqual(len(measurements), int(measure_first))
-                self.assertEqual(len(f.native.calls), 1)
+                self.assertEqual(len(f.native.calls), 2)
                 batch_id = held["batch_id"]
                 destination = "forksync/maintenance"
                 self.assertEqual(f.repository.ref_value(f"refs/heads/{destination}"), f.f0)
@@ -656,7 +723,7 @@ sys.stdin.buffer.read()
                     cwd=f.repository.path, with_checkout=False)
                 self.assertEqual(code, 0, resumed)
                 self.assertEqual(len(measurements), int(measure_first))
-                self.assertEqual(len(f.native.calls), 2)
+                self.assertEqual(len(f.native.calls), 3)
                 self.assertEqual(resumed["consumption"]["validation_runs"], 1)
                 self.assertEqual("f0_qualification" in resumed, not measure_first)
                 tip = f.repository.ref_value(f"refs/heads/{destination}")
@@ -757,7 +824,7 @@ sys.stdin.buffer.read()
                 self.assertEqual(refused["blocker"]["code"], "DIRECTED_EVIDENCE_INVALID")
                 self.assertEqual(f.repository.text("show-ref"), refs)
                 self.assertEqual(f.native.calls, [])
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("remeasured")):
                 code, accepted, _ = run_cli(
                     ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path),
@@ -827,7 +894,7 @@ sys.stdin.buffer.read()
             f.config["runtime"]["config_files"] = ["fixture-settings.json"]
             (f.root / "fixture-settings.json").write_text("{}")
             f.write_config()
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             code, first, _ = run_cli(
                 ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
                 cwd=f.repository.path, with_checkout=False)
@@ -858,7 +925,6 @@ sys.stdin.buffer.read()
 
     def test_measured_failure_requires_named_mandatory_repair_without_waiver(self):
         with DirectedFixture(conflict=False, skip=True) as f:
-            from tests.support.directed_fixture import CASE_IDENTITIES
             f.write_profile(failures=[CASE_IDENTITIES[0]])
             refs = f.repository.text("show-ref")
             code, held, _ = run_cli(
@@ -932,7 +998,7 @@ sys.stdin.buffer.read()
             f.config["runtime"]["config_files"] = ["fixture-settings.json"]
             f.write_config()
             approved_sha = digest(external.read_bytes())
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             original = first_run._execute_measurement
 
             def measured(*args, **kwargs):
@@ -965,7 +1031,7 @@ sys.stdin.buffer.read()
                     ["run", "--target", f.endpoint[:10], "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 0, accepted)
-            self.assertEqual(len(f.native.calls), 2)
+            self.assertEqual(len(f.native.calls), 3)
             tip = f.repository.ref_value("refs/heads/forksync/maintenance")
             self.assertEqual(f.repository.rev_parse(tip + "^"), f.endpoint)
             authority = f.batch()["authority"]
@@ -974,7 +1040,7 @@ sys.stdin.buffer.read()
     def test_final_validation_displays_native_recipe_command(self):
         with DirectedFixture(conflict=False) as f:
             f.write_profile(announce=True)
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             code, result, progress = self.run_target(f)
             self.assertEqual(code, 0, result.get("blocker"))
             self.assertEqual(result["consumption"]["validation_runs"], 1)
@@ -1104,7 +1170,7 @@ sys.stdin.buffer.read()
             self.assertEqual(f.native.calls, [])
 
             f.write_profile()
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             code, recovered, _ = run_cli(
                 ["run", "--target", f.endpoint[:10], "--recover-measurement", "--yes"],
                 cwd=f.repository.path, with_checkout=False)
@@ -1118,7 +1184,7 @@ sys.stdin.buffer.read()
                 self.assertEqual(directed.local_get("measurement")["status"], "completed")
             self.assertEqual(len(list((f.repository.path / ".git" / "forksync-directed" /
                                       "local" / "measurements").iterdir())), 2)
-            self.assertEqual(len(f.native.calls), 2)
+            self.assertEqual(len(f.native.calls), 3)
             tip = f.repository.ref_value("refs/heads/forksync/maintenance")
             self.assertEqual(f.repository.rev_parse(tip + "^"), f.endpoint)
 
@@ -1147,7 +1213,7 @@ sys.stdin.buffer.read()
             archive = run_recipe_at(f, f.f0)
             archive_path = f.root / "verified-f0.zip"
             archive_path.write_bytes(archive)
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("replayed measurement")):
                 code, accepted, _ = run_cli(
                     ["run", "--target", f.endpoint[:10], "--f0-evidence", str(archive_path), "--yes"],
@@ -1160,7 +1226,7 @@ sys.stdin.buffer.read()
                 evidence, = directed.local_get("evidence")["records"]
                 self.assertEqual(evidence["source"]["kind"], "file")
                 self.assertEqual(evidence["commit"], f.f0)
-            self.assertEqual(len(f.native.calls), 2)
+            self.assertEqual(len(f.native.calls), 3)
             tip = f.repository.ref_value("refs/heads/forksync/maintenance")
             self.assertEqual(f.repository.rev_parse(tip + "^"), f.endpoint)
 
@@ -1218,7 +1284,7 @@ sys.stdin.buffer.read()
 
     def test_repeat_rejects_changed_choices_before_work_and_honors_repair(self):
         with DirectedFixture(conflict=False, skip=True) as f:
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             code, first, _ = run_cli(
                 ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
                 cwd=f.repository.path, with_checkout=False)
@@ -1249,7 +1315,7 @@ sys.stdin.buffer.read()
                     self.assertEqual(f.repository.ref_value(f"refs/heads/{destination}"), tip)
                     self.assertTrue(ref_absent(f, "forksync/other"))
 
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             code, accepted, _ = run_cli(
                 ["run", "--target", f.target[:10], "--mandatory-repair",
                  "Repair baseline defect #777", "--yes"],
@@ -1262,7 +1328,7 @@ sys.stdin.buffer.read()
             self.assertEqual(f.repository.rev_parse(f.repository.ref_value(f"refs/heads/{destination}") + "^"),
                              f.target)
             self.assertTrue(ref_absent(f, "forksync/other"))
-            self.assertEqual(len(f.native.calls), calls.__len__() + 2)
+            self.assertEqual(len(f.native.calls), len(calls) + 3)
 
     def test_target_resolves_commit_object_id_not_same_named_ref(self):
         with DirectedFixture(conflict=False, skip=True) as f:
@@ -1294,7 +1360,7 @@ sys.stdin.buffer.read()
 
     def test_effective_model_binding_from_accepted_amendment_is_reused(self):
         with DirectedFixture(conflict=False, skip=True) as f:
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, readiness, review])
             begin = DirectedStore.begin
             interrupted = []
 
@@ -1315,10 +1381,14 @@ sys.stdin.buffer.read()
                 ["resume", "--run-id", batch_id, "--replace-model", "accept=fixture/alternate#max"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 0, accepted)
+            self.assertEqual(accepted["consumption"]["validation_runs"], 1)
+            reviews = [t for t in f.batch()["details"]["turns"] if t["role"] == "accept"]
+            self.assertEqual([(t["purpose"], t["manifest"]["binding"]["model_id"]) for t in reviews],
+                             [("readiness", "reviewer"), ("readiness", "alternate"), ("final", "alternate")])
             with store(f) as directed:
                 retained = directed.local_get("settings")
                 self.assertEqual(retained["settings"]["runtime"]["accept"]["model_id"], "reviewer")
-            f.native.steps.extend([implement, review])
+            f.native.steps.extend([implement, readiness, review])
             code, next_update, _ = run_cli(
                 ["run", "--target", f.target[:10], "--yes"],
                 cwd=f.repository.path, with_checkout=False)

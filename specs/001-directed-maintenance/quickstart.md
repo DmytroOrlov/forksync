@@ -32,14 +32,29 @@ The [original trial](research.md#ten-commit-trial-outcome-2026-12-18) stopped on
 
 It assumes a clean maintenance checkout with no active batch and the existing independent Mac executable and profile. The [native recipe](https://github.com/DmytroOrlov/opencode/blob/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7/script/n.py) checks Bash 5 or later, Bun 1.4.4 and Node v26.4.0. Its durable Node cache is outside the checkout. Admission records the identity of the newly selected executable, then verifies it on reuse. The [earlier experimental executable](../../docs/v0.2-experiment/coordination.md#native-validation-onboarding-and-first-use-boundary-2026-12-12) remains historical evidence.
 
-For a **new, independent trial** while preserving an older checkout, use a separate, unused path. The following block leaves the old branch, journal and runtime alone. It does not release an older batch. Do not run a second controller in the old checkout.
+For a **new, independent trial** use the block below. It creates a fresh checkout, prints its path and supplies the [observations from the previous attempt](opencode-first-10.md) to both roles. The note carries no acceptance authority. The old branch, journal and runtime remain untouched.
 
 ```sh
-git -C "$HOME/git/forksync" pull --ff-only &&
-git clone --no-hardlinks --branch dev "$HOME/git/opencode" "$HOME/git/forksync-opencode-10" &&
-cd "$HOME/git/forksync-opencode-10" &&
-test "$(git rev-parse HEAD)" = fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7 &&
-"$HOME/git/forksync/.venv/bin/forksync" directed run --target 2a8604c --destination forksync/first-10
+(
+  set -e
+  fs="$HOME/git/forksync"
+  source_repo="$HOME/git/opencode"
+  base=fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7
+  target=2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491
+  test "$(git -C "$fs" branch --show-current)" = main
+  git -C "$fs" pull --ff-only origin main
+  test "$(git -C "$source_repo" rev-parse refs/heads/dev)" = "$base"
+  checkout=$(mktemp -d "$HOME/git/forksync-opencode-10.XXXXXX")
+  printf 'Maintenance checkout %s\n' "$checkout"
+  git clone --no-hardlinks --branch dev "$source_repo" "$checkout"
+  cd "$checkout"
+  test "$(git rev-parse HEAD)" = "$base"
+  git cat-file -e "$target^{commit}" 2>/dev/null ||
+    git fetch --no-tags --no-write-fetch-head --no-recurse-submodules "$source_repo" "$target" ||
+    git fetch --no-tags --no-write-fetch-head --no-recurse-submodules https://github.com/anomalyco/opencode.git "$target"
+  "$fs/.venv/bin/forksync" directed run --target "$target" --destination forksync/first-10 \
+    --engineering-context "$fs/specs/001-directed-maintenance/opencode-first-10.md"
+)
 ```
 
 Use the selected path for the repository check in the plan. The prompts below apply to either clone. Use only one launch block.
@@ -86,7 +101,7 @@ git -C "$HOME/git/forksync-opencode" fetch --no-tags --no-write-fetch-head --no-
 
 | Check the plan before approving | Expected value |
 |---|---|
-| Repository | The maintenance clone you launched in, including `~/git/forksync-opencode-10` for the independent trial |
+| Repository | The printed maintenance path for the independent trial, or the existing clean clone you selected |
 | Source branch and fork tip F0 | `dev` at `fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7` |
 | Initial recipe SHA256 | `1c4a349b2b0975d3c5973c45fee7eff7d9e50a8934cb2e6fbbb75ea370b62997` |
 | Common upstream base U0 | `c617e0993708983edb469fef5508c0d023507d25` |
@@ -106,14 +121,19 @@ If a pre-engineering measurement is needed, use the same command with `--measure
 
 While measuring F0, the foreground line names the latest command announced by the native recipe, for example `[packages-core] starting`. A waiting line repeats the last complete announcement; it is not a new test event or proof of child activity. An interactive terminal refreshes one line. Read the raw `stderr` next to the retained `progress.log` for the full recipe stream. No progress percentage or individual assertion is inferred.
 
-During ordinary target-based maintenance, expect focused checks while engineering continues. The controller normally runs one full profile when the entire update is ready for independent review. A complete red result returns to IMPLEMENT automatically. A second full run needs a reason.
+**When to expect the full run**
 
-- After a real correction, first finish the known repairs and check the affected behavior. The old receipt cannot qualify the changed candidate.
-- Use applicable upstream evidence to isolate the fork delta. If a known upstream failure still blocks acceptance under the approved scope, report the blocker with its evidence. Leave upstream defects and flakes alone.
-- On the same tree, a single retry requires a new successful native check tied to the intermittent failure and an explanation of what it established. A passing unrelated command is insufficient. Another red on that tree needs a material fork correction or a concrete blocker.
-- If a complete green result still applies and review needs additional focused evidence, reuse the full result.
+1. IMPLEMENT continues while engineering work remains. It can checkpoint a useful slice or retain new evidence. No independent review or full profile is due for that slice.
+2. Once the whole update is ready, independent ACCEPT reviews the shaped candidate, focused checks and exact recipe. Findings return to IMPLEMENT. Missing focused evidence can be supplied on the same candidate.
+3. After readiness PASS, the controller runs the full profile. Only the controller launches it. The same reviewer checks the actual receipt and any changed premises against the whole approved scope, reusing the earlier assessment. Final PASS and protected local promotion are still required.
 
-Only the controller runs the full profile. On this path independent ACCEPT requires a complete green result. Explicit-config inherited-red policies retain their separate admission rules. See the [trial outcome and comparison](research.md#ten-commit-trial-outcome-2026-12-18) and the [retry audit](research.md#full-profile-readiness-audit-2026-12-18).
+On an ordinary target run, a complete red result returns to IMPLEMENT. A fork repair requires review of the changed candidate and a new full result. If an upstream failure still blocks delivery under the approved scope, preserve the evidence and HOLD. Neither role repairs upstream defects.
+
+An unchanged tree gets at most one retry. IMPLEMENT must supply a new successful focused command and explain how its result bears on the specific failure. Independent ACCEPT checks that evidence before the controller repeats the profile. A later request for evidence alone can reuse a sufficient green receipt.
+
+If you set a model turn limit, leave one turn after readiness for the final verdict. When readiness uses the last available turn, the controller stops before spending a full run.
+
+This order applies to new batches. Resume preserves the order frozen at admission. Ordinary target runs require green. Explicit configurations retain their [separate inherited-red rules](contracts/validation-receipt.md). See the [trial outcome](research.md#ten-commit-trial-outcome-2026-12-18) and the [earlier retry audit](research.md#full-profile-readiness-audit-2026-12-18).
 
 During the update ForkSync switches this checkout to a work branch. Leave its files, Git refs and local config to the controller until release. Do not push the work branch with `--set-upstream` while a prompt is unresolved: even a push to a local clone adds a remote-tracking ref and branch configuration, which change the exact recorded Git identity. Keep the old HOLD checkout and its evidence if starting a fresh trial. You can continue ordinary OpenCode work in other projects. Watch the foreground terminal or use `forksync directed status` in another terminal in the same repository. Press Ctrl+C once to request a stop and wait for release information.
 
@@ -202,7 +222,7 @@ shape or per-test inventory.
 | # | Scenario | Decisive assertion |
 |---|---|---|
 | A1 | Happy path, conflicted draft | destination CAS F0→final, parent==E, tree==tested==reviewed; `accepted_state` updated; next init defaults to the new pair |
-| A2 | Mechanical-only (`skip_implement:true`, clean draft) | full validation + final ACCEPT still run; if FINDINGS, IMPLEMENT runs despite initial skip |
+| A2 | Mechanical-only (`skip_implement:true`, clean draft) | readiness review precedes full validation and final ACCEPT. FINDINGS still dispatches IMPLEMENT |
 | A3 | Intermediate-purpose PASS | zero ref movement; gate blocker names purpose |
 | A4 | Stale PASS after repair | old verdict cannot promote new commit |
 | A5 | FINDINGS loop | findings verbatim in next IMPLEMENT batch-state; addressed is not closed; explicit independent closure on repaired exact candidate; omitted previous finding blocks; stale or mislabelled final purpose cannot promote |
@@ -250,7 +270,7 @@ Read `forksync directed status --checkout "$checkout" --json`. Confirm the exact
 forksync directed retire --checkout "$checkout" --run-id "$batch_id" --reason "$operator_reason" --json
 ```
 
-If retirement is pending, reconcile the reported blocker and repeat that exact command. Preserve unknown files and all refs. A stop request alone cannot prove shutdown. Check for `retired/done` and the recorded reason before separately authorizing init. Init keeps the same project, destination and U0/F0, even if no accepted row exists. Omit instruction overrides to use IMPLEMENT v4 and ACCEPT v2. No model, validation or promotion runs during retirement.
+If retirement is pending, reconcile the reported blocker and repeat that exact command. Preserve unknown files and all refs. A stop request alone cannot prove shutdown. Check for `retired/done` and the recorded reason before separately authorizing init. Init keeps the same project, destination and U0/F0, even if no accepted row exists. Omit instruction overrides to use IMPLEMENT v4 and ACCEPT v3. No model, validation or promotion runs during retirement.
 
 ## C. First real migration (product usefulness, SC-005)
 ### Repeat maintenance
@@ -271,7 +291,7 @@ Use the [prepared-fork path](#operator-quickstart-first-update-from-a-prepared-f
 
 **When another update in this repository is on HOLD**, check status before starting. A pending prompt can still have writers. A job message can also mean the observation deadline expired. Check the owned session and descendant jobs and reconcile the original intent. Resume can dispatch further work and promote an eligible result. The [bounded recovery command](contracts/cli.md#bounded-recovery-of-a-sent-implement) applies only to an acknowledged IMPLEMENT prompt. To change targets, follow [explicit retirement](#releasing-an-unaccepted-batch-only-with-explicit-authorization) after reconciliation. Verify the accepted pair, worktree and new configuration before init. The [operator handoff](plan.md#first-independent-cycle-2026-12-16) separates this transition from the first independent run.
 
-ForkSync should handle the internal steps, focused checks and repair of findings. Run the full applicable profile at final readiness and repeat only when the evidence is invalidated. Correct target recipe drift under frozen obligations and retain actual reference and final recipe identities. No mandatory semantic budget applies.
+ForkSync should handle the internal steps, focused checks and repair of findings. The controller runs the full applicable profile after independent readiness PASS and applies the same retry and evidence rules described above. Correct target recipe drift under frozen obligations and retain actual reference and final recipe identities. No mandatory semantic budget applies.
 
 ### Running and recovering a batch
 
