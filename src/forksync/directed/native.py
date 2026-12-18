@@ -362,6 +362,8 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
         monotonic_deadline = time.monotonic() + max(0, deadline - time.time())
     # A prior interrupt permits only bounded reconciliation, never another wait or interrupt.
     next_notice = time.monotonic()
+    transport_deadline = None
+    transport_failure = None
     while not read_only:
         if interrupted():
             if on_interrupt:
@@ -372,12 +374,35 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
             chunk = min(chunk, deadline - time.time(), monotonic_deadline - time.monotonic())
             if chunk <= 0:
                 break
+        if transport_deadline is not None:
+            chunk = min(chunk, transport_deadline - time.monotonic())
+            if chunk <= 0:
+                raise transport_failure
         try:
             return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
                                 wait_seconds=chunk, message_bounds=message_bounds, strict_wait=True)
         except Hold as exc:
+            if exc.code in {"RUNTIME_HTTP_FAILED", "RUNTIME_HTTP_DEADLINE"}:
+                # An admitted turn may survive a short native transport outage.
+                # Only observe it again; never dispatch or steer the prompt.
+                if transport_deadline is None:
+                    transport_deadline = time.monotonic() + quiescence_seconds
+                transport_failure = exc
+                if interrupted():
+                    continue
+                progress = getattr(client, "progress", None)
+                if progress:
+                    progress(f"Native observation unavailable ({exc.code}) | retrying existing turn", periodic=True)
+                delay = min(0.2, transport_deadline - time.monotonic())
+                if deadline is not None:
+                    delay = min(delay, deadline - time.time(), monotonic_deadline - time.monotonic())
+                if delay > 0:
+                    time.sleep(delay)
+                continue
             if exc.code not in {"AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
                 raise
+            # A normal pending turn is not a transport failure.
+            transport_deadline = transport_failure = None
             if on_wait and not interrupted() and time.monotonic() >= next_notice:
                 on_wait()
                 next_notice = time.monotonic() + 10

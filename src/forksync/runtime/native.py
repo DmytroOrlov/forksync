@@ -666,7 +666,9 @@ class NativeHTTPClient:
                     continue
                 if total > self.max_response_bytes:
                     raise ProtocolViolation(
-                        "native response exceeded the bounded size",
+                        f"native response exceeded the bounded size for {method} "
+                        f"{path.split('?', 1)[0]}: read {total} bytes "
+                        f"(limit {self.max_response_bytes})",
                         code="RUNTIME_RESPONSE_TOO_LARGE",
                         stage="runtime",
                     )
@@ -1002,26 +1004,37 @@ class NativeHTTPClient:
         seen: set[str] = set()
         cursor: str | None = None
         entries = 0
+        limit = MESSAGE_PAGE_SIZE
         for _ in range(max_pages):
-            remaining = total_deadline - (time.monotonic() - started)
-            if remaining <= 0:
-                raise Hold(
-                    "native message pagination exceeded its deadline",
-                    code="RUNTIME_HTTP_DEADLINE",
-                    stage="runtime",
-                )
-            query: dict[str, Any] = {"limit": MESSAGE_PAGE_SIZE}
-            if cursor is None:
-                query["order"] = "desc"
-            else:
-                query["cursor"] = cursor
-            if type_filter is not None:
-                query["type"] = type_filter
-            _, payload = self.request(
-                "GET",
-                endpoint + "?" + urlencode(query),
-                deadline_seconds=remaining,
-            )
+            while True:
+                remaining = total_deadline - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise Hold(
+                        "native message pagination exceeded its deadline",
+                        code="RUNTIME_HTTP_DEADLINE",
+                        stage="runtime",
+                    )
+                query: dict[str, Any] = {"limit": limit}
+                if cursor is None:
+                    query["order"] = "desc"
+                else:
+                    query["cursor"] = cursor
+                if type_filter is not None:
+                    query["type"] = type_filter
+                try:
+                    _, payload = self.request(
+                        "GET",
+                        endpoint + "?" + urlencode(query),
+                        deadline_seconds=remaining,
+                    )
+                except ProtocolViolation as exc:
+                    if exc.code != "RUNTIME_RESPONSE_TOO_LARGE" or limit == 1:
+                        raise
+                    # Full messages can vary in size. Retry only this unread
+                    # page, without consuming its cursor or raising the bound.
+                    limit = max(1, limit // 2)
+                else:
+                    break
             data = self.data_list(payload, endpoint="session.message")
             if not all(isinstance(item, dict) for item in data):
                 raise ProtocolViolation(
