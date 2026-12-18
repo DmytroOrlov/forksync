@@ -552,6 +552,14 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                 last_validation=validation, consumption=details["consumption"],
                 blocker=details.get("blocker"), next_action=(details.get("blocker") or {}).get("next_action", operation),
                 detail=(details.get("blocker") or {}).get("message", operation), owner=owner)
+    if (batch["status"] == "hold" and not pending and
+            (result["blocker"] or {}).get("code") == "DIRECTED_IMPLEMENT_HOLD" and details["turns"]):
+        last = details["turns"][-1]
+        reported = last.get("result") or {}
+        if last["role"] == "implement" and reported.get("status") == "hold" and reported.get("blockers"):
+            # This is the model's attributed explanation, not an independent disposition.
+            result["implementation_hold"] = dict(turn_id=last["turn_id"], report=last["report"],
+                                                  reported_blockers=reported["blockers"])
     if "f0_qualification" in batch["authority"]:
         result["f0_qualification"] = batch["authority"]["f0_qualification"]
     if validation and validation.get("recipe_sha256"):

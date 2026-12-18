@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -6,6 +8,7 @@ import unittest
 
 from forksync.directed.native import prepare_directed_environment
 from forksync.directed.state import read_evidence
+from forksync import cli
 from tests.directed.test_findings_loop import FINDING
 from tests.directed.test_resources import pending_prompt
 from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
@@ -27,6 +30,50 @@ def investigate(state):
 
 
 class ReadinessTests(unittest.TestCase):
+    def test_implementation_hold_reports_attributed_blockers_without_promoting(self):
+        with DirectedFixture(conflict=False) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            blockers = ["The native test failed; operator disposition is required.",
+                        "A second unresolved test.\n\x1b[2J",
+                        "A long diagnostic: " + "x" * 1000,
+                        "See the complete retained report for this fourth blocker."]
+
+            def blocked(state):
+                result, changes = implement(state, status="hold")
+                return dict(result, blockers=blockers), changes
+
+            fixture.native.steps.append(blocked)
+            common = ["--checkout", str(fixture.repository.path)]
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(["directed", "run", "--config", str(fixture.config_path), *common])
+            self.assertEqual(code, 3)
+            self.assertIn("IMPLEMENT reported (not independently verified)", err.getvalue())
+            self.assertIn(blockers[0], err.getvalue())
+            self.assertIn(r"\n\u001b[2J", err.getvalue())
+            self.assertNotIn("\x1b[2J", err.getvalue())
+            self.assertIn("[truncated]", err.getvalue())
+            self.assertIn("More reported blockers in the retained report", err.getvalue())
+            self.assertNotIn(blockers[3], err.getvalue())
+            self.assertEqual(fixture.destination(), fixture.f0)
+
+            code, status = fixture.command("status")
+            self.assertEqual(code, 0)
+            self.assertEqual(status["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD")
+            self.assertEqual(status["consumption"]["validation_runs"], 0)
+            last = fixture.batch()["details"]["turns"][-1]
+            reported = status["implementation_hold"]
+            self.assertEqual(reported["reported_blockers"], blockers)
+            self.assertEqual(reported["turn_id"], last["turn_id"])
+            self.assertEqual(reported["report"], last["report"])
+            self.assertIn(last["report"]["path"], err.getvalue())
+            self.assertEqual(len(fixture.native.calls), 1)
+
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(cli.main(["directed", "status", *common]), 0)
+            self.assertIn(blockers[0], err.getvalue())
+
     def test_review_can_import_the_project_recipe_without_dirtying_the_candidate(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)

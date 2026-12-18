@@ -1,5 +1,6 @@
 """Directed operator commands registered by the existing CLI."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -137,6 +138,17 @@ def _handle(args, interrupted=None):
         if (not args.json and payload.get("next_action")
                 and payload.get("status") in {"hold", "failed", "security_failure"}):
             try:
+                if reported := payload.get("implementation_hold"):
+                    print("IMPLEMENT reported (not independently verified):", file=sys.stderr, flush=True)
+                    for blocker in reported["reported_blockers"][:3]:
+                        message = json.dumps(blocker, ensure_ascii=True)
+                        # Model-authored text is untrusted: do not emit terminal control codes.
+                        print("  - " + (message if len(message) <= 800 else message[:800] + " [truncated]"),
+                              file=sys.stderr, flush=True)
+                    if len(reported["reported_blockers"]) > 3:
+                        print("  More reported blockers in the retained report.", file=sys.stderr, flush=True)
+                    print("IMPLEMENT report: " + json.dumps(reported["report"]["path"]),
+                          file=sys.stderr, flush=True)
                 print(f"Next: {payload['next_action']}", file=sys.stderr, flush=True)
             except (OSError, ValueError):
                 pass
