@@ -717,3 +717,40 @@ The last row describes the live snapshot. Earlier semantic review could avoid so
 The public `directed run --target` path reproduced the retry defect in a disposable repository with real Git and SQLite, a scripted native session and a controlled recipe. After a complete red result, the only observed shell command in the next turn was `pwd`. Its actual output and exit 0 plus a summary of `Ready.` admitted a second full invocation. With the fixture set to produce a green second result and independent PASS, that run reached local acceptance. Substituting a failing command blocked the repeat after one invocation. Four existing scenarios covering findings with edits, evidence-only followup, intermediate review rejection and the retry limit passed on Linux with Python 3.13 and adapted macOS process observation. This checks scheduling and evidence handling only.
 
 **Why a selective retry needs an explicit policy decision.** The [project recipe at F0](https://github.com/DmytroOrlov/opencode/blob/fe50b73cfd109323ceb1c6b996d093f659edad24/script/n.py#L873-L882) computes one exit from all selected commands. Its [focused mode](https://github.com/DmytroOrlov/opencode/blob/fe50b73cfd109323ceb1c6b996d093f659edad24/script/n.py#L899-L915) returns a child exit in the caller's working directory. It cannot issue a replacement qualification for a subset. In synthetic archives the [receipt verifier](https://github.com/DmytroOrlov/forksync/blob/9181de785c2be135895234f7937341f9b71cf72d/src/forksync/directed/validation.py#L90-L124) rejected both a duplicate command ID and a nonzero command under an aggregate zero exit. The next update also relies on the accepted receipt. Changing a shell heuristic cannot safely combine those outcomes or decide whether the original failure remains material.
+
+## Ten-commit trial outcome (2026-12-18)
+
+**HOLD.** The final journal and both native archives resolve the [pending second run](#full-profile-readiness-audit-2026-12-18). ForkSync `dd05712` spent 4,316.5 active seconds on batch `b-d8211130…`. It retained provisional commit `8f5d386` (tree `d868cdb`) on target `2a8604c`. The destination stayed at `fe50b73`. F0 remained unmeasured. Independent ACCEPT never ran. The controller reported work stopped, private runtime idle and no pending effect.
+
+The first IMPLEMENT turn adapted the reviewed codemode manifest after the psychoscript bump and initialized bundled TLS verification in the machine-link fixture. The isolated fixture went from 5 passes and 20 failures to 25 passes. Both full runs then used the same candidate, recipe, lockfile and tools. Each completed with exit 1, verified cleanup and 59 of 60 command records green.
+
+| Full profile | Active seconds | App E2E | App stability |
+|---|---:|---|---|
+| First | 1,757.7 | 818/818 passed | 27/28 passed. The bottom spacer intercepted the Jump to latest click. |
+| Second | 1,921.2 | 816/818 passed. Two tests timed out opening the file launcher. | 28/28 passed |
+
+Between runs, IMPLEMENT passed the exact Jump to latest case and then all 28 stability tests. The retry record links that turn to the first receipt. The [weak retry check](#full-profile-readiness-audit-2026-12-18) remains a separate issue. The actual retry had relevant evidence. The third turn reproduced one launcher timeout in three focused cases and returned HOLD. The two profiles consumed **85.2%** of active time. The second alone cost 32 minutes before any independent review.
+
+### What the focused comparison established
+
+A separate traced comparison ran the same three Chromium cases once per tree with zero retries. The tabs pair used two workers and stability used one. Both trees passed two of three cases, but different tests timed out.
+
+| Case | F0 `fe50b73` | Candidate `8f5d386` |
+|---|---|---|
+| Keep the session tab after ⌘W (line 1903) | Passed | Setup timeout |
+| Close it after ⌘W has rested (line 1916) | Setup timeout | Passed |
+| Jump to latest after offscreen growth (line 369) | Passed | Passed |
+
+Both timeouts occurred in [openFileLauncher](https://github.com/DmytroOrlov/opencode/blob/fe50b73cfd109323ceb1c6b996d093f659edad24/packages/app/e2e/utils/side-panel.ts#L5-L10) waiting for the Open file menu item, before the shortcut assertions. This reproduces the setup symptom on F0. The comparison cannot establish a shortcut regression, a root cause or full qualification. OpenCode's [separate 50 observations](https://github.com/DmytroOrlov/opencode/blob/984b7431ca0edaa3fec893ea450276d8384a536e/docs/fork/validation.md#L61-L76) document both setup failures on F0 and only the second on clean upstream. Jump to latest passed all five times on each reference.
+
+### What changes at the new fork tip
+
+Comparing the Git trees of `fe50b73` and [`fb2bd8f`](https://github.com/DmytroOrlov/opencode/commit/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7) shows only `script/n.py` and `docs/fork/validation.md` changed. [`984b743`](https://github.com/DmytroOrlov/opencode/commit/984b7431ca0edaa3fec893ea450276d8384a536e) introduced a temporary full-profile quarantine for those two exact Chromium tests. Focused runs still execute them. The receipt records each omitted case as `NOT_RUN_KNOWN_FLAKY`. The entire test is omitted, so the profile provides no evidence about its shortcut assertions.
+
+The [scope check](https://github.com/DmytroOrlov/opencode/blob/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7/script/n.py#L762-L798) depends on the tree under test. At the infrastructure commit itself, `workspace.ts` and `mock-server.ts` differ from the pinned versions. At `fb2bd8f` all 18 blobs and the relevant lock resolutions match on the recorded macOS 26.7.3 arm64 platform. The ten upstream commits change none of those blobs. Their lockfile change preserves the checked subset. A mismatch reopens both tests. Review material changes outside the checked paths separately.
+
+Applying only that selection rule to the archived inventories leaves 816 E2E cases, including 75 in the same tabs file, and all 28 stability cases. It removes both observed failures from the second selection. **The first failure remains blocking.** This calculation cannot change either receipt or predict a green run.
+
+For the same endpoint, the [codemode manifest](https://github.com/DmytroOrlov/opencode/blob/2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491/packages/codemode/package.json) at blob `020e437` still falls outside [the reviewed set](https://github.com/DmytroOrlov/opencode/blob/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7/script/n.py#L208). The candidate's machine-link fixture change also remains outside the new tip.
+
+Keep the held batch as evidence. For the next wanted update, use its own approved source and recipe. Reuse the project evidence, limit repairs to the fork delta and retain the requirement for one complete green final profile and independent ACCEPT. Measure time to an accepted branch and operator intervention across the whole update.

@@ -28,7 +28,9 @@ Use an ordinary maintenance clone. The examples use `~/git/forksync-opencode` wh
 | `~/git/forksync-opencode` | Run here or select this checkout with `--checkout`. Each maintenance clone has its own journal and local destination. |
 | OpenCode runtime | Use the existing native build in the original development checkout and the existing native profile. ForkSync's maintained repository is the clone. |
 
-The example assumes a clean `dev` at `fe50b73`, no active work in this clone and the existing independent Mac executable and profile. The [native recipe](https://github.com/DmytroOrlov/opencode/blob/fe50b73cfd109323ceb1c6b996d093f659edad24/script/n.py) checks Bash 5 or later, Bun 1.4.4 and Node v26.4.0. Its durable Node cache is outside the checkout. Admission records the identity of the newly selected executable, then verifies it on reuse. The [earlier experimental executable](../../docs/v0.2-experiment/coordination.md#native-validation-onboarding-and-first-use-boundary-2026-12-12) remains historical evidence.
+The [original trial](research.md#ten-commit-trial-outcome-2026-12-18) stopped on HOLD with F0 `fe50b73`. Preserve that checkout and its frozen inputs. The example below uses the revised `dev` at `fb2bd8f` for a separate first update.
+
+It assumes a clean maintenance checkout with no active batch and the existing independent Mac executable and profile. The [native recipe](https://github.com/DmytroOrlov/opencode/blob/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7/script/n.py) checks Bash 5 or later, Bun 1.4.4 and Node v26.4.0. Its durable Node cache is outside the checkout. Admission records the identity of the newly selected executable, then verifies it on reuse. The [earlier experimental executable](../../docs/v0.2-experiment/coordination.md#native-validation-onboarding-and-first-use-boundary-2026-12-12) remains historical evidence.
 
 For a **new, independent trial** while preserving an older checkout, use a separate, unused path. The following block leaves the old branch, journal and runtime alone. It does not release an older batch. Do not run a second controller in the old checkout.
 
@@ -36,7 +38,7 @@ For a **new, independent trial** while preserving an older checkout, use a separ
 git -C "$HOME/git/forksync" pull --ff-only &&
 git clone --no-hardlinks --branch dev "$HOME/git/opencode" "$HOME/git/forksync-opencode-10" &&
 cd "$HOME/git/forksync-opencode-10" &&
-test "$(git rev-parse HEAD)" = fe50b73cfd109323ceb1c6b996d093f659edad24 &&
+test "$(git rev-parse HEAD)" = fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7 &&
 "$HOME/git/forksync/.venv/bin/forksync" directed run --target 2a8604c --destination forksync/first-10
 ```
 
@@ -63,7 +65,7 @@ target=2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491 &&
   --destination forksync/first-10
 ```
 
-On the first interactive launch the CLI asks for the trusted OpenCode executable. In a local clone from `~/git/opencode`, the proposed path on arm64 macOS is `~/git/opencode/packages/cli/dist/cli-darwin-arm64/bin/opencode` if the direct native build exists. The path follows the local Git origin and [OpenCode's build output](https://github.com/DmytroOrlov/opencode/blob/fe50b73cfd109323ceb1c6b996d093f659edad24/packages/cli/script/build.ts). It falls back to the resolved `opencode` on PATH. If no suitable default exists, enter the absolute path to the trusted native executable. The executable must be outside the maintained clone. No historical experiment artifact is a built-in default.
+On the first interactive launch the CLI asks for the trusted OpenCode executable. In a local clone from `~/git/opencode`, the proposed path on arm64 macOS is `~/git/opencode/packages/cli/dist/cli-darwin-arm64/bin/opencode` if the direct native build exists. The path follows the local Git origin and [OpenCode's build output](https://github.com/DmytroOrlov/opencode/blob/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7/packages/cli/script/build.ts). It falls back to the resolved `opencode` on PATH. If no suitable default exists, enter the absolute path to the trusted native executable. The executable must be outside the maintained clone. No historical experiment artifact is a built-in default.
 
 1. At `Trusted OpenCode executable to check with --version [...]`, press Enter to accept the displayed correct executable, or type the correct absolute path. The selected executable will be checked with `--version`.
 2. At `OpenCode model for build and plan [opencode-go/muse-ember-1.1#max]:`, press Enter to accept the normal OpenCode Go model or enter another `provider/model#variant`. This model uses the Go subscription allowance. The free model may be available under another provider. Use the selected executable's `models` command to check actual availability.
@@ -85,13 +87,16 @@ git -C "$HOME/git/forksync-opencode" fetch --no-tags --no-write-fetch-head --no-
 | Check the plan before approving | Expected value |
 |---|---|
 | Repository | The maintenance clone you launched in, including `~/git/forksync-opencode-10` for the independent trial |
-| Source branch and fork tip F0 | `dev` at `fe50b73cfd109323ceb1c6b996d093f659edad24` |
+| Source branch and fork tip F0 | `dev` at `fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7` |
+| Initial recipe SHA256 | `1c4a349b2b0975d3c5973c45fee7eff7d9e50a8934cb2e6fbbb75ea370b62997` |
 | Common upstream base U0 | `c617e0993708983edb469fef5508c0d023507d25` |
 | Endpoint and target E = T | `2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491` |
 | Local destination | `forksync/first-10` for the command above |
 | Runtime and scope | Expected IMPLEMENT and ACCEPT models, limits, executable, profile, validation environment, full tracked fork obligations and local delivery only |
 
-The [comparison](https://github.com/DmytroOrlov/opencode/compare/fe50b73cfd109323ceb1c6b996d093f659edad24...2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491) has five fork commits and ten upstream commits. Receipts for earlier tips such as `cff22b3` cannot qualify the new F0. If the short ID is ambiguous, use the full target above. Decline a plan with an unexpected identity, model, budget or scope.
+The [comparison](https://github.com/DmytroOrlov/opencode/compare/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7...2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491) has five fork commits and ten upstream commits. Receipts for earlier tips such as `cff22b3` or `fe50b73` cannot qualify the new F0. If the short ID is ambiguous, use the full target above. Decline a plan with an unexpected identity, model, budget or scope.
+
+The [revised OpenCode recipe](https://github.com/DmytroOrlov/opencode/blob/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7/docs/fork/validation.md#L61-L76) can quarantine two exact tabs tests during full validation. The native receipt records applicability in `known_flaky_scope` and any omissions in `known_flaky_exclusions`. A change to the recorded platform, any of the 18 pinned files or a relevant lock resolution brings both tests back into scope. Focused runs keep the native selection. Jump to latest remains required.
 
 After approval, ForkSync retains the selected settings in this repository. Keep the executable, profile and referenced runtime files available. ForkSync reuses verified exact F0 evidence if present. Otherwise a new first-use plan proposes `F0 evidence: ... 'status': 'unmeasured' ... 'measurement_required': False` and explicitly defers the initial full-profile measurement (including its timing in the tracked validation guide). Qualification of the test infrastructure in fork history is not proof that today's exact F0 passed. The controller starts engineering without running the entire profile twice. Compare exact F0 in an independent disposable checkout only when necessary to resolve a material engineering uncertainty; do not touch the maintained checkout's refs/config. The final exact candidate must pass the full approved native profile, reconcile all writers and receive independent ACCEPT. There is no inherited-red waiver.
 
@@ -104,10 +109,11 @@ While measuring F0, the foreground line names the latest command announced by th
 During ordinary target-based maintenance, expect focused checks while engineering continues. The controller normally runs one full profile when the entire update is ready for independent review. A complete red result returns to IMPLEMENT automatically. A second full run needs a reason.
 
 - After a real correction, first finish the known repairs and check the affected behavior. The old receipt cannot qualify the changed candidate.
-- On the same tree, diagnose the failed test and establish intermittency with a successful affected native check. The controller may then repeat once. A passing unrelated command is insufficient. Another red on that tree needs a material correction or a concrete blocker.
+- Use applicable upstream evidence to isolate the fork delta. If a known upstream failure still blocks acceptance under the approved scope, report the blocker with its evidence. Leave upstream defects and flakes alone.
+- On the same tree, a single retry requires a new successful native check tied to the intermittent failure and an explanation of what it established. A passing unrelated command is insufficient. Another red on that tree needs a material fork correction or a concrete blocker.
 - If a complete green result still applies and review needs additional focused evidence, reuse the full result.
 
-Only the controller runs the full profile. On this path independent ACCEPT requires a complete green result. Explicit-config inherited-red policies retain their separate admission rules. See the [live trial and limits of the available evidence](research.md#full-profile-readiness-audit-2026-12-18).
+Only the controller runs the full profile. On this path independent ACCEPT requires a complete green result. Explicit-config inherited-red policies retain their separate admission rules. See the [trial outcome and comparison](research.md#ten-commit-trial-outcome-2026-12-18) and the [retry audit](research.md#full-profile-readiness-audit-2026-12-18).
 
 During the update ForkSync switches this checkout to a work branch. Leave its files, Git refs and local config to the controller until release. Do not push the work branch with `--set-upstream` while a prompt is unresolved: even a push to a local clone adds a remote-tracking ref and branch configuration, which change the exact recorded Git identity. Keep the old HOLD checkout and its evidence if starting a fresh trial. You can continue ordinary OpenCode work in other projects. Watch the foreground terminal or use `forksync directed status` in another terminal in the same repository. Press Ctrl+C once to request a stop and wait for release information.
 
