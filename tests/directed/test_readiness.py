@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 
+from forksync.directed.native import prepare_directed_environment
 from forksync.directed.state import read_evidence
 from tests.directed.test_findings_loop import FINDING
 from tests.directed.test_resources import pending_prompt
@@ -25,6 +27,22 @@ def investigate(state):
 
 
 class ReadinessTests(unittest.TestCase):
+    def test_review_can_import_the_project_recipe_without_dirtying_the_candidate(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            env, _ = prepare_directed_environment(fixture.batch()["authority"], fixture.root / "runtime")
+
+            def inspect_recipe(state):
+                subprocess.run([sys.executable, "-c", "import n"], cwd=fixture.repository.path / "script",
+                               env=env, check=True)
+                return readiness(state)
+
+            fixture.native.steps.extend([inspect_recipe, review])
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result.get("blocker"))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(fixture.destination(), result["last_validation"]["candidate_commit"])
+
     def test_content_only_evidence_between_implementation_slices(self):
         for tool in ("read", "shell"):
             with self.subTest(tool=tool), DirectedFixture() as fixture:

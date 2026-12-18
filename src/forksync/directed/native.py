@@ -120,6 +120,8 @@ def prepare_directed_environment(authority, root):
         "XDG_STATE_HOME": profile["xdg_state_home"], "TMPDIR": str(root / "tmp"),
         "OPENCODE_CONFIG_DIR": str(config_dir), "OPENCODE_DB": profile["database"],
         "OPENCODE_PRINT_LOGS": "1",
+        # Inspecting a project recipe must not leave bytecode in the candidate checkout.
+        "PYTHONDONTWRITEBYTECODE": "1",
         "OPENCODE_PASSWORD": password, "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
         "OPENCODE_DISABLE_CLAUDE_CODE": "1", "PATH": MINIMAL_PATH, "TZ": "UTC", "LANG": "C.UTF-8",
     }
