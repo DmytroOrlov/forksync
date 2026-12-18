@@ -469,7 +469,12 @@ sys.stdin.buffer.read()
                 code, result, _ = run_cli(
                     ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
                     cwd=f.repository.path, with_checkout=False)
-                roles = [turn["role"] for turn in f.batch()["details"]["turns"]]
+                turns = f.batch()["details"]["turns"]
+                roles = [turn["role"] for turn in turns]
+                for turn in turns:
+                    prompt = Path(turn["prompt"]["path"]).read_text()
+                    self.assertIn("Migrate only the fork delta", prompt)
+                    self.assertIn("Never debug, fix or request fixes for upstream defects or flakes", prompt)
                 self.assertEqual(result["consumption"]["validation_runs"], 2)
                 self.assertEqual(len(f.batch()["details"]["same_tree_validation_retries"]), 1)
                 if green_on_retry:

@@ -97,7 +97,8 @@ def default_scope(knowledge=None, validation=None):
         f"Apply the full tracked fork contract ({knowledge['contract']}), keepers ({knowledge['keepers']}), "
         f"seams ({knowledge['seams']}), constitution ({CONSTITUTION}) and validation authority "
         f"({validation['authority']}) through the approved native recipe ({validation['recipe']}). "
-        "Preserve legitimate upstream behavior and all required positive and negative assertions. "
+        "Migrate only the fork delta onto the upstream baseline. Preserve legitimate upstream behavior "
+        "and all required positive and negative assertions. Leave upstream defects and flakes untouched. "
         "Use the frozen validation policy without adding exclusions or waivers, complete applicable native "
         "validation on the exact shaped result and obtain independent final ACCEPT. Local delivery only; "
         "no remote publication."
@@ -1028,7 +1029,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     if known_exit is not None and known_exit != 0 and not (mandatory_repair and mandatory_repair.strip()):
         _invalid("DIRECTED_F0_REPAIR_REQUIRED",
                  f"the verified F0 evidence has exit {known_exit}; it requires an explicit named mandatory repair under FR-011",
-                 "rerun with --mandatory-repair TEXT naming the mandatory F0 defect (no automatic waiver)")
+                 "use --mandatory-repair TEXT only for a named fork defect, never for unrelated upstream failures")
     base_scope = explicit_scope
     scope_candidate = (_mandatory_repair_text(base_scope, mandatory_repair)
                        if (mandatory_repair and mandatory_repair.strip()) else base_scope)
@@ -1118,7 +1119,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         if exit_code != 0 and not (mandatory_repair and mandatory_repair.strip()):
             _invalid("DIRECTED_F0_REPAIR_REQUIRED",
                      f"the measured F0 receipt has exit {exit_code}; it requires an explicit named mandatory repair under FR-011",
-                     "rerun with --mandatory-repair TEXT naming the mandatory F0 defect (no automatic waiver)")
+                     "use --mandatory-repair TEXT only for a named fork defect, never for unrelated upstream failures")
     else:
         exit_code = evidence_record_exit
     if interrupted():

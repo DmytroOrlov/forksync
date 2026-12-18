@@ -62,6 +62,7 @@ As an operator I expect the controller to preserve rejected candidates and hand 
 2. Given a repair, then the previous final verdict cannot promote the new commit; the applicable final evidence and review must cover its new identity.
 3. Given a plan-only native response or missing decision, then the operation remains incomplete; given a material unresolved blocker or a retry with no changed premise/useful remaining work, then the controller reports actionable HOLD rather than inventing completion or retrying indefinitely.
 4. Given ordinary actionable findings within frozen authority and an available useful repair step, then the loop carries the retained evidence into that repair and reassessment without requiring the operator to relay messages or construct another assignment. Existing intermediate failures alone do not establish the material blocker in scenario 3.
+5. Given an unchanged upstream failure, preserve the evidence and apply frozen policy. Neither role investigates its root cause or assigns a fix. Check comparable outcomes individually in both directions, since equal pass counts can hide a regression.
 
 ### User Story 3 — Resume safely after interruption (Priority: P1)
 

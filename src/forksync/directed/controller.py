@@ -1226,7 +1226,7 @@ class Controller:
         candidate = self.details["final_candidate"]
         retries = self.details.setdefault("same_tree_validation_retries", {})
         if candidate["tree"] in retries:
-            hold("DIRECTED_NO_PROGRESS", "the unchanged tree already received a focused-evidence retry; repair the cause")
+            hold("DIRECTED_NO_PROGRESS", "retry exhausted on this tree. Fix a proven fork regression or report the blocker")
         focused = record.get("focused_commands")
         commands = unique_json(read_evidence(focused))["commands"] if focused else []
         if (not any(item.get("exit_scope") == "shell" and item.get("exit_code") == 0
@@ -1490,7 +1490,7 @@ class Controller:
                 message="the retained validation receipt has unresolved execution or coverage gaps")
         next_operation = "accept" if receipt["execution_complete"] else "validation"
         if receipt["execution_complete"] and receipt["exit_code"] != 0 and self.repair_red_validation():
-            self.progress("Final validation red | returning to IMPLEMENT for focused repair")
+            self.progress("Final validation red | returning to IMPLEMENT to check the fork delta")
             self.details["final_review"] = None
             next_operation = "implement"
         self.complete(pending, next_operation,

@@ -371,6 +371,10 @@ def build_invocation(controller, role, turn_id, binding):
     schema = canonical(result_schema)
     qualifier = "authorized" if controller.recipe_evolution else "frozen"
     coverage_guidance = (
+        "Treat upstream E as the baseline. Migrate only the fork delta. Reuse applicable documentation and "
+        "receipts. Preserve each comparable upstream test's outcome and coverage. Check changes in either "
+        "direction for a fork contribution. Never debug, fix or request fixes for upstream defects or flakes. "
+        "If such a failure still blocks acceptance under frozen policy, HOLD with the evidence.\n"
         f"Use the {qualifier} validation_recipe argv_prefix and environment for dependency preparation, "
         "installation and focused checks. Do not invoke a raw installer that can mutate Git configuration "
         "through lifecycle scripts. Preserve actual command exits. Never change repository refs or config.\n"
@@ -417,15 +421,16 @@ def build_invocation(controller, role, turn_id, binding):
             and controller.repair_red_validation()):
         coverage_guidance += (
             "The last complete final native profile is red. Read the retained validation evidence first. "
-            "Find the actual failed lane/test; repair a substantive defect without weakening assertions or exclusions. "
-            "If this is a demonstrated intermittent failure, do not invent a code edit. Establish the changed "
-            "premise with a successful affected native lane, preserve actual outcomes, and explain the failed "
+            "Identify the failed check. Fix only a proven fork defect without weakening assertions or exclusions. "
+            "Do not retry just to get a pass on a known upstream flake. Never invent a code edit. "
+            "For a demonstrated intermittent failure, justify any retry with a changed premise and a successful "
+            "run of the affected native lane. Preserve actual outcomes and explain the failed "
             "observation and new evidence in the normal ready_for_acceptance summary. Only a green complete "
             "controller receipt permits independent final ACCEPT. Never run the entire profile yourself. "
         )
         if details["current_checkpoint"]["tree"] in details.get("same_tree_validation_retries", {}):
             coverage_guidance += (
-                "The unchanged-tree retry has already been used. Repair a material cause or return a concrete blocker.\n"
+                "The unchanged-tree retry has already been used. Fix a proven fork regression or HOLD.\n"
             )
         else:
             coverage_guidance += (
@@ -435,7 +440,7 @@ def build_invocation(controller, role, turn_id, binding):
         coverage_guidance += (
             "The last full native profile stopped before mandatory execution completed. Writer cleanup was "
             "reconciled separately. Read latest_validation stderr_ref and raw_receipt_ref, including the "
-            "inventory error and all nonzero command exits. Repair the cause under frozen coverage, verify "
+            "inventory error and all nonzero command exits. Correct only fork integration or recipe drift, verify "
             "the affected lanes and selection with focused commands, and preserve all required assertions. "
             "Do not expand exclusions or repeat the full profile. Readiness requires a repaired candidate.\n"
         )
@@ -463,7 +468,7 @@ def build_invocation(controller, role, turn_id, binding):
             "read previous_review and reuse its sufficient semantic work. Correct the result envelope without "
             "repeating the investigation or the full validation. Preserve actionable findings and unresolved "
             "required evidence; reread the complete frozen scope, including any decisive-witness requirement. "
-            "Report missing required evidence as a blocking finding when engineering can resolve it. "
+            "Limit findings to fork defects and required evidence gaps that fork engineering can resolve. "
             "A previously claimed closure is not sufficient if its required witness is missing.\n"
         )
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"

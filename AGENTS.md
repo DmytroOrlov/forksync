@@ -2,3 +2,4 @@
 - Use meaningful domain names. Explain non-obvious values, composite types, critical invariants and persistence ordering. Avoid unnecessary abstractions.
 - Keep tests readable as behavioral scenarios. Preserve decisive guarantees; replace tests of retired implementation details instead of preserving their machinery.
 - Apply these principles within the task scope. Do not introduce enforcement tooling or unrelated refactors.
+- Treat upstream as the baseline. Migrate only the fork delta. Reuse documented evidence to preserve each comparable test's outcome and coverage. Never investigate, fix or delegate upstream defects or flakes. Report any remaining policy blocker with its evidence.
