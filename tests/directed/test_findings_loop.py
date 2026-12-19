@@ -53,6 +53,60 @@ class FindingsLoopTests(unittest.TestCase):
                 for phrase in ('"knowledge_proposals": {}', '"keepers"', '"seams"', "non-empty string"):
                     self.assertIn(phrase, prompt)
 
+    def test_unknown_finding_envelope_retains_checkpoint_and_resumes_after_local_push(self):
+        """An invalid terminal result is a HOLD, not a lost migration or a waiver."""
+        from pathlib import Path
+        from forksync.directed.state import read_evidence
+
+        with DirectedFixture() as fixture:
+            remote = fixture.root / "review.git"
+            fixture.repository.git("init", "--bare", str(remote))
+            fixture.repository.git("remote", "add", "origin", str(remote))
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def malformed(state):
+                self.assertEqual(state["open_findings"], [])
+                result, changes = implement(state, changes={"feature.txt": b"saved fork repair\n"})
+                return dict(result, findings_addressed=["self-reported repair"]), changes
+
+            fixture.native.steps.append(malformed)
+            code, held = fixture.command("run")
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_RESULT_INCOMPLETE")
+            self.assertEqual(held["blocker"]["message"], "implementation cites unknown findings")
+            self.assertIsNone(held["pending_effect"])
+            self.assertEqual(held["consumption"]["validation_runs"], 0)
+            self.assertEqual(fixture.destination(), fixture.f0)
+            checkpoint = held["current_checkpoint"]["commit"]
+            self.assertEqual(fixture.repository.text("show", checkpoint + ":feature.txt"), "saved fork repair")
+            prior = fixture.batch()["details"]["turns"][0]
+            self.assertEqual(prior["status"], "incomplete")
+
+            # The operator preserves the held work on a local remote, which
+            # modifies tracking refs/config but does not amend the checkpoint.
+            work = held["work_branch"]
+            fixture.repository.git("push", "--set-upstream", "origin", work)
+            self.assertEqual(fixture.repository.text("rev-parse", "HEAD"), checkpoint)
+
+            def repair_envelope(state):
+                self.assertEqual(state["current_checkpoint"], checkpoint)
+                self.assertEqual(state["open_findings"], [])
+                self.assertEqual(Path(state["previous_implementation"]).read_bytes(), read_evidence(prior["report"]))
+                self.assertEqual(fixture.repository.text("show", "HEAD:feature.txt"), "saved fork repair")
+                # Correct only the result. No second implementation edit.
+                return implement(state)
+
+            fixture.native.steps.extend([repair_envelope, readiness, review])
+            code, done = fixture.command("resume")
+            self.assertEqual(code, 0, done)
+            self.assertEqual(done["consumption"]["validation_runs"], 1)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+            details = fixture.batch()["details"]
+            self.assertEqual(details["turns"][0], prior)
+            self.assertEqual([t["role"] for t in details["turns"]], ["implement", "implement", "accept", "accept"])
+            self.assertEqual(len({call["id"] for call in fixture.native.calls}), 4)
+            self.assertEqual(fixture.repository.text("show", fixture.destination() + ":feature.txt"), "saved fork repair")
+
     def test_reject_bad_proposals_in_either_role_without_relaxing_result_checks(self):
         from forksync.directed.results import IMPLEMENT, ACCEPT, parse_result
         from forksync.directed.state import canonical
