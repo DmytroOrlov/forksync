@@ -16,6 +16,7 @@ from ..store import RepositoryLock
 from ..validation_recipe import prepare_validation, resolve_validation, verify_validation
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
+from .disk import describe_disk, observe_disk, require_disk
 from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref, retirement_position
 from .progress import Progress, recipe_notice
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
@@ -651,6 +652,17 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
 def status(checkout):
     repository = GitRepository.open(checkout)
     from .state import state_directory
+    root = state_directory(repository.layout)
+    result = _read_status(checkout, repository)
+    # A repository without a journal still has its canonical Git directory.
+    observation = observe_disk(repository.checkout, root if root.is_dir() else repository.layout.git_dir)
+    result["disk"] = observation
+    result["detail"] += " | " + describe_disk(observation)
+    return result
+
+
+def _read_status(checkout, repository):
+    from .state import state_directory
     if not (state_directory(repository.layout) / "state.db").exists():
         return _status(repository, None, None, None)
     with DirectedStore(repository.layout) as store:
@@ -888,6 +900,11 @@ class Controller:
             hold("DIRECTED_BUDGET_EXHAUSTED", f"the batch {key} budget is exhausted")
         remaining = caps["max_active_seconds"]
         return None if remaining is None else remaining - counts["active_seconds"]
+
+    def check_disk(self):
+        observation = require_disk(self.repository.checkout, self.store.root)
+        if observation["state"] == "warning":
+            self.progress(describe_disk(observation), permanent=True)
 
     def complete(self, effect, next_operation, observed, *, accepted=None):
         self.charge_time()
@@ -1166,11 +1183,15 @@ class Controller:
         if pending is None or pending["kind"] != "prompt":
             if pending is None:
                 self.budget("turns")
+                self.check_disk()
             self.check_stop()
             self.ensure_runtime(role, pending)
             self.check_stop()
             self.budget("turns")
             self.require_quiet()
+            # Reconciled startup/session effects must not admit a new turn
+            # when disk headroom has been lost in the meantime.
+            self.check_disk()
             anchor = self.details["current_checkpoint"]
             base = exact_workspace(self.repository, self.details["work_branch"], anchor["commit"], anchor["tree"])
             invocation = build_invocation(self, role, uuid4().hex, self.binding(role))
@@ -1204,6 +1225,9 @@ class Controller:
         rules = native.permissions(self.runtime, role, self.protected_paths)
         session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout, rules)
         if not intent["sent"]:
+            # A durably unsent prompt may be held, but never gate observation
+            # or reconciliation of a possibly admitted prompt on disk space.
+            self.check_disk()
             if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
                 hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed before prompt admission")
             deadline = intent["deadline"]
@@ -1657,6 +1681,7 @@ class Controller:
                 approval["readiness_turn_id"] = review["turn_id"]
             remaining = self.budget("validation_runs")
             self.check_stop()
+            self.check_disk()
             self.details["consumption"]["validation_runs"] += 1
             pending = self.store.begin(self.batch, "validation", dict(
                 **approval,

@@ -258,3 +258,9 @@ The original directed path has real engineering, receipts and safe HOLD evidence
 - [x] Bound current-prompt paging without weakening complete export verification; cover long preceding history and ambiguous/missing current prompt or export.
 - [x] Cover transient read-only stop observation and read-only live status of prompted work, final validation and lock ownership.
 - [ ] Run the [real macOS failure scenarios and wanted-update endurance phases](plan.md#long-running-directed-recovery-slice-2026-12-19), without disturbing the current active batch or claiming a synthetic recovery as real native validation.
+
+- [x] Add local disk headroom status and guards for fresh directed prompts,
+  validation and F0 measurement; preserve pending recovery and checkpointing.
+- [ ] Measure disk growth and safe cache retention/reuse on real macOS
+  (including Rust incremental artifacts); establish lifecycle/ownership before
+  considering any cleanup or recipe/profile optimization.

@@ -263,3 +263,23 @@ Do not pull this development branch into the running controller installation.
 The active update is a separate live experiment. The synthetic fixture
 regressions can qualify this code slice for review, not establish T031,
 SC-005/SC-006, production recovery or a native macOS result.
+
+### Disk headroom follow-up
+
+The operator measured approximately 7,694 MiB of incremental Rust artifacts
+in the active checkout's two debug trees and 5,536 MiB in an older toolchain
+build tree. Do not add nested directory totals or equate logical artifacts
+with guaranteed reclaimable APFS capacity. The immediate slice checks local
+checkout/journal free bytes during status and before admitting new expensive
+effects, with conservative capacity-scaled warning and reserve thresholds.
+Do not block pending evidence reconciliation or delete files automatically.
+This adds neither an immutable recipe input nor a new authority mechanism.
+
+After the active run, measure peak growth and reuse cost in a disposable clone.
+Classify retained evidence, pinned SDKs, disposable build output and shared
+package caches by exact owner and lifetime; do not assume an old directory
+name proves inactivity. Compare actual native lane results and elapsed time
+before considering reducing debug info/incremental output, bounded cache
+retention, or sharing compatible build artifacts. Protect cleanup and do not
+weaken validation independence. Long-running disk growth and automatic
+reclamation remain unimplemented; the admission reserve is not a hard quota.

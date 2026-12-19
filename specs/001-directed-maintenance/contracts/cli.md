@@ -139,3 +139,24 @@ HTTP failures/deadlines in its existing cleanup window without resending
 stop, interrupt or job cancellation. Identity conflicts and positive writers
 are not transport failures. Persistent unresolved verification still cannot
 become a clean shutdown receipt.
+
+### Local disk headroom
+
+`directed status` includes `disk` (timestamp, overall state and separate
+`checkout` / `journal` observations: available, total, warning and reserve bytes).
+Its text reports the current headroom; two paths can be on the same filesystem
+and must not be added. Sampling uses the local filesystem capacity API, not a
+recursive directory scan. For each filesystem the warning is the smaller of
+40 GiB and 20% of its capacity; the reserve is the smaller of 25 GiB and 10%.
+Below the warning, new work may proceed with a warning. Below the reserve
+(`DIRECTED_DISK_LOW`), or when capacity cannot be observed
+(`DIRECTED_DISK_UNKNOWN`), new prompts, final recipe executions and F0
+measurements are held before admission. Retry after confirmed safe space
+recovery; do not change frozen recipe or qualification. A recorded possibly
+sent prompt, observed validation receipt, checkpoint, promotion or release is
+not gated on the reserve. A durably unsent prompt is checked before sending.
+Status never stops a process, deletes a cache, or changes a batch state.
+
+These heuristic caps are not a forecast of recipe peak use and do not guarantee
+against exhaustion inside a running effect or on a separate recipe/cache
+filesystem. No automatic deletion or cache sharing is authorized.

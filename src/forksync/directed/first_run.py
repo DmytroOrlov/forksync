@@ -21,6 +21,7 @@ from ..outcomes import ForksyncError
 from ..runtime.native import observe_process, observe_process_family
 from ..selected_endpoint import verify_endpoint_interval
 from .config import DirectedConfig, _load, tracked_text
+from .disk import describe_disk, require_disk
 from .gitsteps import checked_tip
 from .progress import recipe_notice
 from .settings import load_source, local_settings, propose_opencode, remember_settings, same_settings
@@ -623,10 +624,13 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
     if observation.head != fork or observation.tree != tree or not observation.clean or observation.branch is None:
         _invalid("DIRECTED_START_DIRTY", "F0 measurement requires a clean checkout at the accepted fork tip",
                  "return the checkout to the clean fork tip before measuring")
+    disk = require_disk(repository.checkout, store.root)
     effect_id = uuid4().hex
     root = store.root / "local" / "measurements" / effect_id
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     progress = _MeasurementProgress(root, effect_id, interrupted)
+    if disk["state"] == "warning":
+        progress(describe_disk(disk), permanent=True)
     try:
         recipe = prepare_validation(repository.checkout, fork, root,
                                     {"recipe": RECIPE, "environment": environment, "timeout_seconds": timeout})
