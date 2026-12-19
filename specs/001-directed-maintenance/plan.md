@@ -6,9 +6,15 @@
 
 ## Summary
 
+**Current recovery work.** The [ac31884 trial](research.md#ac31884-finding-id-hold-2026-12-19)
+reached HOLD with a clean checkpoint. See [recovery phases](#long-running-directed-recovery-slice-2026-12-19),
+[open tasks](tasks.md#long-run-recovery-slice-2026-12-19) and the
+[operator procedure](quickstart.md#resume-a-held-update). The dated handoffs
+below describe the original trials and their pinned inputs.
+
 **2026-12-19 · Endpoint advice prototype.** Compare reusable work, actual merge conflicts and known subsequent replacements before admission. One optional native plan turn reads a private evidence snapshot. The operator owns selection. Exercise [the public command](quickstart.md#try-endpoint-advice) against the full wanted horizon. A smaller batch must close useful work or isolate a concrete feasibility problem. Test discovery, disjoint work, subsequent removal, owner changes without conflicts, invalid proposals and unchanged fork state. The human trial judges the proposed tradeoff.
 
-**Current update, 2026-12-18.** The [new ten-commit trial](research.md#accepted-ten-commit-update-2026-12-18) delivered an independently accepted fork in 47m03s with Ember in both roles and one full green run. Preserve the [earlier held trial](research.md#ten-commit-trial-outcome-2026-12-18) as historical evidence. Use the [new product baseline workflow](quickstart.md#next-update-after-product-commits) for the next meaningful target. New instruction versions move project-native premise checks earlier and avoid unnecessary duplication of required profile lanes. Existing frozen batches keep their instruction bodies and order. No new migration or validation mechanism.
+**Small-scope acceptance, 2026-12-18.** The [new ten-commit trial](research.md#accepted-ten-commit-update-2026-12-18) delivered an independently accepted fork in 47m03s with Ember in both roles and one full green run. Preserve the [earlier held trial](research.md#ten-commit-trial-outcome-2026-12-18) as historical evidence. Use the [new product baseline workflow](quickstart.md#next-update-after-product-commits) for the next meaningful target. New instruction versions move project-native premise checks earlier and avoid unnecessary duplication of required profile lanes. Existing frozen batches keep their instruction bodies and order. No new migration or validation mechanism.
 
 **Runtime correction status, 2026-12-14:** [FR-006](spec.md) requires ordinary user OpenCode work to remain available. Whole-profile exclusivity is superseded by the [causal finding](../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14). The [selected correction](research.md#selected-runtime-correction-and-execution-map-2026-12-14) retains the existing owned native stdio runtime and replaces profile-wide absence checks with positive owned-runtime/database/session/job/process-family/PTY checks. The installed pair sustained a concurrent session-tagged shell command through a disposable owned HOLD, recovery and shutdown on December 14. See the T031 measurements in R16. Preserve the pending effect, original frozen authority and writer guarantees while replacing the faulty premise. This remains T031 and continuation of the already-authorized batch, not another migration or planning program.
 
@@ -18,7 +24,7 @@ The [December 14 operating boundary](spec.md#operator-outcome-and-first-use-boun
 
 ### Prepared OpenCode fork (2026-12-17)
 
-**Retry the [ten-commit operator trial](quickstart.md#opencode-ten-commit-trial) in the existing maintenance clone.** The [first operator attempt](research.md#operator-admission-failure-2026-12-17) stopped before the plan. The December 16 instructions below concerned a repeat from `16d786e` in the supervised repository. The selected `dev-next-clean` tip `cff22b3` is a different fork baseline. Its tracked test already includes the reviewed F4 correction. Measure that exact source or reuse matching evidence. Keep development hooks intact. The old directory now contains a new clone without the previous journal. Use [interactive OpenCode selection](quickstart.md#first-use-without-a-settings-file) on current main, or import existing trusted settings. Preserve any historical backup. The earlier continuation instructions below require the original state.
+**Historical setup for the [ten-commit operator trial](quickstart.md#opencode-ten-commit-trial).** The [first operator attempt](research.md#operator-admission-failure-2026-12-17) stopped before the plan. The December 16 instructions below concerned a repeat from `16d786e` in the supervised repository. The selected `dev-next-clean` tip `cff22b3` is a different fork baseline. Its tracked test already includes the reviewed F4 correction. Measure that exact source or reuse matching evidence. Keep development hooks intact. The old directory now contains a new clone without the previous journal. Use [interactive OpenCode selection](quickstart.md#first-use-without-a-settings-file) on current main, or import existing trusted settings. Preserve any historical backup. The earlier continuation instructions below require the original state.
 
 Use a single interactive target run through the installed CLI with `E = T = 2a8604c`. Keep `dev-next-clean` at its original tip and deliver locally to `forksync/first-10` if accepted. Record the result, time and interventions, including any [incomplete archive recovery](research.md#first-update-verification-2026-12-17). A successful trial alone leaves the substantial-update and recurring-use questions open.
 
@@ -228,14 +234,11 @@ The observed selector stop required separate writer reconciliation on the pendin
 
 ## Long-running directed recovery slice (2026-12-19)
 
-The independent modern endpoint update remains active. Its intermediate
-observations demonstrate durable checkpoints and increasing native history,
-not final acceptance. A multi-day update must not depend on uninterrupted
-controller, provider or laptop availability. Prioritize safe continuation
-over new orchestration; preserve the existing single-effect, identity,
-quiescence, evidence and final-ACCEPT gates. Develop from the pinned
-controller revision separately, without upgrading or disrupting the active
-batch or replacing its executable.
+Phases 1–3 have [disposable verification](research.md#directed-recovery-hardening-2026-12-19).
+The [ac31884 HOLD](research.md#ac31884-finding-id-hold-2026-12-19) predates
+these changes in the installed controller. Continue to use the existing
+single-effect journal, writer checks and independent final review.
+T031, SC-005 and SC-006 remain open.
 
 | Phase | Work | Decisive boundary |
 | --- | --- | --- |
@@ -259,23 +262,32 @@ memory and disk costs remain to be measured; do not raise bounds blindly or
 drop original evidence. Preserve the existing policy for upstream defects
 and full final validation.
 
-Do not pull this development branch into the running controller installation.
-The active update is a separate live experiment. The synthetic fixture
-regressions can qualify this code slice for review, not establish T031,
-SC-005/SC-006, production recovery or a native macOS result.
+### Finding reference follow-up
+
+**Proposed, unimplemented.** The [two-review HOLD](research.md#ac31884-finding-id-hold-2026-12-19)
+shows the cost of transcribing eleven full finding IDs. First reproduce the
+observed typo with repeated local IDs from different source reviews. Consider
+a short response ID scoped to a dispatch for both IMPLEMENT and ACCEPT.
+Freeze any one-to-one mapping in the invocation manifest and resolve it back
+to canonical IDs before applying the existing coverage and closure checks.
+Keep the original report and validate historical invocations under their
+original [contract](contracts/operation-results.md#finding-identities).
+
+Reject unknown, ambiguous, stale or duplicate references. Exercise a crash
+and resume, an omitted blocking finding, and independent closure of both
+reviews' obligations on the exact candidate. A typo must never trigger
+automatic closure or a second dispatch of an unresolved prompt.
 
 ### Disk headroom follow-up
 
 The operator measured approximately 7,694 MiB of incremental Rust artifacts
 in the active checkout's two debug trees and 5,536 MiB in an older toolchain
 build tree. Do not add nested directory totals or equate logical artifacts
-with guaranteed reclaimable APFS capacity. The immediate slice checks local
-checkout/journal free bytes during status and before admitting new expensive
-effects, with conservative capacity-scaled warning and reserve thresholds.
-Do not block pending evidence reconciliation or delete files automatically.
-This adds neither an immutable recipe input nor a new authority mechanism.
+with guaranteed reclaimable APFS capacity. The [implemented disk guard](contracts/cli.md#local-disk-headroom) samples
+the checkout and journal before new work. It allows outstanding evidence
+reconciliation and never deletes files.
 
-After the active run, measure peak growth and reuse cost in a disposable clone.
+Measure peak growth and reuse cost in a disposable clone.
 Classify retained evidence, pinned SDKs, disposable build output and shared
 package caches by exact owner and lifetime; do not assume an old directory
 name proves inactivity. Compare actual native lane results and elapsed time

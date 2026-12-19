@@ -101,6 +101,23 @@ non-blank string without NUL. Combine related notes in that string. Lists and
 nested objects fail the result check. A proposal alone cannot amend frozen
 knowledge or satisfy an outstanding obligation.
 
+### Finding identities
+
+ACCEPT assigns an ID such as `F2` within its own review. The controller
+prefixes it with the source review turn ID. In each subsequent dispatch,
+`open_findings[].id` contains the full `<review_turn_id>:<local_id>`.
+Two reviews can each have an `F2`. These are separate obligations.
+
+- IMPLEMENT lists exact dispatched IDs in `findings_addressed`. A readiness
+  claim must cover every outstanding blocking ID, including those marked
+  addressed that still await independent closure.
+- ACCEPT lists exact dispatched IDs in `resolved_finding_ids` only after
+  verifying them. A new finding's `id` and the corresponding evidence-only
+  entry in `missing_evidence` use that review's local ID.
+- An unknown reference rejects the result with `DIRECTED_RESULT_INCOMPLETE`.
+  The controller never infers an ID from its suffix or repairs a typo. See
+  [the observed two-review case](../research.md#ac31884-finding-id-hold-2026-12-19).
+
 ## IMPLEMENT result (`forksync-implement-result/1`)
 ```json
 {"schema_version": "forksync-implement-result/1", "status": "ready_for_acceptance|continue|hold",

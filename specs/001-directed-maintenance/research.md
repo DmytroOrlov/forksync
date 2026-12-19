@@ -2,6 +2,23 @@
 
 Historical implementation research at `bb9a35a33ad99617adbf589cffd92e6199f0e5aa`, subsequent targeted corrections and first-use observations. Prior decision text is provenance; the living design and active specification determine current requirements. The first-use amendment supersedes mandatory whole-turn cutoffs and permanently protected candidate recipe source while retaining exact immutable controller originals and mechanical guarantees.
 
+## Trial index
+
+For current commands, use the [operator guide](quickstart.md). Entries below
+describe the evidence available at each observation, including prior HOLDs.
+
+| OpenCode trial | Recorded outcome |
+|---|---|
+| [6,790 commits to `ac31884`](#ac31884-finding-id-hold-2026-12-19) | HOLD after two readiness reviews. A malformed finding reference blocked the next review. |
+| [Modern target `43c6f6d`](#modern-target-trial-terminal-idle-with-running-job-2026-12-19) | The terminal session still had a running job. See [stop reconciliation](#modern-target-follow-up-stop-and-resume-2026-12-19). |
+| [Sixteen commits to `0440877`](#sixteen-commit-product-baseline-trial-2026-12-18) | HOLD after two complete red profiles. |
+| [Ten commits to `2a8604c`](#accepted-ten-commit-update-2026-12-18) | Independent acceptance in 47m03s after one green full profile. [An earlier attempt](#ten-commit-trial-outcome-2026-12-18) held on a different fork baseline. |
+| [Earlier runtime and first-use work](#r16-t031-opencode-profile-handoff-2026-12-13) | Assisted delivery, interrupted work and [bounded recovery](#t031-bounded-implement-recovery-2026-12-16). |
+
+[Disposable recovery tests](#directed-recovery-hardening-2026-12-19) and
+[remaining real-platform checks](plan.md#long-running-directed-recovery-slice-2026-12-19)
+are tracked separately.
+
 ## R1. Native dispatch boundary without the legacy three-role profile
 
 - **Decision**: Add a thin directed adapter (`directed/native.py`) that calls
@@ -864,10 +881,10 @@ The controller had a second defect: the stop/release path rejected a positive wr
 
 ## Directed recovery hardening (2026-12-19)
 
-The ongoing wanted update motivates hardening the existing single-effect journal,
-not replacing the controller or reopening the active run. The development slice
-starts at `8c9e1739610db6fda44b3f59c71fee2fed7a03df`. It does not modify the live
-installation, its checkout, runtime, evidence, destination, or current batch.
+The recovery changes were developed separately from the run on
+`8c9e1739610db6fda44b3f59c71fee2fed7a03df`. The [subsequent HOLD snapshot](#ac31884-finding-id-hold-2026-12-19)
+records that original controller revision. It cannot establish how the new
+recovery code behaves on the operator's Mac.
 
 - Persist the actual validation wait observation and immutable evidence before
   constructing and linking the receipt. Recover the original receipt without
@@ -901,3 +918,49 @@ The Linux adapters are not part of the product. Actual macOS/Python 3.15,
 crash-before-observation, persistent ambiguous runtime teardown, full export
 resource growth and wanted-update endurance are still unqualified (see plan
 phases 4–5). No acceptance or validation policy was relaxed.
+
+## ac31884 finding ID HOLD (2026-12-19)
+
+**HOLD at IMPLEMENT.** The collected batch `b-48947b02e43247cf8bc1930788928cbd`
+ran on ForkSync [8c9e173](https://github.com/DmytroOrlov/forksync/commit/8c9e1739610db6fda44b3f59c71fee2fed7a03df).
+The upstream interval from `2a8604c` to `ac31884` contained 6,790 commits.
+F0 was unmeasured. Both `dev` and `test-ac31884` remained at `61ff932d`.
+
+| Observation at collection | Evidence |
+|---|---|
+| Work | 13,207.5 recorded active seconds, 15 turns (13 IMPLEMENT and two independent readiness reviews), 13 journaled checkpoints including the draft |
+| Review | First review raised eight blocking findings. IMPLEMENT marked those eight addressed. The second review raised three more, on picker exchange, send admission and stale sidecar observations. All eleven still required independent closure. |
+| Worktree | Clean at [82d3aaad](https://github.com/DmytroOrlov/opencode/commit/82d3aaad2ad762898be7542f74927734b417789d), tree `d00f64dabf960f00bb8866326f245856e1d072e9`. Its parent `d797eb5c` was the previously shaped candidate. |
+| Release | The last prompt and checkpoint effects completed. No pending effect or observed lock owner. The controller reported work stopped and its private runtime idle. |
+| Delivery | Zero controller validation runs, no readiness PASS, final ACCEPT or promotion. The published work branch preserves a provisional checkpoint. |
+
+The last report requested `ready_for_acceptance`. Comparing its
+`findings_addressed` with the dispatched `open_findings` gives ten exact
+matches. The first review's `F2` acquired an extra `bd` in its turn ID.
+Both reviews had a local `F2`, so matching the suffix would be ambiguous.
+The controller rejected the claim with `DIRECTED_RESULT_INCOMPLETE` and
+preserved the attributable changes before surfacing the HOLD. None of the
+claims in that invalid result changed the finding states.
+
+The operator's local tracking push occurred after the HOLD. A later GitHub
+push made the same checkpoint visible in the fork. Neither push carries
+the controller journal. [Recovery](quickstart.md#resume-a-held-update)
+uses the original checkout and batch. A fresh IMPLEMENT result must cite
+the correct IDs, followed by review of the actual candidate, complete green
+validation and independent final ACCEPT. This snapshot establishes no later
+resume outcome.
+
+**Provenance.** The supplied HOLD archive had SHA256
+`06527f7cdb371cc249dc58300132ab01392ace386ca661d7f298ee14127fd41e`.
+All 150 manifest entries matched their SHA256 values. Its evidence index
+reported 123 verified references. The journal and Git observations were stable
+across collection. The private archive, global OpenCode database and credentials
+are outside this repository.
+
+**Regression scope.** [The disposable regression](../../tests/directed/test_findings_loop.py)
+at [994ea24](https://github.com/DmytroOrlov/forksync/commit/994ea24e380c7768eca9b5c96da9ec29bb164b77)
+uses an unknown reference with an empty finding set. It exercises checkpoint
+preservation, local tracking push after release, evidence reuse and a fresh
+response through validation and promotion. It does not exercise two review
+rounds reusing the same local IDs. That case and a proposed shorter response
+format remain [open](plan.md#finding-reference-follow-up).

@@ -8,6 +8,8 @@
 
 **Organization**: Retain the existing four-story feature and historical T001–T026 verification. The first-use correction below reopens only affected behaviors; historical [x] entries are not proof of the proposed changes.
 
+For the latest status, see [open recovery work](#long-run-recovery-slice-2026-12-19) and the [trial index](research.md#trial-index).
+
 ## Format: `[ID] [P?] [Story] Description`
 
 - **[P]**: Can run in parallel (different files, no dependencies on incomplete tasks)
@@ -200,7 +202,7 @@ The original directed path has real engineering, receipts and safe HOLD evidence
 
   **First useful delivery scope:** apply the [operator clarification](spec.md#operator-outcome-and-first-use-boundary-2026-12-14) in this existing task. Remove routine human transfers between iterations; repair evidence ingestion and the native ownership boundary, and expose actual live progress under FR-020. Exercise affected guarantees, including unrelated OpenCode work remaining usable; reuse sufficient unchanged evidence and normally run one final native profile at whole-update readiness. Sleep/lid recovery, app installation, fork-feature evolution and resource scheduling are deferred. Do not open a new planning program or infer acceptance from the diagnostic export. The next real result must account for the already-open drawer, failed-lane and exclusion findings.
 
-  **Selected execution slice, 2026-12-14:** follow the [source-grounded execution map](research.md#selected-runtime-correction-and-execution-map-2026-12-14) and [current plan](plan.md#current-t031-execution-boundary): file-backed export; positive ownership of the existing native stdio runtime instead of whole-profile exclusivity; retained-old-supervisor reconciliation with proof persisted before stop; actual live CLI progress; optional idempotent engineering context to schedule another IMPLEMENT after the retained checkpoint and before premature validation. Verify affected negative/restart controls and real coexistence, then continue this same batch through the normal engineering/validation/independent ACCEPT loop. The implementation and verification update below supersedes this planning status. No task or success criterion is closed by choosing the correction.
+  **Selected execution slice, 2026-12-14:** follow the [source-grounded execution map](research.md#selected-runtime-correction-and-execution-map-2026-12-14) and [runtime correction plan](plan.md#earlier-t031-runtime-correction-2026-12-14): file-backed export; positive ownership of the existing native stdio runtime instead of whole-profile exclusivity; retained-old-supervisor reconciliation with proof persisted before stop; actual live CLI progress; optional idempotent engineering context to schedule another IMPLEMENT after the retained checkpoint and before premature validation. Verify affected negative/restart controls and real coexistence, then continue this same batch through the normal engineering/validation/independent ACCEPT loop. The implementation and verification update below supersedes this planning status. No task or success criterion is closed by choosing the correction.
 
 **Historical 2026-12-14 product finding:** T031 also remained on HOLD for required coexistence with the user's normal OpenCode. Record and correct the whole-profile ownership assumption before claiming routine usefulness; preserve previous focused results and existing pending-effect safeguards. The [retrospective](../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14) explains the cause, impact and coordinator errors; [research](research.md#native-client-boundary-observation-2026-12-14) records the read-only boundary evidence. No runtime correction, live coexistence test or acceptance is claimed by this documentation patch.
 
@@ -254,13 +256,17 @@ The original directed path has real engineering, receipts and safe HOLD evidence
 
 ### Long-run recovery slice (2026-12-19)
 
-- [x] Record scoped durable final-validation observation and exercise the receipt crash windows, missing exit and drift/evidence rejection.
-- [x] Bound current-prompt paging without weakening complete export verification; cover long preceding history and ambiguous/missing current prompt or export.
-- [x] Cover transient read-only stop observation and read-only live status of prompted work, final validation and lock ownership.
-- [ ] Run the [real macOS failure scenarios and wanted-update endurance phases](plan.md#long-running-directed-recovery-slice-2026-12-19), without disturbing the current active batch or claiming a synthetic recovery as real native validation.
+Completed on disposable fixtures, with [verification limits](research.md#directed-recovery-hardening-2026-12-19):
 
-- [x] Add local disk headroom status and guards for fresh directed prompts,
-  validation and F0 measurement; preserve pending recovery and checkpointing.
-- [ ] Measure disk growth and safe cache retention/reuse on real macOS
-  (including Rust incremental artifacts); establish lifecycle/ownership before
-  considering any cleanup or recipe/profile optimization.
+- [x] Journal the actual validation exit and immutable evidence before receipt creation. Exercise both persistence gaps, lost exit and drift.
+- [x] Bound polling to the current prompt while retaining full export verification.
+- [x] Recheck transient stop reads and report session, validation and lock activity through read-only status.
+- [x] Guard new work on [disk headroom](contracts/cli.md#local-disk-headroom) while allowing pending recovery and checkpoints.
+- [x] [Test](../../tests/directed/test_findings_loop.py) a rejected unknown finding, retained checkpoint, local tracking push after release and successful same-batch resume.
+
+Open:
+
+- [ ] Reproduce [the ac31884 ID typo](research.md#ac31884-finding-id-hold-2026-12-19) across two readiness reviews with overlapping local IDs. Evaluate [short response IDs](plan.md#finding-reference-follow-up) without weakening exact identity or final closure.
+- [ ] Exercise [phase 4 on macOS](plan.md#long-running-directed-recovery-slice-2026-12-19), including controller loss before durable wait evidence, reboot and ambiguous runtime teardown.
+- [ ] Measure full export growth, disk headroom and cache reuse on macOS. Establish ownership and lifetime before cleanup or changes to the build profile.
+- [ ] Complete phase 5 on a substantial wanted update. Record actual validation, independent final ACCEPT, destination, elapsed time and operator interventions.
