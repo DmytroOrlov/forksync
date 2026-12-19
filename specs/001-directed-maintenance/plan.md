@@ -225,3 +225,41 @@ prior evidence never reset.
 The earlier thin-controller correction remains completed at its recorded source and evidence; do not reopen unrelated work. The first-use amendment is a targeted continuation of this feature, not a restart of T001–T026. Map the next coherent implementation slice to open tasks below; prove affected public behavior and preserve decisive negative/restart controls. Correct mandatory ceilings without changing legacy runtime contracts unnecessarily (an optional directed observation deadline may be distinct from the existing bounded request mechanism). Reuse the native recipe and candidate preparation path, independently assess coverage, and preserve original receipts. Explicit retirement uses the existing lock and one effect to reconcile the clean retained checkpoint, owned shutdown, frozen profile identities and safe return to unchanged F0. It releases the batch slot without changing acceptance or consumption. Stop controller expansion here. After independent review, separately authorize the wanted update under new frozen authority. Keep the experimental history intact and measure operator effort.
 
 The observed selector stop required separate writer reconciliation on the pending receipt. The controller verifies the exact pre-launch stop against the immutable paired operational trace and cleanup evidence, then routes only to repair. The first complete run led to independent findings. Changed source and coverage required a further run. The accepted checkout returned through the journaled stop path including the retained launcher's exit 143. See R16 for the three profiles, acceptance, assistance and limitations.
+
+## Long-running directed recovery slice (2026-12-19)
+
+The independent modern endpoint update remains active. Its intermediate
+observations demonstrate durable checkpoints and increasing native history,
+not final acceptance. A multi-day update must not depend on uninterrupted
+controller, provider or laptop availability. Prioritize safe continuation
+over new orchestration; preserve the existing single-effect, identity,
+quiescence, evidence and final-ACCEPT gates. Develop from the pinned
+controller revision separately, without upgrading or disrupting the active
+batch or replacing its executable.
+
+| Phase | Work | Decisive boundary |
+| --- | --- | --- |
+| 1 — durable final validation | Journal exact observed child exit and raw retained evidence before materializing/linking the receipt; recover after either crash cut. | Same effect/receipt and one validation execution; missing exit, changed evidence or drift still HOLD. |
+| 2 — scale existing turn observation | Stop bounded polling at the exact current prompt page; still verify full export before semantic completion. | Older history does not consume current-turn polling budget; missing anchor, contradictory current/older export or oversized current turn cannot authorize a checkpoint. |
+| 3 — stop and operator visibility | Recheck transient supervisor stop reads within original cleanup bound. Extend read-only status for independent job/shell observations, actual validation and held-lock warning. | No duplicate external requests, false quiescence, leaked private output, or mutation by status. |
+| 4 — disposable real macOS checks (pending) | On the pinned native runtime and genuine macOS process identity/PTY handling, fault the controller during active prompt, stop and validation; simulate a lost reply; resume after confirmed reboot using the same retained state. Exercise another user session concurrently. | No duplicate prompt, lost checkpoint, foreign writer operation or premature promotion; document exact blockers and actual wait exit. Stop immediately if ownership evidence is unknown. |
+| 5 — wanted-update endurance (pending) | Complete an ordinary wanted real update; observe a prolonged run, growing history, runtime/process inventory, disk and interruption/recovery cost. Record actual receipt and independent ACCEPT; no artificial 72-hour wait as a prerequisite. | Real accepted destination and bounded operator intervention; distinguish verified recovery from safe HOLD. |
+
+The first three phases are bounded engineering, not a claim that every failure
+recovers. A controller crash before the actual validation wait observation is
+durable still loses that exit, even if the recipe generated a ZIP. A surviving
+wait owner (if needed) must remain under the canonical lock and preserve real
+process/cleanup evidence; investigate this at phase 4 before introducing a
+second architecture. A killed native runtime with no attributable terminal
+record, persistent stop-verification failures, and a lost checkout/database
+remain unresolved recovery boundaries. A detached supervisor is not by
+itself a leaked current writer: classify exact generations/inodes and owned
+sessions, never kill by a displayed path or old PID. Entire-session export
+memory and disk costs remain to be measured; do not raise bounds blindly or
+drop original evidence. Preserve the existing policy for upstream defects
+and full final validation.
+
+Do not pull this development branch into the running controller installation.
+The active update is a separate live experiment. The synthetic fixture
+regressions can qualify this code slice for review, not establish T031,
+SC-005/SC-006, production recovery or a native macOS result.

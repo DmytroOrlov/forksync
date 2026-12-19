@@ -1,10 +1,14 @@
 """Exercise byte-bounded native message pagination over real loopback HTTP."""
 
+import time
 import unittest
 from unittest.mock import patch
 
-from forksync.outcomes import ProtocolViolation
+from forksync.directed import native
+from forksync.outcomes import Hold, ProtocolViolation, SecurityViolation
 from forksync.runtime.native import MESSAGE_PAGE_SIZE, NativeHTTPClient
+from forksync.runtime.session import PromptDispatch, Quiescence, SessionIdentity, verify_export
+from tests.support.directed_fixture import DirectedFixture, readiness, review
 from tests.support.runtime_fixture import FakeNativeServer
 
 
@@ -75,3 +79,134 @@ class NativeMessagePagingTests(unittest.TestCase):
                     self.client(server).messages("ses_test", **bounds)
                 self.assertEqual(error.exception.code, "RUNTIME_RESPONSE_TOO_LARGE")
                 self.assertIn("bounded", str(error.exception))
+
+    binding = dict(provider_id="provider", model_id="model", variant="max", agent="build")
+
+    def admitted_turn(self, server, *, preceding=(), assistants=1):
+        session_id = "ses_test"
+        user = dict(id="msg_current", type="user", sessionID=session_id,
+                    metadata=dict(forksync_attempt_id="current", forksync_request_hash="hash"))
+        replies = [
+            dict(id=f"msg_reply_{index}", type="assistant", agent=self.binding["agent"],
+                 model=native.model(self.binding), time={"completed": 1}, finish="stop",
+                 content=[{"type": "text", "text": f"reply {index}"}])
+            for index in range(assistants)
+        ]
+        turn = [user, *replies, dict(id="msg_idle", type="idle", outcome="succeeded")]
+        session = SessionIdentity(session_id, self.binding["agent"], native.model(self.binding), "/", ())
+        dispatch = PromptDispatch(session_id, user["id"], "current", "hash",
+                                  session, Quiescence((), 0, 0), user)
+        server.sessions[session_id] = {"id": session_id}
+        server.messages[session_id] = [*preceding, *turn]
+        return dispatch, turn
+
+    def observe(self, client, dispatch, *, read_only=True, max_pages=2, max_entries=400):
+        runtime = {"limits": dict(quiescence_seconds=5, request_seconds=5,
+                                  max_message_pages=max_pages, max_message_entries=max_entries)}
+        return native.observe_directed(client, dispatch, self.binding, time.time() + 5,
+                                       runtime, lambda: False, read_only=read_only,
+                                       verify_full_export_afterward=True)
+
+    def test_observe_current_turn_across_pages_without_traversing_older_history(self):
+        earlier = [dict(id=f"msg_older_{index}", type="user") for index in range(900)]
+        with FakeNativeServer() as server:
+            dispatch, turn = self.admitted_turn(server, preceding=earlier, assistants=250)
+            client = self.client(server, bound=2 * 1024 * 1024)
+            # The entire history cannot fit inside the configured pagination bounds.
+            with self.assertRaises(ProtocolViolation) as error:
+                client.messages(dispatch.session_id, max_pages=2, max_entries=400)
+            self.assertEqual(error.exception.code, "RUNTIME_RESPONSE_TOO_LARGE")
+            for read_only in (False, True):
+                with self.subTest(read_only=read_only):
+                    with patch.object(server, "_message_page", wraps=server._message_page) as page:
+                        observation = self.observe(client, dispatch, read_only=read_only)
+                    self.assertEqual(page.call_count, 2)
+                    self.assertEqual(observation.assistant_message_ids,
+                                     tuple(message["id"] for message in turn[1:-1]))
+                    self.assertTrue(observation.succeeded)
+                    # Verification and retention still use the whole export, including older messages.
+                    exported = client.export_session(dispatch.session_id)
+                    self.assertEqual(exported["messages"], earlier + turn)
+                    verify_export(exported, observation)
+            self.assertFalse(any(request["path"].endswith("/prompt") for request in server.requests))
+
+    def test_missing_prompt_cannot_claim_an_earlier_idle_or_exhausted_scan(self):
+        with FakeNativeServer() as server:
+            dispatch, turn = self.admitted_turn(server)
+            client = self.client(server, bound=2 * 1024 * 1024)
+            older = dict(turn[0], id="msg_prior", metadata=dict(
+                forksync_attempt_id="prior", forksync_request_hash="prior"))
+            server.messages[dispatch.session_id] = [older, *turn[1:]]
+            with self.assertRaises(Hold) as error:
+                self.observe(client, dispatch)
+            self.assertEqual(error.exception.code, "DIRECTED_TURN_UNRESOLVED")
+            server.messages[dispatch.session_id][:0] = [
+                dict(id=f"msg_old_{index}", type="user") for index in range(900)]
+            with self.assertRaises(ProtocolViolation) as error:
+                self.observe(client, dispatch)
+            self.assertEqual(error.exception.code, "RUNTIME_RESPONSE_TOO_LARGE")
+
+    def test_conflicting_correlation_and_user_boundary_are_rejected(self):
+        with FakeNativeServer() as server:
+            dispatch, turn = self.admitted_turn(server)
+            client = self.client(server, bound=2 * 1024 * 1024)
+            turn[0]["metadata"]["forksync_request_hash"] = "other"
+            with self.assertRaises(SecurityViolation) as error:
+                self.observe(client, dispatch)
+            self.assertEqual(error.exception.code, "AUTH_CURRENT_TURN_MISSING")
+            turn[0]["metadata"]["forksync_request_hash"] = "hash"
+            server.messages[dispatch.session_id].insert(-1, dict(id="msg_other", type="user"))
+            with self.assertRaises(Hold) as error:
+                self.observe(client, dispatch)
+            self.assertEqual(error.exception.code, "AUTH_ATTRIBUTION_AMBIGUOUS")
+
+    def test_full_export_still_rejects_older_conflicting_correlation(self):
+        with FakeNativeServer() as server:
+            earlier = [dict(id=f"msg_old_{index}", type="user") for index in range(900)]
+            dispatch, turn = self.admitted_turn(server, preceding=earlier)
+            # A contradictory use of the attempt identity is outside the bounded scan.
+            earlier[0]["metadata"] = dict(turn[0]["metadata"])
+            client = self.client(server, bound=2 * 1024 * 1024)
+            observation = self.observe(client, dispatch)
+            self.assertTrue(observation.succeeded)
+            with self.assertRaises(SecurityViolation) as error:
+                verify_export(client.export_session(dispatch.session_id), observation)
+            self.assertEqual(error.exception.code, "AUTH_CURRENT_TURN_MISSING")
+            # Even an exact duplicated prompt with its own successful older
+            # terminal records cannot satisfy verification of the new turn.
+            server.messages[dispatch.session_id][:3] = [
+                dict(turn[0]), dict(turn[1], id="msg_old_reply"), dict(turn[2], id="msg_old_idle")]
+            with self.assertRaises(Hold) as error:
+                verify_export(client.export_session(dispatch.session_id), observation)
+            self.assertEqual(error.exception.code, "AUTH_ATTRIBUTION_AMBIGUOUS")
+
+    def test_current_turn_itself_still_has_to_fit_the_bounds(self):
+        with FakeNativeServer() as server:
+            dispatch, _ = self.admitted_turn(server, assistants=410)
+            client = self.client(server, bound=2 * 1024 * 1024)
+            with self.assertRaises(ProtocolViolation) as error:
+                self.observe(client, dispatch)
+            self.assertEqual(error.exception.code, "RUNTIME_RESPONSE_TOO_LARGE")
+
+    def test_directed_controller_uses_prompt_boundary_but_never_skips_export_gate(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.extend([readiness, review])
+            original = fixture.native.export_session
+
+            def contradictory_export(session_id):
+                exported = original(session_id)
+                old = dict(exported["messages"][0], id="msg_older_conflicting")
+                return dict(exported, messages=[old, *exported["messages"]])
+
+            with (patch.object(fixture.native, "messages", wraps=fixture.native.messages) as messages,
+                  patch.object(fixture.native, "export_session", side_effect=contradictory_export)):
+                code, result = fixture.command("run")
+            self.assertEqual(code, 3, result)
+            self.assertEqual(result["blocker"]["code"], "AUTH_CURRENT_TURN_MISSING")
+            prompt = fixture.native.calls[0]["id"]
+            self.assertTrue(any(call.kwargs.get("through_message_id") == prompt
+                                for call in messages.call_args_list))
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+            self.assertEqual(len(fixture.native.calls), 1)

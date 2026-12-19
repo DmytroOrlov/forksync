@@ -251,3 +251,10 @@ The original directed path has real engineering, receipts and safe HOLD evidence
 **December 18, next independent cycle.** Exercise the [review order](../../docs/v0.2-design.md#8-maintenance-flow) on a new batch. Check that useful partial slices continue without review, independent findings reach IMPLEMENT before full validation, and an eligible unchanged-tree retry receives separate readiness review. Record full runs, their reasons, interventions and the actual delivery outcome. T031 remains open pending evidence from use.
 
 **T031 modern-target update, December 19.** The [observed live-job HOLD](research.md#modern-target-trial-terminal-idle-with-running-job-2026-12-19) shows that terminal idle is not writer exit. Correct the ordinary admitted-turn wait to retain foreground ownership across positive activity without imposing the reconciliation timeout as an implicit whole-turn cap; preserve explicit limits, bounded recovery, stop, unknown-work and checkpoint/acceptance guards. The incomplete model envelope and apparently stalled focused core test are separate unresolved evidence, not a PASS or reason to select another endpoint. T031 and the real delivery/release criteria remain open.
+
+### Long-run recovery slice (2026-12-19)
+
+- [x] Record scoped durable final-validation observation and exercise the receipt crash windows, missing exit and drift/evidence rejection.
+- [x] Bound current-prompt paging without weakening complete export verification; cover long preceding history and ambiguous/missing current prompt or export.
+- [x] Cover transient read-only stop observation and read-only live status of prompted work, final validation and lock ownership.
+- [ ] Run the [real macOS failure scenarios and wanted-update endurance phases](plan.md#long-running-directed-recovery-slice-2026-12-19), without disturbing the current active batch or claiming a synthetic recovery as real native validation.

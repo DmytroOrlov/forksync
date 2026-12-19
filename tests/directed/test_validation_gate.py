@@ -1,7 +1,10 @@
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from forksync.directed import controller
+from forksync.directed import controller, validation
+from forksync.directed.state import DirectedStore, read_evidence
+from forksync.git_engine import GitRepository
 from tests.support.directed_fixture import CASE_IDENTITIES, DirectedFixture, readiness, review
 
 ASSESSMENT = ("Observed failures match the applicable executed reference evidence; "
@@ -180,13 +183,15 @@ class ValidationGateTests(unittest.TestCase):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
             fixture.native.steps.append(readiness)
-            execute = controller.execute_recipe
+            amend = DirectedStore.amend_intent
 
-            def lost_exit(*args):
-                execute(*args)
-                raise RuntimeError("crash before recording child exit")
+            def lost_exit(store, effect, intent):
+                if effect["kind"] == "validation" and "validation_observation" in intent:
+                    self.assertEqual(intent["validation_observation"]["exit_code"], 0)
+                    raise RuntimeError("crash before recording child exit")
+                return amend(store, effect, intent)
 
-            with patch.object(controller, "execute_recipe", side_effect=lost_exit):
+            with patch.object(DirectedStore, "amend_intent", lost_exit):
                 code, result = fixture.command("run")
             self.assertEqual(code, 6, result)
             with patch.object(controller, "execute_recipe", side_effect=AssertionError("duplicate execution")):
@@ -198,6 +203,91 @@ class ValidationGateTests(unittest.TestCase):
             self.assertIsNone(result["last_validation"]["exit_code"])
             self.assertFalse(result["last_validation"]["execution_complete"])
             self.assertEqual(fixture.destination(), fixture.f0)
+
+    def test_validation_recovery_materializes_the_same_receipt_without_replaying(self):
+        for boundary in ("before receipt", "after receipt"):
+            with self.subTest(boundary=boundary), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(readiness)
+                prior_ref = []
+                amend = DirectedStore.amend_intent
+
+                def crash_before_link(store, effect, intent):
+                    if effect["kind"] == "validation" and "validation_receipt" in intent:
+                        prior_ref.append(intent["validation_receipt"])
+                        raise RuntimeError("crash after storing receipt before updating intent")
+                    return amend(store, effect, intent)
+
+                if boundary == "after receipt":
+                    fault = patch.object(DirectedStore, "amend_intent", crash_before_link)
+                else:
+                    fault = patch.object(validation, "receipt_from_observation",
+                                         side_effect=RuntimeError("crash after durable execution observation"))
+                with fault:
+                    code, result = f.command("run")
+                self.assertEqual(code, 6, result)
+                self.assertEqual(f.destination(), f.f0)
+                with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                    pending = journal.pending()
+                self.assertEqual(pending["kind"], "validation")
+                intent = pending["intent"]
+                self.assertNotIn("validation_receipt", intent)
+                observation = intent["validation_observation"]
+                self.assertEqual(observation["exit_code"], 0)
+                self.assertTrue(observation["child_gone"])
+
+                # Even if the project overwrites its output, recovery is of
+                # the retained exact observation, not a new read or run.
+                archive = Path(read_evidence(observation["stdout"]).decode().strip())
+                archive.write_bytes(b"later archive")
+                (Path(intent["streams"]) / "stdout").write_bytes(b"later stdout")
+                (Path(intent["streams"]) / "stderr").write_bytes(b"later stderr")
+
+                def assess(state):
+                    self.assertEqual(f.destination(), f.f0)
+                    self.assertEqual(state["latest_validation"]["receipt_id"], pending["effect_id"])
+                    self.assertEqual(state["budget"]["validation_runs"], 1)
+                    return review(state)
+
+                f.native.steps.append(assess)
+                with patch.object(controller, "execute_recipe", side_effect=AssertionError("duplicate execution")):
+                    code, accepted = f.command("resume")
+                self.assertEqual(code, 0, accepted)
+                self.assertEqual(accepted["consumption"]["validation_runs"], 1)
+                self.assertEqual(len(f.native.calls), 2)
+                receipt = accepted["last_validation"]
+                self.assertTrue(receipt["execution_complete"])
+                self.assertTrue(receipt["writers_reconciled"])
+                self.assertEqual(receipt["receipt_id"], pending["effect_id"])
+                self.assertEqual(receipt["archive"], observation["archive"])
+                self.assertEqual(receipt["stdout"], observation["stdout"])
+                self.assertEqual(receipt["stderr"], observation["stderr"])
+                if prior_ref:
+                    self.assertEqual(f.batch()["details"]["validation_ref"], prior_ref[0])
+
+    def test_validation_observation_recovery_holds_for_drift_or_corrupt_evidence(self):
+        for problem, blocker in (("workspace", "DIRECTED_VALIDATION_DRIFT"),
+                                 ("retained artifact", "DIRECTED_EVIDENCE_CHANGED")):
+            with self.subTest(problem=problem), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(readiness)
+                with patch.object(validation, "receipt_from_observation",
+                                  side_effect=RuntimeError("crash after durable execution observation")):
+                    self.assertEqual(f.command("run")[0], 6)
+                with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                    pending = journal.pending()
+                if problem == "workspace":
+                    f.repository.write("feature.txt", b"unknown work after validation\n")
+                else:
+                    Path(pending["intent"]["validation_observation"]["stdout"]["path"]).write_bytes(b"corrupt")
+                with patch.object(controller, "execute_recipe", side_effect=AssertionError("duplicate execution")):
+                    code, held = f.command("resume")
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], blocker)
+                self.assertEqual(held["pending_effect"]["effect_id"], pending["effect_id"])
+                self.assertEqual(held["consumption"]["validation_runs"], 1)
+                self.assertEqual(f.destination(), f.f0)
+                self.assertEqual(len(f.native.calls), 1)
 
     def test_inventory_stop_requires_exact_cleanup_and_returns_only_to_engineering(self):
         from tests.support.directed_fixture import implement

@@ -109,7 +109,33 @@ using the existing request and pagination limits. It matches prompt, attempt
 and request hash. `activity` gives the source, event and observation time
 when known. This is a snapshot of the latest message, possibly stale.
 An unavailable observation is unknown. Its current `activity.unavailable_reason`
-is a diagnostic code separate from the last journaled `blocker`. Other operations show the last
-recorded turn when available. Usage is journaled consumption. No prompt,
+is a diagnostic code separate from the last journaled `blocker`.
+Separate `activity.session_inventory` observations report the number of
+listed running native jobs and whether a session-matching shell was listed,
+with its output size when known. A missing or unavailable listing does not
+prove that a writer has exited. These are session observations, not proof
+of prompt attribution. A pending validation instead reports its recorded
+process observation, bounded recognized recipe announcement, and stderr size
+and modification time when available. A matching PID generation is not an
+exit observation, and no result is inferred from a missing or differing PID.
+Other operations show the last recorded turn when available. Status reports
+recorded checkpoint count (including the draft) and the pending effect's
+creation time; a held repository lock is a warning not to start a second
+controller, not proof that the recorded PID is still alive. Usage is journaled consumption. No prompt,
 command, output or credentials are included in activity. Silence cannot
 establish failure, completion or writer quiescence.
+
+For main directed turn observation (not status), scan bounded descending
+message pages through the exact current prompt ID rather than reading all
+older history on every attempt. Preserve current-turn metadata, terminal and
+quiescence checks and all original bounds. Full export and exact correlation
+remain mandatory before completing a prompt or checkpointing its effects;
+older conflicting identities cannot be ignored at that gate. Do not use the
+partial history as complete export evidence. Probes/legacy observation retain
+their existing full-history behavior.
+
+After a persisted stop, the owned supervisor may retry transient read-only
+HTTP failures/deadlines in its existing cleanup window without resending
+stop, interrupt or job cancellation. Identity conflicts and positive writers
+are not transport failures. Persistent unresolved verification still cannot
+become a clean shutdown receipt.

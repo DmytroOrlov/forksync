@@ -861,3 +861,43 @@ The operator resumed batch `b-9d6df37dea8b42958a44ba81c34b0242` on the corrected
 The controller had a second defect: the stop/release path rejected a positive writer sample immediately after cancellation, even though a 204 is not proof of exit. A recorded stop also suppressed all subsequent cancellation reconciliation, including jobs never attempted before an interrupted inventory. The fix keeps the lock for a bounded cleanup drain independent of the engineering deadline. A verified PTY helper with live descendants or a running inventory is positive work; invalid evidence remains a blocker. Ordinary resume of an unfinished recorded stop verifies the same generation and resumes cancellation inventory and drain without replay of any attempted POST. It may cancel a verified not-yet-attempted job, not a foreign job. Successful release returns HOLD with the original effect for separate prompt reconciliation. A still-live or unverified process after the bounded drain remains HOLD; do not delete the checkout or claim success, edit native state, or kill unrelated processes. No change to OpenCode or acceptance authority.
 
 **Verification.** The final focused selection ran 25 tests in 57.789s on Linux/Python 3.13 with a scratch-only process identity/family adapter; all passed. It covered a live shell job after terminal idle on run and on resume of the older HOLD, delayed native job and PTY drain after cancellation (including a lost cancellation response), continued cleanup of a saved stop with interrupted inventory, refusal to replay attempted POSTs, rejection of changed session/job identity, explicit resource caps, unavailable inventory, incomplete terminal reports, verified stop before a separate checkpoint recovery, startup child checks and transport recovery. Compilation passed. Two additional PTY tests requiring actual Unix sockets were blocked by the execution sandbox; do not count them as passed. No actual macOS/OpenCode replay or proof that an uninterruptible native child can be stopped was available.
+
+## Directed recovery hardening (2026-12-19)
+
+The ongoing wanted update motivates hardening the existing single-effect journal,
+not replacing the controller or reopening the active run. The development slice
+starts at `8c9e1739610db6fda44b3f59c71fee2fed7a03df`. It does not modify the live
+installation, its checkout, runtime, evidence, destination, or current batch.
+
+- Persist the actual validation wait observation and immutable evidence before
+  constructing and linking the receipt. Recover the original receipt without
+  starting another recipe after either persistence cut; retain HOLD on conflicting
+  evidence or binding drift. The window before the durable actual exit observation
+  remains unresolved. Archived status is never a substitute for wait.
+- Bound routine native polling to the exact current prompt's message interval;
+  retain mandatory, fully correlated native export before authority-bearing
+  completion. Missing/contradictory identity is not acceptance.
+- Retry only transient read failures during an already journaled stop and only
+  within its existing bound; do not repeat the stop effect. Status independently
+  describes job inventory, shell output and validation process/stream observations
+  without asserting writer release or revealing raw output.
+
+Verification is on disposable Git/SQLite fixtures, loopback protocol tests and
+local subprocesses under Linux/Python 3.12, with scratch-only macOS identity
+adapters where required. Native message paging (11), transport recovery (9),
+supervisor stop lost-read scenario (1), validation receipt fault controls and
+recipe-tamper recheck (4), foreground independent-lane interrupt (1) and public
+status scenarios (3) passed. The 37-case validation/promotion/recipe selection
+initially had two errors: one post-execution copied-recipe tamper regression
+corrected and rechecked, and one subprocess adapter inheritance failure rechecked
+with an inherited adapter. The broader recovery/foreground/readiness selection
+(58 cases) was not green in this environment: one skipped and 13 failure/error
+records (including two subtests of one case); reboot cases hit
+macOS-specific filesystem/process assumptions, and foreground children did not
+inherit the first adapter. The entire 21-case foreground selection subsequently
+passed with the inherited process adapter, including actual subprocess interrupts.
+Do not interpret this as a production-platform pass.
+The Linux adapters are not part of the product. Actual macOS/Python 3.15,
+crash-before-observation, persistent ambiguous runtime teardown, full export
+resource growth and wanted-update endurance are still unqualified (see plan
+phases 4–5). No acceptance or validation policy was relaxed.

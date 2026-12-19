@@ -127,6 +127,17 @@ bound to its candidate and evidence manifest; no new disposition table,
 per-test coverage registry or full derived inventory is required. Historical
 receipts remain unchanged; no automatic migration of obsolete active batch state.
 
+An in-flight validation intent may contain `validation_observation`: the
+original wait exit (or null), error/child and lane observations, process and
+prepared recipe identity, immutable stdout/stderr/archive references,
+before/after workspace and after Git identity, cleanliness, observation time
+and elapsed time. It is committed only after raw evidence is retained, before
+the final `validation_receipt` reference. Recovery materializes the same
+receipt from that observation, verifies the current workspace/Git and retained
+digest identities, and never performs a second wait or launch. A legacy
+intent with its linked receipt remains valid; an intent with neither receipt
+nor observation retains the lost-exit HOLD.
+
 ### Finding (`findings`)
 `finding_id` (controller identity namespaced by ACCEPT turn and local ID),
 `batch_id`, `source_turn_id`, `status` (`open|addressed|closed`), verbatim

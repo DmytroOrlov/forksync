@@ -192,6 +192,28 @@ def ensure_quiet(client, sessions, seconds):
         raise ObservedWriter("the runtime reports an active writer")
 
 
+def observe_stop_quiescence(client, sessions, seconds):
+    """Recheck an already requested stop after a transient read-only failure.
+
+    The supervisor owns the process even if its controller exits. A single
+    failed HTTP observation must not immediately enter its teardown path.
+    Use the original bounded cleanup window; actual writer conflicts and
+    invalid attribution are not transport errors and are not retried.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return ensure_quiet(client, sessions, deadline - time.monotonic())
+        except Hold as exc:
+            remaining = deadline - time.monotonic()
+            if exc.code not in {"RUNTIME_HTTP_FAILED", "RUNTIME_HTTP_DEADLINE"} or remaining <= 0:
+                raise
+            print(f"Native stop observation unavailable ({exc.code}); rechecking the existing request", flush=True)
+            time.sleep(min(0.2, remaining))
+            if time.monotonic() >= deadline:
+                raise
+
+
 def check_incomplete_sample(record, sample):
     """Never retry a known mismatch just because another field was unavailable."""
     if sample.pid == record["pid"]:
@@ -366,7 +388,7 @@ def interrupt_prompt(controller, effect, *, reconcile=False):
 
 
 def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None, *,
-                     read_only=False, on_wait=None):
+                     read_only=False, on_wait=None, verify_full_export_afterward=False):
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
     message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
@@ -392,7 +414,8 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
                 raise transport_failure
         try:
             return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
-                                wait_seconds=chunk, message_bounds=message_bounds, strict_wait=True)
+                                wait_seconds=chunk, message_bounds=message_bounds, strict_wait=True,
+                                verify_full_export_afterward=verify_full_export_afterward)
         except Hold as exc:
             if exc.code in {"RUNTIME_HTTP_FAILED", "RUNTIME_HTTP_DEADLINE"}:
                 # An admitted turn may survive a short native transport outage.
@@ -423,7 +446,8 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
     try:
         return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
                             wait_seconds=min(quiescence_seconds, bounds["request_seconds"]),
-                            message_bounds=message_bounds, read_only=True)
+                            message_bounds=message_bounds, read_only=True,
+                            verify_full_export_afterward=verify_full_export_afterward)
     except Hold as exc:
         if exc.code not in {"AUTH_CURRENT_TURN_MISSING", "AUTH_TERMINAL_NOT_OBSERVED",
                             "AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
@@ -555,7 +579,7 @@ def _supervise(directory, launch_sha256):
                         or not isinstance(request.get("sessions"), list)
                         or any(not isinstance(item, str) for item in request["sessions"])):
                     raise ValueError("untrusted native stop request")
-                ensure_quiet(process.client, request["sessions"], runtime["limits"]["quiescence_seconds"])
+                observe_stop_quiescence(process.client, request["sessions"], runtime["limits"]["quiescence_seconds"])
                 verify_runtime_writers(record, close_idle=True)
                 exit_code = close_owned_runtime(process)
                 result.update(status="closed", exit_code=exit_code, pid=process.pid,

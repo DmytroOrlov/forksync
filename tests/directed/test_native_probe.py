@@ -281,6 +281,7 @@ class NativeProbeTests(unittest.TestCase):
         spawn = subprocess.Popen
         with DirectedFixture(observe_database=True) as fixture:
             fixture.config["runtime"]["limits"]["wait_seconds"] = None
+            fixture.config["runtime"]["limits"]["quiescence_seconds"] = 1
             fixture.write_config()
             self.assertEqual(fixture.command("init")[0], 1)
             # Only the wire/listener boundary is substituted. A separate real
@@ -308,9 +309,16 @@ def start(identity, *, environment, work_directory, log_directory, limits):
     def terminate():
         child.terminate()
         return dict(pid=child.pid, returncode=child.wait(timeout=5))
+    reads = 0
+    def active_sessions(**options):
+        nonlocal reads
+        reads += 1
+        if len(sys.argv) == 3 and reads == 1:
+            raise native.Hold("lost stop read", code="RUNTIME_HTTP_FAILED", stage="runtime")
+        return {}
     observation = observe_process(child.pid)
     return SimpleNamespace(popen=child, pid=child.pid, observation=observation,
-        endpoint=SimpleNamespace(port=42731), client=SimpleNamespace(active_sessions=lambda **options: {}, deadline_seconds=1),
+        endpoint=SimpleNamespace(port=42731), client=SimpleNamespace(active_sessions=active_sessions, deadline_seconds=1),
         close_stdin_and_wait=close, terminate=terminate,
         verify_owned=lambda: verify_owned_process(child, observation, expected_executable=observation.executable_realpath))
 
@@ -393,6 +401,9 @@ native._supervise(Path(sys.argv[1]), sys.argv[2])
                                 self.assertTrue(user.read())
                             self.assertTrue(native.runtime_stopped(record, []))
                             directory = Path(record["launch_directory"])
+                            if len(records) == 1:
+                                self.assertIn("rechecking the existing request",
+                                              (directory / "supervisor.log").read_text())
                             if len(records) == 2:
                                 self.assertTrue((directory / "reconciled.json").is_file())
                                 proof = directory / "pre-stop.json"

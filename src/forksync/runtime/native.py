@@ -990,8 +990,14 @@ class NativeHTTPClient:
         latest_page: bool = False,
         max_pages: int = 50,
         max_entries: int = 10_000,
+        through_message_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Return chronological messages, following opaque descending cursors."""
+        """Return chronological messages, following opaque descending cursors.
+
+        When a caller separately verifies the full session export, it can
+        stop at the page containing its current prompt. The page/entry/byte
+        bounds still apply; not finding the prompt is not proof of a turn.
+        """
 
         started = time.monotonic()
         total_deadline = float(
@@ -1067,7 +1073,9 @@ class NativeHTTPClient:
                         stage="runtime",
                     )
                 pages.append(data)
-            if latest_page or next_cursor is None:
+            if (latest_page or next_cursor is None or
+                    (through_message_id is not None and
+                     any(item.get("id") == through_message_id for item in data))):
                 break
             if next_cursor in seen:
                 raise ProtocolViolation(

@@ -17,11 +17,11 @@ from ..validation_recipe import prepare_validation, resolve_validation, verify_v
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
 from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref, retirement_position
-from .progress import Progress
+from .progress import Progress, recipe_notice
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
-from .validation import applicable_references, execute_recipe, reconcile_validation_stop
+from .validation import applicable_references, execute_recipe, receipt_from_observation, reconcile_validation_stop
 
 
 INIT_OPERATIONS = {"destination_init", "draft", "activate"}
@@ -471,14 +471,45 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
         return controller.drive(replacements=replace_model, selected=selected, confirm_reboot=confirm_reboot)
 
 
-def _prompt_activity(batch, intent, client=None):
+def _session_inventory(client, prompt, runtime, checkout):
+    """Separate session-scoped observations; neither is a writer-release check."""
+    result = dict(source="native session inventory", running_jobs=None,
+                  shell_output_bytes=None, shell_observation="unknown")
+    try:
+        jobs = client.running_jobs(prompt["session_id"],
+                                   deadline_seconds=min(2, runtime["limits"]["request_seconds"]))
+        result["running_jobs"] = len(jobs)
+    except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    try:
+        size = client.shell_activity(checkout, prompt["session_id"])
+        if size is None:
+            result["shell_observation"] = "no matching shell listed"
+        elif type(size) is int and size >= 0:
+            result.update(shell_observation="matching shell listed", shell_output_bytes=size)
+    except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    result["polled_at"] = time.time()
+    return result
+
+
+def _prompt_activity(batch, intent, client=None, *, include_inventory=False):
     """Best-effort read of the current prompt only. Never establish writer state here."""
     if not intent["sent"]:
         return dict(source="journal", event="awaiting dispatch")
     prompt = intent["prompt"]
     runtime = batch["authority"]["config"]["runtime"]
+    inventory = None
+
+    def observed(**activity):
+        if inventory is not None:
+            activity["session_inventory"] = inventory
+        return activity
+
     try:
         client = client or native.reattach(batch["details"]["runtime"], native.limits(runtime))
+        if include_inventory:
+            inventory = _session_inventory(client, prompt, runtime, batch["authority"]["config"]["checkout"])
         messages = client.messages(prompt["session_id"], latest_page=True, deadline_seconds=min(2, runtime["limits"]["request_seconds"]),
                                    max_pages=runtime["limits"]["max_message_pages"],
                                    max_entries=runtime["limits"]["max_message_entries"])
@@ -515,16 +546,51 @@ def _prompt_activity(batch, intent, client=None):
                         status = part["state"]["status"]
                         activity = label + (" " + status if status in ("completed", "running", "error", "pending") else "")
         if activity:
-            return dict(source="native messages", event=activity, last_event_at=last_event, polled_at=time.time())
+            return observed(source="native messages", event=activity, last_event_at=last_event, polled_at=time.time())
         if messages and not any(m.get("type") == "user" for m in messages):
-            return dict(source="session tail", event="prompt outside latest page", last_event_at=last_event,
-                        polled_at=time.time())
+            return observed(source="session tail", event="prompt outside latest page", last_event_at=last_event,
+                            polled_at=time.time())
     except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         cause = exc.__context__ if getattr(exc, "code", None) == "DIRECTED_RUNTIME_UNRECONCILED" else None
-        return dict(source="native messages", event="unknown", polled_at=time.time(),
-                    unavailable_reason=getattr(cause or exc, "code", type(exc).__name__))
-    return dict(source="native messages", event="unknown", polled_at=time.time(),
-                unavailable_reason="AUTH_CURRENT_TURN_MISSING")
+        return observed(source="native messages", event="unknown", polled_at=time.time(),
+                        unavailable_reason=getattr(cause or exc, "code", type(exc).__name__))
+    return observed(source="native messages", event="unknown", polled_at=time.time(),
+                    unavailable_reason="AUTH_CURRENT_TURN_MISSING")
+
+
+def _validation_activity(root, batch, pending):
+    """Read only the recorded process and bounded native recipe announcements."""
+    intent = pending["intent"]
+    result = dict(source="native validation", event="outcome unknown", polled_at=time.time(),
+                  process_observation="unknown")
+    process = intent.get("process")
+    if process and type(process.get("pid")) is int:
+        result["recorded_pid"] = process["pid"]
+        try:
+            current = observe_process(process["pid"])
+            if (current.process_start == process.get("process_start")
+                    and current.owner_uid == process.get("owner_uid")
+                    and os.getpgid(current.pid) == process.get("pgid")):
+                # A shebang using env can exec the interpreter after initial
+                # launch observation. Report the difference, never a release.
+                same_executable = str(current.executable_realpath) == process.get("executable")
+                result.update(event="recorded process observed", process_observation=(
+                    "identity matched" if same_executable else "generation matched; executable differs"))
+            else:
+                result["process_observation"] = "identity differs"
+        except (ForksyncError, OSError, ValueError):
+            pass
+    # The stream path comes from the journaled launch, not a recipe-provided pathname.
+    stderr = root / "receipts" / batch["batch_id"] / pending["effect_id"] / "stderr"
+    try:
+        if intent.get("streams") == str(stderr.parent) and stderr.resolve() == stderr and stderr.is_file():
+            stat = stderr.stat()
+            result.update(stderr_bytes=stat.st_size, stderr_modified_at=stat.st_mtime)
+            if notice := recipe_notice(stderr, stat.st_size):
+                result["last_recipe_notice"] = notice
+    except (OSError, RuntimeError):
+        pass
+    return result
 
 
 def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
@@ -673,7 +739,9 @@ def status(checkout):
             pending = store.pending()
         activity = None
         if pending and pending["kind"] == "prompt":
-            activity = _prompt_activity(batch, pending["intent"])
+            activity = _prompt_activity(batch, pending["intent"], include_inventory=True)
+        elif pending and pending["kind"] == "validation":
+            activity = _validation_activity(store.root, batch, pending)
         result = _status(repository, batch, accepted, pending, activity=activity,
                          owner=RepositoryLock.read_owner_without_lock(checkout))
         if pending and pending["kind"] == "retire":
@@ -683,11 +751,28 @@ def status(checkout):
             usage = result["consumption"]
             activity = result["activity"]
             next_step = result["next_action"]
-            if result["blocker"]:
+            if result["owner"] and pending:
+                # An inherited validation descriptor may retain the lock after
+                # controller exit. It is a lock-owner hint, not a live PID proof.
+                next_step = "repository lock held; do not start another controller"
+            elif result["blocker"]:
                 next_step = f"{result['detail']} → {next_step}"
             elif pending:
                 next_step = "observe or reconcile the pending effect before resuming"
             event = activity.get("unavailable_reason", activity["event"])
+            if pending:
+                result["pending_effect_started_at"] = pending["created_at"]
+            result["checkpoint_count"] = len(batch["details"]["checkpoints"])
+            if inventory := activity.get("session_inventory"):
+                jobs = inventory["running_jobs"]
+                jobs = "unknown" if jobs is None else jobs
+                event += f"; native jobs listed={jobs}; {inventory['shell_observation']}"
+                if inventory["shell_output_bytes"] is not None:
+                    event += f" ({inventory['shell_output_bytes']} bytes)"
+            if activity.get("last_recipe_notice"):
+                event += f"; last recipe: {activity['last_recipe_notice']}"
+            if result["owner"] and pending:
+                result["next_action"] = next_step
             result["detail"] = (
                 f"{result['operation']} | {activity['source']}: {event} | checkpoint {checkpoint} | "
                 f"pending {pending['kind'] if pending else 'none'} | {usage['turns']} turns, "
@@ -1172,7 +1257,7 @@ class Controller:
         client.progress = self.progress
         observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
                                              self.runtime, self.interrupted, stop_turn,
-                                             read_only=read_only,
+                                             read_only=read_only, verify_full_export_afterward=True,
                                              on_wait=lambda: self.waiting(pending["intent"], client))
         self.require_quiet(wait_for_writers=not read_only, writer_deadline=intent["deadline"])
         snapshot = self.repository.observe().snapshot()
@@ -1531,7 +1616,13 @@ class Controller:
 
     def validation(self, pending):
         if pending:
-            if "validation_receipt" not in pending["intent"]:
+            if "validation_receipt" in pending["intent"]:
+                receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
+            elif "validation_observation" in pending["intent"]:
+                # The controller had observed the actual child exit and
+                # retained the immutable output before the receipt was linked.
+                receipt = receipt_from_observation(self, pending)
+            else:
                 candidate = pending["intent"]["candidate"]
                 self.details["last_validation"] = {
                     "receipt_id": pending["effect_id"], "candidate_commit": candidate["commit"],
@@ -1540,7 +1631,6 @@ class Controller:
                 }
                 hold("DIRECTED_VALIDATION_EXIT_LOST", "a validation effect has no durable child exit",
                      "reconcile the retained validation process and original result")
-            receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
         else:
             if self.interrupted():
                 hold("DIRECTED_INTERRUPTED", "controller interrupted before validation launch")
@@ -1578,6 +1668,7 @@ class Controller:
             if remaining is not None:
                 timeout = min(timeout, remaining)
             receipt = execute_recipe(self, pending, self.interrupted, timeout)
+        if "validation_receipt" not in pending["intent"]:
             evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(receipt))
             self.store.amend_intent(pending, dict(pending["intent"], validation_receipt=evidence))
         self.progress(f"validation child exit {receipt['exit_code']}")

@@ -23,7 +23,7 @@ from zipfile import BadZipFile, ZipFile
 from ..outcomes import ForksyncError
 from ..runtime.native import observe_process, observe_process_family
 from .progress import recipe_notice
-from .state import canonical, digest, hold, identity, read_evidence, unique_json
+from .state import digest, hold, identity, protected_bytes, read_evidence, unique_json
 
 
 def _members(archive):
@@ -245,7 +245,6 @@ def execute_recipe(controller, effect, interrupted, timeout):
     """The caller persisted the exact invocation and owns the canonical lock."""
     store, batch, repository = controller.store, controller.batch, controller.repository
     intent = effect["intent"]
-    candidate = intent["candidate"]
     root = store.root / "receipts" / batch["batch_id"] / effect["effect_id"]
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     before = repository.observe()
@@ -260,7 +259,6 @@ def execute_recipe(controller, effect, interrupted, timeout):
     last_size = 0
     last_stderr_size = 0
     notice = None
-    cleanup_verified = False
     try:
         with (root / "stdout").open("xb") as stdout, (root / "stderr").open("xb") as stderr:
             if interrupted():
@@ -330,37 +328,84 @@ def execute_recipe(controller, effect, interrupted, timeout):
         error = str(exc)
     finally:
         after = repository.observe()
-    stdout_data = (root / "stdout").read_bytes()
-    stderr_data = (root / "stderr").read_bytes()
+    stdout_data = protected_bytes(root / "stdout")
+    stderr_data = protected_bytes(root / "stderr")
     retain = lambda data, suffix: store.receipt(batch["batch_id"], data, suffix)
-    receipt = dict(receipt_id=effect["effect_id"], batch_id=batch["batch_id"],
-                   candidate_commit=candidate["commit"], candidate_tree=candidate["tree"], parent=candidate["parent"],
-                   recipe_sha256=recipe["sha256"], recipe_metadata_sha256=identity(recipe),
-                   argv=intent["argv"], cwd=intent["cwd"], exit_code=code,
-                   process=effect["intent"].get("process"),
-                   stdout=retain(stdout_data, "log"), stderr=retain(stderr_data, "log"),
-                   archive=None, gaps=[], execution_complete=False, writers_reconciled=False,
-                   workspace_before_sha256=identity(before.snapshot()), workspace_after_sha256=identity(after.snapshot()),
-                   created_at=time.time(), active_seconds=time.monotonic() - started)
-    if error:
-        receipt["observed_lane_groups"] = lane_groups
-    if error or not child_gone or code is None:
-        receipt["gaps"].append(error or "validation exit or child cleanup is unknown")
-    if receipt["workspace_before_sha256"] != receipt["workspace_after_sha256"] or not after.clean:
-        receipt["gaps"].append("validation did not preserve the exact workspace")
-    if controller.git_identity() != intent["git_before"]:
-        receipt["gaps"].append("validation changed repository refs or local configuration")
+    archive = None
+    archive_error = None
     try:
         path, = stdout_data.decode().splitlines()
-        raw = read_emitted_archive(Path(path))
-        receipt["archive"] = retain(raw, "zip")
-        evidence = extract_archive(raw, candidate["commit"], candidate["tree"],
-                                   receipt["recipe_sha256"], exit_code=code)
-        receipt["gaps"].extend(evidence["gaps"])
-        cleanup_verified = evidence["cleanup_verified"]
-        receipt["execution_complete"] = evidence["execution_complete"]
+        archive = retain(read_emitted_archive(Path(path)), "zip")
     except (OSError, ValueError) as exc:
-        receipt["gaps"].append(f"validation archive unavailable: {exc}")
+        archive_error = f"validation archive unavailable: {exc}"
+    # Keep the actual wait result and the already-retained raw artifacts
+    # together, before parsing the archive or writing the final receipt. An
+    # interrupted controller can materialize that same receipt but cannot
+    # reconstruct a lost wait result, or substitute changed logs or archives.
+    observation = dict(exit_code=code, error=error, child_gone=child_gone, lane_groups=lane_groups,
+                       process=effect["intent"].get("process"), recipe_metadata_sha256=identity(recipe),
+                       stdout=retain(stdout_data, "log"), stderr=retain(stderr_data, "log"),
+                       archive=archive, archive_error=archive_error,
+                       workspace_before_sha256=identity(before.snapshot()),
+                       workspace_after_sha256=identity(after.snapshot()), workspace_after_clean=after.clean,
+                       git_after=controller.git_identity(), created_at=time.time(),
+                       active_seconds=time.monotonic() - started)
+    store.amend_intent(effect, dict(effect["intent"], validation_observation=observation))
+    return receipt_from_observation(controller, effect)
+
+
+def receipt_from_observation(controller, effect):
+    """Finish the same validation, without launching or reading mutable output."""
+    intent = effect["intent"]
+    candidate = intent["candidate"]
+    observation = intent["validation_observation"]
+    if (observation["process"] != intent.get("process")
+            or observation["workspace_before_sha256"] != identity(intent["before"])):
+        hold("DIRECTED_VALIDATION_STALE", "retained execution observation differs from its invocation")
+    if (identity(controller.repository.observe().snapshot()) != observation["workspace_after_sha256"]
+            or controller.git_identity() != observation["git_after"]):
+        hold("DIRECTED_VALIDATION_DRIFT", "workspace or Git identity changed after validation observation")
+    # Check all retained evidence before it can be linked to the completed
+    # effect. No current path emitted on stdout is opened again on resume.
+    read_evidence(observation["stdout"])
+    read_evidence(observation["stderr"])
+    code = observation["exit_code"]
+    error = observation["error"]
+    child_gone = observation["child_gone"]
+    # The receipt describes the invocation bound before execution, even if
+    # the approved recipe copy was subsequently tampered with. The controller
+    # re-verifies that invocation after retaining the receipt, before progress.
+    receipt = dict(receipt_id=effect["effect_id"], batch_id=effect["batch_id"],
+                   candidate_commit=candidate["commit"], candidate_tree=candidate["tree"], parent=candidate["parent"],
+                   recipe_sha256=intent["recipe_sha256"], recipe_metadata_sha256=observation["recipe_metadata_sha256"],
+                   argv=intent["argv"], cwd=intent["cwd"], exit_code=code,
+                   process=observation["process"], stdout=observation["stdout"], stderr=observation["stderr"],
+                   archive=observation["archive"], gaps=[], execution_complete=False, writers_reconciled=False,
+                   workspace_before_sha256=observation["workspace_before_sha256"],
+                   workspace_after_sha256=observation["workspace_after_sha256"],
+                   created_at=observation["created_at"], active_seconds=observation["active_seconds"])
+    if error:
+        receipt["observed_lane_groups"] = observation["lane_groups"]
+    if error or not child_gone or code is None:
+        receipt["gaps"].append(error or "validation exit or child cleanup is unknown")
+    if receipt["workspace_before_sha256"] != receipt["workspace_after_sha256"] or not observation["workspace_after_clean"]:
+        receipt["gaps"].append("validation did not preserve the exact workspace")
+    if observation["git_after"] != intent["git_before"]:
+        receipt["gaps"].append("validation changed repository refs or local configuration")
+    cleanup_verified = False
+    if observation["archive_error"]:
+        receipt["gaps"].append(observation["archive_error"])
+    elif receipt["archive"] is not None:
+        raw = read_evidence(receipt["archive"])
+        # Only an actual child wait supplies the exit, never the archive.
+        if code is None:
+            receipt["gaps"].append("validation has no durable child exit")
+        else:
+            evidence = extract_archive(raw, candidate["commit"], candidate["tree"],
+                                       receipt["recipe_sha256"], exit_code=code)
+            receipt["gaps"].extend(evidence["gaps"])
+            cleanup_verified = evidence["cleanup_verified"]
+            receipt["execution_complete"] = evidence["execution_complete"]
     receipt["writers_reconciled"] = child_gone and cleanup_verified and code is not None
     if not receipt["writers_reconciled"]:
         receipt["gaps"].append("native lane or outer process cleanup has not been established")

@@ -112,6 +112,37 @@ class TransportRecoveryTests(unittest.TestCase):
                 observer.assert_called_once()
                 self.assert_same_turn(observer)
 
+    def test_supervisor_stop_rechecks_only_transient_observations(self):
+        self.client.deadline_seconds = 30
+        timeout = Hold("native read deadline", code="RUNTIME_HTTP_DEADLINE", stage="runtime")
+        self.client.active_sessions.side_effect = [self.failure, timeout, {}]
+        with patch.object(native.time, "monotonic", self.clock), \
+                patch.object(native.time, "sleep", self.sleep):
+            native.observe_stop_quiescence(self.client, [], .5)
+        self.assertEqual(self.client.active_sessions.call_count, 3)
+        self.assertAlmostEqual(self.seconds, .4)
+        self.client.interrupt.assert_not_called()
+        self.client.prompt.assert_not_called()
+
+    def test_supervisor_stop_never_retries_conflicts_or_exceeds_cleanup_window(self):
+        self.client.deadline_seconds = 30
+        for failure, count in ((self.failure, 3), (native.ObservedWriter("running job"), 1),
+                               (SecurityViolation("identity changed", code="RUNTIME_HTTP_FAILED",
+                                                  stage="runtime"), 1)):
+            with self.subTest(failure=type(failure).__name__):
+                self.seconds = 0.
+                self.client.active_sessions.reset_mock()
+                self.client.active_sessions.side_effect = failure
+                with patch.object(native.time, "monotonic", self.clock), \
+                        patch.object(native.time, "sleep", self.sleep), \
+                        self.assertRaises(type(failure)) as caught:
+                    native.observe_stop_quiescence(self.client, [], .5)
+                self.assertIs(caught.exception, failure)
+                self.assertEqual(self.client.active_sessions.call_count, count)
+                self.assertLessEqual(self.seconds, .5)
+        self.client.interrupt.assert_not_called()
+        self.client.prompt.assert_not_called()
+
     def test_directed_run_recovers_without_new_model_prompt(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             fixture.config["runtime"]["limits"]["quiescence_seconds"] = 1

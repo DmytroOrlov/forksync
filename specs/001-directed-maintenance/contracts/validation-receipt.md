@@ -26,6 +26,18 @@ writers are positively reconciled. A conclusively stopped incomplete run may
 close the effect but cannot authorize promotion. Preserve lost exits, timeout,
 interrupt and failed runs; no retry that replaces the original evidence.
 
+After the actual child wait and collection of process/cleanup observations,
+retain stdout, stderr and the raw archive by digest, then journal their exact
+references, observed exit, before/after workspace and Git identities in the
+pending validation effect before materializing the final receipt. A resume
+with this observation but no linked receipt reconstructs the same receipt
+from retained evidence, with the original observation time and consumption;
+it does not reread mutable output paths or launch another validation. Reject
+changed evidence or drift since the observation. This closes the receipt
+materialization/linking crash windows, **not** loss of the original wait
+result before the observation was durable. Such loss remains
+`DIRECTED_VALIDATION_EXIT_LOST`; never infer a wait result from the archive.
+
 ## Before a first batch
 
 The first target run normally reuses exact available evidence or explicitly defers initial F0 measurement in its approved plan. Without exact evidence, `--measure-f0` or a named mandatory repair invokes the approved F0 recipe under the repository lock. Record intent in [local state](../data-model.md#local-state-before-a-batch) before launch. Verify the observed exit, process and observed lane release, workspace, Git identities and native archive. The final candidate still needs its own validation. A released process can leave an unusable ZIP. A complete measurement can have a nonzero exit. Neither condition is a green result. See [recovery and its current limitation](../quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).

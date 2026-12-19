@@ -936,8 +936,13 @@ def observe_turn(
     message_bounds: Mapping[str, int] | None = None,
     read_only: bool = False,
     strict_wait: bool = False,
+    verify_full_export_afterward: bool = False,
 ) -> TurnObservation:
-    """Observe the terminal turn belonging to one already-dispatched prompt."""
+    """Observe the terminal turn belonging to one already-dispatched prompt.
+
+    Callers that mechanically verify the full export before accepting the
+    observation need not read every older page on each polling iteration.
+    """
 
     deadline = time.monotonic() + float(wait_seconds)
     messages: list[dict[str, Any]] | None = None
@@ -968,6 +973,7 @@ def observe_turn(
         messages = client.messages(
             dispatch.session_id,
             deadline_seconds=min(remaining, 30.0),
+            through_message_id=dispatch.prompt_message_id if verify_full_export_afterward else None,
             **(message_bounds or {}),
         )
         if read_only or any(
