@@ -35,6 +35,21 @@ ACCEPT = {
 }
 
 
+def finding_ids(value, invocation, open_ids):
+    """Expand only references from this dispatch. Keep journal identities canonical."""
+    supplied = strings(value)
+    manifest = invocation.get("manifest", {})
+    if "finding_refs" not in manifest:
+        return supplied
+    refs = manifest["finding_refs"]
+    if (identity(manifest) != invocation["manifest_sha256"] or not isinstance(refs, dict)
+            or len(refs) != len(open_ids) or set(refs.values()) != open_ids
+            or any(not re.fullmatch(r"T[1-9][0-9]*\.[1-9][0-9]*", key) for key in refs)):
+        raise ValueError("finding references do not match the dispatched obligations")
+    # Reject an alias plus its canonical ID just as we reject a repeated ID.
+    return strings([refs.get(name, name) for name in supplied])
+
+
 def parse_result(text, invocation, open_ids, *, blocking_ids=None):
     try:
         fences = re.finditer(r"(?ms)^\x60\x60\x60(json)?[ \t]*\n(.*?)^\x60\x60\x60[ \t]*(?=\n|$)", text)
@@ -63,7 +78,8 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
             string(value["summary"])
             strings(value["remaining_obligations"])
             strings(value["blockers"])
-            addressed = set(strings(value["findings_addressed"]))
+            value["findings_addressed"] = finding_ids(value["findings_addressed"], invocation, open_ids)
+            addressed = set(value["findings_addressed"])
             if not addressed <= open_ids:
                 raise ValueError("implementation cites unknown findings")
             if value["status"] == "hold" and value["blockers"]:
@@ -81,7 +97,8 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
                     or (expected == LEGACY_ACCEPT_VERSION and value["scope"] != invocation["scope"])):
                 hold("DIRECTED_REVIEW_STALE", "review source or scope differs from the controller dispatch")
             strings(value["missing_evidence"])
-            if not set(strings(value["resolved_finding_ids"])) <= open_ids:
+            value["resolved_finding_ids"] = finding_ids(value["resolved_finding_ids"], invocation, open_ids)
+            if not set(value["resolved_finding_ids"]) <= open_ids:
                 raise ValueError("review cites unknown findings")
             if not isinstance(value["findings"], list):
                 raise ValueError("review findings must be a list")
@@ -271,6 +288,12 @@ def build_invocation(controller, role, turn_id, binding):
         manifest["candidate_recipe"] = details["candidate_recipe"]
     if notes := details.get("engineering_context"):
         manifest["engineering_context"] = notes.copy()
+    # The ordinal advances only on a recorded turn. Pending-prompt recovery
+    # uses the already frozen mapping, including after a lost acknowledgement.
+    open_ids = sorted(key for key, item in manifest["findings"].items() if item["status"] != "closed")
+    refs = {f"T{len(details['turns']) + 1}.{i}": key for i, key in enumerate(open_ids, 1)}
+    if refs:
+        manifest["finding_refs"] = refs
     manifest_hash = identity(manifest)
     directory = controller.repository.checkout / LOCATOR.parent
     visible = details.get("visible", {}).copy()
@@ -285,8 +308,10 @@ def build_invocation(controller, role, turn_id, binding):
     receipt = details.get("last_validation")
     candidate_name = f"Final candidate: {candidate['commit']} (tree {candidate['tree']}, parent {candidate['parent']})" if candidate else (
         f"Current checkpoint: {details['current_checkpoint']['commit']} (tree {details['current_checkpoint']['tree']})")
-    findings = [dict(finding["payload"], id=finding_id, source_turn_id=finding["source_turn_id"])
-                for finding_id, finding in details["findings"].items() if finding["status"] != "closed"]
+    findings = []
+    for ref, key in refs.items():
+        item = manifest["findings"][key]
+        findings.append(dict(item["payload"], id=key, ref=ref, source_turn_id=item["source_turn_id"]))
     recipe = controller.shaped_recipe(candidate) if candidate else authority["recipe"]
     previous = {}
     index = []
@@ -523,6 +548,16 @@ def build_invocation(controller, role, turn_id, binding):
             "required evidence; reread the complete frozen scope, including any decisive-witness requirement. "
             "Limit findings to fork defects and required evidence gaps that fork engineering can resolve. "
             "A previously claimed closure is not sufficient if its required witness is missing.\n"
+        )
+    if refs:
+        field = "findings_addressed" if role == "implement" else "resolved_finding_ids"
+        # Longer inventories already live in the locator. Keep the footer bounded.
+        choices = f"Current short IDs: {canonical(list(refs))}. " if len(refs) <= 32 else ""
+        coverage_guidance += (
+            f"For {field}, copy open_findings[].ref from this batch-state only. "
+            f"{choices}Select each applicable ID once. "
+            "Full open_findings[].id is also valid. Never reuse a previous turn's short IDs. "
+            "New findings and missing_evidence keep review-local IDs.\n"
         )
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"
             f"{candidate_name}\nBatch state: {LOCATOR}\n"

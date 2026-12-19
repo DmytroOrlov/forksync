@@ -962,5 +962,6 @@ at [994ea24](https://github.com/DmytroOrlov/forksync/commit/994ea24e380c7768eca9
 uses an unknown reference with an empty finding set. It exercises checkpoint
 preservation, local tracking push after release, evidence reuse and a fresh
 response through validation and promotion. It does not exercise two review
-rounds reusing the same local IDs. That case and a proposed shorter response
-format remain [open](plan.md#finding-reference-follow-up).
+rounds reusing the same local IDs. The [subsequent regression and short
+references](plan.md#finding-reference-follow-up) cover that case in a
+disposable repository. The original live HOLD remains a separate observation.

@@ -9,6 +9,108 @@ FINDING = dict(id="F1", requirement="Preserve fork behavior", owner="feature.txt
 
 
 class FindingsLoopTests(unittest.TestCase):
+    def test_two_reviews_typo_then_short_refs_survive_lost_ack_and_final_recheck(self):
+        from forksync.directed.state import read_evidence
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.config["limits"]["max_model_turns"] = 12
+            fixture.write_config()
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def raise_findings(state):
+                count = 3 if state["open_findings"] else 8
+                return review(state, verdict="findings", findings=[
+                    dict(FINDING, id=f"F{i}", evidence=f"Review with {count} findings, item {i}")
+                    for i in range(1, count + 1)])
+
+            def repair(state):
+                return implement(state, changes={"feature.txt": b"first repair\n"},
+                                 addressed=[item["ref"] for item in state["open_findings"]])
+
+            def typo(state):
+                items = state["open_findings"]
+                self.assertEqual(len(items), 11)
+                self.assertEqual(sum(x["id"].endswith(":F2") for x in items), 2)
+                ids = [item["id"] for item in items]
+                index = next(i for i, item in enumerate(items) if item["id"].endswith(":F2")
+                             and "8 findings" in item["evidence"])
+                ids[index] = ids[index][:16] + "bd" + ids[index][16:]
+                return implement(state, changes={"feature.txt": b"second repair\n"}, addressed=ids)
+
+            fixture.native.steps.extend([raise_findings, repair, raise_findings, typo])
+            code, held = fixture.command("run")
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["blocker"]["message"], "implementation cites unknown findings")
+            self.assertEqual(held["consumption"]["validation_runs"], 0)
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(fixture.repository.text("show", "HEAD:feature.txt"), "second repair")
+            prior = fixture.batch()["details"]
+            self.assertEqual(sum(f["status"] == "addressed" for f in prior["findings"].values()), 8)
+            self.assertEqual(len(prior["findings"]), 11)
+
+            def correct(state):
+                self.assertEqual(state["current_checkpoint"], held["current_checkpoint"]["commit"])
+                return implement(state, addressed=[item["ref"] for item in state["open_findings"]])
+
+            def verify(state):
+                self.assertEqual(len(state["open_findings"]), 11)
+                return review(state, resolved_finding_ids=[item["ref"] for item in state["open_findings"]])
+
+            fixture.native.steps.extend([correct, verify, verify])
+            fixture.native.ack_loss = "admitted"
+            code, interrupted = fixture.command("resume")
+            self.assertEqual(code, 3, interrupted)
+            self.assertEqual(interrupted["pending_effect"]["kind"], "prompt")
+            submitted = fixture.native.calls[-1]["id"]
+            code, done = fixture.command("resume")
+            self.assertEqual(code, 0, done)
+            self.assertEqual(done["consumption"]["validation_runs"], 1)
+            self.assertEqual(done["open_findings"], 0)
+            self.assertEqual(len(fixture.native.calls), 7)
+            details = fixture.batch()["details"]
+            self.assertEqual(details["turns"][4]["prompt_message_id"], submitted)
+            self.assertEqual(details["turns"][3], prior["turns"][3])
+            self.assertTrue(all(f["closed_by_accept_turn_id"] == details["turns"][-1]["turn_id"]
+                                for f in details["findings"].values()))
+            for turn in details["turns"][4:]:
+                refs = turn["manifest"]["finding_refs"]
+                self.assertEqual(set(refs.values()), set(prior["findings"]))
+                field = "findings_addressed" if turn["role"] == "implement" else "resolved_finding_ids"
+                self.assertEqual(set(turn["result"][field]), set(prior["findings"]))
+                for ref in refs:
+                    self.assertIn(f'"{ref}"', read_evidence(turn["report"]).decode())
+                    self.assertIn(f'"{ref}"', read_evidence(turn["prompt"]).decode())
+
+    def test_finding_refs_are_exact_unique_and_invocation_scoped(self):
+        from forksync.directed.results import IMPLEMENT, parse_result
+        from forksync.directed.state import canonical, identity
+        from forksync.outcomes import Hold
+
+        keys = ["a" * 32 + ":F2", "b" * 32 + ":F2"]
+        refs = {"T5.1": keys[0], "T5.2": keys[1]}
+        manifest = {"finding_refs": refs}
+        invocation = dict(role="implement", manifest=manifest, manifest_sha256=identity(manifest))
+
+        def parse(ids, dispatch=invocation):
+            payload = dict(IMPLEMENT, status="ready_for_acceptance", findings_addressed=ids)
+            return parse_result("```json\n" + canonical(payload) + "\n```", dispatch, set(keys))
+
+        for ids in (["F2", "T5.2"], ["T5.1"], ["T4.1", "T5.2"], ["T5.1", "T5.2", keys[1]],
+                    ["T5.1", "T5.1"], ["T5.1", "T5.3"]):
+            with self.subTest(ids=ids), self.assertRaises(Hold):
+                parse(ids)
+        self.assertEqual(parse(["T5.1", keys[1]])["findings_addressed"], keys)
+        old = dict(role="implement", manifest={})
+        self.assertEqual(parse(keys, old)["findings_addressed"], keys)
+        with self.assertRaises(Hold):
+            parse(list(refs), old)
+        refs["T5.1"], refs["T5.2"] = refs["T5.2"], refs["T5.1"]
+        with self.assertRaises(Hold):
+            parse(list(refs))
+        refs["T5.1"] = refs["T5.2"]
+        with self.assertRaises(Hold):
+            parse(list(refs), dict(invocation, manifest_sha256=identity(manifest)))
+
     def test_proposal_contract_in_both_prompts_and_checkpoint_recovery(self):
         from pathlib import Path
         from forksync.directed.state import read_evidence

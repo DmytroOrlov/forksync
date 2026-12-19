@@ -108,13 +108,23 @@ prefixes it with the source review turn ID. In each subsequent dispatch,
 `open_findings[].id` contains the full `<review_turn_id>:<local_id>`.
 Two reviews can each have an `F2`. These are separate obligations.
 
+For new prompts, copy the short `open_findings[].ref` from the current
+batch-state, for example `T5.2`. The first number denotes the dispatch
+within the batch. The second is the position in the sorted list of open
+canonical IDs. The manifest freezes the one-to-one map before submission.
+Full IDs remain valid. The raw report is preserved and the parsed result
+uses canonical IDs. Earlier prompts without a map accept only full IDs.
+An interrupted dispatch keeps its exact map through reconciliation.
+A fresh turn assigns new references.
+
 - IMPLEMENT lists exact dispatched IDs in `findings_addressed`. A readiness
   claim must cover every outstanding blocking ID, including those marked
   addressed that still await independent closure.
 - ACCEPT lists exact dispatched IDs in `resolved_finding_ids` only after
   verifying them. A new finding's `id` and the corresponding evidence-only
   entry in `missing_evidence` use that review's local ID.
-- An unknown reference rejects the result with `DIRECTED_RESULT_INCOMPLETE`.
+- Unknown, stale and duplicate references reject the result with
+  `DIRECTED_RESULT_INCOMPLETE`, including a short and full ID for one item.
   The controller never infers an ID from its suffix or repairs a typo. See
   [the observed two-review case](../research.md#ac31884-finding-id-hold-2026-12-19).
 

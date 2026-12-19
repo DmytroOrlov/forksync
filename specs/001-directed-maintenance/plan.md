@@ -264,19 +264,17 @@ and full final validation.
 
 ### Finding reference follow-up
 
-**Proposed, unimplemented.** The [two-review HOLD](research.md#ac31884-finding-id-hold-2026-12-19)
-shows the cost of transcribing eleven full finding IDs. First reproduce the
-observed typo with repeated local IDs from different source reviews. Consider
-a short response ID scoped to a dispatch for both IMPLEMENT and ACCEPT.
-Freeze any one-to-one mapping in the invocation manifest and resolve it back
-to canonical IDs before applying the existing coverage and closure checks.
-Keep the original report and validate historical invocations under their
-original [contract](contracts/operation-results.md#finding-identities).
+The [two-review HOLD](research.md#ac31884-finding-id-hold-2026-12-19)
+led to [dispatch-scoped references](contracts/operation-results.md#finding-identities)
+in both roles. The controller freezes the reference map in each new
+invocation with open findings. Both initial parsing and final promotion
+replay expand references before coverage and closure checks. Persisted
+results use canonical IDs and original reports remain unchanged.
 
-Reject unknown, ambiguous, stale or duplicate references. Exercise a crash
-and resume, an omitted blocking finding, and independent closure of both
-reviews' obligations on the exact candidate. A typo must never trigger
-automatic closure or a second dispatch of an unresolved prompt.
+The [two-review regression](../../tests/directed/test_findings_loop.py)
+covers the original typo, checkpoint preservation, lost acknowledgement,
+resume with no second dispatch and independent final closure. Live
+reliability with the selected model still needs observation.
 
 ### Disk headroom follow-up
 

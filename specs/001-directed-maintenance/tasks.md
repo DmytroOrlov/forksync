@@ -266,7 +266,7 @@ Completed on disposable fixtures, with [verification limits](research.md#directe
 
 Open:
 
-- [ ] Reproduce [the ac31884 ID typo](research.md#ac31884-finding-id-hold-2026-12-19) across two readiness reviews with overlapping local IDs. Evaluate [short response IDs](plan.md#finding-reference-follow-up) without weakening exact identity or final closure.
+- [x] Reproduce [the ac31884 ID typo](research.md#ac31884-finding-id-hold-2026-12-19) across two reviews with overlapping local IDs. Bind [short references](plan.md#finding-reference-follow-up) to each dispatch and test lost acknowledgement, resume, stale and duplicate references and final closure.
 - [ ] Exercise [phase 4 on macOS](plan.md#long-running-directed-recovery-slice-2026-12-19), including controller loss before durable wait evidence, reboot and ambiguous runtime teardown.
 - [ ] Measure full export growth, disk headroom and cache reuse on macOS. Establish ownership and lifetime before cleanup or changes to the build profile.
 - [ ] Complete phase 5 on a substantial wanted update. Record actual validation, independent final ACCEPT, destination, elapsed time and operator interventions.
