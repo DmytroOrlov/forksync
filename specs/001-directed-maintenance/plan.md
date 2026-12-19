@@ -159,7 +159,7 @@ For `run --target`, hold the repository lock from admission through execution. B
    scratch probe has no dispatch or promotion authority. Reconcile earlier
    probe writers before admitting work.
    Prepare protected input copies and exact current prompt intent before POST;
-   observe the actual current turn via bounded requests; no whole-turn expiry unless explicitly configured. Preserve exact optional deadlines across restart.
+   observe the actual current turn via bounded requests; no whole-turn expiry unless explicitly configured. Preserve exact optional deadlines across restart. Terminal idle can precede a shell job/process exit. Keep observing positively identified activity under that same deadline, not a new whole-turn limit derived from quiescence_seconds. Bound each fresh inventory and keep unknown evidence and release fail-closed; do not export or checkpoint until the full writer gate passes.
    Checkpoint all completed attributable unprotected changes, including
    incomplete operation results; never attribute arbitrary dirty paths.
    Whole-update readiness goes to shaping; justified continuation (including new attributable evidence) stays in IMPLEMENT without full validation; HOLD

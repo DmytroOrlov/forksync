@@ -862,7 +862,7 @@ class Controller:
                 return
         children.append(child)
 
-    def require_quiet(self, *, wait_for_writers=False, releasing=False):
+    def require_quiet(self, *, wait_for_writers=False, writer_deadline=None, releasing=False):
         native.verify_profile(self.config)
         client = self.connect()
         if client:
@@ -872,10 +872,19 @@ class Controller:
             # waiting out a full model deadline. Never replay a side effect.
             rechecks = 0
             waiting_for_children = False
-            # A terminal message can precede the last child exit. Stay attached
-            # within the quiescence budget, but leave a persistent row on HOLD.
+            # Before admission and during recovery, reconciliation is bounded.
+            # After an ordinary terminal observation, positively observed work
+            # is still part of the admitted turn, not a quiescence failure.
             deadline = time.monotonic() + seconds
+            if writer_deadline is not None:
+                writer_monotonic_deadline = time.monotonic() + max(0, writer_deadline - time.time())
+
+            def writer_wait_remaining():
+                if writer_deadline is None:
+                    return float("inf")
+                return min(writer_deadline - time.time(), writer_monotonic_deadline - time.monotonic())
             while True:
+                fresh_inventory = False
                 try:
                     native.ensure_quiet(client, self.details["session_history"],
                                         min(seconds, 3) if self.interrupted() else seconds)
@@ -899,20 +908,35 @@ class Controller:
                     # HTTP response. Stay in this gate, even before turn one.
                     for child in exc.children:
                         self.remember_child(child)
-                    remaining = deadline - time.monotonic()
-                    if releasing or self.interrupted() or remaining <= 0.05:
+                    if releasing or self.interrupted():
                         raise
                     # Probe promptly, then limit expensive OS inventories to
                     # twice per second, reserving time for the last check.
-                    delay = min(0.5 if waiting_for_children else 0.05, remaining - 0.025)
+                    delay = 0.5 if waiting_for_children else 0.05
+                    if wait_for_writers:
+                        if writer_wait_remaining() <= 0:
+                            raise
+                        fresh_inventory = True
+                    else:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0.05:
+                            raise
+                        delay = min(delay, remaining - 0.025)
                     self.progress(exc.message, periodic=waiting_for_children, permanent=not waiting_for_children)
                     waiting_for_children = True
                 except native.ObservedWriter:
-                    if not wait_for_writers or self.interrupted() or deadline - time.monotonic() <= 0.5:
+                    if not wait_for_writers or releasing or self.interrupted() or writer_wait_remaining() <= 0:
                         raise
+                    # A fresh positive observation starts a new bounded
+                    # inventory, not a new prompt or resource budget.
+                    fresh_inventory = True
                     self.progress("Waiting for owned writers | native activity observed", periodic=True)
                     delay = 0.5
+                if fresh_inventory:
+                    delay = min(delay, max(0, writer_wait_remaining()))
                 time.sleep(delay)
+                if fresh_inventory:
+                    deadline = time.monotonic() + self.runtime["limits"]["quiescence_seconds"]
                 seconds = deadline - time.monotonic()
                 self.check_stop()
 
@@ -1136,7 +1160,7 @@ class Controller:
                                              self.runtime, self.interrupted, stop_turn,
                                              read_only=read_only,
                                              on_wait=lambda: self.waiting(pending["intent"], client))
-        self.require_quiet(wait_for_writers=not read_only)
+        self.require_quiet(wait_for_writers=not read_only, writer_deadline=intent["deadline"])
         snapshot = self.repository.observe().snapshot()
         if reboot and identity(snapshot) != reboot["workspace_sha256"]:
             hold("DIRECTED_UNKNOWN_WORK", "workspace changed during reboot recovery")

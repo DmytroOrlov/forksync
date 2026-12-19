@@ -430,6 +430,115 @@ class ForegroundTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "DIRECTED_WRITER_UNRECONCILED")
             client.running_jobs.assert_not_called()
 
+    def test_terminal_job_waits_past_quiescence_but_respects_explicit_turn_caps(self):
+        for limit in (None, "wait_seconds", "max_active_seconds"):
+            with self.subTest(limit=limit), DirectedFixture() as f:
+                f.config["runtime"]["limits"].update(quiescence_seconds=2, wait_seconds=None)
+                if limit == "wait_seconds":
+                    f.config["runtime"]["limits"][limit] = 12
+                elif limit:
+                    f.config["limits"][limit] = 12
+                f.write_config()
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.extend([
+                    lambda state: implement(state, changes={"feature.txt": b"keep\n"}),
+                    readiness, review,
+                ])
+                wall, monotonic = time.time, time.monotonic
+                elapsed = 0
+                samples = 0
+
+                def jobs(session, **kwargs):
+                    nonlocal elapsed, samples
+                    if len(f.native.calls) != 1 or (limit is None and samples >= 3):
+                        return []
+                    # The terminal response is already observable. The native
+                    # shell keeps running for longer than a reconciliation window.
+                    self.assertEqual(f.native.history[session][-1]["type"], "idle")
+                    self.assertEqual(f.destination(), f.f0)
+                    samples += 1
+                    elapsed += 5
+                    return [dict(id="job_owned", sessionID=session, status="running")]
+
+                with patch.object(f.native, "running_jobs", jobs), \
+                        patch("time.time", lambda: wall() + elapsed), \
+                        patch("time.monotonic", lambda: monotonic() + elapsed):
+                    code, result = f.command("run")
+                if limit is None:
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(samples, 3)
+                    self.assertGreater(result["consumption"]["active_seconds"], 15)
+                    self.assertEqual(result["consumption"]["turns"], 3)
+                    self.assertEqual(result["consumption"]["validation_runs"], 1)
+                    self.assertNotEqual(f.destination(), f.f0)
+                else:
+                    self.assertEqual(code, 3, result)
+                    self.assertEqual(result["blocker"]["code"], "DIRECTED_WRITER_ACTIVE")
+                    self.assertEqual(result["blocker"]["release"]["work"], "still running")
+                    self.assertEqual(result["pending_effect"]["kind"], "prompt")
+                    self.assertEqual(result["consumption"]["turns"], 1)
+                    self.assertEqual(result["consumption"]["validation_runs"], 0)
+                    self.assertEqual(len(f.batch()["details"]["checkpoints"]), 1)
+                    self.assertEqual(f.destination(), f.f0)
+                self.assertEqual(f.native.interrupts, 0)
+
+    def test_incomplete_reply_waits_for_job_then_preserves_checkpoint(self):
+        with DirectedFixture() as f:
+            f.config["runtime"]["limits"].update(quiescence_seconds=0.1, wait_seconds=None)
+            f.write_config()
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(lambda state: ("The test is still running; I will continue.",
+                                                 {"feature.txt": b"keep\n"}))
+            samples = 0
+
+            def jobs(session, **kwargs):
+                nonlocal samples
+                if not f.native.calls or samples >= 2:
+                    return []
+                samples += 1
+                self.assertEqual(f.destination(), f.f0)
+                return [dict(id="job_owned", sessionID=session, status="running")]
+
+            with patch.object(f.native, "running_jobs", jobs):
+                code, result = f.command("run")
+            self.assertEqual(code, 3, result)
+            self.assertEqual(samples, 2)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_RESULT_INCOMPLETE")
+            self.assertEqual(result["blocker"]["release"]["work"], "stopped")
+            self.assertIsNone(result["pending_effect"])
+            self.assertEqual(len(f.batch()["details"]["checkpoints"]), 2)
+            self.assertEqual((f.repository.path / "feature.txt").read_bytes(), b"keep\n")
+            self.assertEqual(len(f.native.calls), 1)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+            self.assertEqual(f.destination(), f.f0)
+
+    def test_unknown_inventory_after_terminal_job_still_holds(self):
+        with DirectedFixture() as f:
+            f.config["runtime"]["limits"].update(quiescence_seconds=2, wait_seconds=None)
+            f.write_config()
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(lambda state: implement(state, changes={"feature.txt": b"keep\n"}))
+            samples = 0
+
+            def jobs(session, **kwargs):
+                nonlocal samples
+                if not f.native.calls:
+                    return []
+                samples += 1
+                if samples == 1:
+                    return [dict(id="job_owned", sessionID=session, status="running")]
+                raise Hold("inventory unavailable", code="RUNTIME_HTTP_FAILED", stage="runtime")
+
+            with patch.object(f.native, "running_jobs", jobs):
+                code, result = f.command("run")
+            self.assertEqual(code, 3, result)
+            self.assertEqual(result["blocker"]["code"], "RUNTIME_HTTP_FAILED")
+            self.assertEqual(result["blocker"]["release"]["work"], "unknown")
+            self.assertEqual(result["pending_effect"]["kind"], "prompt")
+            self.assertEqual(len(f.native.calls), 1)
+            self.assertEqual(f.native.interrupts, 0)
+            self.assertEqual(f.destination(), f.f0)
+
     def test_terminal_message_does_not_detach_a_running_job(self):
         with DirectedFixture() as f:
             f.config["runtime"]["limits"]["quiescence_seconds"] = 5

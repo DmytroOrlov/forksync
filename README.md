@@ -67,6 +67,8 @@ roughly half a day are practical targets.
 
 ## Trial evidence
 
+The [modern-target trial on December 19](specs/001-directed-maintenance/research.md#modern-target-trial-terminal-idle-with-running-job-2026-12-19) selected upstream `43c6f6d` from `2a8604c`. The original invocation ended in HOLD after 54m13s with one IMPLEMENT, zero controller validations, an unchanged destination and a still-running focused job. The corrected foreground wait distinguishes positive ongoing work from missing reconciliation evidence and honors optional explicit limits; no acceptance of that migration is claimed.
+
 The [successful ten-commit Mac trial](specs/001-directed-maintenance/research.md#accepted-ten-commit-update-2026-12-18) delivered accepted fork `c6b8f735` on upstream `2a8604c` in 47m03s, with Ember max in both roles, five model turns, one complete green native profile and no routine operator coordination. The operator pushed the accepted branch back to the local development repository. The next wanted update should use the operator's actual product commits and a meaningful new target. The [review and lessons](specs/001-directed-maintenance/opencode-first-10.md#accepted-update-review) distinguish native maintenance acceptance from release qualification and identify avoidable duplicate validation.
 
 The [earlier ten-commit Mac trial](specs/001-directed-maintenance/research.md#ten-commit-trial-outcome-2026-12-18) ended in **HOLD** after 72 minutes. Two full validations used 85.2% of active time. They failed in different tests on the same candidate. The destination stayed at `fe50b73` and independent ACCEPT never ran. OpenCode's updated `dev` at `fb2bd8f` conditionally excludes both affected tabs tests from the required profile. Jump to latest remains required.

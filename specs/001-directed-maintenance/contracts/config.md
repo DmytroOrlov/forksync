@@ -119,7 +119,7 @@ For repeat use in the same repository, select the actual accepted delivery, incl
 - Instruction paths default to packaged copies (`directed/instructions/`);
   any override must be a regular file outside the product tree whose sha256
   equals the configured value.
-- Optional explicit resource limits are positive when set; absent/null means measurement only (FR-016). Existing explicit numeric caps retain their meaning. `runtime.limits.wait_seconds` is an optional whole-turn cap, distinct from request and reconciliation bounds. No silent mutation of retained frozen config.
+- Optional explicit resource limits are positive when set; absent/null means measurement only (FR-016). Existing explicit numeric caps retain their meaning. `runtime.limits.wait_seconds` is an optional whole-turn cap, distinct from request and reconciliation bounds. The original prompt deadline (also limited by any remaining active-time cap) governs ordinary waiting for positively observed jobs/processes after terminal idle. A null deadline permits continued observation; `quiescence_seconds` bounds each fresh reconciliation, not the total lifetime of observed work. Startup, bounded recovery, stop/release and unknown evidence retain their bounded gates. No silent mutation of retained frozen config.
 - The required project-specific inputs are the governing knowledge/validation
   paths, one approved tracked recipe and sufficient applicable native evidence
   for the selected scope. Explicit configuration retains the complete exact F0
