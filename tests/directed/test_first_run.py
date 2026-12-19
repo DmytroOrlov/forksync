@@ -672,9 +672,11 @@ sys.stdin.buffer.read()
                         self.assertEqual((code, still_held["blocker"]["code"]), (3, "DIRECTED_BOOT_UNKNOWN"))
                     self.assertEqual(f.batch()["details"]["last_validation"], cancelled)
                     f.write_profile()
-                    with patch.object(native, "mac_boot", return_value=dict(boot_time=cancelled["created_at"] + 3,
-                                                                             boot_session="new")):
-                        code, result, _ = run_cli(resume + ["--confirm-reboot"], cwd=f.repository.path)
+                    proof = dict(method="private_root_and_process_groups", root="/tmp/isolated",
+                                 groups=[123], observed_at=time.time())
+                    with patch.object(controller, "interrupted_validation_cleanup", return_value=proof), \
+                         patch.object(native, "mac_boot", side_effect=AssertionError("reboot is not required")):
+                        code, result, _ = run_cli(resume, cwd=f.repository.path)
                     self.assertEqual(code, 0, result)
                     self.assertEqual(result["consumption"]["validation_runs"], 4)
                     self.assertEqual(result["accepted_fork"], candidate["commit"])
@@ -684,7 +686,7 @@ sys.stdin.buffer.read()
                         original = journal.effect(cancelled["receipt_id"])
                         self.assertEqual(original["status"], "completed")
                         self.assertFalse(original["observed"]["execution_complete"])
-                        self.assertEqual(original["observed"]["interrupted_reboot"]["boot_session"], "new")
+                        self.assertEqual(original["observed"]["interrupted_cleanup"], proof)
                         restarted = journal.effect(result["last_validation"]["receipt_id"])
                         self.assertEqual(restarted["intent"]["restart_of"], cancelled["receipt_id"])
                     continue

@@ -17,6 +17,7 @@ import re
 import signal
 import stat
 import subprocess
+import tempfile
 import time
 from zipfile import BadZipFile, ZipFile
 
@@ -175,6 +176,90 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
     except (BadZipFile, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         gaps.append(f"incomplete native inventory: {exc}")
     return result
+
+
+def interrupted_validation_cleanup(intent, receipt):
+    """Prove the stopped invocation's groups and disposable workspace are unused.
+
+    For legacy interrupted recipes, trust neither a missing parent PID nor
+    incomplete lane records as cleanup. Use the bound native archive to
+    identify the private root, then check live process groups, argv and
+    open-file references. Never signal a process or record unrelated argv/files.
+    """
+    observation = intent["validation_observation"]
+    groups = observation.get("lane_groups")
+    if (not receipt.get("archive") or not isinstance(groups, list)
+            or any(type(group) is not int or group <= 1 for group in groups)):
+        return None
+    groups = set(groups) | {receipt["process"]["pgid"]}
+    try:
+        with ZipFile(BytesIO(read_evidence(receipt["archive"]))) as archive:
+            members = _members(archive)
+            native = unique_json(archive.read(members["receipt.json"]))
+            records = unique_json(archive.read(members["commands.json"]))
+            if (archive.testzip() is not None or native.get("source") != {
+                    "head": receipt["candidate_commit"], "tree": receipt["candidate_tree"]}
+                    or native.get("recipe_sha256") != receipt["recipe_sha256"]
+                    or native.get("exit") != receipt["exit_code"]
+                    or not isinstance(records, list) or not records):
+                return None
+            # A disposable invocation places cwd and lane HOME beneath one
+            # private temporary directory. A shared tmp/home is not a scope.
+            paths = [Path(value) for record in records
+                     for value in (record["cwd"], record["environment"]["HOME"])]
+            if any(not path.is_absolute() or ".." in path.parts for path in paths):
+                return None
+            root = Path(os.path.commonpath([str(path.resolve()) for path in paths]))
+            temporary_roots = {Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()}
+            checkout = Path(intent["cwd"]).resolve()
+            if root.parent not in temporary_roots or checkout.is_relative_to(root) or root.is_relative_to(checkout):
+                return None
+        aliases = {str(root)}
+        if root.is_relative_to(Path("/tmp").resolve()):
+            aliases.add(str(Path("/tmp") / root.relative_to(Path("/tmp").resolve())))
+        def references(value):
+            return any(alias in value for alias in aliases)
+
+        def capture(argv):
+            result = subprocess.run(argv, capture_output=True, timeout=20,
+                                    env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"})
+            if result.returncode != 0 or result.stderr or not result.stdout:
+                raise ValueError("process inventory incomplete")
+            return os.fsdecode(result.stdout)
+
+        def group_and_argv_users():
+            users = set()
+            output = capture(["/bin/ps", "-axww", "-o", "pid=,pgid=,command="])
+            for line in output.splitlines():
+                fields = line.split(maxsplit=2)
+                if not fields:
+                    continue
+                pid, pgid = map(int, fields[:2])
+                command = fields[2] if len(fields) == 3 else ""
+                if pgid in groups or references(command):
+                    users.add(int(pid))
+            return users
+
+        users = group_and_argv_users()
+        # lsof can see cwd/open files of detached processes whose command
+        # line no longer names the original test. Restrict to the job owner.
+        pid = None
+        for line in capture(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), "-Fpn"]).splitlines():
+            if line.startswith("p"):
+                pid = int(line[1:])
+            elif line.startswith("n") and references(line[1:]):
+                if pid is None:
+                    raise ValueError("file inventory lacks process identity")
+                users.add(pid)
+        users.update(group_and_argv_users())
+        if users:
+            hold("DIRECTED_VALIDATION_WRITER_UNKNOWN",
+                 "interrupted validation still has associated processes: " + ", ".join(map(str, sorted(users))),
+                 "inspect and stop only the identified validation processes, then resume")
+        return dict(method="private_root_and_process_groups", root=str(root),
+                    groups=sorted(groups), observed_at=time.time())
+    except (BadZipFile, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        return None
 
 
 def reconcile_validation_stop(controller, intent, receipt):

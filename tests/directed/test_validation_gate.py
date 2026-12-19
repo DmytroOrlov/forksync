@@ -289,6 +289,58 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertEqual(f.destination(), f.f0)
                 self.assertEqual(len(f.native.calls), 1)
 
+    def test_interrupted_scope_checks_detached_processes_without_touching_other_work(self):
+        import json
+        import os
+        from subprocess import CompletedProcess
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
+        from forksync.directed.state import digest
+        from forksync.outcomes import Hold
+
+        with TemporaryDirectory() as directory:
+            root = Path("/tmp") / "isolated-validation-fixture"
+            source = dict(head="candidate", tree="tree")
+            archive = Path(directory) / "receipt.zip"
+            receipt = dict(candidate_commit=source["head"], candidate_tree=source["tree"],
+                           recipe_sha256="recipe", exit_code=1, process=dict(pgid=1234))
+            intent = dict(cwd=directory, validation_observation=dict(lane_groups=[2345]))
+            def prepare(cwd, home):
+                with ZipFile(archive, "w") as z:
+                    z.writestr("receipt.json", json.dumps(dict(source=source, recipe_sha256="recipe", exit=1)))
+                    z.writestr("commands.json", json.dumps([dict(cwd=str(cwd), environment=dict(HOME=str(home)))]))
+                receipt["archive"] = dict(path=str(archive.resolve()), sha256=digest(archive.read_bytes()))
+            prepare(root / "repo", root / "lane")
+            for scenario in ("clear", "detached", "group", "argv", "unavailable", "shared_scope"):
+                with self.subTest(scenario=scenario):
+                    if scenario == "shared_scope":
+                        prepare(Path("/tmp"), Path("/tmp"))
+                    def inventory(argv, **kwargs):
+                        work = b"8765 8765 /Applications/OtherApp.app/main\n"
+                        if argv[0].endswith("/ps"):
+                            if scenario == "group":
+                                work += b"9999 2345 bun\n"
+                            if scenario == "argv":
+                                work += f"9988 9988 bun {root}/repo/test.ts\n".encode()
+                            return CompletedProcess(argv, 0, work, b"")
+                        self.assertIn(str(os.getuid()), argv)
+                        files = b"p8765\nfcwd\nn/Users/operator/other-project\n"
+                        if scenario == "detached":
+                            files += f"p9876\nfcwd\nn{root.resolve()}/repo\n".encode()
+                        return CompletedProcess(argv, 1 if scenario == "unavailable" else 0, files, b"")
+                    with patch.object(validation.subprocess, "run", side_effect=inventory):
+                        if scenario in {"group", "argv", "detached"}:
+                            with self.assertRaises(Hold) as error:
+                                validation.interrupted_validation_cleanup(intent, receipt)
+                            self.assertEqual(error.exception.code, "DIRECTED_VALIDATION_WRITER_UNKNOWN")
+                            self.assertNotIn("8765", str(error.exception))
+                        elif scenario == "clear":
+                            proof = validation.interrupted_validation_cleanup(intent, receipt)
+                            self.assertEqual(proof["method"], "private_root_and_process_groups")
+                            self.assertEqual(proof["groups"], [1234, 2345])
+                        else:
+                            self.assertIsNone(validation.interrupted_validation_cleanup(intent, receipt))
+
     def test_interrupted_first_validation_restarts_only_after_verified_reboot(self):
         from forksync.directed import native
 

@@ -22,7 +22,8 @@ from .progress import Progress, recipe_notice
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
-from .validation import applicable_references, execute_recipe, receipt_from_observation, reconcile_validation_stop
+from .validation import (applicable_references, execute_recipe, interrupted_validation_cleanup,
+                         receipt_from_observation, reconcile_validation_stop)
 
 
 INIT_OPERATIONS = {"destination_init", "draft", "activate"}
@@ -1770,8 +1771,8 @@ class Controller:
                 hold("DIRECTED_VALIDATION_STALE", "receipt differs from the validation intent")
         return recipe
 
-    def recover_interrupted_validation(self, pending, receipt):
-        """After verified reboot, abandon incomplete qualification, not its evidence."""
+    def recover_interrupted_validation(self, pending, receipt, *, confirm_reboot=False):
+        """Reconcile stopped writers, never the incomplete qualification."""
         intent = pending["intent"]
         observation = intent.get("validation_observation") or {}
         process = intent.get("process") or {}
@@ -1782,12 +1783,19 @@ class Controller:
                 or not process.get("pid") or process["pid"] <= 1
                 or process["pid"] != process.get("pgid")
                 or not pending["created_at"] <= process["started_at"] <= observation["created_at"]):
-            hold("DIRECTED_RECOVERY_SCOPE", "reboot recovery requires a recorded interrupted validation with an actual nonzero child exit")
-        boot = native.mac_boot()
-        if boot["boot_time"] <= observation["created_at"] + 2:
-            hold("DIRECTED_BOOT_UNKNOWN", "no verified reboot after the interrupted validation")
+            hold("DIRECTED_RECOVERY_SCOPE", "recovery requires a recorded interrupted validation with an actual nonzero child exit")
         if receipt_from_observation(self, pending) != receipt:
             hold("DIRECTED_VALIDATION_STALE", "interrupted receipt differs from retained execution observation")
+        if confirm_reboot:
+            boot = native.mac_boot()
+            if boot["boot_time"] <= observation["created_at"] + 2:
+                hold("DIRECTED_BOOT_UNKNOWN", "no verified reboot after the interrupted validation")
+            cleanup = dict(interrupted_reboot=boot)
+        else:
+            proof = interrupted_validation_cleanup(intent, receipt)
+            if not proof:
+                hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "cannot establish cleanup of the interrupted validation scope")
+            cleanup = dict(interrupted_cleanup=proof)
         self.require_quiet()
         candidate = self.details["final_candidate"]
         workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
@@ -1814,10 +1822,11 @@ class Controller:
             raise
         self.details["validation_restart_of"] = pending["effect_id"]
         self.complete(pending, "validation", dict(receipt=intent["validation_receipt"], exit_code=receipt["exit_code"],
-                      execution_complete=False, writers_reconciled=True, interrupted_reboot=boot))
-        self.progress("Interrupted validation reconciled after reboot; restarting the same qualification")
+                      execution_complete=False, writers_reconciled=True, **cleanup))
+        self.progress("Interrupted validation cleanup reconciled; restarting the same qualification")
 
     def validation(self, pending, *, confirm_reboot=False):
+        resuming = pending is not None
         if pending:
             if "validation_receipt" in pending["intent"]:
                 receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
@@ -1855,7 +1864,8 @@ class Controller:
                 restart = self.store.effect(restart_id) if restart_id else None
                 if (restart and restart["batch_id"] == self.batch["batch_id"]
                         and restart["kind"] == "validation" and restart["status"] == "completed"
-                        and (restart["observed"] or {}).get("interrupted_reboot")
+                        and ((restart["observed"] or {}).get("interrupted_reboot")
+                             or (restart["observed"] or {}).get("interrupted_cleanup"))
                         and restart["intent"]["candidate"] == candidate
                         and restart["intent"]["readiness_turn_id"] == review["turn_id"]):
                     approval["restart_of"] = restart_id
@@ -1899,8 +1909,9 @@ class Controller:
         self.validation_binding(pending["intent"], receipt)
         if receipt["receipt_id"] != pending["effect_id"]:
             hold("DIRECTED_VALIDATION_STALE", "receipt belongs to a different effect")
-        if confirm_reboot:
-            self.recover_interrupted_validation(pending, receipt)
+        if confirm_reboot or (resuming and not self.interrupted() and self.review_before_validation
+                and (pending["intent"].get("validation_observation") or {}).get("error") == "validation interrupted"):
+            self.recover_interrupted_validation(pending, receipt, confirm_reboot=confirm_reboot)
             return
         if not receipt["writers_reconciled"]:
             if reconcile_validation_stop(self, pending["intent"], receipt):
