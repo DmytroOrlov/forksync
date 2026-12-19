@@ -56,6 +56,8 @@ Select the current batch and pending prompt by their journal IDs. A retry can fi
 
 Use `--confirm-reboot` only when the owner confirms that **this Mac** rebooted after dispatch. For a missing shutdown record the controller checks the local kernel boot time against elapsed time including sleep, the retained process start, launch and acknowledgement times, the exact batch launch and profile, and absence of the PID, group and conflicting shutdown records. A missing or contradictory observation holds. This evidence establishes only that the old generation ended. It records neither a clean exit nor a turn outcome.
 
+For a pending interrupted validation with a retained actual nonzero exit, `resume --run-id <batch> --confirm-reboot` verifies a local boot after the recorded interruption. The exact invocation, workspace, retained artifacts and independent readiness must still match. The incomplete receipt is retained; reboot establishes termination only, never coverage or a clean exit. Restart the approved qualification on the same candidate, without resetting consumption or changing the frozen policy. Ordinary resume without confirmation keeps unknown cleanup on HOLD. A lost child exit is not recovered by this command.
+
 The replacement launch and workspace digest stay inside the original intent. Recovery after readiness uses that same generation and retained database. Until a terminal observation is available even ordinary resume reads this interrupted generation's turn without waiting or sending an interrupt. Preserve the checkout and original effect on missing evidence. Ordinary resume can advance after reconciliation.
 
 ### Engineering evidence and progress

@@ -289,6 +289,48 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertEqual(f.destination(), f.f0)
                 self.assertEqual(len(f.native.calls), 1)
 
+    def test_interrupted_first_validation_restarts_only_after_verified_reboot(self):
+        from forksync.directed import native
+
+        with DirectedFixture(conflict=False, skip=True) as f:
+            f.write_profile(receipt_patch=dict(status="HOLD", exit=1, pending=["later"]),
+                            actual_exit=1)
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([readiness, review])
+            execute = controller.execute_recipe
+
+            def stopped(ctrl, effect, interrupted, timeout):
+                execute(ctrl, effect, interrupted, timeout)
+                observed = dict(effect["intent"]["validation_observation"], error="validation interrupted")
+                ctrl.store.amend_intent(effect, dict(effect["intent"], validation_observation=observed))
+                return validation.receipt_from_observation(ctrl, effect)
+
+            with patch.object(controller, "execute_recipe", side_effect=stopped):
+                code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"))
+            receipt = held["last_validation"]
+            self.assertEqual(f.destination(), f.f0)
+
+            args = ["--run-id", held["batch_id"], "--confirm-reboot"]
+            with patch.object(native, "mac_boot", return_value=dict(boot_time=receipt["created_at"] + 3,
+                                                                     boot_session="new")):
+                f.repository.write("feature.txt", b"unknown work")
+                code, changed = f.command("resume", *args)
+                self.assertEqual((code, changed["blocker"]["code"]), (3, "DIRECTED_VALIDATION_DRIFT"))
+                self.assertEqual(changed["consumption"]["validation_runs"], 1)
+                self.assertEqual(changed["pending_effect"], held["pending_effect"])
+                f.repository.git("restore", "feature.txt")
+                f.write_profile()
+                code, accepted = f.command("resume", *args)
+            self.assertEqual(code, 0, accepted)
+            self.assertEqual(accepted["consumption"]["validation_runs"], 2)
+            self.assertEqual(len(f.native.calls), 2)
+            self.assertEqual(accepted["accepted_fork"], receipt["candidate_commit"])
+            with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                original = journal.effect(receipt["receipt_id"])
+                self.assertFalse(original["observed"]["execution_complete"])
+                self.assertEqual(original["observed"]["receipt"], original["intent"]["validation_receipt"])
+
     def test_inventory_stop_requires_exact_cleanup_and_returns_only_to_engineering(self):
         from tests.support.directed_fixture import implement
 

@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import patch
 
 from forksync import cli
-from forksync.directed import first_run, native
+from forksync.directed import controller, first_run, native, validation
 from forksync.directed.settings import load_source
 from forksync.directed.state import DirectedStore, canonical, digest
 from forksync.git_engine import GitRepository
@@ -597,7 +597,7 @@ sys.stdin.buffer.read()
                     self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"), f.f0)
 
     def test_operator_can_qualify_retained_red_candidate_once_without_resetting_retry(self):
-        for outcome in ("accept", "reject", "red", "dirty"):
+        for outcome in ("accept", "reject", "red", "dirty", "interrupted"):
             with self.subTest(outcome=outcome), DirectedFixture(conflict=False, skip=True) as f:
                 f.write_profile(failures=[CASE_IDENTITIES[0]])
 
@@ -633,6 +633,9 @@ sys.stdin.buffer.read()
                     self.assertEqual(state["current_checkpoint"], candidate["commit"])
                     if outcome == "accept":
                         f.write_profile()
+                    elif outcome == "interrupted":
+                        f.write_profile(receipt_patch=dict(status="HOLD", exit=1, pending=["later"]),
+                                        actual_exit=1)
                     return focused(state)
 
                 def independent(state):
@@ -641,8 +644,50 @@ sys.stdin.buffer.read()
                         return review(state, verdict="hold", missing_evidence=["Premise not established"])
                     return readiness(state)
 
-                f.native.steps.extend([assess, independent, review if outcome == "accept" else focused])
+                f.native.steps.extend([assess, independent, review if outcome in {"accept", "interrupted"} else focused])
                 args = ["resume", "--run-id", held["batch_id"], "--retry-validation", "--engineering-context", str(note)]
+                if outcome == "interrupted":
+                    execute = controller.execute_recipe
+
+                    def interrupted(ctrl, effect, stopped, timeout):
+                        execute(ctrl, effect, stopped, timeout)
+                        obs = dict(effect["intent"]["validation_observation"], error="validation interrupted")
+                        ctrl.store.amend_intent(effect, dict(effect["intent"], validation_observation=obs))
+                        return validation.receipt_from_observation(ctrl, effect)
+
+                    with patch.object(controller, "execute_recipe", side_effect=interrupted):
+                        code, result, _ = run_cli(args, cwd=f.repository.path)
+                    self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"))
+                    cancelled = result["last_validation"]
+                    self.assertEqual(result["consumption"]["validation_runs"], 3)
+                    self.assertEqual(len(f.native.calls), 7)
+                    self.assertIsNotNone(result["pending_effect"])
+                    resume = ["resume", "--run-id", held["batch_id"]]
+                    with patch.object(controller, "execute_recipe", side_effect=AssertionError("duplicate validation")):
+                        code, still_held, _ = run_cli(resume, cwd=f.repository.path)
+                        self.assertEqual((code, still_held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"))
+                        with patch.object(native, "mac_boot", return_value=dict(boot_time=cancelled["created_at"] - 1,
+                                                                                 boot_session="old")):
+                            code, still_held, _ = run_cli(resume + ["--confirm-reboot"], cwd=f.repository.path)
+                        self.assertEqual((code, still_held["blocker"]["code"]), (3, "DIRECTED_BOOT_UNKNOWN"))
+                    self.assertEqual(f.batch()["details"]["last_validation"], cancelled)
+                    f.write_profile()
+                    with patch.object(native, "mac_boot", return_value=dict(boot_time=cancelled["created_at"] + 3,
+                                                                             boot_session="new")):
+                        code, result, _ = run_cli(resume + ["--confirm-reboot"], cwd=f.repository.path)
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result["consumption"]["validation_runs"], 4)
+                    self.assertEqual(result["accepted_fork"], candidate["commit"])
+                    self.assertEqual(len(f.native.calls), 8)
+                    self.assertEqual(f.batch()["details"]["same_tree_validation_retries"], original_retries)
+                    with store(f) as journal:
+                        original = journal.effect(cancelled["receipt_id"])
+                        self.assertEqual(original["status"], "completed")
+                        self.assertFalse(original["observed"]["execution_complete"])
+                        self.assertEqual(original["observed"]["interrupted_reboot"]["boot_session"], "new")
+                        restarted = journal.effect(result["last_validation"]["receipt_id"])
+                        self.assertEqual(restarted["intent"]["restart_of"], cancelled["receipt_id"])
+                    continue
                 code, result, _ = run_cli(args, cwd=f.repository.path)
                 after = f.batch()["details"]
                 self.assertEqual(after["same_tree_validation_retries"], original_retries)

@@ -62,7 +62,7 @@ def register(subparsers):
             parser.add_argument("--run-id")
             parser.add_argument("--recover-prompt", metavar="EFFECT_ID")
             parser.add_argument("--confirm-reboot", action="store_true",
-                                help="confirm this Mac restarted after the selected dispatch")
+                                help="confirm this Mac restarted after the selected prompt or pending validation")
             parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--retry-validation", action="store_true",
                                 help="authorize one extra full run on the unchanged red candidate with new --engineering-context")

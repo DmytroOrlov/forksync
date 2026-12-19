@@ -408,8 +408,11 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
         pending = store.pending()
         if pending and pending["kind"] == "retire":
             hold("DIRECTED_RETIRE_PENDING", "retirement is pending", RETIRE_RETRY)
-        if confirm_reboot and recover_prompt is None:
-            hold("DIRECTED_RECOVERY_SCOPE", "confirm reboot only for a selected prompt")
+        if confirm_reboot and recover_prompt is None and (
+                run_id != batch["batch_id"] or not pending or pending["kind"] != "validation"
+                or batch["next_operation"] != "validation" or engineering_context is not None
+                or replace_model or retry_validation):
+            hold("DIRECTED_RECOVERY_SCOPE", "confirm reboot only for a selected prompt or the exact pending validation")
         selected = None
         if recover_prompt is not None:
             selected = store.effect(recover_prompt)
@@ -1767,7 +1770,54 @@ class Controller:
                 hold("DIRECTED_VALIDATION_STALE", "receipt differs from the validation intent")
         return recipe
 
-    def validation(self, pending):
+    def recover_interrupted_validation(self, pending, receipt):
+        """After verified reboot, abandon incomplete qualification, not its evidence."""
+        intent = pending["intent"]
+        observation = intent.get("validation_observation") or {}
+        process = intent.get("process") or {}
+        if (not self.review_before_validation or receipt["execution_complete"]
+                or observation.get("error") != "validation interrupted"
+                or type(receipt["exit_code"]) is not int or receipt["exit_code"] == 0
+                or process.get("owner_uid") != os.getuid()
+                or not process.get("pid") or process["pid"] <= 1
+                or process["pid"] != process.get("pgid")
+                or not pending["created_at"] <= process["started_at"] <= observation["created_at"]):
+            hold("DIRECTED_RECOVERY_SCOPE", "reboot recovery requires a recorded interrupted validation with an actual nonzero child exit")
+        boot = native.mac_boot()
+        if boot["boot_time"] <= observation["created_at"] + 2:
+            hold("DIRECTED_BOOT_UNKNOWN", "no verified reboot after the interrupted validation")
+        if receipt_from_observation(self, pending) != receipt:
+            hold("DIRECTED_VALIDATION_STALE", "interrupted receipt differs from retained execution observation")
+        self.require_quiet()
+        candidate = self.details["final_candidate"]
+        workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+        review = self.details["turns"][-1]
+        if review["turn_id"] != intent["readiness_turn_id"]:
+            hold("DIRECTED_REVIEW_STALE", "interrupted validation belongs to another readiness review")
+        manifest = review["manifest"]
+        # Restore the independent readiness premises, not the interrupted result.
+        # Its receipt stays in the completed effect; no run or retry count is reset.
+        previous = manifest["validation"]
+        original = self.details.copy()
+        self.details.update(last_validation=unique_json(read_evidence(previous)) if previous else None,
+                            validation_ref=previous, readiness_turn_id=manifest["readiness_turn_id"],
+                            validation_retry=manifest["validation_retry"])
+        try:
+            self.verify_review(review, readiness=True)
+            if previous:
+                self.verified_validation(workspace)
+            if not self.needs_readiness():
+                hold("DIRECTED_VALIDATION_STALE", "the original approval no longer requires validation")
+        except Exception:
+            self.details.clear()
+            self.details.update(original)
+            raise
+        self.details["validation_restart_of"] = pending["effect_id"]
+        self.complete(pending, "validation", dict(receipt=intent["validation_receipt"], exit_code=receipt["exit_code"],
+                      execution_complete=False, writers_reconciled=True, interrupted_reboot=boot))
+        self.progress("Interrupted validation reconciled after reboot; restarting the same qualification")
+
+    def validation(self, pending, *, confirm_reboot=False):
         if pending:
             if "validation_receipt" in pending["intent"]:
                 receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
@@ -1801,12 +1851,21 @@ class Controller:
                 if not self.needs_readiness():
                     hold("DIRECTED_VALIDATION_STALE", "an applicable receipt already exists")
                 self.verify_review(review, readiness=True)
+                restart_id = self.details.get("validation_restart_of")
+                restart = self.store.effect(restart_id) if restart_id else None
+                if (restart and restart["batch_id"] == self.batch["batch_id"]
+                        and restart["kind"] == "validation" and restart["status"] == "completed"
+                        and (restart["observed"] or {}).get("interrupted_reboot")
+                        and restart["intent"]["candidate"] == candidate
+                        and restart["intent"]["readiness_turn_id"] == review["turn_id"]):
+                    approval["restart_of"] = restart_id
                 if self.details.get("last_validation"):
                     previous = self.verified_validation(before)
                     retry = self.details.get("validation_retry")
                     operator_approval = self.approved_validation_retry()
                     if (not retry or retry["receipt_id"] != previous["receipt_id"]
                             or (candidate["tree"] in self.details["same_tree_validation_retries"]
+                                and not approval.get("restart_of")
                                 and (not operator_approval or retry.get("operator_approval") != operator_approval))):
                         hold("DIRECTED_NO_PROGRESS", "no independent permission for a repeat on this tree")
                     if operator_approval:
@@ -1816,6 +1875,7 @@ class Controller:
             self.check_stop()
             self.check_disk()
             self.details["consumption"]["validation_runs"] += 1
+            self.details.pop("validation_restart_of", None)
             pending = self.store.begin(self.batch, "validation", dict(
                 **approval,
                 **({"candidate_recipe": self.details["candidate_recipe"]} if self.recipe_evolution else {}),
@@ -1839,6 +1899,9 @@ class Controller:
         self.validation_binding(pending["intent"], receipt)
         if receipt["receipt_id"] != pending["effect_id"]:
             hold("DIRECTED_VALIDATION_STALE", "receipt belongs to a different effect")
+        if confirm_reboot:
+            self.recover_interrupted_validation(pending, receipt)
+            return
         if not receipt["writers_reconciled"]:
             if reconcile_validation_stop(self, pending["intent"], receipt):
                 self.progress("validation stopped between commands, cleanup verified, returning to IMPLEMENT")
@@ -2178,7 +2241,8 @@ class Controller:
                 elif operation in {"implement", "accept"}:
                     self.prompt(operation, pending, bounded=bool(selected), confirm_reboot=confirm_reboot)
                 elif operation == "validation":
-                    self.validation(pending)
+                    self.validation(pending, confirm_reboot=confirm_reboot and selected is None)
+                    confirm_reboot = False
                 elif operation == "promotion":
                     self.promotion(pending)
                 else:
