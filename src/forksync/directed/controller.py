@@ -393,7 +393,7 @@ def retire_batch(checkout, run_id, reason):
 
 
 def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), engineering_context=None,
-                recover_prompt=None, confirm_reboot=False, interrupted=None):
+                recover_prompt=None, confirm_reboot=False, interrupted=None, retry_validation=False):
     signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
     with signals as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store, ExitStack() as stack:
         repository = GitRepository.open(lock.layout.checkout)
@@ -449,9 +449,14 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
                 amended["runtime"][role] = binding
             if config.data != amended:
                 hold("DIRECTED_CONFIG_DRIFT", "resume configuration differs from its frozen authority")
+        if retry_validation and (engineering_context is None or run_id != batch["batch_id"]
+                                 or pending or replace_model or recover_prompt):
+            hold("DIRECTED_RETRY_SCOPE", "select the held batch with new --engineering-context and no pending effect or other amendment")
         if engineering_context is not None:
             path, data = _read_context(engineering_context)
             notes = controller.details.get("engineering_context", {})
+            if retry_validation:
+                controller.authorize_validation_retry(digest(data))
             if digest(data) not in notes:
                 if batch["status"] == "accepted":
                     hold("DIRECTED_ACCEPTED", "engineering context cannot amend an accepted batch")
@@ -1495,20 +1500,53 @@ class Controller:
             if turn["status"] == "succeeded" and turn.get("focused_commands"):
                 yield turn, turns[:index]
 
+    def authorize_validation_retry(self, context_digest):
+        """One explicit exception to the autonomous retry cap, never to acceptance."""
+        candidate = self.details.get("final_candidate")
+        receipt = self.details.get("last_validation")
+        blocker = self.details.get("blocker") or {}
+        if (self.batch["status"] != "hold" or blocker.get("release", {}).get("work") != "stopped"
+                or self.batch["next_operation"] != "implement"
+                or not candidate or candidate != self.details["current_checkpoint"]
+                or not receipt or not receipt["execution_complete"] or not receipt["exit_code"]
+                or not self.review_before_validation or not self.repair_red_validation()
+                or candidate["tree"] not in self.details.get("same_tree_validation_retries", {})
+                or self.details.get("attributable_delta")
+                or context_digest in self.details.get("engineering_context", {})):
+            hold("DIRECTED_RETRY_SCOPE", "an extra retry requires a stopped, unchanged red candidate, spent retry and new evidence")
+        verify_originals(self.authority)
+        self.require_quiet()
+        workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+        self.verified_validation(workspace)
+        self.details["operator_validation_retry"] = dict(
+            candidate=candidate, receipt_id=receipt["receipt_id"], context_digest=context_digest)
+
+    def approved_validation_retry(self):
+        approval = self.details.get("operator_validation_retry")
+        if (approval and approval["candidate"] == self.details.get("final_candidate")
+                and approval["receipt_id"] == (self.details.get("last_validation") or {}).get("receipt_id")
+                and approval["context_digest"] in self.details.get("engineering_context", {})):
+            return approval
+        return None
+
     def revalidate_unchanged_candidate(self, record, workspace):
         receipt = self.verified_validation(workspace)
         candidate = self.details["final_candidate"]
         retries = self.details.setdefault("same_tree_validation_retries", {})
-        if candidate["tree"] in retries:
+        approval = self.approved_validation_retry()
+        if candidate["tree"] in retries and not approval:
             hold("DIRECTED_NO_PROGRESS", "retry exhausted on this tree. Fix a proven fork regression or report the blocker")
         # Keep the real first red receipt; a focused pass is not a full-profile pass.
         if self.review_before_validation:
             witness = next((turn for turn, prior in self.recent_evidence()
-                            if new_observations(turn, prior, successful_shell=True)), None)
+                            if (not approval or approval["context_digest"] in turn["manifest"].get("engineering_context", {}))
+                            and new_observations(turn, prior, successful_shell=True)), None)
             if not witness:
                 hold("DIRECTED_NO_PROGRESS", "retrying the unchanged red candidate requires new successful focused evidence")
             self.details["validation_retry"] = dict(receipt_id=receipt["receipt_id"], turn_id=witness["turn_id"],
                                                     focused_commands=witness["focused_commands"])
+            if approval:
+                self.details["validation_retry"]["operator_approval"] = approval
         else:
             focused = record.get("focused_commands")
             commands = unique_json(read_evidence(focused))["commands"] if focused else []
@@ -1766,9 +1804,13 @@ class Controller:
                 if self.details.get("last_validation"):
                     previous = self.verified_validation(before)
                     retry = self.details.get("validation_retry")
+                    operator_approval = self.approved_validation_retry()
                     if (not retry or retry["receipt_id"] != previous["receipt_id"]
-                            or candidate["tree"] in self.details["same_tree_validation_retries"]):
+                            or (candidate["tree"] in self.details["same_tree_validation_retries"]
+                                and (not operator_approval or retry.get("operator_approval") != operator_approval))):
                         hold("DIRECTED_NO_PROGRESS", "no independent permission for a repeat on this tree")
+                    if operator_approval:
+                        approval["operator_validation_retry"] = operator_approval
                 approval["readiness_turn_id"] = review["turn_id"]
             remaining = self.budget("validation_runs")
             self.check_stop()
@@ -1791,7 +1833,7 @@ class Controller:
         if self.review_before_validation:
             self.details["readiness_turn_id"] = pending["intent"]["readiness_turn_id"]
             if retry := self.details.pop("validation_retry", None):
-                self.details["same_tree_validation_retries"][receipt["candidate_tree"]] = retry
+                self.details["same_tree_validation_retries"].setdefault(receipt["candidate_tree"], retry)
         self.details["last_validation"] = receipt
         self.details["validation_ref"] = pending["intent"]["validation_receipt"]
         self.validation_binding(pending["intent"], receipt)

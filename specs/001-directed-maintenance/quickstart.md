@@ -90,7 +90,15 @@ receipts in the journal.
 
 On an ordinary target run, a complete red result returns to IMPLEMENT. A fork repair requires review of the changed candidate and a new full result. If an upstream failure still blocks delivery under the approved scope, preserve the evidence and HOLD. Neither role repairs upstream defects.
 
-An unchanged tree gets at most one retry. IMPLEMENT must supply a new successful focused command and explain how its result bears on the specific failure. Independent ACCEPT checks that evidence before the controller repeats the profile. A later request for evidence alone can reuse a sufficient green receipt.
+An unchanged tree gets at most one autonomous retry. IMPLEMENT must supply a new successful focused command and explain how its result bears on the specific failure. Independent ACCEPT checks that evidence before the controller repeats the profile. A later request for evidence alone can reuse a sufficient green receipt.
+
+If the retry is spent but new evidence materially changes the qualification premise,
+retain the batch and use `forksync directed resume --run-id <id> --retry-validation --engineering-context <new-note.md>`.
+This is an explicit authorization for one more controller run on the exact red
+candidate, subject to a fresh successful focused native check, independent
+readiness and all existing budgets. The note must be new, and no effect may be
+pending. Do not repeat this option without new evidence; after interruption use
+ordinary resume. No waiver or automatic counter reset is implied.
 
 If you set a model turn limit, leave one turn after readiness for the final verdict. When readiness uses the last available turn, the controller stops before spending a full run.
 

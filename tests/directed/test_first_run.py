@@ -596,6 +596,78 @@ sys.stdin.buffer.read()
                     self.assertEqual(purposes, ["implement", "readiness", "implement", "readiness", "implement"])
                     self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"), f.f0)
 
+    def test_operator_can_qualify_retained_red_candidate_once_without_resetting_retry(self):
+        for outcome in ("accept", "reject", "red", "dirty"):
+            with self.subTest(outcome=outcome), DirectedFixture(conflict=False, skip=True) as f:
+                f.write_profile(failures=[CASE_IDENTITIES[0]])
+
+                def focused(state):
+                    result, changes = implement(state)
+                    result["summary"] = f"Affected native lane passed under changed prerequisites, observation {len(f.native.calls)}"
+                    return result, changes
+
+                def focused_event():
+                    if len(f.native.calls) not in (3, 6, 8):
+                        return
+                    sid = f.native.calls[-1]["sessionID"]
+                    f.native.history[sid][-2]["content"].append(dict(
+                        type="tool", id=f"focused-{len(f.native.calls)}", name="shell",
+                        state=dict(status="completed", input={"command": "fixture-test failed-lane"},
+                                   metadata={"exit": 0}, output=f"affected lane passed {len(f.native.calls)}")))
+
+                f.native.after_post = focused_event
+                f.native.steps.extend([implement, readiness, focused, readiness, focused])
+                code, held, _ = self.run_target(f)
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+                details = f.batch()["details"]
+                original_retries = details["same_tree_validation_retries"]
+                red = details["last_validation"]
+                candidate = details["final_candidate"]
+                note = f.config_path.with_name("retry-context.md")
+                note.write_text("New independent paired checks: affected lane passed on this tree; "
+                                "authorize one further complete qualification without any waiver.")
+                if outcome == "dirty":
+                    f.repository.write("feature.txt", b"unknown edit\n")
+
+                def assess(state):
+                    self.assertEqual(state["current_checkpoint"], candidate["commit"])
+                    if outcome == "accept":
+                        f.write_profile()
+                    return focused(state)
+
+                def independent(state):
+                    self.assertEqual(state["validation_retry"]["operator_approval"]["receipt_id"], red["receipt_id"])
+                    if outcome == "reject":
+                        return review(state, verdict="hold", missing_evidence=["Premise not established"])
+                    return readiness(state)
+
+                f.native.steps.extend([assess, independent, review if outcome == "accept" else focused])
+                args = ["resume", "--run-id", held["batch_id"], "--retry-validation", "--engineering-context", str(note)]
+                code, result, _ = run_cli(args, cwd=f.repository.path)
+                after = f.batch()["details"]
+                self.assertEqual(after["same_tree_validation_retries"], original_retries)
+                if outcome == "dirty":
+                    self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_WORKSPACE_CHANGED"))
+                    self.assertEqual(len(f.native.calls), 5)
+                    continue
+                self.assertIn("consumption", result, result)
+                self.assertEqual(result["consumption"]["validation_runs"], 2 if outcome == "reject" else 3, result.get("blocker"))
+                if outcome == "accept":
+                    self.assertEqual(code, 0, result)
+                    self.assertEqual(result["accepted_fork"], candidate["commit"])
+                    self.assertEqual(after["last_validation"]["exit_code"], 0)
+                else:
+                    self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_ACCEPT_HOLD" if outcome == "reject" else "DIRECTED_NO_PROGRESS"), result.get("blocker"))
+                    self.assertEqual(f.repository.ref_value("refs/heads/forksync/first-10"), f.f0)
+                if outcome == "red":
+                    code, repeated, _ = run_cli(args, cwd=f.repository.path)
+                    self.assertEqual((code, repeated["blocker"]["code"]), (3, "DIRECTED_RETRY_SCOPE"))
+                    self.assertEqual(len(f.native.calls), 8)
+                if outcome != "reject":
+                    with store(f) as journal:
+                        effect = journal.effect(after["last_validation"]["receipt_id"])
+                        self.assertEqual(effect["intent"]["operator_validation_retry"]["receipt_id"], red["receipt_id"])
+
     def test_retry_requires_new_success_and_independent_review_of_relevance(self):
         for scenario, expected in (("old success", "DIRECTED_NO_PROGRESS"),
                                    ("unrelated", "DIRECTED_ACCEPT_HOLD"),

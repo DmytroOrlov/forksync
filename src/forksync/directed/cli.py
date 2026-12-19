@@ -64,6 +64,8 @@ def register(subparsers):
             parser.add_argument("--confirm-reboot", action="store_true",
                                 help="confirm this Mac restarted after the selected dispatch")
             parser.add_argument("--engineering-context", metavar="PATH")
+            parser.add_argument("--retry-validation", action="store_true",
+                                help="authorize one extra full run on the unchanged red candidate with new --engineering-context")
             parser.add_argument("--replace-model", action="append", default=[])
 
 
@@ -127,7 +129,8 @@ def _handle(args, interrupted=None):
                                   recover_prompt=getattr(args, "recover_prompt", None),
                                   confirm_reboot=getattr(args, "confirm_reboot", False),
                                   engineering_context=getattr(args, "engineering_context", None),
-                                  replace_model=getattr(args, "replace_model", ()))
+                                  replace_model=getattr(args, "replace_model", ()),
+                                  retry_validation=getattr(args, "retry_validation", False))
         elif name == "retire":
             payload = retire_batch(args.checkout, args.run_id, args.reason)
         elif name == "status":

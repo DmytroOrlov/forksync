@@ -478,7 +478,14 @@ def build_invocation(controller, role, turn_id, binding):
             "observation and new evidence in the normal ready_for_acceptance summary. Only a green complete "
             "controller receipt permits independent final ACCEPT. Never run the entire profile yourself. "
         )
-        if details["current_checkpoint"]["tree"] in details.get("same_tree_validation_retries", {}):
+        if controller.approved_validation_retry():
+            coverage_guidance += (
+                "The operator authorized one additional full qualification on this exact red candidate "
+                "based on new engineering context. Assess the changed premise and record a new successful "
+                "focused native check. The independent readiness gate, full green receipt and final ACCEPT "
+                "remain mandatory. The permission applies only to this red receipt.\n"
+            )
+        elif details["current_checkpoint"]["tree"] in details.get("same_tree_validation_retries", {}):
             coverage_guidance += (
                 "The unchanged-tree retry has already been used. Fix a proven fork regression or HOLD.\n"
             )
