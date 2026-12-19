@@ -13,8 +13,16 @@ import stat
 import struct
 import time
 
+from ..outcomes import Hold
 from ..runtime.native import observe_process, observe_process_family
 from .state import canonical, hold, unique_json
+
+
+class PTYBusy(Hold):
+    """A verified helper still has work; distinct from invalid PTY evidence."""
+
+    def __init__(self, message):
+        super().__init__(message, code="DIRECTED_WRITER_ACTIVE", stage="directed")
 
 
 def require(condition, message):
@@ -57,6 +65,7 @@ def idle_inventory(registration):
         ping.get(key) == registration[key] for key in ("pid", "instance_id", "protocol")),
         "native PTY registration does not identify the live daemon")
     counts = {}
+    busy = False
     for mode in ("pipe", "pty"):
         reply = request(registration, {"op": "list", "mode": mode})
         processes = reply.get("processes")
@@ -65,11 +74,17 @@ def idle_inventory(registration):
         for process in processes:
             require(isinstance(process, dict) and process.get("mode") == mode
                     and type(process.get("id")) is int
-                    and isinstance(process.get("lifecycle"), dict)
-                    and process["lifecycle"].get("status") == "exited"
-                    and type(process.get("exited_at")) is int,
-                    f"native {mode} has a live or unverified process")
+                    and isinstance(process.get("lifecycle"), dict),
+                    f"native {mode} has an unverified process")
+            status = process["lifecycle"].get("status")
+            if status == "running":
+                busy = True
+            else:
+                require(status == "exited" and type(process.get("exited_at")) is int,
+                        f"native {mode} has an unverified process")
         counts[mode] = len(processes)
+    if busy:
+        raise PTYBusy("the verified native PTY has a running command")
     return counts
 
 
@@ -143,9 +158,12 @@ def observe_idle_child(record, observed, profile, lsof_fields, *, close_idle=Fal
         require(current.owner_uid == uid and current.process_start == record["process_start"]
                 and observe_process(child) == observed
                 and observe_process_family(parent) == ({parent}, {child})
-                and observe_process_family(child) == ({child}, set())
                 and registration_path.read_bytes() == registration_bytes,
-                "native PTY identity or process family changed, or a descendant is active")
+                "native PTY identity or process family changed")
+        members, children = observe_process_family(child)
+        require(child in members, "native PTY is absent from its process group")
+        if members != {child} or children:
+            raise PTYBusy("the verified native PTY has live descendants")
 
     verify_family()
     counts = idle_inventory(registration)

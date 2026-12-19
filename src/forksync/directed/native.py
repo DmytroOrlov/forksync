@@ -21,7 +21,7 @@ from ..runtime.session import (
     observe_quiescence, observe_turn, prepare_prompt_intent, session_identity,
 )
 from .config import LOCATOR, process_limits as limits, profile_paths
-from .pty_writer import observe_idle_child
+from .pty_writer import PTYBusy, observe_idle_child
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 
 
@@ -245,6 +245,8 @@ def verify_runtime_writers(record, *, profile=None, close_idle=False):
         helper = observe_process(child)
         try:
             counts = observe_idle_child(record, helper, profile, lsof_fields, close_idle=close_idle)
+        except PTYBusy as exc:
+            raise ObservedWriter(str(exc)) from exc
         except (OSError, ValueError, KeyError, TypeError) as exc:
             hold("DIRECTED_WRITER_UNRECONCILED",
                  f"native PTY verification failed for child PID {child} ({type(exc).__name__})")
@@ -275,10 +277,11 @@ def dispatch_from(prompt, session, quiescence, acknowledgement):
                           session, quiescence, acknowledgement)
 
 
-def interrupt_prompt(controller, effect):
+def interrupt_prompt(controller, effect, *, reconcile=False):
     """Interrupt only the current private session. Journal before each POST."""
     intent = effect["intent"]
-    if intent.get("interrupted") or intent.get("stop"):
+    prior = intent.get("stop")
+    if (intent.get("interrupted") or prior) and not (reconcile and prior):
         return
     prompt = intent["prompt"]
     session = prompt["session_id"]
@@ -303,14 +306,17 @@ def interrupt_prompt(controller, effect):
     client = authenticate()
     controller.client = client
     controller.progress("Stopping native session | checking jobs")
-    stop = dict(generation=identity(record), session=session, requested_at=time.time(), jobs={})
+    stop = prior or dict(generation=identity(record), session=session, requested_at=time.time(), jobs={})
+    if stop["generation"] != identity(record) or stop["session"] != session:
+        hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "previous stop belongs to a different runtime or session")
 
     def persist():
         controller.store.amend_intent(effect, dict(effect["intent"], interrupted=True, stop=stop))
 
-    persist()
-    stop["acknowledged"] = client.interrupt(session, resume=False, deadline_seconds=client.deadline_seconds)
-    persist()
+    if not prior:
+        persist()
+        stop["acknowledged"] = client.interrupt(session, resume=False, deadline_seconds=client.deadline_seconds)
+        persist()
     # The session may already be idle while its shell job is still running.
     # Only an exact owner or a verified parent chain back to this root is eligible.
     deadline = time.monotonic() + controller.runtime["limits"]["quiescence_seconds"]
@@ -328,6 +334,12 @@ def interrupt_prompt(controller, effect):
                 or job.get("status") != "running" or not isinstance(owner, str) or not owner
                 or sum(row.get("id") == job_id for row in jobs) != 1):
             hold("DIRECTED_JOB_UNVERIFIED", "running job identity or ownership is ambiguous")
+        if job_id in stop["jobs"]:
+            if stop["jobs"][job_id]["session"] != owner:
+                hold("DIRECTED_JOB_UNVERIFIED", "previous stop job changed ownership")
+            # A previously posted cancellation, even with a lost acknowledgement,
+            # is observed, not replayed. Other verified jobs may still need a stop.
+            continue
         client = authenticate()
         ancestor = owner
         seen = set()

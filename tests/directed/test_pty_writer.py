@@ -36,8 +36,9 @@ class PtyWriterTests(unittest.TestCase):
                         self.assertEqual([c.args[1] for c in call.call_args_list], [
                             {"op": "ping"}, {"op": "list", "mode": "pipe"}, {"op": "list", "mode": "pty"}])
                     else:
-                        with self.assertRaises(Hold):
+                        with self.assertRaises(pty.PTYBusy if mode in ("pipe", "pty") else Hold) as failure:
                             pty.idle_inventory(registration)
+                        self.assertEqual(isinstance(failure.exception, pty.PTYBusy), mode in ("pipe", "pty"))
                     self.assertNotIn({"op": "shutdown"}, [c.args[1] for c in call.call_args_list])
 
     def test_actual_unix_socket_native_frame_and_truncated_reply(self):
@@ -130,8 +131,9 @@ class PtyWriterTests(unittest.TestCase):
                             else:
                                 group.assert_not_called()
                         else:
-                            with self.assertRaises(Hold):
+                            with self.assertRaises(Hold) as failure:
                                 pty.observe_idle_child(record, child, profile, lambda *args: fields, close_idle=True)
+                            self.assertEqual(isinstance(failure.exception, pty.PTYBusy), scenario in ("active", "descendant"))
                             self.assertFalse(closed)
                             group.assert_not_called()
                         self.assertEqual(any(c.args[1] == {"op": "shutdown"} for c in request.call_args_list), scenario == "close")

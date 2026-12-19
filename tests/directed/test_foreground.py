@@ -567,6 +567,130 @@ class ForegroundTests(unittest.TestCase):
             self.assertEqual(len(f.native.calls), 1)
             self.assertEqual(f.destination(), f.f0)
 
+    def test_stop_after_terminal_idle_waits_for_actual_job_exit_on_run_and_resume(self):
+        for recovering in (False, True):
+            with self.subTest(resume=recovering), DirectedFixture() as f:
+                f.config["runtime"]["limits"].update(quiescence_seconds=2, wait_seconds=None)
+                f.write_config()
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(lambda state: implement(state, changes={"feature.txt": b"keep\n"}))
+                stopping = not recovering
+                cancelled = False
+                after_cancel = 0
+                sent_signal = False
+                pty_checks = 0
+                verify_writers = native.verify_runtime_writers
+
+                def writers(record, **kwargs):
+                    nonlocal pty_checks
+                    if after_cancel >= 3:
+                        pty_checks += 1
+                        if pty_checks == 1:
+                            raise native.ObservedWriter("the verified native PTY has live descendants")
+                    return verify_writers(record, **kwargs)
+
+                def jobs(session, **kwargs):
+                    nonlocal sent_signal, after_cancel
+                    if not f.native.calls:
+                        return []
+                    self.assertEqual(f.native.history[session][-1]["type"], "idle")
+                    self.assertEqual(f.destination(), f.f0)
+                    if cancelled:
+                        after_cancel += 1
+                        if after_cancel >= 3:
+                            return []
+                    elif stopping and not sent_signal:
+                        sent_signal = True
+                        signal.raise_signal(signal.SIGINT)
+                    return [dict(kind="shell", id="sh_owned", sessionID=session, status="running")]
+
+                def cancel(method, path, **kwargs):
+                    nonlocal cancelled
+                    self.assertEqual((method, path), ("POST", "/api/experimental/job/sh_owned/cancel"))
+                    cancelled = True
+                    if recovering:
+                        raise Hold("cancel response lost", code="RUNTIME_HTTP_DEADLINE", stage="runtime")
+                    return 204, None
+
+                with patch.object(f.native, "running_jobs", jobs), \
+                        patch.object(native, "verify_runtime_writers", writers), \
+                        patch.object(f.native, "request", side_effect=cancel, create=True) as request:
+                    if recovering:
+                        # Model the HOLD left by the previous controller: the
+                        # exact acknowledged prompt survives with a live job.
+                        require_quiet = controller.Controller.require_quiet
+
+                        def old_gate(current, **kwargs):
+                            kwargs["wait_for_writers"] = False
+                            return require_quiet(current, **kwargs)
+
+                        with patch.object(controller.Controller, "require_quiet", old_gate):
+                            code, first = f.command("run")
+                        self.assertEqual(code, 3, first)
+                        self.assertEqual(first["blocker"]["release"]["work"], "still running")
+                        request.assert_not_called()
+                        stopping = True
+                    code, held = f.command("resume" if recovering else "run")
+
+                self.assertEqual(code, 3, held)
+                self.assertTrue(held["blocker"]["stop_requested"])
+                self.assertEqual(held["blocker"]["release"], dict(work="stopped", runtime="stopped"))
+                self.assertGreaterEqual(after_cancel, 3)
+                self.assertGreaterEqual(pty_checks, 2)
+                self.assertEqual(f.native.interrupts, 1)
+                request.assert_called_once()
+                self.assertEqual(len(f.native.calls), 1)
+                self.assertEqual(held["consumption"]["validation_runs"], 0)
+                self.assertEqual((f.repository.path / "feature.txt").read_bytes(), b"keep\n")
+                self.assertEqual(f.destination(), f.f0)
+                if recovering:
+                    self.assertEqual(held["pending_effect"], first["pending_effect"])
+
+    def test_resume_finishes_persisted_stop_without_replaying_cancellation(self):
+        for inventory_failed in (False, True):
+            with self.subTest(inventory_failed=inventory_failed), DirectedFixture() as f:
+                f.config["runtime"]["limits"].update(quiescence_seconds=0.1, wait_seconds=None)
+                f.write_config()
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(lambda state: implement(state, changes={"feature.txt": b"keep\n"}))
+                recovering = False
+                cancelled = []
+
+                def stop():
+                    signal.raise_signal(signal.SIGINT)
+
+                def jobs(session, **kwargs):
+                    if not f.native.calls:
+                        return []
+                    if inventory_failed and not recovering:
+                        raise Hold("inventory unavailable", code="RUNTIME_HTTP_DEADLINE", stage="runtime")
+                    if recovering and cancelled:
+                        return []
+                    return [dict(kind="shell", id="sh_owned", sessionID=session, status="running")]
+
+                def cancel(method, path, **kwargs):
+                    cancelled.append(path)
+                    return 204, None
+
+                f.native.after_post = stop
+                with patch.object(f.native, "running_jobs", jobs), \
+                        patch.object(f.native, "request", side_effect=cancel, create=True) as request:
+                    code, first = f.command("run")
+                    self.assertEqual(code, 3, first)
+                    self.assertEqual(first["pending_effect"]["kind"], "prompt")
+                    self.assertEqual(request.call_count, 0 if inventory_failed else 1)
+                    recovering = True
+                    code, held = f.command("resume")
+                self.assertEqual(code, 3, held)
+                self.assertEqual(held["blocker"]["code"], "DIRECTED_INTERRUPTED")
+                self.assertEqual(held["blocker"]["release"], dict(work="stopped", runtime="stopped"))
+                self.assertEqual(held["pending_effect"], first["pending_effect"])
+                request.assert_called_once()
+                self.assertEqual(f.native.interrupts, 1)
+                self.assertEqual(len(f.native.calls), 1)
+                self.assertEqual(held["consumption"]["validation_runs"], 0)
+                self.assertEqual(f.destination(), f.f0)
+
     def test_remaining_job_is_never_cancelled_twice(self):
         for case in ("204", "lost", "changed", "missing", "drained"):
             with self.subTest(case=case), DirectedFixture() as f:

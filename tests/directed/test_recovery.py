@@ -155,7 +155,16 @@ class RecoveryTests(unittest.TestCase):
             code, result = fixture.command("resume")
             self.assertEqual(code, 3, result)
             self.assertEqual(result["blocker"]["code"], "DIRECTED_INTERRUPTED")
-            self.assertEqual(fixture.batch()["details"]["runtime"], instance)
+            self.assertEqual(result["blocker"]["release"], {"work": "stopped", "runtime": "stopped"})
+            self.assertEqual(fixture.native_processes[instance["pid"]].poll(), 0)
+            self.assertEqual(result["pending_effect"]["kind"], "prompt")
+            self.assertEqual(len(fixture.batch()["details"]["checkpoints"]), 1)
+            # Completing the explicit previous stop does not continue the
+            # migration. A separate resume can read the original terminal
+            # record and checkpoint its edits without issuing a new prompt.
+            code, result = fixture.command("resume")
+            self.assertEqual(code, 3, result)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_INTERRUPTED")
             self.assertEqual(len(fixture.batch()["details"]["checkpoints"]), 2)
             self.assertEqual(len(fixture.native.calls), 1)
             self.assertEqual(fixture.destination(), fixture.f0)

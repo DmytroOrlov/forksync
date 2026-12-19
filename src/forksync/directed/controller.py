@@ -862,7 +862,7 @@ class Controller:
                 return
         children.append(child)
 
-    def require_quiet(self, *, wait_for_writers=False, writer_deadline=None, releasing=False):
+    def require_quiet(self, *, wait_for_writers=False, writer_deadline=None, releasing=False, wait_for_stop=False):
         native.verify_profile(self.config)
         client = self.connect()
         if client:
@@ -887,7 +887,7 @@ class Controller:
                 fresh_inventory = False
                 try:
                     native.ensure_quiet(client, self.details["session_history"],
-                                        min(seconds, 3) if self.interrupted() else seconds)
+                                        min(seconds, 3) if self.interrupted() and not wait_for_stop else seconds)
                     helper = native.verify_runtime_writers(record)
                     native.verify_missing_children(self.details.get("unverified_children", ()), helper)
                     self.details.pop("unverified_children", None)
@@ -898,7 +898,7 @@ class Controller:
                     if role == "child":
                         self.remember_child({"pid": exc.pid, "start": exc.info[2] if exc.info else None})
                     delay = 0.05 * (rechecks + 1)
-                    if rechecks >= 2 or self.interrupted() or deadline - time.monotonic() <= delay:
+                    if rechecks >= 2 or (self.interrupted() and not wait_for_stop) or deadline - time.monotonic() <= delay:
                         raise
                     rechecks += 1
                     self.progress(f"Identity unavailable | {role} PID {exc.pid} | "
@@ -908,7 +908,7 @@ class Controller:
                     # HTTP response. Stay in this gate, even before turn one.
                     for child in exc.children:
                         self.remember_child(child)
-                    if releasing or self.interrupted():
+                    if (releasing or self.interrupted()) and not wait_for_stop:
                         raise
                     # Probe promptly, then limit expensive OS inventories to
                     # twice per second, reserving time for the last check.
@@ -925,20 +925,31 @@ class Controller:
                     self.progress(exc.message, periodic=waiting_for_children, permanent=not waiting_for_children)
                     waiting_for_children = True
                 except native.ObservedWriter:
-                    if not wait_for_writers or releasing or self.interrupted() or writer_wait_remaining() <= 0:
-                        raise
-                    # A fresh positive observation starts a new bounded
-                    # inventory, not a new prompt or resource budget.
-                    fresh_inventory = True
-                    self.progress("Waiting for owned writers | native activity observed", periodic=True)
-                    delay = 0.5
+                    if wait_for_stop:
+                        # A cancellation acknowledgement is not an exit. Keep
+                        # the lock while draining the same owned work, even
+                        # after Ctrl+C, within one bounded stop inventory.
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0.05:
+                            raise
+                        delay = min(0.5, remaining - 0.025)
+                        self.progress("Stopping | waiting for owned jobs to exit", periodic=True)
+                    else:
+                        if not wait_for_writers or releasing or self.interrupted() or writer_wait_remaining() <= 0:
+                            raise
+                        # A fresh positive observation starts a new bounded
+                        # inventory, not a new prompt or resource budget.
+                        fresh_inventory = True
+                        self.progress("Waiting for owned writers | native activity observed", periodic=True)
+                        delay = 0.5
                 if fresh_inventory:
                     delay = min(delay, max(0, writer_wait_remaining()))
                 time.sleep(delay)
                 if fresh_inventory:
                     deadline = time.monotonic() + self.runtime["limits"]["quiescence_seconds"]
                 seconds = deadline - time.monotonic()
-                self.check_stop()
+                if not wait_for_stop:
+                    self.check_stop()
 
     def ensure_runtime(self, role, pending):
         next_operation = self.batch["next_operation"]
@@ -1091,6 +1102,9 @@ class Controller:
                                        anchor_commit=anchor["commit"], before=base.snapshot(),
                                        git_before=self.git_identity(), sent=False, started_at=start, deadline=deadline))
         intent = pending["intent"]
+        if (not bounded and intent.get("stop") and "reopen" not in intent
+                and not native.runtime_stopped(self.details["runtime"], self.details["session_history"])):
+            hold("DIRECTED_STOP_PENDING", "reconcile the previously requested private runtime stop")
         invocation = intent["invocation"]
         if role == "accept" and self.recipe_evolution and not intent["sent"]:
             self.shaped_recipe(self.details["final_candidate"])
@@ -1781,7 +1795,7 @@ class Controller:
         self.details["blocker"] = None
         self.complete(effect, "return_checkout", {"tip": tip, "observed_at": time.time()}, accepted=accepted)
 
-    def release(self, pending, requested, bounded):
+    def release(self, pending, requested, bounded, *, recovering_stop=False):
         """Report only positive evidence. An idle runtime can still be needed for recovery."""
         record = self.details["runtime"]
         sessions = self.details["session_history"]
@@ -1794,11 +1808,19 @@ class Controller:
             if not record or native.runtime_stopped(record, sessions):
                 outcome["runtime"] = "stopped" if record else "not started"
             else:
-                if requested and kind == "prompt" and intent["sent"] and not (
-                        bounded or intent.get("interrupted") or "reopen" in intent or "terminal_workspace" in intent):
-                    native.interrupt_prompt(self, pending)
+                stopping_prompt = requested and kind == "prompt" and intent["sent"] and not (
+                    bounded or "reopen" in intent or "terminal_workspace" in intent)
+                if stopping_prompt:
+                    try:
+                        native.interrupt_prompt(self, pending, reconcile=recovering_stop)
+                    except Hold as exc:
+                        if exc.code not in {"RUNTIME_HTTP_FAILED", "RUNTIME_HTTP_DEADLINE"} or not pending["intent"].get("stop"):
+                            raise
+                        # A request may have taken effect despite a lost reply.
+                        # Observe the recorded stop; do not repeat its POST.
+                        self.progress("Stop response unavailable | checking actual release")
                 self.client = native.reattach(record, native.limits(self.runtime))
-                self.require_quiet(releasing=True)
+                self.require_quiet(releasing=True, wait_for_stop=bool(stopping_prompt))
                 outcome["runtime"] = "idle"
                 # A delayed POST can still admit work. A nested recovery launch
                 # cannot safely be replaced again inside the same effect.
@@ -1920,15 +1942,23 @@ class Controller:
             blocker.setdefault("next_action", "reconcile the recorded blocker before resuming")
             if self.batch["status"] != "accepted":
                 self.batch["status"] = "hold"
-            requested = self.interrupted()
-            release = self.release(self.store.pending(), requested, bool(selected))
+            recovering_stop = blocker["code"] == "DIRECTED_STOP_PENDING"
+            requested = self.interrupted() or recovering_stop
+            release = self.release(self.store.pending(), requested, bool(selected), recovering_stop=recovering_stop)
             if not requested and self.interrupted():
                 requested = True
                 release = self.release(self.store.pending(), True, bool(selected))
+            if requested and release["work"] == "stopped" and blocker["code"] in {
+                    "DIRECTED_WRITER_ACTIVE", "DIRECTED_STOP_PENDING"}:
+                blocker.update(code="DIRECTED_INTERRUPTED", message="the requested private runtime stop was reconciled")
             blocker.update(stop_requested=requested, release=release)
             if release["work"] != "stopped":
                 evidence = "validation logs and lane cleanup" if "validation" in release else "owned session and job inventory"
                 blocker["next_action"] = f"keep the checkout exclusive and check directed status and {evidence} before resuming"
+                if requested and (self.store.pending() or {}).get("intent", {}).get("stop"):
+                    blocker["next_action"] += (
+                        f"; reconcile the recorded stop with forksync directed resume --checkout "
+                        f"{self.repository.checkout} --run-id {self.batch['batch_id']}")
             elif requested and blocker["code"] in {"DIRECTED_INTERRUPTED", "DIRECTED_PROMPT_NOT_DISPATCHED",
                                                    "DIRECTED_TURN_UNRESOLVED"}:
                 blocker["next_action"] = (

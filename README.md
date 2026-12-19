@@ -31,7 +31,7 @@ cd "$HOME/git/forksync-opencode" &&
 "$HOME/git/forksync/.venv/bin/forksync" directed run --target "$target" --destination "$destination"
 ```
 
-Check the repository, source, base, target, destination, roles, limits and scope in the plan before approving. At any unanswered selection or approval prompt, one Ctrl+C cancels immediately, releases the lock and starts no new maintenance work. Retry the same command when ready. After approval, request a stop and wait for the controller's release report.
+Check the repository, source, base, target, destination, roles, limits and scope in the plan before approving. At any unanswered selection or approval prompt, one Ctrl+C cancels immediately, releases the lock and starts no new maintenance work. Retry the same command when ready. After approval, Ctrl+C requests a scoped stop; leave the controller running while cancelled jobs and their processes drain and shutdown is verified. If a recorded stop remains unresolved, resume the same batch to reconcile it before continuing. See [stop and check release](specs/001-directed-maintenance/quickstart.md#stop-and-check-release).
 
 ForkSync reuses exact baseline evidence when available. Otherwise the first update can start with F0 unmeasured. Use `--measure-f0` for a full baseline check before engineering.
 
