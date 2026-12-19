@@ -20,6 +20,11 @@ For a normal update, run `forksync directed run --target` with the local commit 
 
 ### OpenCode ten-commit trial
 
+This is the historical ten-commit proof scenario. For current maintenance use
+the actual accepted upstream base and committed product tip, and a wanted new
+target. See [choosing the first independent update](#choosing-the-first-independent-update)
+and [next update after product commits](#next-update-after-product-commits).
+
 Use an ordinary maintenance clone. The examples use `~/git/forksync-opencode` when it has no pending batch. Leave `~/git/opencode` available for development with its local `core.hooksPath`. The trial creates and switches branches only in the maintenance clone. Do not delete or reclone a directory to clear a HOLD.
 
 | Role | What belongs there |
@@ -330,6 +335,12 @@ The same workflow applies if you reorganize the fork delta into product commits:
 ### Choosing the first independent update
 
 Use the [prepared-fork path](#operator-quickstart-first-update-from-a-prepared-fork) when there is no batch. Otherwise start from the recorded accepted pair after resolving outstanding work. Choose a wanted target T and normally use E = T. Inspect the actual diff, fork overlap and structural moves before freezing it. Around ten adjacent commits can be a useful first comparison. Select an earlier E only for a demonstrated feasibility reason or separate product value. Avoid turning every ten commits into a separate acceptance cycle.
+
+The [endpoint selection research and design proposal](../../docs/endpoint-selection/README.md)
+explains how to discover meaningful checkpoints through architectural
+replacement and later migration fixes. The current CLI still requires
+operator selection and approval. The proposed selector does not introduce
+new admission requirements for this workflow.
 
 **When another update in this repository is on HOLD**, check status before starting. A pending prompt can still have writers. A job message can also mean the observation deadline expired. Check the owned session and descendant jobs and reconcile the original intent. Resume can dispatch further work and promote an eligible result. The [bounded recovery command](contracts/cli.md#bounded-recovery-of-a-sent-implement) applies only to an acknowledged IMPLEMENT prompt. To change targets, follow [explicit retirement](#releasing-an-unaccepted-batch-only-with-explicit-authorization) after reconciliation. Verify the accepted pair, worktree and new configuration before init. The [operator handoff](plan.md#first-independent-cycle-2026-12-16) separates this transition from the first independent run.
 

@@ -4,15 +4,24 @@ ForkSync aims to make maintenance of software forks
 economically practical through adaptive upstream integration
 and model-assisted engineering.
 
+The practical goal is to keep customized OpenCode current with useful modern
+upstream architecture while retaining the full fork contract and independent
+acceptance. Use the approved directed path for real updates. The [proposed outer
+loop for endpoint selection](docs/endpoint-selection/README.md) addresses
+architectural replacements and wasted intermediate integration.
+
 ## First update
 
-The [OpenCode ten-commit trial](specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) uses a dedicated maintenance clone. The example assumes `~/git/forksync-opencode` is available for a new batch. Preserve any checkout with an unresolved batch and use a separate directory for an independent trial. Keep the development checkout and its hooks intact. Use the [installed console command](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) from a clean, eligible ordinary checkout with the target available locally.
+Use a dedicated maintenance clone. The example assumes `~/git/forksync-opencode` is available for a new batch. Preserve any checkout with an unresolved batch and use a separate directory for an independent trial. Keep the development checkout and its hooks intact. Use the [installed console command](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) from a clean, eligible ordinary checkout with the target available locally.
 
 **First use.** The [interactive CLI](specs/001-directed-maintenance/quickstart.md#first-use-without-a-settings-file) proposes the native OpenCode build in the local clone's source repository, or the installed command on PATH. Select the executable and model, then approve the plan. No external settings file or historical experiment directory is required.
 
+Select the wanted upstream commit and local destination first. Set the shell variables `target` and `destination` to those values. The current command uses that commit as both E and T.
+
 ```sh
+: "${target:?Select the wanted upstream commit}" "${destination:?Select the local destination}" &&
 cd "$HOME/git/forksync-opencode" &&
-"$HOME/git/forksync/.venv/bin/forksync" directed run --target 2a8604c --destination forksync/first-10
+"$HOME/git/forksync/.venv/bin/forksync" directed run --target "$target" --destination "$destination"
 ```
 
 Check the repository, source, base, target, destination, roles, limits and scope in the plan before approving. At any unanswered selection or approval prompt, one Ctrl+C cancels immediately, releases the lock and starts no new maintenance work. Retry the same command when ready. After approval, request a stop and wait for the controller's release report.
@@ -33,6 +42,24 @@ ForkSync [rechecks process information and waits for short-lived commands](specs
 
 ## Current design
 
+- [Living product and design baseline](docs/v0.2-design.md) describes the active two-loop design.
+- [Active directed-maintenance specification](specs/001-directed-maintenance/spec.md) covers operator-approved endpoints and delivery.
+- [Operator quickstart](specs/001-directed-maintenance/quickstart.md) covers the installed CLI, new product baselines and recovery.
+- [Proposed endpoint selection](docs/endpoint-selection/README.md) covers the read-only collector, model decision, historical architecture changes and corner cases. Both the historical report and the frozen history corpus are linked there. This is a design proposal and has no new executable workflow.
+
+For a substantial new update, start with the actual current fork and the
+wanted modern target. An earlier endpoint needs a demonstrated feasibility
+reason or separate product value. The historic ten- and sixteen-commit
+targets are trial evidence. In particular, the accepted ten-commit endpoint
+`2a8604c` is already the upstream baseline of the later trials.
+
+T031, SC-005 and SC-006 remain open. Substantial wanted work, independent
+acceptance and actual effort without routine coordinator intervention are
+still required to establish usefulness. Weekly updates and completion within
+roughly half a day are practical targets.
+
+## Trial evidence
+
 The [successful ten-commit Mac trial](specs/001-directed-maintenance/research.md#accepted-ten-commit-update-2026-12-18) delivered accepted fork `c6b8f735` on upstream `2a8604c` in 47m03s, with Ember max in both roles, five model turns, one complete green native profile and no routine operator coordination. The operator pushed the accepted branch back to the local development repository. The next wanted update should use the operator's actual product commits and a meaningful new target. The [review and lessons](specs/001-directed-maintenance/opencode-first-10.md#accepted-update-review) distinguish native maintenance acceptance from release qualification and identify avoidable duplicate validation.
 
 The [earlier ten-commit Mac trial](specs/001-directed-maintenance/research.md#ten-commit-trial-outcome-2026-12-18) ended in **HOLD** after 72 minutes. Two full validations used 85.2% of active time. They failed in different tests on the same candidate. The destination stayed at `fe50b73` and independent ACCEPT never ran. OpenCode's updated `dev` at `fb2bd8f` conditionally excludes both affected tabs tests from the required profile. Jump to latest remains required.
@@ -41,9 +68,7 @@ The [first Mac attempt](specs/001-directed-maintenance/research.md#operator-admi
 
 The replacement clone has a new history of ForkSync operations. The [previous record](specs/001-directed-maintenance/research.md#t031-bounded-implement-recovery-2026-12-16) documents acceptance at `16d786e` on `c617e09` and a later HOLD at `309b440` toward `978d8a8` with F1 and F2 open. The old journal is unavailable at that path. Recovery from a backup is unverified.
 
-T031, SC-005 and SC-006 remain open. The successful small trial establishes independent operability for that scope. Substantial wanted work, independent acceptance and actual effort without routine coordinator intervention are still required to establish usefulness. Weekly updates and completion within roughly half a day are practical targets.
-
-See the [living design](docs/v0.2-design.md), [active specification](specs/001-directed-maintenance/spec.md) and [coordinator retrospective](design-history/forksync-decision-retrospective-2026-12-11.md#the-operator-could-not-reach-the-plan-2026-12-17).
+The [coordinator retrospective](design-history/forksync-decision-retrospective-2026-12-11.md#the-operator-could-not-reach-the-plan-2026-12-17) records the earlier operating failures and design corrections.
 
 ## Existing implementation
 
