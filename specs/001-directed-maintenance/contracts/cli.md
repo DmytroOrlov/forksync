@@ -13,6 +13,7 @@ All directed commands accept `--checkout <path>`. Omitting it selects the curren
 
 | Command | Effect |
 |---|---|
+| `forksync directed recommend --target COMMIT [--upstream COMMIT] [--candidate COMMIT]... [--evidence-only] [--settings-source PATH] [--yes] [--json]` | Compare integrated endpoints locally. By default request one advisory OpenCode plan. No branch operation, batch, implementation, validation or promotion. |
 | `forksync directed probe --config <directed.json> [--checkout <path>] [--json]` | Run optional diagnostics in a scratch repository. Reconcile earlier writers and retain private shutdown evidence. A probe does not authorize a batch or move its destination. |
 | `forksync directed init --config <directed.json> [--checkout <path>] [--recover-measurement] [--json]` | Lock and verify the repository, inputs and interval. Freeze the governing files, recipe and evidence. Create or verify the destination at F0, retain the draft and activate the work branch without model dispatch. Refuse unresolved prior work. Resume can finish interrupted initialization. |
 | `forksync directed run [--checkout <path>] --target <commit> [--scope TEXT] [--settings-source PATH] [--destination BRANCH] [--upstream COMMIT] [--f0-evidence ZIP] [--measure-f0] [--mandatory-repair TEXT] [--recover-measurement] [--yes] [--engineering-context PATH] [--json]` | Prepare and run a first or repeat update under the rules below. |
@@ -25,6 +26,12 @@ All directed commands accept `--checkout <path>`. Omitting it selects the curren
 | `forksync directed retire [--checkout <path>] --run-id <exact-current-batch-id> --reason <nonempty-operator-reason> [--json]` | Use frozen authority under the repository lock. Return from the clean activated checkpoint to unchanged F0 after positive writer and owned shutdown reconciliation. Keep all refs and evidence. Success returns exit 0, `status=retired`, `operation=done`, `retirement_reason` and a separate init action. |
 
 A pending retirement blocks init, run and resume. Retry retire with the same ID and reason. Once retired, status reports the terminal outcome without acceptance and the identical current request returns it without cleanup. A different reason or stale ID is refused. Run and resume cannot reactivate the batch.
+
+### Endpoint advice
+
+The optional [prototype](../../../docs/endpoint-selection/README.md) takes the canonical lock, checks a clean branch, local ancestry and prior work, then previews merges using temporary Git objects. An explicit candidate must be on the integrated first-parent line of T strictly after U0. `--evidence-only` starts no runtime. The default path asks before sending the history, tracked authority and diffs to the selected provider. `--yes` requires retained or supplied settings. The native plan session is scoped to read evidence in a private scratch directory. Existing runtime launch and shutdown records are retained under `.git/forksync-directed/probes/attempts`, independently of batch history. Protect this directory as it can contain private configuration, source and credentials.
+
+Exit 0 with `evidence` returns the comparison alone. Exit 0 with `recommended` adds an advisory step and its exact endpoint, rationale and source references. Exit 3 with `blocked` reports a model obstacle with a null endpoint. Invalid or stale evidence can cause a controller HOLD. Run approval remains a separate decision.
 
 ### Target admission
 
@@ -86,8 +93,8 @@ The recipe receives SIGINT and owns its lane cleanup. Allow up to 25 seconds for
 acceptance) · `2` failed · `3` hold (gate block, budget, reconciliation needed;
 payload carries `blocker` + `next_action`) · `4` invalid input · `5` security
 violation · `6` fatal. Every command emits one JSON object with `--json`
-(statuses `accepted|retired|hold|failed|security_failure|partial|signalled`), otherwise
-a one-line summary. Return actionable errors; unexpected failures retain private diagnostics. Exit 0 means command succeeded, not necessarily a migration accepted (status/probe/init/retire distinguish their actual outcomes).
+(statuses `accepted|retired|hold|failed|security_failure|partial|signalled|evidence|recommended|blocked`), otherwise
+a human-readable summary. Return actionable errors. Unexpected failures retain private diagnostics. Exit 0 means command succeeded, not necessarily a migration accepted (status/probe/init/retire distinguish their actual outcomes).
 
 ## Status payload (minimum keys)
 `batch_id, status, operation, role|null, activity, accepted_upstream, accepted_fork, endpoint,

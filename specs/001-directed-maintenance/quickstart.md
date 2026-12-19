@@ -18,6 +18,18 @@ python -m venv "$HOME/git/forksync/.venv" &&
 
 For a normal update, run `forksync directed run --target` with the local commit ID in the maintenance checkout. ForkSync finds its root. When settings are missing, it offers interactive OpenCode selection. Existing trusted settings files and checkout imports remain optional. See the [settings contract](contracts/config.md#who-supplies-each-input).
 
+### Try endpoint advice
+
+Use a clean maintenance clone with the prepared fork at its branch tip. Preserve any clone with an unresolved batch. This example compares the former 16-step target against a frozen later upstream horizon. It deliberately leaves the release candidates for ForkSync to discover. It requires both Git objects locally.
+
+```sh
+forksync directed recommend --target 43c6f6d60c2f6e4bca7269d8a0d1c72e97f6d56c --candidate 0440877
+```
+
+Check U0 and F0 before approving the one planning turn. The historical example used `2a8604c` and `61ff932d`. The default model is Ember 1.1 max on interactive first use. The command can use retained settings or `--settings-source PATH`. Approval allows the selected provider to see the supplied history, documents and diffs. Use `--evidence-only` to stay local. Add `--json` for a machine-readable report on stdout. Keep that report outside the checkout and treat it as private. Progress and prompts go to stderr.
+
+Inspect the comparison and the actual tradeoff. A useful early checkpoint should complete durable work and isolate a meaningful later task. A recommendation to cross a large reset should explain what would otherwise be discarded and how the implementation can be sliced. See [endpoint advice](../../docs/endpoint-selection/README.md) for column definitions and limits. No migration starts. If you later choose an earlier E, the normal `run --target E` treats E as that run's target. Use the existing explicit configuration path to carry a distinct ultimate T into engineering.
+
 ### OpenCode ten-commit trial
 
 This is the historical ten-commit proof scenario. For current maintenance use
@@ -336,11 +348,7 @@ The same workflow applies if you reorganize the fork delta into product commits:
 
 Use the [prepared-fork path](#operator-quickstart-first-update-from-a-prepared-fork) when there is no batch. Otherwise start from the recorded accepted pair after resolving outstanding work. Choose a wanted target T and normally use E = T. Inspect the actual diff, fork overlap and structural moves before freezing it. Around ten adjacent commits can be a useful first comparison. Select an earlier E only for a demonstrated feasibility reason or separate product value. Avoid turning every ten commits into a separate acceptance cycle.
 
-The [endpoint selection research and design proposal](../../docs/endpoint-selection/README.md)
-explains how to discover meaningful checkpoints through architectural
-replacement and later migration fixes. The current CLI still requires
-operator selection and approval. The proposed selector does not introduce
-new admission requirements for this workflow.
+Optionally [compare endpoints](#try-endpoint-advice) before selecting one. Operator approval and directed admission remain separate.
 
 **When another update in this repository is on HOLD**, check status before starting. A pending prompt can still have writers. A job message can also mean the observation deadline expired. Check the owned session and descendant jobs and reconcile the original intent. Resume can dispatch further work and promote an eligible result. The [bounded recovery command](contracts/cli.md#bounded-recovery-of-a-sent-implement) applies only to an acknowledged IMPLEMENT prompt. To change targets, follow [explicit retirement](#releasing-an-unaccepted-batch-only-with-explicit-authorization) after reconciliation. Verify the accepted pair, worktree and new configuration before init. The [operator handoff](plan.md#first-independent-cycle-2026-12-16) separates this transition from the first independent run.
 

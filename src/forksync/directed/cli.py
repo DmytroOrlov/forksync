@@ -17,7 +17,7 @@ from .state import DirectedStore, hold, state_directory
 def register(subparsers):
     directed = subparsers.add_parser("directed", help="maintain a selected fork endpoint")
     commands = directed.add_subparsers(dest="directed_command", required=True)
-    for name in ("probe", "init", "run", "resume", "status", "interrupt", "retire"):
+    for name in ("recommend", "probe", "init", "run", "resume", "status", "interrupt", "retire"):
         parser = commands.add_parser(name)
         parser.add_argument("--checkout", help="repository checkout (default: current Git checkout root)")
         parser.add_argument("--json", dest="json_output", action="store_true")
@@ -27,6 +27,15 @@ def register(subparsers):
             parser.add_argument("--recover-measurement", "--retry-measurement", dest="recover_measurement",
                                 action="store_true",
                                 help="explicitly authorize recovery of a conclusively stopped pre-batch measurement")
+        if name == "recommend":
+            parser.description = "Compare upstream endpoints and request one advisory OpenCode plan, without starting an update."
+            parser.add_argument("--target", required=True, metavar="COMMIT", help="wanted upstream horizon")
+            parser.add_argument("--upstream", metavar="COMMIT", help="explicit verified common base")
+            parser.add_argument("--candidate", action="append", default=[], metavar="COMMIT",
+                                help="also preview this integrated endpoint (repeatable)")
+            parser.add_argument("--evidence-only", action="store_true", help="local comparisons without OpenCode")
+            parser.add_argument("--settings-source", metavar="PATH", help="trusted settings or previous checkout")
+            parser.add_argument("--yes", action="store_true", help="approve one turn using supplied or retained settings")
         if name == "run":
             source = parser.add_mutually_exclusive_group(required=True)
             source.add_argument("--config")
@@ -59,7 +68,7 @@ def register(subparsers):
 
 
 def handle(args):
-    if args.directed_command in {"run", "resume"}:
+    if args.directed_command in {"run", "resume", "recommend"}:
         # Keep repeated signals harmless through lock release and JSON emission.
         with _interrupt_event() as interrupted:
             return _handle(args, interrupted)
@@ -87,7 +96,15 @@ def _handle(args, interrupted=None):
     command = f"directed {name}"
     try:
         args.checkout = _checkout(args.checkout)
-        if name == "init":
+        if name == "recommend":
+            from ..store import RepositoryLock
+            from .recommend import recommend
+            # A pure Git comparison needs the same lock, without native PID observation.
+            acquire = RepositoryLock.acquire if args.evidence_only else _lock
+            with acquire(args.checkout) as lock:
+                check_legacy_effects(lock, _state_path(None))
+                payload = recommend(lock, args, interrupted)
+        elif name == "init":
             payload = init_batch(args.checkout, args.config,
                                  check_legacy=lambda lock, repo: check_legacy_effects(lock, _state_path(None)),
                                  recover_measurement=args.recover_measurement)
@@ -132,6 +149,7 @@ def _handle(args, interrupted=None):
                 payload = {"status": "partial", "probe": result, "detail": "runtime compatibility probe completed"}
         code = 0 if name == "status" else {
             "accepted": 0, "retired": 0, "partial": 1, "hold": 3,
+            "evidence": 0, "recommended": 0, "blocked": 3,
         }.get(payload["status"], 6)
         if payload.get("blocker") and name != "status":
             code = 3

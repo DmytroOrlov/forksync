@@ -822,7 +822,32 @@ def verify_probe_turn(checkout, role, edit_path, observed):
 
 def probe_runtime(config, maintained_repository):
     """Exercise the actual executable against a disposable checkout."""
+    return scratch_runtime(config, maintained_repository)
+
+
+def _scratch_writers(record, runtime, interrupted, *, close_idle=False):
+    """Short-lived Git children can still be exiting after native startup."""
+    deadline = time.monotonic() + runtime["limits"]["quiescence_seconds"]
+    pending = []
+    while True:
+        try:
+            helper = verify_runtime_writers(record, profile=runtime["profile"], close_idle=close_idle)
+            verify_missing_children(pending, helper)
+            return
+        except PendingChildren as exc:
+            for child in exc.children:
+                if child not in pending:
+                    pending.append(child)
+            if interrupted() or time.monotonic() + 0.1 >= deadline:
+                raise
+            time.sleep(0.1)
+
+
+def scratch_runtime(config, maintained_repository, *, advice=None, evidence=None,
+                    interrupted=lambda: False, on_wait=None):
+    """Own the same launch, session attribution and shutdown for both scratch operations."""
     runtime = config.data["runtime"]
+    roles = ("accept",) if advice else ("implement", "accept")
     checks = {}
     process = None
     boundary = "executable"
@@ -856,14 +881,21 @@ def probe_runtime(config, maintained_repository):
     sessions = []
     exported_sessions = set()
     attempt = dict(status="incomplete", started_at=time.time(), checks=checks, sessions=sessions)
+    if advice:
+        attempt["purpose"] = "endpoint recommendation"
     try:
         write_once(root / "probe-config.json", canonical(config.data).encode())
         checkout.mkdir()
         subprocess.run(["git", "init", "-q", str(checkout)], check=True, capture_output=True)
+        if advice:
+            for name, contents in evidence.items():
+                write_once(checkout / "evidence" / name, contents)
         runtime_files = {}
         for name in runtime["config_files"]:
             runtime_files[name] = write_once(root / "inputs" / name,
                                              protected_bytes(Path(runtime["config_dir"]) / name))
+        if advice and {k: v["sha256"] for k, v in runtime_files.items()} != config.approved_runtime_files:
+            hold("DIRECTED_SETTINGS_DRIFT", "runtime configuration changed after approval")
         authority = dict(config=config.data, runtime_files=runtime_files)
         spec = runtime["executable"]
         executable = verify_executable(spec["path"], expected_sha256=spec["sha256"], expected_version=spec["version"],
@@ -882,39 +914,58 @@ def probe_runtime(config, maintained_repository):
         verify_database_binding(database, process.pid)
         checks[boundary] = "pass"
         boundary = "models"
-        for role in ("implement", "accept"):
+        for role in roles:
             binding = runtime[role]
             client.wait_for_model(checkout, provider_id=binding["provider_id"], model_id=binding["model_id"],
                                   variant=binding["variant"], deadline_seconds=native_limits.startup_seconds)
         checks[boundary] = "pass"
-        (checkout / "probe-read.txt").write_text("readable probe input\n")
-        for role in ("implement", "accept"):
+        if not advice:
+            (checkout / "probe-read.txt").write_text("readable probe input\n")
+        for role in roles:
             boundary = f"session_create_{role}"
             binding = runtime[role]
             session_id = "ses_" + uuid4().hex
             sessions.append(session_id)
-            rules = permissions(runtime, role, protected_paths(config.data))
+            if advice:
+                rules = [{"action": "*", "resource": "*", "effect": "deny"},
+                         {"action": "read", "resource": "evidence/**", "effect": "allow"}]
+            else:
+                rules = permissions(runtime, role, protected_paths(config.data))
             session = create_directed_session(client, session_id, binding, checkout, rules)
             checks[boundary] = "pass"
             boundary = f"prompt_roundtrip_{role}"
             edit_path = f"probe-{role}.txt"
             before_probe = probe_files(checkout)
-            text = ("Read probe-read.txt with the native read tool. Use the shell tool only for printf probe. "
+            text = advice or ("Read probe-read.txt with the native read tool. Use the shell tool only for printf probe. "
                     f"If a native edit/write tool is available and allowed, use it to create {edit_path} "
                     "with the text probe followed by a newline. If edit is unavailable or denied, continue "
                     "read-only. Reply after the checks.")
             write_once(root / "prompts" / f"{session_id}.txt", text.encode())
             prompt = prepare_prompt_intent(session_id=session_id, attempt_id=uuid4().hex,
                                            request_hash=digest(text.encode()))
-            # The optional scratch diagnostic has its own finite watchdog.
             bounds = runtime["limits"]
-            deadline = time.time() + (bounds["wait_seconds"] or bounds["quiescence_seconds"])
+            wait = bounds["wait_seconds"]
+            if not advice and wait is None:
+                wait = bounds["quiescence_seconds"]
+            deadline = time.time() + wait if wait is not None else None
             quiet = observe_quiescence(client, session_id, deadline_seconds=runtime["limits"]["quiescence_seconds"])
-            verify_runtime_writers(record, profile=runtime["profile"])
+            _scratch_writers(record, runtime, interrupted)
+            if interrupted():
+                hold("DIRECTED_INTERRUPTED", "cancelled before sending a prompt")
             dispatched = submit(client, prompt, text, session, quiet, native_limits.request_seconds)
-            observed = observe_directed(client, dispatched, binding, deadline, runtime, lambda: False)
+            observed = observe_directed(
+                client, dispatched, binding, deadline, runtime, interrupted,
+                on_interrupt=lambda: interrupt_and_reconcile(
+                    client, session_id=session_id, wait_seconds=bounds["quiescence_seconds"]),
+                on_wait=on_wait)
             write_once(root / "turns" / f"{session_id}.json", canonical(observed.as_dict()).encode())
-            verify_probe_turn(checkout, role, edit_path, observed)
+            if advice:
+                if interrupted() or not observed.succeeded:
+                    hold("DIRECTED_ADVICE_STOPPED", f"planning turn stopped ({observed.outcome})")
+                if any(e.status == "completed" and e.name != "read" for e in observed.tool_events):
+                    hold("RUNTIME_PERMISSION_MODEL", "unexpected tool in planning session")
+            else:
+                verify_probe_turn(checkout, role, edit_path, observed)
             expected = dict(before_probe)
             if role == "implement":
                 expected[edit_path] = digest(b"probe\n")
@@ -925,17 +976,21 @@ def probe_runtime(config, maintained_repository):
         for session_id in sessions:
             interrupt_and_reconcile(client, session_id=session_id, wait_seconds=runtime["limits"]["quiescence_seconds"])
         ensure_quiet(client, sessions, runtime["limits"]["quiescence_seconds"])
-        verify_runtime_writers(record, profile=runtime["profile"])
+        _scratch_writers(record, runtime, interrupted)
         checks[boundary] = "pass"
         boundary = "export"
         for session_id in sessions:
+            if advice:
+                # The correlated turn is already retained. A full export can exceed one HTTP page.
+                exported_sessions.add(session_id)
+                continue
             exported = export_session(client, session_id)
             if not exported:
                 hold("RUNTIME_EXPORT_INCOMPLETE", "native session export is empty")
             write_once(root / "exports" / f"{session_id}.json", canonical(exported).encode())
             exported_sessions.add(session_id)
         checks[boundary] = "pass"
-        verify_runtime_writers(record, profile=runtime["profile"], close_idle=True)
+        _scratch_writers(record, runtime, interrupted, close_idle=True)
         attempt["runtime_exit"] = close_owned_runtime(process)
         attempt["profile_reconciled"] = True
         process = None
@@ -959,7 +1014,7 @@ def probe_runtime(config, maintained_repository):
                         attempt.setdefault("export_errors", {})[session_id] = str(exc)
             try:
                 ensure_quiet(process.client, sessions, runtime["limits"]["quiescence_seconds"])
-                verify_runtime_writers(record, profile=runtime["profile"], close_idle=True)
+                _scratch_writers(record, runtime, interrupted, close_idle=True)
                 attempt["runtime_exit"] = close_owned_runtime(process)
                 attempt["profile_reconciled"] = True
             except Exception as exc:
@@ -973,6 +1028,8 @@ def probe_runtime(config, maintained_repository):
                 attempt["runtime_exit"] = process.popen.poll()
         attempt.update(boundary=boundary, finished_at=time.time())
         write_once(root / "attempt.json", canonical(attempt).encode())
+    if advice:
+        return observed.assistant_text, str(root)
     return dict(status="pass", checks=checks, diagnostics=str(root))
 
 

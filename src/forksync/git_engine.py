@@ -18,6 +18,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -575,6 +576,7 @@ def _invoke(
     timeout: int = GIT_TIMEOUT_SECONDS,
     max_stdout_bytes: int = MAX_GIT_STDOUT_BYTES,
     input_bytes: bytes | None = None,
+    scratch_objects: Path | None = None,
 ) -> GitResult:
     if not isinstance(arguments, (list, tuple)) or not arguments:
         _git_security("Git invocation requires explicit non-empty argv", "GIT_ARGUMENT_INVALID")
@@ -591,11 +593,14 @@ def _invoke(
         *_config_arguments(layout),
         *argv,
     ]
+    environment = _controller_environment(layout)
+    if scratch_objects is not None:
+        environment["GIT_OBJECT_DIRECTORY"] = str(scratch_objects)
     try:
         completed = subprocess.run(
             command,
             cwd=layout.checkout,
-            env=_controller_environment(layout),
+            env=environment,
             input=input_bytes,
             stdin=subprocess.DEVNULL if input_bytes is None else None,
             capture_output=True,
@@ -1109,6 +1114,23 @@ class GitRepository:
         if require_clean and not observation.clean:
             _git_hold("repository workspace is not clean", "GIT_WORKSPACE_DIRTY", next_action="preserve or remove unknown work before retrying")
         return observation
+
+    def preview_conflicts(self, upstream: str, endpoint: str, fork: str) -> tuple[bytes, ...]:
+        """Use the draft merge strategy without leaving preview objects in the fork."""
+        for commit in (upstream, endpoint, fork):
+            _require_oid(commit, label="preview commit")
+        with tempfile.TemporaryDirectory() as temporary:
+            objects = Path(temporary).resolve()
+            (objects / "info").mkdir()
+            source = os.fsencode(self.layout.common_dir / "objects")
+            if b"\n" in source:
+                raise ValueError("unsupported newline in Git object directory")
+            (objects / "info" / "alternates").write_bytes(source + b"\n")
+            result = _invoke(self.layout, [
+                "merge-tree", "--write-tree", "--messages", "-z",
+                f"--merge-base={upstream}", endpoint, fork,
+            ], allowed=(0, 1), scratch_objects=objects)
+            return parse_merge_tree_output(result.stdout, result.returncode).conflicted_paths
 
     def prepare_draft(self, lock: Any, authority: OperationAuthority) -> DraftResult:
         self.verify_admission(lock, authority, require_clean=True)

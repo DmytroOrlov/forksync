@@ -4,11 +4,18 @@ ForkSync aims to make maintenance of software forks
 economically practical through adaptive upstream integration
 and model-assisted engineering.
 
-The practical goal is to keep customized OpenCode current with useful modern
-upstream architecture while retaining the full fork contract and independent
-acceptance. Use the approved directed path for real updates. The [proposed outer
-loop for endpoint selection](docs/endpoint-selection/README.md) addresses
-architectural replacements and wasted intermediate integration.
+Keep the customized fork advancing through upstream changes with its full
+contract preserved and independently accepted. Use [endpoint advice](docs/endpoint-selection/README.md) to compare the
+work required now with the risk of doing it twice.
+
+## Compare endpoints before an update
+
+From a clean maintenance clone, run `forksync directed recommend --target "$target"`
+with the wanted upstream commit available locally. The prototype previews
+merges and asks OpenCode for one recommendation. Add `--evidence-only` to
+inspect the Git comparisons without a model. Both modes leave the fork branch
+and destination unchanged. See the [OpenCode trial](specs/001-directed-maintenance/quickstart.md#try-endpoint-advice)
+for a reproducible example.
 
 ## First update
 
@@ -45,7 +52,7 @@ ForkSync [rechecks process information and waits for short-lived commands](specs
 - [Living product and design baseline](docs/v0.2-design.md) describes the active two-loop design.
 - [Active directed-maintenance specification](specs/001-directed-maintenance/spec.md) covers operator-approved endpoints and delivery.
 - [Operator quickstart](specs/001-directed-maintenance/quickstart.md) covers the installed CLI, new product baselines and recovery.
-- [Proposed endpoint selection](docs/endpoint-selection/README.md) covers the read-only collector, model decision, historical architecture changes and corner cases. Both the historical report and the frozen history corpus are linked there. This is a design proposal and has no new executable workflow.
+- [Endpoint advice and outer-loop design](docs/endpoint-selection/README.md) covers the read-only collector, model decision, historical architecture changes and corner cases. Both the historical report and the frozen history corpus are linked there. The operator still selects E.
 
 For a substantial new update, start with the actual current fork and the
 wanted modern target. An earlier endpoint needs a demonstrated feasibility

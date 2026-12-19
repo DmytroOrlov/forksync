@@ -1,6 +1,31 @@
 # Selecting useful upstream endpoints
 
-Design proposal and research record, 2026-12-19. The [living v0.2 design](../v0.2-design.md), [Constitution](../../.specify/memory/constitution.md) and [active specification](../../specs/001-directed-maintenance/spec.md) remain authoritative. FR-001 currently requires operator selection of the target and endpoint. This publication introduces no new CLI command or automatic endpoint selection.
+Prototype, design proposal and research record, 2026-12-19. The [living v0.2 design](../v0.2-design.md), [Constitution](../../.specify/memory/constitution.md) and [active specification](../../specs/001-directed-maintenance/spec.md) remain authoritative. FR-001 currently requires operator selection of the target and endpoint. The optional `directed recommend` command gives advice before admission. The operator decides whether to proceed.
+
+## Test the first prototype
+
+Follow the [operator trial](../../specs/001-directed-maintenance/quickstart.md#try-endpoint-advice) or run `forksync directed recommend --target "$target"` from the clean fork clone. Add `--candidate "$earlier"` to preview a particular earlier alternative. The candidate list does not limit what the model can propose.
+
+A good answer explains which obligations can ship together now, what the next step would leave intact, what would have to be redone and why another full acceptance would be worthwhile. Compare these two decisions.
+
+- Two independently useful changes belong to different surviving owners. An earlier endpoint that closes the first set of obligations can reduce simultaneous implementation and review risk. Do the remaining work against the accepted result.
+- Work at the easier endpoint would adapt a legacy owner that disappears in the visible range. Cross the replacement and necessary migration corrections first. Split work into focused slices inside that endpoint. If a second independent migration follows, consider stopping before it. If the second migration replaces the very same behavior yet again, compare going straight through both.
+
+### What the command measures
+
+Python pins F0 at the clean branch tip, U0 at its verified common base with T, and uses T as the entire visible horizon. It scans first-parent integration steps descended from U0, counting imported history separately. It measures T, explicit alternatives, up to eight recent product releases confirmed by two version changes and the changelog, boundaries before peak deletions or overlap, and a possible split across fork paths. This last preview minimizes the larger set of touched fork paths on either side, preferring fewer shared paths on ties. A split requires paths unique to both sides. The preview heuristic supplies candidates only.
+
+| Measure | Interpretation |
+|---|---|
+| `overlap` / `conflicts` | Net upstream changes to fork paths / actual conflict paths from a three-way Git merge in temporary object storage. |
+| `deleted` / `gone-later` | Fork paths removed by E / exposed paths removed in the net E-to-T comparison. Inspect rename and replacement evidence. |
+| `changed-again` | Current overlap or conflict paths and their detected successors touched again between E and T. Changes can be compatible. |
+| `deferred` | Fork paths outside the initial overlap that change in the remaining net diff. |
+| Owner hits now / later | Exact tracked paths recognized in the owner column under headings in F0's `docs/fork/seams.md`. This can expose a changed dependency even without a conflict. Abbreviated paths, wildcards and indirect dependencies require judgment. |
+
+The model receives the measured comparisons and selected timeline highlights. It can read the complete integrated timeline, per-step path changes, tracked authorities, fork patch and focused upstream diff in a separate scratch directory. The compact initial view can sample events. Git output limits still apply. The prototype does not expose arbitrary Git or shell access, every source blob, unmerged PRs or a separate future H. It can miss a replacement in a different package. The longer-term design below describes broader evidence access.
+
+The model returns a step with a reason, work now, later work and supporting steps, or names a blocker. The controller resolves the steps against the pinned history, verifies ancestry and rechecks the checkout. It previews a newly proposed step even if absent from the initial table. It cannot verify the truth of semantic claims. No hold, recommendation or successful preview establishes acceptance.
 
 ## Product outcome
 
@@ -18,7 +43,7 @@ Keep the two existing maintenance loops. Add read-only recommendation before the
 4. Execute the existing directed batch with the authorized E and T. IMPLEMENT can split engineering into slices at that same E and retain useful work. Final delivery continues to require complete validation and independent ACCEPT under the approved policy.
 5. Confirm the delivered pair and writer shutdown. If there is more wanted upstream work, plan from the new accepted pair toward the same T. Start another authorized batch only after the accepted pair is established. A HOLD, partial checkpoint or failed validation cannot advance the baseline. Report the remaining blocker and preserve the existing recovery/retirement options. Do not spend effort rescuing a run for its own sake.
 
-The first implementation should recommend one endpoint without mutating the repository. Continuing across accepted batches can reuse the same procedure once a real wanted update demonstrates product value. No additional agent hierarchy, persistent architecture database, scoring engine or per-commit engineering queue is needed.
+The first implementation recommends one endpoint without changing refs, the index or tracked files. Continuing across accepted batches can reuse the same procedure once a real wanted update demonstrates product value. No additional agent hierarchy, persistent architecture database, scoring engine or per-commit engineering queue is needed.
 
 ### Python supplies mechanical facts
 
@@ -70,11 +95,11 @@ ForkSync should mechanically discover d856110 as a candidate even without knowin
 
 Unresolved engineering concerns include TLS trust on Rust native and WASM boundaries, model-pair and telemetry behavior on new UI/API owners, recovery semantics on the new execution lifecycle, and a complete native validation recipe on replacement test owners. Upstream equivalents require positive and negative witnesses. Any recipe evolution must follow the frozen policy and existing approval rules. A genuinely new validation authority requires operator approval. Neither a successful upstream build nor a release proves the fork contract.
 
-## Implementation evidence and next step
+## Evidence and remaining evaluation
 
-The current selected-endpoint machinery verifies the operator's interval. The interactive --target path uses E = T. Existing feasibility evidence concerns the chosen endpoint. There is no complete range collector or model-driven candidate recommendation yet.
+A local reconstruction replayed all 1,816 first-parent subjects in order with the six historical release edits to both manifests and the changelog. It used synthetic trees and fresh commit IDs. The prototype found all six release positions including step 1446. Its initial view included the preceding migration correction and the later picker and wake-state changes. This checks discovery. Conflict counts on that reconstruction have no predictive value for the real fork.
 
-A small read-only collector and one recommendation are the next useful implementation. Exercise them on frozen history prefixes as well as the newly pinned real product target. Keep retrospective answers hidden from the model. Use the following cases to distinguish useful discovery from excessive caution.
+The [public CLI tests](../../tests/directed/test_recommend.py) exercise disposable real Git histories and a scripted planning session. A prospective human trial is still required to judge the real recommendation. Keep retrospective answers hidden from the model. Check the following cases.
 
 - V1 to V2 with a later beta reset and a CLI compatibility bridge. A merged replacement differs from an announced plan.
 - A short-lived navigation experiment and an intermediate API superseded much later. Avoid repeated adaptation when both changes are visible. Permit an earlier independently valuable update.
@@ -86,7 +111,7 @@ A small read-only collector and one recommendation are the next useful implement
 
 For replay, use exact historical visible heads and corresponding fork authority where reconstructible. Exclude later commit IDs, current ref state, archive labels and research summaries from model input. Record missing historic context and distinguish topology tests from predictive tests. Compare target-first choice with direct T and fixed-size batching using whole-contract validity, redundant adaptations and validation passes, accepted progress, actual effort and operator interventions. No benchmark or metric is a prerequisite for an independently useful product update.
 
-The observed release extraction is sufficient to justify a prototype. No live selector recommendation, prospective historical replay, successful Rune build, substantial modern fork ACCEPT, or AA-based capacity estimate has been established. Code and working prompts are outside this publication.
+The [planning instruction](../../src/forksync/directed/instructions/recommend.md) is packaged with ForkSync. A live model recommendation, a successful Rune build, a substantial modern fork ACCEPT and model capacity estimates remain unverified.
 
 ## Research materials
 
