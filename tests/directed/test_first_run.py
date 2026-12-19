@@ -439,6 +439,94 @@ sys.stdin.buffer.read()
                 self.assertIsNone(journal.local_get("measurement"))
                 self.assertIsNone(journal.local_get("evidence"))
 
+    def test_evidence_only_red_retry_with_touched_content_identical_file(self):
+        for legacy, outcome in ((False, "accept"), (True, "accept"), (True, "reject"),
+                                (True, "dirty"), (True, "altered evidence")):
+            with self.subTest(legacy=legacy, outcome=outcome), DirectedFixture(conflict=False) as f:
+                f.write_profile(failures=[CASE_IDENTITIES[0]])
+                def repair(state):
+                    self.assertEqual(state["latest_validation"]["exit_code"], 1)
+                    f.write_profile()
+                    result, changes = implement(state)
+                    result["summary"] = "Focused failed lane passed; same tree can be independently reviewed."
+                    return result, changes
+
+                def touch_during_focused_check():
+                    if len(f.native.calls) != 3:
+                        return
+                    path = f.repository.path / "feature.txt"
+                    stat = path.stat()
+                    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+                    sid = f.native.calls[-1]["sessionID"]
+                    f.native.history[sid][-2]["content"].append(dict(
+                        type="tool", id="focused-check", name="shell", state=dict(
+                            status="completed", input={"command": "fixture-test failed-lane"},
+                            metadata={"exit": 0}, output="affected lane passed")))
+
+                def retry_review(state):
+                    self.assertEqual(state["review_purpose"], "readiness")
+                    self.assertEqual(state["budget"]["validation_runs"], 1)
+                    self.assertIsNotNone(state["validation_retry"])
+                    witness = json.loads(Path(state["history"]).read_text())[-1]
+                    if legacy:
+                        self.assertEqual(witness["reconciliation"]["blocker"]["code"], "GIT_ASSIGNMENT_EMPTY")
+                        self.assertEqual(witness["reconciliation"]["original_status"], "incomplete")
+                    if outcome == "reject":
+                        return review(state, verdict="hold", missing_evidence=["Retry lacks decisive evidence"])
+                    return readiness(state)
+
+                f.native.after_post = touch_during_focused_check
+                f.native.steps.extend([implement, readiness, repair, retry_review, review])
+                observe = GitRepository.observe
+
+                def old_observer(repository):
+                    result = observe(repository)
+                    return replace(result, worktree_matches_index=repository.run(
+                        ["diff-files", "--quiet", "--"], allowed=(0, 1)).returncode == 0)
+
+                if legacy:
+                    with patch.object(GitRepository, "observe", old_observer):
+                        code, held, _ = self.run_target(f)
+                    self.assertEqual((code, held["blocker"]["code"]), (3, "GIT_ASSIGNMENT_EMPTY"))
+                    self.assertEqual(len(f.native.calls), 3)
+                    old_turn = f.batch()["details"]["turns"][-1]
+                    self.assertEqual(old_turn["status"], "incomplete")
+                    # An operator may publish the retained branch while held.
+                    f.repository.git("update-ref", "refs/remotes/origin/retained", held["current_checkpoint"]["commit"])
+                    if outcome == "dirty":
+                        f.repository.write("feature.txt", b"unknown edit\n")
+                    elif outcome == "altered evidence":
+                        Path(old_turn["focused_commands"]["path"]).write_text("{}")
+                    code, result, _ = run_cli(["resume", "--run-id", held["batch_id"]], cwd=f.repository.path)
+                    recovered = f.batch()["details"]["turns"][2]
+                    if outcome in {"dirty", "altered evidence"}:
+                        expected = "GIT_WORKSPACE_DIRTY" if outcome == "dirty" else "DIRECTED_EVIDENCE_CHANGED"
+                        self.assertEqual((code, result["blocker"]["code"]), (3, expected))
+                        self.assertEqual(len(f.native.calls), 3)
+                        self.assertEqual(recovered["status"], "incomplete")
+                        self.assertEqual(result["consumption"]["validation_runs"], 1)
+                        continue
+                    self.assertEqual(recovered["reconciliation"]["original_status"], "incomplete")
+                    self.assertEqual(recovered["effect_id"], old_turn["effect_id"])
+                    self.assertEqual(recovered["focused_commands"], old_turn["focused_commands"])
+                    self.assertEqual(recovered["report"], old_turn["report"])
+                    if outcome == "reject":
+                        self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_ACCEPT_HOLD"))
+                        self.assertEqual(len(f.native.calls), 4)
+                        self.assertEqual(result["consumption"]["validation_runs"], 1)
+                        self.assertEqual(f.repository.ref_value("refs/heads/forksync/first-10"), f.f0)
+                        continue
+                else:
+                    code, result, _ = self.run_target(f)
+
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result["consumption"]["validation_runs"], 2)
+                self.assertEqual(result["consumption"]["turns"], 5)
+                self.assertEqual(len(f.native.calls), 5)
+                self.assertEqual([turn["purpose"] for turn in f.batch()["details"]["turns"]],
+                                 ["implement", "readiness", "implement", "readiness", "final"])
+                self.assertEqual(result["validation_qualification"]["exit_code"], 0)
+
     def test_red_profile_routes_to_focused_repair_and_controller_rechecks_once(self):
         for green_on_retry in (True, False):
             with self.subTest(green_on_retry=green_on_retry), DirectedFixture(conflict=False, skip=True) as f:

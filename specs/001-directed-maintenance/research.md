@@ -9,7 +9,7 @@ describe the evidence available at each observation, including prior HOLDs.
 
 | OpenCode trial | Recorded outcome |
 |---|---|
-| [6,790 commits to `ac31884`](#ac31884-finding-id-hold-2026-12-19) | HOLD after two readiness reviews. A malformed finding reference blocked the next review. |
+| [6,790 commits to `ac31884`](#ac31884-finding-id-hold-2026-12-19) | [Resumed](#ac31884-resumed-stat-only-hold-2026-12-19), three complete red profiles, retained new candidate; stale Git stat metadata blocked a valid evidence-only turn. |
 | [Modern target `43c6f6d`](#modern-target-trial-terminal-idle-with-running-job-2026-12-19) | The terminal session still had a running job. See [stop reconciliation](#modern-target-follow-up-stop-and-resume-2026-12-19). |
 | [Sixteen commits to `0440877`](#sixteen-commit-product-baseline-trial-2026-12-18) | HOLD after two complete red profiles. |
 | [Ten commits to `2a8604c`](#accepted-ten-commit-update-2026-12-18) | Independent acceptance in 47m03s after one green full profile. [An earlier attempt](#ten-commit-trial-outcome-2026-12-18) held on a different fork baseline. |
@@ -965,3 +965,80 @@ response through validation and promotion. It does not exercise two review
 rounds reusing the same local IDs. The [subsequent regression and short
 references](plan.md#finding-reference-follow-up) cover that case in a
 disposable repository. The original live HOLD remains a separate observation.
+
+## ac31884 resumed stat-only HOLD (2026-12-19)
+
+The same batch resumed on ForkSync `56e9843b`; IMPLEMENT cited all eleven
+findings with valid identities. Three complete controller-owned validations
+ran, with cleanup reconciled. All three exited 1. The new shaped checkpoint
+[`f1c5c1e8`](https://github.com/DmytroOrlov/opencode/commit/f1c5c1e8c9632129f584230718191eba0c0cfcc3)
+has sole parent `ac31884`; relative to the previous HOLD, only six added
+lines in `packages/server/src/fetch.ts` differ.
+
+| Native receipt | Candidate | Seconds | Red lanes |
+|---|---|---:|---|
+| `06a527a2` | `cba3ca9b` | 1259.2 | client, tui |
+| `66e43e30` | `cba3ca9b` | 1430.5 | core, server, cli-rs-machines-deep |
+| `b991a2f9` | `f1c5c1e8` | 1324.4 | sdk, tui |
+
+The second red profile led to a fork-specific server TLS verification fix;
+the server lane passed in the third profile. Evidence-only IMPLEMENT turn
+22 (`7520c5ad5a3a49d39656fa96bcc65796`) recorded focused SDK/TUI outcomes
+and requested the existing same-tree retry. It returned
+`ready_for_acceptance`, no blockers, and all eleven addressed findings.
+Raw focused evidence shows SDK 27/27 and 59/59 green and the TUI home file
+17/17 green, but both full TUI focused runs in turn 22 had one failure
+each. The report's additional 1902/1902 full TUI pass was actually in
+turn 18, on the earlier candidate `cba3ca9b`. The current reviewer must
+not treat that pass as fresh evidence on `f1c5c1e8`. The shell pipelines
+also returned zero despite failing child tests; retained test output and
+the receipt, not shell status alone, establish outcomes. A focused pass
+does not establish full-profile acceptance or prove failures are upstream.
+
+The terminal prompt effect recorded identical before/after branch, HEAD,
+tree, index identity, empty porcelain status and no content changes or
+operation markers. The sole difference was
+`worktree_matches_index: true → false`. With optional locks disabled,
+`git status` sees identical content after an in-memory stat refresh while
+the separate `git diff-files --quiet` can return 1 because that refresh was
+not persisted. A disposable touched-but-identical file reproduces the
+contradiction; the controller wrongly attempted assignment attribution and
+raised `GIT_ASSIGNMENT_EMPTY`. The later collected Git probes were clean.
+
+The correction uses the worktree column of the same porcelain observation,
+without writing the index. A narrowly scoped resume path reconciles the
+completed evidence-only turn when the exact clean candidate, completed
+effect, report, focused evidence and red validation receipt still match.
+It retains the original incomplete classification and blocker as
+reconciliation metadata, does not resend IMPLEMENT, and invokes the
+ordinary same-tree retry gate and independent readiness review.
+Dirty work, tampered evidence, a rejected readiness review or a consumed
+retry cannot authorize validation or promotion. No test coverage or full
+profile acceptance obligation is removed.
+
+At this HOLD the journal recorded 19,388.5 active seconds, 22 turns, 14
+checkpoints, three validations, 11 findings awaiting final closure and
+no pending effect. Source and destination remained at `61ff932d`.
+The three validations accounted for 4,014.1 seconds of the 6,181.0-second
+resume (65%); CLI-RS machines deep alone consumed 558–635 seconds per
+profile. These measurements support targeted engineering checks and
+cache work, not removing mandatory lanes from final validation.
+One same-tree retry remains on the new candidate. Final ACCEPT and
+promotion are still unobserved.
+
+**Provenance:** Incremental archive SHA256
+`d52ae4ae323a68b4bc0b0b46552a02322d3a267bc390d7c165df2b8f6a531add`;
+90 manifest entries verified, 63 new verified references and 123
+references to the preceding verified bundle. The journal and checkout
+were stable during collection. The [Git regression](../../tests/git/test_draft_engine.py)
+and [directed recovery regression](../../tests/directed/test_first_run.py)
+use disposable repositories, not the live macOS runtime.
+
+**Verification:** The targeted Git and directed regressions pass, including
+recovery after a tracking-ref update, refusal of dirty work or changed
+evidence, and an independent readiness HOLD without another validation.
+The broader 107-test Linux fixture run had 101 successes, one existing
+skip and five failures/errors. All five reproduce at the unmodified
+`56e9843b` baseline in this environment (measurement subprocess, reboot
+and runtime/database observation); no live macOS qualification follows
+from this run.

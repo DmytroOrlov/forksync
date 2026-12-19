@@ -322,6 +322,8 @@ def build_invocation(controller, role, turn_id, binding):
         previous[turn["role"]] = report
         entry = {key: turn[key] for key in ("turn_id", "role", "purpose", "status", "request_hash")}
         entry.update(report=report, candidate=turn["candidate"])
+        if "reconciliation" in turn:
+            entry["reconciliation"] = turn["reconciliation"]
         if turn.get("focused_commands"):
             name = f"focused-{turn['turn_id']}.json"
             visible[name] = turn["focused_commands"]
@@ -522,7 +524,9 @@ def build_invocation(controller, role, turn_id, binding):
             coverage_guidance += (
                 "Review validation_retry against latest_validation and the exact focused commands in history. "
                 "Require a successful check of the affected behavior and a material reason to repeat. Explain "
-                "both in validation_assessment for PASS. Reject unrelated output or masked failures.\n"
+                "both in validation_assessment for PASS. Reject unrelated output or masked failures. "
+                "Use the retry witness's admission_checkpoint and actual test output, not a pass quoted "
+                "from an older candidate or a pipeline's successful shell exit.\n"
             )
     if role == "accept" and purpose != "readiness":
         if controller.review_before_validation:

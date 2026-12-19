@@ -55,6 +55,34 @@ class DraftEngineTests(unittest.TestCase):
             expected_head=self.fixture.fork,
         )
 
+    def test_observation_uses_content_not_stale_index_stat_cache(self) -> None:
+        checkout = self.fixture.repository
+        path = checkout.path / "clean.txt"
+        baseline = self.repository.observe()
+        self.assertTrue(baseline.clean)
+        index = checkout.path / ".git" / "index"
+        index_before = index.read_bytes()
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+        # Git can report a dirty stat cache even when porcelain reports no
+        # content changes. Observation must not write the index to fix it.
+        self.assertEqual(self.repository.run(["diff-files", "--quiet", "--"], allowed=(0, 1)).returncode, 1)
+        self.assertEqual(self.repository.observe().snapshot(), baseline.snapshot())
+        self.assertEqual(index.read_bytes(), index_before)
+
+        checkout.write("clean.txt", b"changed content\n")
+        dirty = self.repository.observe()
+        self.assertFalse(dirty.clean)
+        self.assertFalse(dirty.worktree_matches_index)
+        self.assertEqual(dirty.changed_paths, (b"clean.txt",))
+        checkout.git("add", "clean.txt")
+        staged = self.repository.observe()
+        self.assertFalse(staged.clean)
+        self.assertFalse(staged.index_matches_head)
+        self.assertTrue(staged.worktree_matches_index)
+        checkout.write("clean.txt", b"second change\n")
+        self.assertFalse(self.repository.observe().worktree_matches_index)
+
     def test_checkpoint_and_staging_recovery_do_not_walk_ignored_dependencies(self) -> None:
         from unittest.mock import patch
 

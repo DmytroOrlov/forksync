@@ -71,8 +71,9 @@ and [endpoint selection design](docs/endpoint-selection/README.md).
 The [trial index](specs/001-directed-maintenance/research.md#trial-index)
 distinguishes accepted updates, held checkpoints and disposable tests.
 The [ten-commit update](specs/001-directed-maintenance/research.md#accepted-ten-commit-update-2026-12-18)
-reached independent acceptance. The [6,790-commit update](specs/001-directed-maintenance/research.md#ac31884-finding-id-hold-2026-12-19)
-retained 13 checkpoints at HOLD before full validation. T031, SC-005 and
+reached independent acceptance. The [6,790-commit update](specs/001-directed-maintenance/research.md#ac31884-resumed-stat-only-hold-2026-12-19)
+resumed after its first HOLD and retained 14 checkpoints after three red
+full validations; final acceptance is still unobserved. T031, SC-005 and
 SC-006 remain open.
 
 ## Design history

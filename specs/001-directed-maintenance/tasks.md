@@ -263,6 +263,7 @@ Completed on disposable fixtures, with [verification limits](research.md#directe
 - [x] Recheck transient stop reads and report session, validation and lock activity through read-only status.
 - [x] Guard new work on [disk headroom](contracts/cli.md#local-disk-headroom) while allowing pending recovery and checkpoints.
 - [x] [Test](../../tests/directed/test_findings_loop.py) a rejected unknown finding, retained checkpoint, local tracking push after release and successful same-batch resume.
+- [x] Reproduce the [stat-only assignment HOLD](research.md#ac31884-resumed-stat-only-hold-2026-12-19); derive tracked-worktree status from one content-aware observation and reconcile an exact completed retry proposal without another IMPLEMENT turn.
 
 Open:
 

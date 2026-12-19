@@ -901,8 +901,16 @@ class GitRepository:
             ).returncode
             == 0
         )
-        worktree_matches = (
-            self.run(["diff-files", "--quiet", "--"], allowed=(0, 1)).returncode == 0
+        # Porcelain status refreshes cached stat data in memory and compares
+        # content. With GIT_OPTIONAL_LOCKS=0 that refresh is not persisted;
+        # a separate diff-files can therefore report a touched-but-identical
+        # file as changed. Use the worktree column of the same observation,
+        # retaining the distinction between staged, unstaged and untracked.
+        worktree_matches = all(
+            change.record_type in {b"?", b"!"}
+            or (change.record_type in {b"1", b"2"} and len(change.status) == 2
+                and change.status[1:] == b".")
+            for change in changes
         )
         index_bytes = self.run(
             ["ls-files", "--stage", "-z"], max_stdout_bytes=MAX_GIT_STDOUT_BYTES

@@ -1387,6 +1387,97 @@ class Controller:
         return ((self.authority.get("internal_config") or self.authority.get("repeat_from"))
                 and not self.config["validation"]["policy"]["allow_inherited_preexisting"])
 
+    def recover_stat_only_hold(self):
+        """Reconcile a completed evidence-only retry proposal misclassified by old Git observation."""
+        blocker = self.details.get("blocker") or {}
+        candidate = self.details.get("final_candidate")
+        receipt = self.details.get("last_validation")
+        turns = self.details["turns"]
+        if (self.batch["status"] != "hold" or blocker.get("code") != "GIT_ASSIGNMENT_EMPTY"
+                or blocker.get("message") != "assignment produced no workspace changes"
+                or blocker.get("stop_requested") or blocker.get("release", {}).get("work") != "stopped"
+                or not turns or not candidate or candidate != self.details["current_checkpoint"]
+                or not receipt or receipt["exit_code"] == 0 or not receipt["execution_complete"]
+                or not self.review_before_validation or not self.repair_red_validation()
+                or self.context_pending() or self.details.get("attributable_delta")):
+            return
+        turn = turns[-1]
+        result = turn.get("result") or {}
+        manifest = turn["manifest"]
+        if (turn["role"] != "implement" or turn["status"] != "incomplete"
+                or result.get("status") != "ready_for_acceptance" or result["knowledge_proposals"]
+                or manifest["checkpoint"] != candidate or manifest["validation"] != self.details["validation_ref"]
+                or manifest["authority_sha256"] != self.batch["authority_sha256"]
+                or manifest["binding"] != self.binding("implement") or not turn.get("focused_commands")):
+            return
+
+        effect = self.store.effect(turn["effect_id"])
+        if not effect:
+            hold("DIRECTED_UNKNOWN_WORK", "missing completed implementation effect")
+        intent, observed = effect["intent"], effect["observed"]
+        if (effect["batch_id"] != self.batch["batch_id"] or effect["kind"] != "prompt"
+                or effect["status"] != "completed" or not intent["sent"] or intent.get("interrupted")
+                or intent["writer_contract"] != "exclusive_checkout" or intent["anchor_commit"] != candidate["commit"]
+                or observed["turn_id"] != turn["turn_id"]
+                or any(turn[k] != v for k, v in intent["invocation"].items())
+                or any(turn[k] != v for k, v in intent["prompt"].items())
+                or any(observed[k] != turn[k] for k in ("export", "observation", "report"))
+                or intent.get("terminal_report") != turn["report"]):
+            hold("DIRECTED_UNKNOWN_WORK", "completed implementation evidence differs")
+
+        # The only permitted difference is the historical stale-stat flag.
+        # No content, stage, branch, commit or original authority may differ.
+        self.require_quiet()
+        authority = git_authority(self, self.details["work_branch"], candidate["commit"])
+        workspace = self.repository.verify_admission(self.lock, authority, require_clean=True)
+        snapshot = workspace.snapshot()
+        if (intent["before"] != snapshot
+                or intent["terminal_workspace"] != dict(snapshot, worktree_matches_index=False)):
+            return
+        self.check_commit(candidate)
+        check_locator(self.repository, turn["visible"])
+        for key in ("prompt", "report", "export", "observation", "focused_commands"):
+            read_evidence(turn[key])
+        observation = unique_json(read_evidence(turn["observation"]))
+        if (observation["outcome"] != "succeeded" or observation["identity"] != turn["actual_binding"]
+                or any(observation[k] != v for k, v in intent["prompt"].items())
+                or any(event["status"] not in {"completed", "error"} for event in observation["tool_events"])
+                or observation["assistant_text"].encode() != read_evidence(turn["report"])):
+            hold("DIRECTED_WRITER_UNRECONCILED", "completed turn cannot establish the recorded retry evidence")
+        focused = unique_json(read_evidence(turn["focused_commands"]))
+        if (focused["turn_id"] != turn["turn_id"] or focused["prompt_message_id"] != turn["prompt_message_id"]
+                or focused["admission_checkpoint"] != candidate
+                or focused["workspace_before_sha256"] != identity(snapshot)
+                or focused["workspace_terminal_sha256"] != identity(intent["terminal_workspace"])):
+            hold("DIRECTED_UNKNOWN_WORK", "focused evidence differs from the completed turn")
+        open_ids = {key for key, item in self.details["findings"].items() if item["status"] != "closed"}
+        blocking_ids = {key for key in open_ids if self.details["findings"][key]["payload"]["blocking"]}
+        if parse_result(observation["assistant_text"], intent["invocation"], open_ids,
+                        blocking_ids=blocking_ids) != result:
+            hold("DIRECTED_UNKNOWN_WORK", "completed implementation result differs")
+        self.unchanged_findings(blocking_ids)
+
+        # Keep the original effect, report, observation, focused commands and
+        # blocker. Only reconcile the controller's classification; the usual
+        # retry admission and independent readiness review still apply.
+        turn["status"] = "succeeded"
+        try:
+            self.revalidate_unchanged_candidate(turn, workspace)
+        except (ForksyncError, OSError, ValueError):
+            turn["status"] = "incomplete"
+            raise
+        turn["reconciliation"] = dict(original_status="incomplete", blocker=blocker,
+                                      terminal_workspace_sha256=identity(intent["terminal_workspace"]),
+                                      reconciled_workspace_sha256=identity(snapshot))
+        for finding_id in result["findings_addressed"]:
+            self.details["findings"][finding_id].update(status="addressed", addressed_by_turn_id=turn["turn_id"])
+        self.batch["next_operation"] = "accept"
+        self.batch["status"] = "active"
+        self.details["blocker"] = None
+        self.charge_time()
+        self.store.save(self.batch)
+        self.progress("Recovered completed evidence-only IMPLEMENT; independent retry review still required", permanent=True)
+
     def needs_readiness(self):
         # A red receipt remains visible during the independent retry decision.
         receipt = self.details.get("last_validation")
@@ -2015,8 +2106,10 @@ class Controller:
                     if pending is None or pending["kind"] != "prompt":
                         check_locator(self.repository, self.details["visible"])
                 if operation == "implement" and pending is None:
+                    self.recover_stat_only_hold()
+                if self.batch["next_operation"] == "implement" and pending is None:
                     self.recover_instruction_removal()
-                    operation = self.batch["next_operation"]
+                operation = self.batch["next_operation"]
                 if pending is None and operation in {"shape", "validation", "accept", "promotion"} and self.context_pending():
                     self.batch["next_operation"] = operation = "implement"
                     self.details["final_review"] = None
