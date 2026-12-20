@@ -5,12 +5,14 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 
 from ..git_engine import GitRepository
 from ..outcomes import ForksyncError
 from .config import DirectedConfig
 from .controller import _interrupt_event, _lock, drive_batch, init_batch, retire_batch, status
 from .native import probe_runtime
+from .telegram import notify_completion
 from .state import DirectedStore, hold, state_directory
 
 
@@ -70,11 +72,37 @@ def register(subparsers):
 
 
 def handle(args):
-    if args.directed_command in {"run", "resume", "recommend"}:
-        # Keep repeated signals harmless through lock release and JSON emission.
-        with _interrupt_event() as interrupted:
-            return _handle(args, interrupted)
-    return _handle(args)
+    from ..cli import _emit
+
+    notify = args.directed_command in {"run", "resume"}
+    started = time.monotonic()
+    payload = None
+    # These credentials belong to the operator's CLI, not subprocesses,
+    # the candidate recipe, or the selected model. Restore the caller's env.
+    telegram = {key: os.environ.pop(key) for key in ("TELEGRAM", "TELEGRAM_CHAT_ID")
+                if notify and key in os.environ}
+
+    def emit(value):
+        nonlocal payload
+        payload = value
+        return _emit(value, as_json=args.json)
+
+    try:
+        if args.directed_command in {"run", "resume", "recommend"}:
+            # Keep repeated signals harmless through lock release and JSON emission.
+            with _interrupt_event() as interrupted:
+                return _handle(args, interrupted, emit=emit)
+        return _handle(args, emit=emit)
+    finally:
+        if notify:
+            try:
+                # Lock-owning commands have returned or unwound. A delivery
+                # failure must never change the journal or CLI exit.
+                notify_completion(telegram, args.directed_command, payload,
+                                  run_id=getattr(args, "run_id", None),
+                                  elapsed=time.monotonic() - started)
+            finally:
+                os.environ.update(telegram)
 
 
 def _checkout(value):
@@ -91,8 +119,8 @@ def _checkout(value):
     return completed.stdout.strip()
 
 
-def _handle(args, interrupted=None):
-    from ..cli import _emit, _error_payload, _state_path, cmd_interrupt, check_legacy_effects
+def _handle(args, interrupted=None, *, emit):
+    from ..cli import _error_payload, _state_path, cmd_interrupt, check_legacy_effects
 
     name = args.directed_command
     command = f"directed {name}"
@@ -173,7 +201,7 @@ def _handle(args, interrupted=None):
                 print(f"Next: {payload['next_action']}", file=sys.stderr, flush=True)
             except (OSError, ValueError):
                 pass
-        return _emit(dict(payload, command=command, exit_code=code), as_json=args.json)
+        return emit(dict(payload, command=command, exit_code=code))
     except ForksyncError as exc:
         payload = _error_payload(command, exc)
         if payload["exit_code"] == 3:
@@ -183,7 +211,7 @@ def _handle(args, interrupted=None):
                 print(f"Next: {exc.next_action}", file=sys.stderr, flush=True)
             except (OSError, ValueError):
                 pass
-        return _emit(payload, as_json=args.json)
+        return emit(payload)
     except (OSError, ValueError, sqlite3.Error) as exc:
-        return _emit({"command": command, "status": "failed", "exit_code": 2,
-                      "detail": f"directed state or input could not be read ({type(exc).__name__})"}, as_json=args.json)
+        return emit({"command": command, "status": "failed", "exit_code": 2,
+                     "detail": f"directed state or input could not be read ({type(exc).__name__})"})
