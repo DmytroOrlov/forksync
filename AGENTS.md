@@ -1,6 +1,3 @@
-- Follow the active Constitution. Prefer the simplest complete working product path; retain necessary mechanical guarantees, not every historical enforcement mechanism. Do not expand or repeatedly repair scaffolding whose practical need has not been established.
-- Use meaningful domain names. Explain non-obvious values, composite types, critical invariants and persistence ordering. Avoid unnecessary abstractions.
-- Keep tests readable as behavioral scenarios. Preserve decisive guarantees; replace tests of retired implementation details instead of preserving their machinery.
-- Apply these principles within the task scope. Do not introduce enforcement tooling or unrelated refactors.
-- Treat upstream as the baseline. Migrate only the fork delta. Reuse documented evidence to preserve each comparable test's outcome and coverage. Never investigate, fix or delegate upstream defects or flakes. Report any remaining policy blocker with its evidence.
-- Start every agent-owned development command with both Telegram variables removed, including tests, manual CLI smoke checks and subprocesses. Use `env -u TELEGRAM -u TELEGRAM_CHAT_ID <command>` or unset both in the parent shell before launching children. Use dummy values only after replacing the notification transport.
+- Follow the [Constitution](.specify/memory/constitution.md). Keep each subtask tied to the requested outcome. If your approach creates new problems, try simplifying it first.
+- Test the original user scenario and required guarantees. Explain critical invariants and write ordering.
+- Run `unset TELEGRAM TELEGRAM_CHAT_ID` in each shell before any development command, including tests and CLI checks. Use dummy values only with a stubbed transport.
