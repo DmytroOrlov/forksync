@@ -162,6 +162,15 @@ printf 'Batch ID from directed status: ' && read -r batch_id &&
 forksync directed resume --run-id "${batch_id:?}"
 ```
 
+A terminal `provider.no-route` with no assistant or tool work and an unchanged
+workspace/Git state gets at most two automatic model-turn retries: immediately,
+then after 10 seconds. Each is a new correlated turn in the same role/session
+and counts toward the existing turn/time caps. No native validation is repeated
+by this recovery. If the model remains unavailable, HOLD reports
+`DIRECTED_MODEL_UNAVAILABLE`, the selected model, and the exact resume command.
+Resume once the model is available; changing models is optional. An uncertain
+prompt, partial work, other failure or operator stop is not automatically replayed.
+
 For `implementation cites unknown findings`, the controller retains the
 original report and rejects the claim. IDs must match the [dispatched set](contracts/operation-results.md#finding-identities)
 exactly. Leave the report, journal and finding statuses intact. See the

@@ -326,7 +326,7 @@ class SessionProtocolTests(unittest.TestCase):
             )
         messages[-1]["outcome"] = "failed"
         messages[1]["agent"] = ROLES["planning"]
-        outcome, _, _, _, _, text = _terminal_turn(
+        outcome, _, _, _, _, text, _ = _terminal_turn(
             messages,
             session_id="ses_fixture",
             prompt_message_id="msg_current",
@@ -369,7 +369,7 @@ class SessionProtocolTests(unittest.TestCase):
             },
             {"id": "msg_idle", "type": "idle", "outcome": "succeeded"},
         ]
-        outcome, _, _, _, tools, text = _terminal_turn(
+        outcome, _, _, _, tools, text, _ = _terminal_turn(
             messages,
             session_id="ses_fixture",
             prompt_message_id="msg_current",

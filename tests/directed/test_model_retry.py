@@ -1,0 +1,149 @@
+"""Only a terminal provider rejection before any work can dispatch again."""
+
+import unittest
+from unittest.mock import Mock, patch
+
+from forksync.directed import controller
+from forksync.directed.controller import Controller
+from forksync.outcomes import Hold
+from forksync.directed.state import read_evidence, unique_json
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
+
+
+def reject_first_prompts(fixture, count, *, error_type="provider.no-route", assistant=False,
+                         outcome="failed"):
+    def after_post():
+        if len(fixture.native.calls) <= count:
+            session = fixture.native.calls[-1]["sessionID"]
+            messages = fixture.native.history[session]
+            messages[-1].update(outcome=outcome, error={"type": error_type, "message": "Model unavailable"})
+            if not assistant:
+                del messages[-2]
+    fixture.native.after_post = after_post
+
+
+class DirectedModelRetry(unittest.TestCase):
+    def test_two_retries_then_success_preserves_same_role_and_candidate(self):
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            reject_first_prompts(fixture, 2)
+            fixture.native.steps.extend([
+                lambda _: None, lambda _: None,
+                lambda state: implement(state, changes={"feature.txt": b"resolved\n"}),
+                readiness, review,
+            ])
+            with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                code, result = fixture.command("run")
+            self.assertEqual(code, 0, result)
+            self.assertEqual([call.args[1] for call in wait.call_args_list], [0, 10])
+            turns = fixture.batch()["details"]["turns"]
+            self.assertEqual([t["status"] for t in turns[:3]], ["incomplete", "incomplete", "succeeded"])
+            self.assertEqual(len({t["session_id"] for t in turns[:3]}), 1)
+            self.assertEqual(len({t["prompt_message_id"] for t in turns[:3]}), 3)
+            self.assertTrue(all(t["manifest"]["checkpoint"] == turns[0]["manifest"]["checkpoint"]
+                                for t in turns[:3]))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            for turn in turns[:2]:
+                observation = unique_json(read_evidence(turn["observation"]))
+                self.assertEqual(observation["terminal_error_type"], "provider.no-route")
+                self.assertEqual(observation["assistant_message_ids"], [])
+
+    def test_persistent_unavailability_holds_with_exact_resume_hint(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            reject_first_prompts(fixture, 3)
+            fixture.native.steps.extend([lambda _: None] * 3)
+            with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                _, result = fixture.command("run")
+            self.assertEqual([call.args[1] for call in wait.call_args_list], [0, 10])
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_MODEL_UNAVAILABLE")
+            self.assertIn("provider.no-route", result["blocker"]["message"])
+            self.assertIn("forksync directed resume --run-id " + result["batch_id"], result["next_action"])
+            self.assertEqual(result["blocker"]["release"]["work"], "stopped")
+            self.assertIsNone(result["pending_effect"])
+            self.assertEqual(len(fixture.native.calls), 3)
+            self.assertEqual(fixture.destination(), fixture.f0)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+            fixture.native.steps.extend([readiness, review])
+            code, resumed = fixture.command("resume")
+            self.assertEqual(code, 0, resumed)
+
+    def test_other_errors_partial_assistant_and_interrupt_do_not_retry(self):
+        for kwargs in ({"error_type": "provider.rate-limit"}, {"assistant": True}, {"outcome": "interrupted"}):
+            with self.subTest(**kwargs), DirectedFixture(conflict=False, skip=True) as fixture:
+                self.assertEqual(fixture.command("init")[0], 1)
+                reject_first_prompts(fixture, 1, **kwargs)
+                fixture.native.steps.append(lambda _: None)
+                with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                    _, result = fixture.command("run")
+                wait.assert_not_called()
+                self.assertEqual(result["blocker"]["code"], "DIRECTED_TURN_INCOMPLETE")
+                self.assertEqual(len(fixture.native.calls), 1)
+
+    def test_export_mismatch_does_not_retry(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            reject_first_prompts(fixture, 1)
+            fixture.native.steps.append(lambda _: None)
+
+            def alter_error():
+                session = fixture.native.calls[-1]["sessionID"]
+                fixture.native.history[session][-1]["error"]["type"] = "provider.other"
+
+            fixture.native.after_export = alter_error
+            with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                _, result = fixture.command("run")
+            wait.assert_not_called()
+            self.assertEqual(result["blocker"]["code"], "AUTH_ATTRIBUTION_AMBIGUOUS")
+            self.assertEqual(len(fixture.native.calls), 1)
+
+    def test_retry_delay_is_interruptible_and_checks_turn_budget(self):
+        fake = Mock()
+        seconds = 0.0
+
+        def sleep(delay):
+            nonlocal seconds
+            seconds += delay
+
+        with patch.object(controller.time, "monotonic", lambda: seconds), \
+                patch.object(controller.time, "sleep", sleep):
+            Controller.wait_model_retry(fake, 0)
+            self.assertEqual(seconds, 0)
+            Controller.wait_model_retry(fake, 10)
+            self.assertAlmostEqual(seconds, 10)
+            fake.budget.assert_called_with("turns")
+
+            def interrupted():
+                if seconds >= 10.4:
+                    raise Hold("stopped", code="DIRECTED_INTERRUPTED", stage="directed")
+
+            fake.check_stop.side_effect = interrupted
+            with self.assertRaises(Hold) as stopped:
+                Controller.wait_model_retry(fake, 10)
+            self.assertEqual(stopped.exception.code, "DIRECTED_INTERRUPTED")
+            self.assertLess(seconds, 11)
+
+    def test_retry_respects_exhausted_turn_cap(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.config["limits"]["max_model_turns"] = 1
+            fixture.write_config()
+            self.assertEqual(fixture.command("init")[0], 1)
+            reject_first_prompts(fixture, 1)
+            fixture.native.steps.append(lambda _: None)
+            _, result = fixture.command("run")
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_BUDGET_EXHAUSTED")
+            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(result["consumption"]["turns"], 1)
+            self.assertIsNone(result["pending_effect"])
+
+    def test_workspace_edit_prevents_retry_even_without_assistant_message(self):
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            reject_first_prompts(fixture, 1)
+            fixture.native.steps.append(lambda _: (None, {"feature.txt": b"partial work\n"}))
+            with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                _, result = fixture.command("run")
+            wait.assert_not_called()
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_TURN_INCOMPLETE")
+            self.assertEqual(len(fixture.native.calls), 1)
+            self.assertEqual(fixture.destination(), fixture.f0)

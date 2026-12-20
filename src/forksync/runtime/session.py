@@ -421,6 +421,7 @@ class TurnObservation:
     assistant_text: str
     admission: dict[str, Any]
     quiescence: Quiescence
+    terminal_error_type: str | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -440,6 +441,7 @@ class TurnObservation:
             "assistant_text": self.assistant_text,
             "admission": self.admission,
             "quiescence": self.quiescence.as_dict(),
+            **({"terminal_error_type": self.terminal_error_type} if self.terminal_error_type else {}),
         }
 
 
@@ -534,7 +536,7 @@ def _terminal_turn(
     attempt_id: str,
     request_hash: str,
     expected_identity: Mapping[str, str],
-) -> tuple[str, str, tuple[str, ...], dict[str, str], tuple[ToolEvent, ...]]:
+) -> tuple[str, str, tuple[str, ...], dict[str, str], tuple[ToolEvent, ...], str, str | None]:
     current_index: int | None = None
     current: dict[str, Any] | None = None
     for index, message in enumerate(messages):
@@ -678,6 +680,8 @@ def _terminal_turn(
     failed = outcome != "succeeded" or any(
         assistant.get("error") is not None for assistant in assistants
     )
+    error = idle.get("error")
+    error_type = error.get("type") if outcome == "failed" and isinstance(error, dict) else None
     return (
         "failed" if failed else "succeeded",
         idle_id,
@@ -685,6 +689,7 @@ def _terminal_turn(
         identity or {},
         tuple(tool_events),
         "\n".join(assistant_texts),
+        error_type if isinstance(error_type, str) else None,
     )
 
 
@@ -1001,6 +1006,7 @@ def observe_turn(
         identity,
         tool_events,
         assistant_text,
+        terminal_error_type,
     ) = _terminal_turn(
         messages,
         session_id=dispatch.session_id,
@@ -1034,6 +1040,7 @@ def observe_turn(
         assistant_text=assistant_text,
         admission=dispatch.as_dict(),
         quiescence=quiescence,
+        terminal_error_type=terminal_error_type,
     )
 
 
@@ -1252,13 +1259,13 @@ def verify_export(exported, observation):
     """Correlate the original export with the independently observed terminal turn."""
     if exported.get("info", {}).get("id") != observation.session_id:
         raise Hold("export session differs", code="AUTH_CURRENT_TURN_MISSING", stage="session")
-    outcome, idle, assistants, identity, _, report = _terminal_turn(
+    outcome, idle, assistants, identity, _, report, error_type = _terminal_turn(
         exported["messages"], session_id=observation.session_id,
         prompt_message_id=observation.prompt_message_id, attempt_id=observation.attempt_id,
         request_hash=observation.request_hash, expected_identity=observation.identity)
-    if (outcome, idle, assistants, identity, report) != (
+    if (outcome, idle, assistants, identity, report, error_type) != (
             observation.outcome, observation.idle_message_id, observation.assistant_message_ids,
-            observation.identity, observation.assistant_text):
+            observation.identity, observation.assistant_text, observation.terminal_error_type):
         raise Hold("export differs from terminal turn", code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
 
 
