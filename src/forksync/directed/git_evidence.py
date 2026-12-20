@@ -39,16 +39,40 @@ def git_evidence(repo, pins, seams):
     fork_delta = [p for p in base.keys() | fork.keys() if base.get(p) != fork.get(p)]
     candidate_delta = [p for p in endpoint.keys() | current.keys() if endpoint.get(p) != current.get(p)]
 
+    # An automatic merge can still change a fork obligation on a shared path.
+    overlap = {p for p in fork_delta if base.get(p) != endpoint.get(p)}
+
     def identities(path):
         return [tree[path].split()[-1].decode() if path in tree else None
                 for tree in (base, fork, endpoint, current)]
 
+    def topic_rows():
+        # Give each topic a turn before a large early topic can fill the view.
+        # Within a topic, lead with missing paths and upstream changes.
+        def rank(p):
+            return p in current, base.get(p) == endpoint.get(p), p
+
+        rows = [(index, topic, p) for topic, paths in owners.items()
+                for index, p in enumerate(sorted(paths, key=rank))]
+        for _, topic, path in sorted(rows, key=lambda row: row[0]):
+            yield [topic, path, identities(path)]
+
     def check(path):
+        # Notes inside a specs directory still compete as ordinary fork changes.
+        if path.lower().endswith((".md", ".mdx", ".rst")):
+            return False
         return bool(re.search(r"(^|[./_-])(tests?|specs?)([./_-]|$)", path, re.I))
+
+    def fork_rank(path):
+        is_check = check(path)
+        missing_check = is_check and path in fork and path not in current
+        return not missing_check, path not in overlap, not is_check, path in endpoint, path
 
     # Reserve space independently so large upstream changes cannot crowd out old checks.
     lines = [canonical(pins),
              "Path rows end in object IDs [U0,F0,E,C], null means absent. Names are hints only.",
+             "See frozen fork-seams.md for omitted topic paths. Row order does not set scope.",
+             "E -> C favors paths not already shown in U0 -> F0. Check all four columns.",
              "Substitute pinned commits and quote literal paths. Full inventory and exact hunks:",
              "git ls-tree -r F0",
              "git --literal-pathspecs show 'F0:path'",
@@ -58,23 +82,33 @@ def git_evidence(repo, pins, seams):
 
     def section(title, rows, limit):
         lines.append(title)
+        shown = set()
         omitted = 0
         for row in rows:
             line = canonical(row)
             if len(line) + 1 <= limit:
                 lines.append(line)
+                shown.add(row[-2])  # Each row ends with a path and its data.
                 limit -= len(line) + 1
             else:
                 omitted += 1
         lines.append(f"Omitted rows: {omitted}")
+        return shown
 
     section("U0 -> E directories [path, [added, removed, modified]]",
             concentrations(base, endpoint), 4096)
-    section("F0 topics [topic, path, IDs]",
-            ([topic, p, identities(p)] for topic, paths in owners.items() for p in paths), 16384)
+    section("F0 topics [topic, path, IDs]", topic_rows(), 16384)
     # Include private additions even if upstream never had a path to delete.
-    fork_delta.sort(key=lambda p: (not check(p), p not in fork or p in current, p in endpoint, p))
-    section("U0 -> F0 fork changes [path, IDs]", ([p, identities(p)] for p in fork_delta), 24576)
-    candidate_delta.sort(key=lambda p: (p.rpartition("/")[2] != "AGENTS.md", not check(p), p))
+    fork_delta.sort(key=fork_rank)
+    shown_fork = section("U0 -> F0 fork changes [path, IDs]", ([p, identities(p)] for p in fork_delta), 24576)
+
+    def candidate_rank(path):
+        # Every earlier file row already shows E and C. Keep changed guidance
+        # first, then spend scarce space on paths absent from the fork section.
+        name = path.rpartition("/")[2]
+        return (name != "AGENTS.md", path in shown_fork, path not in overlap,
+                not check(name), not check(path), path)
+
+    candidate_delta.sort(key=candidate_rank)
     section("E -> C changes [path, IDs]", ([p, identities(p)] for p in candidate_delta), 12288)
     return ("\n".join(lines) + "\n").encode()

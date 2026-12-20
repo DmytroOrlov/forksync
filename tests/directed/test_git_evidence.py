@@ -91,3 +91,46 @@ class GitEvidenceTests(unittest.TestCase):
             self.assertIn('["z/last.test.py",[null,', view)
             self.assertRegex(view, r"Omitted rows: [1-9]")
             self.assertLess(len(view), 64 * 1024)
+
+    def test_topic_order_and_fork_documents_cannot_hide_shared_paths(self):
+        with DisposableRepository() as repo:
+            early = [f"first/entry-{i:03}.py" for i in range(110)]
+            for path in early:
+                repo.write(path, b"original")
+            shared = "z/runtime.py"
+            check = "z/runtime.test.py"
+            repo.write(shared, b"before\n")
+            repo.write(check, b"old assertion\n")
+            base = repo.commit("two independent areas")
+            repeated = [f"first/{i:03}.test.py" for i in range(130)]
+            for path in repeated:
+                repo.write(path, b"retained check")
+            for i in range(320):
+                repo.write(f"specs/{i:03}/plan.md", b"notes")
+            repo.write(shared, b"fork version\n")
+            repo.write(check, b"fork assertion\n")
+            fork = repo.commit("change the second area alongside a large set of notes")
+            repo.switch("upstream", create_from=base)
+            repo.write(shared, b"upstream version\n")
+            endpoint = repo.commit("upstream edits the shared path")
+            repo.write(shared, b"combined version\n")
+            for path in repeated:
+                repo.write(path, b"retained check")
+            added = "z/replacement/integration/renderer/combined_authority_and_recovery.test.py"
+            repo.write(added, b"new check")
+            candidate = repo.commit("resolve shared code and add many checks")
+
+            seams = "### First\n" + "".join(f"| entry | `{path}` |\n" for path in early)
+            seams += f"### Second\n| runtime | `{shared}` |\n"
+            pins = dict(U0=base, F0=fork, E=endpoint, C=candidate)
+            view = git_evidence(GitRepository.open(repo.path), pins, seams)
+            self.assertLess(len(view), 64 * 1024)
+            rows = [json.loads(line) for line in view.splitlines() if line.startswith(b"[")]
+            with self.subTest("late topic"):
+                self.assertIn(["Second", shared, [repo.rev_parse(f"{rev}:{shared}") for rev in pins.values()]], rows)
+            with self.subTest("shared path in the fork delta"):
+                self.assertTrue(any(row[0] == shared for row in rows))
+            with self.subTest("earlier assertion outside the map"):
+                self.assertTrue(any(row[0] == check for row in rows))
+            with self.subTest("new candidate assertion ahead of duplicate rows"):
+                self.assertTrue(any(row[0] == added for row in rows))
