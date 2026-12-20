@@ -91,6 +91,43 @@ class TelegramCLI(unittest.TestCase):
             code = cli.main(["directed", name, "--checkout", "/fixture", "--json", *args])
         return code, json.loads(output.getvalue())
 
+    def test_ordinary_commands_are_quiet_before_operator_commands(self):
+        accepted = {"status": "accepted", "operation": "done", "batch_id": BATCH, "detail": "done"}
+        with (patch.object(telegram, "_post", return_value=True) as transport,
+              patch.dict(os.environ, SETTINGS),
+              patch.object(directed_cli, "drive_batch", return_value=HOLD.copy()),
+              patch.object(directed_cli, "init_batch", return_value=accepted),
+              patch.object(directed_cli, "status", return_value=HOLD.copy())):
+            with DirectedFixture() as fixture:
+                self.assertEqual(fixture.command("run")[0], 3)
+                after_run = transport.call_count
+                self.assertEqual(fixture.command("resume")[0], 3)
+                self.assertEqual((after_run, transport.call_count - after_run), (0, 0))
+
+            self.assertEqual(self.invoke("run", "--target", "abcd", "--destination", "delivery")[0], 0)
+            self.assertEqual(transport.call_count, 1)
+            self.assertIn("ForkSync: accepted", transport.call_args.args[2])
+            self.assertEqual(self.invoke("status")[0], 0)
+            self.assertEqual(transport.call_count, 1)
+            self.assertEqual(self.invoke("resume", "--run-id", BATCH)[0], 3)
+            self.assertEqual(transport.call_count, 2)
+            self.assertIn("ForkSync: HOLD", transport.call_args.args[2])
+
+    def test_nested_setup_failure_and_exception_restore_the_caller(self):
+        def fail_setup(*args, **kwargs):
+            self.assertTrue(SETTINGS.keys().isdisjoint(os.environ))
+            raise ValueError("fixture setup failed")
+
+        with patch.object(telegram, "_post") as transport, patch.dict(os.environ, SETTINGS):
+            with self.assertRaisesRegex(RuntimeError, "test failed"), DirectedFixture():
+                with (patch.object(DirectedFixture, "frozen_references", fail_setup),
+                      self.assertRaisesRegex(ValueError, "fixture setup failed")):
+                    DirectedFixture()
+                self.assertTrue(SETTINGS.keys().isdisjoint(os.environ))
+                raise RuntimeError("test failed")
+            self.assertEqual({key: os.environ[key] for key in SETTINGS}, SETTINGS)
+            transport.assert_not_called()
+
     def test_hold_notifies_once_after_command_without_secret_inheritance(self):
         released = threading.Event()
 
@@ -108,8 +145,8 @@ class TelegramCLI(unittest.TestCase):
             messages.append((released.is_set(), token, chat, message))
             return True
 
-        with patch.dict(os.environ, SETTINGS), patch.object(directed_cli, "drive_batch", side_effect=run), \
-                patch.object(telegram, "_post", side_effect=post):
+        with (patch.object(telegram, "_post", side_effect=post), patch.dict(os.environ, SETTINGS),
+              patch.object(directed_cli, "drive_batch", side_effect=run)):
             code, result = self.invoke("resume", "--run-id", BATCH)
             self.assertEqual(os.environ["TELEGRAM"], TOKEN)
             self.assertEqual(os.environ["TELEGRAM_CHAT_ID"], CHAT_ID)
@@ -121,9 +158,9 @@ class TelegramCLI(unittest.TestCase):
 
     def test_run_acceptance_and_status_polling(self):
         accepted = {"status": "accepted", "operation": "done", "batch_id": BATCH, "detail": "done"}
-        with patch.dict(os.environ, SETTINGS), patch.object(directed_cli, "init_batch", return_value=accepted), \
-                patch.object(directed_cli, "status", return_value=HOLD.copy()), \
-                patch.object(telegram, "_post", return_value=True) as transport:
+        with (patch.object(telegram, "_post", return_value=True) as transport, patch.dict(os.environ, SETTINGS),
+              patch.object(directed_cli, "init_batch", return_value=accepted),
+              patch.object(directed_cli, "status", return_value=HOLD.copy())):
             code, _ = self.invoke("run", "--target", "abcd")
             self.assertEqual(code, 0)
             code, _ = self.invoke("status")
@@ -133,14 +170,14 @@ class TelegramCLI(unittest.TestCase):
 
     def test_failure_and_delivery_failure_keep_existing_exit(self):
         errors = [
+            (Hold("interrupted", code="DIRECTED_INTERRUPTED", stage="directed"), 3, "DIRECTED_INTERRUPTED"),
             (Hold("private diagnostic", code="DIRECTED_BATCH_UNKNOWN", stage="directed"), 3, "DIRECTED_BATCH_UNKNOWN"),
             (OSError("private filesystem path"), 2, "ForkSync: failed"),
             (RuntimeError("private unexpected failure"), 6, "ended without a result"),
         ]
         for error, expected_exit, expected_message in errors:
-            with self.subTest(error=type(error).__name__), patch.dict(os.environ, SETTINGS), \
-                    patch.object(directed_cli, "drive_batch", side_effect=error), \
-                    patch.object(telegram, "_post", return_value=False) as transport:
+            with (self.subTest(error=type(error).__name__), patch.object(telegram, "_post", return_value=False) as transport,
+                  patch.dict(os.environ, SETTINGS), patch.object(directed_cli, "drive_batch", side_effect=error)):
                 code, result = self.invoke("resume", "--run-id", BATCH)
                 self.assertEqual(os.environ["TELEGRAM"], TOKEN)
             self.assertEqual(code, expected_exit)
@@ -162,7 +199,7 @@ class TelegramCLI(unittest.TestCase):
                     messages.append(message)
                 return True
 
-            with patch.dict(os.environ, SETTINGS), patch.object(telegram, "_post", side_effect=post):
+            with patch.object(telegram, "_post", side_effect=post), patch.dict(os.environ, SETTINGS):
                 code, result = fixture.command("run")
             self.assertEqual(code, 0, result)
             self.assertEqual(len(messages), 1)

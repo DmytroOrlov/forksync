@@ -11,12 +11,14 @@ from forksync.directed.config import DirectedConfig
 from forksync.directed.controller import _lock
 from forksync.directed.native import probe_runtime
 from forksync.git_engine import GitRepository
+from tests.support.directed_fixture import quiet_telegram
 
 
 class NativeProbeTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG") and
                          os.environ.get("FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT"),
                          "live native requests require operator config and checkout opt-in")
+    @quiet_telegram()
     def test_live_selected_executable_and_both_role_boundaries(self):
         checkout = os.environ["FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT"]
         with _lock(checkout) as lock:

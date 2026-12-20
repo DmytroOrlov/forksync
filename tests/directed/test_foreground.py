@@ -17,7 +17,7 @@ from forksync.directed.state import DirectedStore, state_directory
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
 from forksync.store import RepositoryLock
-from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
+from tests.support.directed_fixture import DirectedFixture, implement, quiet_telegram, readiness, review
 
 
 def foreground_case():
@@ -68,6 +68,7 @@ class ForegroundTests(unittest.TestCase):
         environment = dict(os.environ, HOME=profile["home"], OPENCODE_DB=profile["database"],
                            **{key.upper(): value for key, value in profile.items() if key.startswith("xdg_")})
         root = Path(__file__).resolve().parents[2]
+        self.assertTrue({"TELEGRAM", "TELEGRAM_CHAT_ID"}.isdisjoint(environment))
         environment["PYTHONPATH"] = os.pathsep.join(
             [str(root / "src"), str(root), environment.get("PYTHONPATH", "")])
         # Keep the terminal on stdin, with stderr in a file. A full output PTY
@@ -173,6 +174,7 @@ class ForegroundTests(unittest.TestCase):
             self.assertEqual(f.command("run")[0], 0)
             self.cancel_admission(f, f.target, [(b"Approve this exact plan? [y/N]", None)])
 
+    @quiet_telegram()
     def test_ctrl_c_during_slow_read(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)

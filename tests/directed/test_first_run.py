@@ -1373,6 +1373,7 @@ sys.stdin.buffer.read()
             f.write_profile(slow_lane=str(marker))
             root = Path(__file__).resolve().parents[2]
             environment = dict(os.environ, PYTHONPATH=str(root / "src"))
+            self.assertTrue({"TELEGRAM", "TELEGRAM_CHAT_ID"}.isdisjoint(environment))
             child = subprocess.Popen(
                 [sys.executable, "-m", "forksync", "directed", "run",
                  "--checkout", str(f.repository.path), "--target", f.endpoint[:10], "--measure-f0",

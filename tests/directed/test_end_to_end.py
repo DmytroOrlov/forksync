@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from forksync.directed.state import state_directory
 from forksync.git_engine import GitRepository
-from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
+from tests.support.directed_fixture import DirectedFixture, implement, quiet_telegram, readiness, review
 
 
 class DirectedEndToEnd(unittest.TestCase):
@@ -159,6 +159,7 @@ class DirectedEndToEnd(unittest.TestCase):
             self.assertEqual(code, 0, result)
             self.assertNotEqual(fixture.destination(), fixture.f0)
 
+    @quiet_telegram()
     def test_installed_wheel_contains_exact_frozen_instructions(self):
         import os
         from pathlib import Path

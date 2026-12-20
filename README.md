@@ -52,11 +52,11 @@ git --no-optional-locks status --short --branch
 | F0 measurement without a batch | Follow [measurement recovery](specs/001-directed-maintenance/quickstart.md#pre-batch-measurement-recovery-versus-batch-resume). |
 | Accepted and done | [Repeat from the accepted tip](specs/001-directed-maintenance/quickstart.md#repeat-maintenance) or [start from new product commits](specs/001-directed-maintenance/quickstart.md#next-update-after-product-commits). |
 
-### Optional Telegram completion notifications
+### Automatic Telegram completion notifications
 
 If your shell already exports the OpenCode notification plugin's
 `TELEGRAM` (bot token) and `TELEGRAM_CHAT_ID`, ForkSync uses the same settings.
-Both must be present. Every `directed run` or `directed resume` sends one
+With both present, every `directed run` or `directed resume` attempts one
 best-effort notification when the command returns, including acceptance,
 HOLD, partial recovery, interruption or a reported failure. It includes the
 machine, batch and phase when known, elapsed command time, exit/blocker code
@@ -67,10 +67,15 @@ The credentials are removed from the environment inherited by the engineering
 and validation subprocesses of these commands. No Telegram setting is stored
 in the batch. `status` and other read-only operations do not notify. A delivery
 failure is reported on stderr only, waits at most seven seconds, and never
-alters the authoritative result or exit status. This is not a watchdog:
-SIGKILL, power loss or a dead network may prevent delivery. Use
+alters the authoritative result or exit status. SIGKILL, power loss or a
+dead network may prevent delivery. Use
 `forksync directed status` before acting on a HOLD. To opt out for a command,
 run it without either environment variable.
+
+Directed test fixtures remove both variables before launching commands.
+For development outside those fixtures, remove them in the parent process
+or use `env -u TELEGRAM -u TELEGRAM_CHAT_ID <command>`. ForkSync cannot
+distinguish an automated invocation from an operator using the same settings.
 
 ## Compare endpoints before an update
 

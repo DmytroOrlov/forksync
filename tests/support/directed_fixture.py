@@ -1,6 +1,6 @@
 """Disposable directed repositories and factual validation archives."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from io import StringIO
 import json
 import os
@@ -173,12 +173,28 @@ def readiness(state):
                   validation_assessment="The focused check exercised the failed lane." if retry else None)
 
 
+@contextmanager
+def quiet_telegram():
+    """Strip operator settings before the CLI or any child captures the environment."""
+    with patch.dict(os.environ):
+        os.environ.pop("TELEGRAM", None)
+        os.environ.pop("TELEGRAM_CHAT_ID", None)
+        yield
+
+
 class DirectedFixture:
     server_script = "import sys; db=open(sys.argv[1]); print(1,flush=True); sys.stdin.buffer.read()"
 
     def __init__(self, *, conflict=True, skip=False, agents=True, observe_database=False):
+        # Unwind even when construction fails before the caller can enter the fixture.
+        with ExitStack() as setup:
+            setup.enter_context(quiet_telegram())
+            self.stack = setup
+            self._prepare(conflict, skip, agents, observe_database)
+            self.stack = setup.pop_all()
+
+    def _prepare(self, conflict, skip, agents, observe_database):
         self.repository = DisposableRepository()
-        self.stack = ExitStack()
         self.stack.callback(self.repository.close)
         self.u0, self.f0, self.endpoint, self.target = build_directed_repository(
             self.repository, conflict=conflict, agents=agents)
@@ -226,7 +242,7 @@ class DirectedFixture:
         self.stack.enter_context(patch.object(native, "stop_client", side_effect=self.stop_client))
         if not observe_database:
             self.stack.enter_context(patch.object(native, "verify_database_binding"))
-        self.stack.enter_context(patch.dict(os.environ, {"FORKSYNC_STATE": str(self.root / "legacy.db")}))
+        os.environ["FORKSYNC_STATE"] = str(self.root / "legacy.db")
 
     def __enter__(self):
         return self
