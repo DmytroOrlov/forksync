@@ -17,7 +17,7 @@ All directed commands accept `--checkout <path>`. Omitting it selects the curren
 | `forksync directed probe --config <directed.json> [--checkout <path>] [--json]` | Run optional diagnostics in a scratch repository. Reconcile earlier writers and retain private shutdown evidence. A probe does not authorize a batch or move its destination. |
 | `forksync directed init --config <directed.json> [--checkout <path>] [--recover-measurement] [--json]` | Lock and verify the repository, inputs and interval. Freeze the governing files, recipe and evidence. Create or verify the destination at F0, retain the draft and activate the work branch without model dispatch. Refuse unresolved prior work. Resume can finish interrupted initialization. |
 | `forksync directed run [--checkout <path>] --target <commit> [--scope TEXT] [--settings-source PATH] [--destination BRANCH] [--upstream COMMIT] [--f0-evidence ZIP] [--measure-f0] [--mandatory-repair TEXT] [--recover-measurement] [--yes] [--engineering-context PATH] [--json]` | Prepare and run a first or repeat update under the rules below. |
-| `forksync directed resume [--checkout <path>] --run-id <batch> [--retry-validation --engineering-context PATH] [--json]` | Resume a first or repeat target batch from its frozen authority using the exact current ID. Explicitly configured batches still require their config. |
+| `forksync directed resume [--checkout <path>] --run-id <batch> [--retry-validation --engineering-context PATH | --review-inherited-red ZIP] [--json]` | Resume a first or repeat target batch from its frozen authority using the exact current ID. Explicitly configured batches still require their config. |
 | `forksync directed run --config <directed.json> [--checkout <path>] [--json]` | Reconcile pending work first. New batches run IMPLEMENT with checkpoints as needed → shape → independent readiness review → full validation → final ACCEPT on the receipt → protected promotion. Findings return to IMPLEMENT. Stops at `accepted`, `hold`, or an explicit operator cap. |
 | `forksync directed resume --config <directed.json> [--checkout <path>] [--run-id <id>] [--engineering-context PATH] [--replace-model implement=<provider/id#variant>] [--replace-model accept=...] [--json]` | Same code path as `run` after reconciling the pending effect. Existing batches retain their frozen order. Config must match frozen authority except explicit model replacement, which is recorded as an amendment and creates a fresh session for that role. |
 | `forksync directed resume --config <directed.json> [--checkout <path>] --run-id <batch> --recover-prompt <effect-id> [--confirm-reboot] [--json]` | Reconcile only this acknowledged IMPLEMENT and its own checkpoint under the repository lock. No model or context amendment. Return partial (1) or HOLD (3). |
@@ -44,7 +44,7 @@ At any unanswered admission prompt (base, executable, model, settings source or 
 Both target paths use the ordinary initialization checks, one lock through activation and execution, and the same promotion gate. Both use `E = T`, include a supplied mandatory repair in the approved scope and keep local delivery subject to complete green final validation and independent ACCEPT. Completed red routes to IMPLEMENT to check the fork delta. On the same tree the controller may repeat once after new successful focused evidence and an independent readiness decision about its relevance. Neither model role runs the complete profile.
 
 - **First update.** With no batch and no accepted state, propose the clean branch tip as F0, a verified merge base as U0 and a separate local destination, default `forksync/maintenance`. Resolve multiple bases explicitly. Obtain [settings](config.md#who-supplies-each-input) and show the plan. Require confirmation or `--yes` before measurement or model work. Retain confirmed settings and bind the approved runtime file hashes to the bytes frozen for dispatch. Refuse drift before batch creation. Reuse complete exact baseline evidence. If absent, the approved plan explicitly defers initial F0 measurement, freezes `f0_qualification.status=unmeasured` (no exit or reference receipt), and requires complete green final validation and independent ACCEPT. `--measure-f0` or a named mandatory repair requests measurement if evidence is missing. Started incomplete measurements retain the existing recovery gate. A complete nonzero result requires an explicitly named mandatory repair. Freeze the internal configuration with `internal_config=true`.
-- **Repeat.** Use `accepted_state.batch_id`, including after retirement of a later experiment. Verify the delivered commit, tree, parent, complete green validation, cleanup, recipe and archive. Freeze the accepted reference again and record `repeat_from`. Retain the established destination and pair. Reject a different `--destination`, a different `--upstream` or any `--f0-evidence` or `--measure-f0`. Reuse authorized effective bindings. Do not inherit prior scope, exceptions, skip, sessions or notes. Explicit nonempty `--scope` preserves noninteractive repeat authorization. Otherwise obtain confirmation or `--yes`.
+- **Repeat.** Use `accepted_state.batch_id`, including after retirement of a later experiment. Verify the delivered commit, tree, parent, complete accepted validation (green or independently assessed permitted inherited red), cleanup, recipe and archive. Freeze the accepted reference again and record `repeat_from`. Retain the established destination and pair. Reject a different `--destination`, a different `--upstream` or any `--f0-evidence` or `--measure-f0`. Reuse authorized effective bindings. Do not inherit prior scope, exceptions, skip, sessions or notes. Explicit nonempty `--scope` preserves noninteractive repeat authorization. Otherwise obtain confirmation or `--yes`.
 
 ### Measurement before a batch
 
@@ -73,6 +73,20 @@ and receipts remain retained. The authorization is bound to the validation
 effect; the independent readiness review must assess the new focused evidence.
 It does not change any frozen validation requirement or budget. Reusing the
 note to authorize a new run is refused; use ordinary resume after interruption.
+
+For a stopped complete red candidate, `--review-inherited-red ZIP` requests
+independent final ACCEPT against retained executed comparison evidence without
+another full profile. Select the exact batch and supply no other amendment.
+The controller checks the exact clean candidate, completed receipt, writer
+release and raw ZIP, retaining the comparison by digest in the review manifest.
+This explicit authorization supersedes the exit-zero-only condition for that
+candidate and receipt; it does not waive any observation, change the original
+authority, close findings or direct a PASS. The reviewer must distinguish
+all failures from fork regressions and missing coverage using actual applicable
+executed evidence (focused comparisons can suffice). Otherwise HOLD/FINDINGS.
+An accepted nonzero receipt retains its real exit and is eligible as the next
+F0 reference. Future batches do not inherit the authorization.
+
 
 After local promotion the batch may be accepted with `return_checkout` still pending. Resume with the same retained context digest, or without `--engineering-context`, to reconcile shutdown and checkout. A repeated retained receipt is idempotent even after acceptance; newly supplied context remains forbidden. This leaves the recorded CAS intact. A prior supervisor's obsolete foreign-holder error requires durable pre-stop proof, matching cleanup and group disappearance even for exit 143. Check for `done` and no pending effect.
 

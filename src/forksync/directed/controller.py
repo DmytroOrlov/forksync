@@ -3,6 +3,8 @@
 from contextlib import ExitStack, contextmanager, nullcontext
 import os
 from pathlib import Path
+from io import BytesIO
+from zipfile import BadZipFile, ZipFile
 import signal
 import time
 from uuid import uuid4
@@ -396,7 +398,8 @@ def retire_batch(checkout, run_id, reason):
 
 
 def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), engineering_context=None,
-                recover_prompt=None, confirm_reboot=False, interrupted=None, retry_validation=False):
+                recover_prompt=None, confirm_reboot=False, interrupted=None, retry_validation=False,
+                review_inherited_red=None):
     signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
     with signals as interrupted, _lock(checkout) as lock, DirectedStore(lock.layout, lock=lock) as store, ExitStack() as stack:
         repository = GitRepository.open(lock.layout.checkout)
@@ -455,6 +458,11 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
                 amended["runtime"][role] = binding
             if config.data != amended:
                 hold("DIRECTED_CONFIG_DRIFT", "resume configuration differs from its frozen authority")
+        if review_inherited_red is not None:
+            if (run_id != batch["batch_id"] or pending or replace_model or engineering_context is not None
+                    or recover_prompt or confirm_reboot or retry_validation):
+                hold("DIRECTED_INHERITED_REVIEW_SCOPE", "select the exact held batch with no other amendment or pending effect")
+            controller.authorize_inherited_red_review(review_inherited_red)
         if retry_validation and (engineering_context is None or run_id != batch["batch_id"]
                                  or pending or replace_model or recover_prompt):
             hold("DIRECTED_RETRY_SCOPE", "select the held batch with new --engineering-context and no pending effect or other amendment")
@@ -638,6 +646,8 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
             # This is the model's attributed explanation, not an independent disposition.
             result["implementation_hold"] = dict(turn_id=last["turn_id"], report=last["report"],
                                                   reported_blockers=reported["blockers"])
+    if details.get("inherited_red_review"):
+        result["inherited_red_review"] = details["inherited_red_review"]
     if "f0_qualification" in batch["authority"]:
         result["f0_qualification"] = batch["authority"]["f0_qualification"]
     if validation and validation.get("recipe_sha256"):
@@ -1396,7 +1406,8 @@ class Controller:
     def repair_red_validation(self):
         """Ordinary target updates require green validation before final ACCEPT."""
         return ((self.authority.get("internal_config") or self.authority.get("repeat_from"))
-                and not self.config["validation"]["policy"]["allow_inherited_preexisting"])
+                and not self.config["validation"]["policy"]["allow_inherited_preexisting"]
+                and not self.active_inherited_red_review())
 
     def recover_stat_only_hold(self):
         """Reconcile a completed evidence-only retry proposal misclassified by old Git observation."""
@@ -1505,6 +1516,50 @@ class Controller:
                 break
             if turn["status"] == "succeeded" and turn.get("focused_commands"):
                 yield turn, turns[:index]
+
+    def active_inherited_red_review(self):
+        """An explicit, receipt-bound authorization to review, not to accept."""
+        approval = self.details.get("inherited_red_review")
+        if (approval and approval["candidate"] == self.details.get("final_candidate")
+                and approval["candidate"] == self.details["current_checkpoint"]
+                and approval["validation"] == self.details.get("validation_ref")
+                and approval["authority_sha256"] == self.batch["authority_sha256"]):
+            return approval
+        return None
+
+    def authorize_inherited_red_review(self, path):
+        candidate = self.details.get("final_candidate")
+        receipt = self.details.get("last_validation")
+        blocker = self.details.get("blocker") or {}
+        if (self.batch["status"] != "hold" or blocker.get("release", {}).get("work") != "stopped"
+                or self.batch["next_operation"] not in {"implement", "accept", "promotion"}
+                or not candidate or candidate != self.details["current_checkpoint"]
+                or not receipt or not receipt["execution_complete"] or not receipt["exit_code"]
+                or self.details.get("attributable_delta") or self.context_pending()):
+            hold("DIRECTED_INHERITED_REVIEW_SCOPE", "requires a stopped, unchanged candidate with complete red evidence and no outstanding engineering")
+        verify_originals(self.authority)
+        self.require_quiet()
+        work = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+        self.verified_validation(work)
+        try:
+            source = Path(path).resolve(strict=True)
+            if not source.is_file() or source.stat().st_size > 64 * 1024 * 1024:
+                raise ValueError("comparison must be a regular ZIP no larger than 64 MiB")
+            data = source.read_bytes()
+            with ZipFile(BytesIO(data)) as archive:
+                if (not any(not member.is_dir() for member in archive.infolist())
+                        or sum(member.file_size for member in archive.infolist()) > 256 * 1024 * 1024
+                        or archive.testzip() is not None):
+                    raise ValueError("comparison ZIP is empty, oversized or corrupt")
+        except (OSError, ValueError, BadZipFile, RuntimeError, NotImplementedError) as exc:
+            hold("DIRECTED_INHERITED_EVIDENCE_INVALID", str(exc))
+        self.details["inherited_red_review"] = dict(
+            candidate=candidate, validation=self.details["validation_ref"],
+            authority_sha256=self.batch["authority_sha256"],
+            comparison=self.store.receipt(self.batch["batch_id"], data, "zip"))
+        self.details["final_review"] = None
+        self.batch["next_operation"] = "accept"
+        self.store.save(self.batch)
 
     def authorize_validation_retry(self, context_digest):
         """One explicit exception to the autonomous retry cap, never to acceptance."""
@@ -2004,6 +2059,7 @@ class Controller:
                 or manifest["checkpoint"] != self.details["current_checkpoint"]
                 or (self.recipe_evolution and manifest.get("candidate_recipe") != self.details.get("candidate_recipe"))
                 or manifest.get("engineering_context", {}) != self.details.get("engineering_context", {})
+                or manifest.get("inherited_red_review") != self.active_inherited_red_review()
                 or manifest["validation"] != self.details["validation_ref"]
                 or manifest.get("readiness_turn_id") != self.details.get("readiness_turn_id")
                 or manifest.get("validation_retry") != self.details.get("validation_retry")
@@ -2013,6 +2069,8 @@ class Controller:
                 or manifest.get("review_followup") != self.details.get("review_followup")
                 or manifest["findings"] != self.details["findings"]):
             hold("DIRECTED_EVIDENCE_STALE", "the review evidence manifest changed")
+        if approval := manifest.get("inherited_red_review"):
+            read_evidence(approval["comparison"])
         for note in manifest.get("engineering_context", {}).values():
             read_evidence(note["receipt"])
         for key in ("prompt", "report", "export", "observation"):
@@ -2058,9 +2116,10 @@ class Controller:
         receipt = self.verified_validation(workspace)
         if receipt["exit_code"] != 0:
             policy = self.config["validation"]["policy"]
-            if not policy["allow_inherited_preexisting"]:
+            approval = self.active_inherited_red_review()
+            if not policy["allow_inherited_preexisting"] and not approval:
                 hold("DIRECTED_INHERITED_RED_FORBIDDEN", "frozen policy does not permit inherited preexisting failures")
-            if not any(reference.get("execution_complete") and type(reference.get("exit_code")) is int
+            if not approval and not any(reference.get("execution_complete") and type(reference.get("exit_code")) is int
                        and reference["exit_code"] != 0
                        for reference in applicable_references(self.authority).values()):
                 hold("DIRECTED_VALIDATION_REFERENCE_MISSING",

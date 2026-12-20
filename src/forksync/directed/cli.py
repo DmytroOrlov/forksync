@@ -68,6 +68,8 @@ def register(subparsers):
             parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--retry-validation", action="store_true",
                                 help="authorize one extra full run on the unchanged red candidate with new --engineering-context")
+            parser.add_argument("--review-inherited-red", metavar="ZIP",
+                                help="review the exact retained complete red receipt against executed comparison evidence")
             parser.add_argument("--replace-model", action="append", default=[])
 
 
@@ -158,7 +160,8 @@ def _handle(args, interrupted=None, *, emit):
                                   confirm_reboot=getattr(args, "confirm_reboot", False),
                                   engineering_context=getattr(args, "engineering_context", None),
                                   replace_model=getattr(args, "replace_model", ()),
-                                  retry_validation=getattr(args, "retry_validation", False))
+                                  retry_validation=getattr(args, "retry_validation", False),
+                                  review_inherited_red=getattr(args, "review_inherited_red", None))
         elif name == "retire":
             payload = retire_batch(args.checkout, args.run_id, args.reason)
         elif name == "status":

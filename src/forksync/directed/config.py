@@ -170,8 +170,25 @@ class DirectedConfig:
                     or receipt != details["last_validation"] or receipt["batch_id"] != source
                     or (receipt["candidate_commit"], receipt["candidate_tree"], receipt["parent"]) != (fork, tree, upstream)
                     or receipt["execution_complete"] is not True or receipt["writers_reconciled"] is not True
-                    or receipt["gaps"] or type(receipt["exit_code"]) is not int or receipt["exit_code"] != 0):
-                raise ValueError("repeat use requires complete green evidence for this accepted fork")
+                    or receipt["gaps"] or type(receipt["exit_code"]) is not int):
+                raise ValueError("repeat use requires complete accepted evidence for this fork")
+            if receipt["exit_code"] != 0:
+                review = details.get("final_review") or {}
+                manifest = review.get("manifest", {})
+                assessment = (review.get("result") or {}).get("validation_assessment")
+                if (identity(manifest) != review.get("manifest_sha256")
+                        or manifest.get("validation") != receipt_ref or manifest.get("candidate") != details["final_candidate"]
+                        or review.get("status") != "succeeded" or (review.get("result") or {}).get("verdict") != "pass"
+                        or not isinstance(assessment, str) or not assessment.strip()):
+                    raise ValueError("accepted red receipt lacks its exact independent assessment")
+                if approval := manifest.get("inherited_red_review"):
+                    if (approval != details.get("inherited_red_review") or approval["validation"] != receipt_ref
+                            or approval["candidate"] != details["final_candidate"]
+                            or approval["authority_sha256"] != prior["authority_sha256"]):
+                        raise ValueError("accepted red review authorization differs")
+                    read_evidence(approval["comparison"])
+                elif not config["validation"]["policy"]["allow_inherited_preexisting"]:
+                    raise ValueError("accepted red receipt lacks inherited-red permission")
             archive = receipt["archive"]
             if Path(archive["path"]) != directory / (string(archive["sha256"], SHA256) + ".zip"):
                 raise ValueError("unexpected retained archive location")
@@ -419,7 +436,7 @@ def freeze(config, repository, path, *, store=None):
         prior = store.batch(config.repeat_from)
         recorded = prior["details"]["last_validation"]
         reference = references[recorded["receipt_id"]]
-        if (reference["exit_code"] != 0 or recipe["sha256"] != recorded["recipe_sha256"]
+        if (reference["exit_code"] != recorded["exit_code"] or recipe["sha256"] != recorded["recipe_sha256"]
                 or reference["recipe_sha256"] != recipe["sha256"]):
             raise ValueError("accepted recipe or exit differs from its native archive")
         if ({k: v["sha256"] for k, v in runtime_files.items()} !=

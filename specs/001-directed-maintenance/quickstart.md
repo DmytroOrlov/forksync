@@ -90,7 +90,10 @@ receipts in the journal.
 
 On an ordinary target run, a complete red result returns to IMPLEMENT. A fork repair requires review of the changed candidate and a new full result. If an upstream failure still blocks delivery under the approved scope, preserve the evidence and HOLD. Neither role repairs upstream defects.
 
-An unchanged tree gets at most one autonomous retry. IMPLEMENT must supply a new successful focused command and explain how its result bears on the specific failure. Independent ACCEPT checks that evidence before the controller repeats the profile. A later request for evidence alone can reuse a sufficient green receipt.
+An unchanged tree gets at most one autonomous retry. IMPLEMENT must supply a new successful focused command and explain how its result bears on the specific failure. Independent ACCEPT checks that evidence before the controller repeats the profile. A later request for evidence alone can reuse a sufficient accepted receipt.
+
+If the full red receipt is complete and actual focused reference comparisons
+may establish the failures as inherited, prefer `forksync directed resume --run-id <id> --review-inherited-red <comparison.zip>` over another unchanged full run. This explicitly authorizes independent assessment, not automatic acceptance. The exact candidate and receipt are reused, and the independent reviewer must account for every observed failure and any material coverage gap. Do not combine it with retry or engineering-context amendments.
 
 If the retry is spent but new evidence materially changes the qualification premise,
 retain the batch and use `forksync directed resume --run-id <id> --retry-validation --engineering-context <new-note.md>`.
@@ -348,7 +351,7 @@ forksync directed run --target "${target:?}"
 
 The controller reuses the accepted delivery's exact green receipt, effective authorized models, profile, configuration and limits. It reloads tracked knowledge and the recipe at the accepted fork. A later retired experiment cannot supply a different baseline. No external JSON, previous settings source or separate init is needed.
 
-For existing automation, an explicit nonempty `--scope` on a repeat authorizes that scope without another prompt. Use `--mandatory-repair` to include specific required work and `--engineering-context` for supporting evidence. The target path rejects destination changes, upstream rebinding, `--measure-f0` and alternate F0 archives on repeats. Repeat updates already avoid a second full F0 run by reusing the preceding green final receipt; the new deferral saves time for a first-use checkout without such a receipt. Changed settings or an exceptional policy require the explicit workflow within the recorded pair and destination constraints.
+For existing automation, an explicit nonempty `--scope` on a repeat authorizes that scope without another prompt. Use `--mandatory-repair` to include specific required work and `--engineering-context` for supporting evidence. The target path rejects destination changes, upstream rebinding, `--measure-f0` and alternate F0 archives on repeats. Repeat updates already avoid a second full F0 run by reusing the preceding accepted final receipt (including independently assessed permitted inherited red); the new deferral saves time for a first-use checkout without such a receipt. Changed settings or an exceptional policy require the explicit workflow within the recorded pair and destination constraints.
 
 ### Next update after product commits
 

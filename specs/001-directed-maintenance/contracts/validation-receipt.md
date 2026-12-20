@@ -74,6 +74,17 @@ that evidence and establishes required behavior. Preserve the real nonzero exit.
 An unresolved failure, missing mandatory execution/evidence or lost exit is not
 waivable. No automatic blacklist expansion or weakened mandatory behavior.
 
+A held complete red candidate can receive explicit, receipt-bound authorization
+for the same independent final gate with focused executed comparison evidence
+(`resume --review-inherited-red ZIP`). The source/recipe identity and actual
+semantic applicability of the comparison require independent review: the
+controller verifies its bytes and binds the approval to the unchanged candidate,
+retained receipt and original authority, not to individual framework cases.
+The real exit, complete execution, cleanup, independent assessment and finding
+closure remain mandatory; an approval is not a waiver. Repeat admission uses
+the actual accepted receipt and assessment, not a fabricated green measurement.
+
+
 The controller enforces actual execution, evidence identity, policy, current
 finality and reported missing mandatory evidence. ACCEPT owns semantic adequacy.
 We deliberately do not have machine proof that ACCEPT enumerated every failed

@@ -288,6 +288,9 @@ def build_invocation(controller, role, turn_id, binding):
         manifest["candidate_recipe"] = details["candidate_recipe"]
     if notes := details.get("engineering_context"):
         manifest["engineering_context"] = notes.copy()
+    approval = controller.active_inherited_red_review()
+    if approval:
+        manifest["inherited_red_review"] = approval
     # The ordinal advances only on a recorded turn. Pending-prompt recovery
     # uses the already frozen mapping, including after a lost acknowledgement.
     open_ids = sorted(key for key, item in manifest["findings"].items() if item["status"] != "closed")
@@ -363,7 +366,10 @@ def build_invocation(controller, role, turn_id, binding):
                  execution_boundaries="Use the authorized checkout and exact frozen project inputs.",
                  validation_environment=f"Run the frozen argv from {config['checkout']}.",
                  boundaries={"protected_paths": controller.protected_paths, "git_mutations": "forbidden", "live_services": "forbidden"})
-    state["allow_inherited_preexisting"] = config["validation"]["policy"]["allow_inherited_preexisting"]
+    state["allow_inherited_preexisting"] = bool(config["validation"]["policy"]["allow_inherited_preexisting"] or approval)
+    if approval:
+        state["inherited_red_review"] = dict(approval, comparison=save(
+            f"inherited-red-{approval['comparison']['sha256']}.zip", read_evidence(approval["comparison"])))
     if controller.review_before_validation:
         state["validation_retry"] = None
         if retry := details.get("validation_retry"):
@@ -446,12 +452,30 @@ def build_invocation(controller, role, turn_id, binding):
             "setup only in that scratch checkout, never changes to refs, hooks or config of the maintained "
             "repository. Run only the comparison needed, wait for cleanup and report exact source, "
             "observations and exit as engineering evidence. Do not turn an unknown or red F0 into a waiver. "
-            "Final complete native validation of the exact candidate must exit zero and receive independent ACCEPT.\n"
+            + ("The exact receipt-bound operator amendment below governs final exit disposition.\n"
+               if approval else "Final complete native validation of the exact candidate must exit zero and receive independent ACCEPT.\n")
         )
     if notes:
         coverage_guidance += (
             "Read engineering_context in batch-state.json. Address this operator evidence before readiness "
             "and assess it at final review. It cannot change frozen authority or waive obligations.\n"
+        )
+    if approval:
+        coverage_guidance += (
+            "EXACT-RECEIPT OPERATOR AMENDMENT: inherited_red_review in batch-state.json supersedes only "
+            "the original zero-exit-only requirement for the bound candidate and complete red receipt. "
+            "It is permission for independent final review, not acceptance or a failure waiver. "
+            "Read the actual comparison ZIP and complete native receipt, plus relevant retained focused evidence. "
+            "Verify reference source identity (E or F0), comparable test execution, coverage, outcomes and "
+            "the fork's causal contribution for EVERY observed failure. Passing repeats or identical test files "
+            "alone do not establish inheritance. If an individual material comparison is missing, use only the necessary "
+            "focused native reference check in a disposable checkout pinned to E or F0 with Git hooks disabled; "
+            "use the authorized recipe and environment and retain exact source, command, outcome and cleanup. "
+            "Never mutate the maintained refs or start a complete reference profile. Preserve all positive and negative assertions, coverage, "
+            "other frozen obligations and independent finding closure. Do not fix upstream or retry the full "
+            "profile to chase green. PASS only with a concrete validation_assessment establishing that all red "
+            "outcomes are inherited and no material gap remains; otherwise FINDINGS or HOLD. "
+            "Use the actual nonzero receipt, never describe it as green.\n"
         )
     if controller.recipe_evolution:
         coverage_guidance += (

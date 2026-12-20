@@ -439,6 +439,63 @@ sys.stdin.buffer.read()
                 self.assertIsNone(journal.local_get("measurement"))
                 self.assertIsNone(journal.local_get("evidence"))
 
+    def test_retained_red_review_accepts_only_independent_exact_evidence(self):
+        from zipfile import ZipFile
+        for outcome in ("accept", "reject", "no assessment", "invalid archive", "dirty"):
+            with self.subTest(outcome=outcome), DirectedFixture(conflict=False, skip=True) as f:
+                f.write_profile(failures=[CASE_IDENTITIES[0]])
+                f.native.steps.extend([implement, readiness, implement])
+                code, held, _ = run_cli(
+                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                    cwd=f.repository.path, with_checkout=False)
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+                evidence = f.config_path.with_name("comparison.zip")
+                if outcome == "invalid archive":
+                    evidence.write_text("not a zip")
+                else:
+                    with ZipFile(evidence, "w") as archive:
+                        archive.writestr("comparison.log", f"Fixture comparison of {f.endpoint}: affected test failed.")
+                if outcome == "dirty":
+                    f.repository.write("feature.txt", b"unknown edit\n")
+                def independent(state):
+                    self.assertTrue(state["allow_inherited_preexisting"])
+                    self.assertEqual(state["final_candidate"], held["final_candidate"])
+                    self.assertEqual(state["latest_validation"]["receipt_id"], held["last_validation"]["receipt_id"])
+                    self.assertEqual(Path(state["inherited_red_review"]["comparison"]).read_bytes(), evidence.read_bytes())
+                    if outcome == "reject":
+                        return review(state, verdict="hold", missing_evidence=["Not proven inherited"])
+                    return review(state, validation_assessment=None if outcome == "no assessment" else
+                                  "Exact comparable reference and failing behavior confirmed; no fork contribution.")
+
+                if outcome not in ("invalid archive", "dirty"):
+                    f.native.steps.append(independent)
+                with patch.object(controller, "execute_recipe", side_effect=AssertionError("unnecessary full run")):
+                    code, result, _ = run_cli(
+                        ["resume", "--run-id", held["batch_id"], "--review-inherited-red", str(evidence)],
+                        cwd=f.repository.path, with_checkout=False)
+                self.assertEqual(code, 0 if outcome == "accept" else 3, result)
+                self.assertEqual(f.batch()["details"]["last_validation"], held["last_validation"])
+                self.assertEqual(f.batch()["details"]["consumption"]["validation_runs"], 1)
+                self.assertEqual(f.batch()["authority"]["references"], {})
+                self.assertFalse(f.batch()["authority"]["config"]["validation"]["policy"]["allow_inherited_preexisting"])
+                self.assertEqual(f.repository.ref_value("refs/heads/forksync/maintenance"),
+                                 held["final_candidate"]["commit"] if outcome == "accept" else f.f0)
+                if outcome == "accept":
+                    approved = f.batch()["details"]["inherited_red_review"]
+                    self.assertEqual(f.batch()["details"]["final_review"]["manifest"]["inherited_red_review"], approved)
+                    # Acceptance, not a fabricated green exit, qualifies the next F0.
+                    f.write_profile()
+                    f.native.steps.extend([implement, readiness, review])
+                    code, repeat, _ = run_cli(["run", "--target", f.target, "--scope", "Preserve fork"],
+                                              cwd=f.repository.path, with_checkout=False)
+                    self.assertEqual(code, 0, repeat)
+                    reference, = f.batch()["authority"]["references"].values()
+                    self.assertEqual(reference["exit_code"], 1)
+                    self.assertEqual(reference["candidate_commit"], held["final_candidate"]["commit"])
+                    self.assertEqual(repeat["consumption"]["validation_runs"], 1)
+                elif outcome == "no assessment":
+                    self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_ASSESSMENT_MISSING")
+
     def test_evidence_only_red_retry_with_touched_content_identical_file(self):
         for legacy, outcome in ((False, "accept"), (True, "accept"), (True, "reject"),
                                 (True, "dirty"), (True, "altered evidence")):
