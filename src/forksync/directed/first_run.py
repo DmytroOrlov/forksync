@@ -24,7 +24,7 @@ from .config import DirectedConfig, _load, tracked_text
 from .disk import describe_disk, require_disk
 from .gitsteps import checked_tip
 from .progress import recipe_notice
-from .settings import load_source, local_settings, propose_opencode, remember_settings, same_settings
+from .settings import local_settings, propose_opencode
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 from .validation import extract_archive, group_gone, read_emitted_archive
 from ..validation_recipe import prepare_validation, resolve_validation, validate_environment
@@ -209,23 +209,19 @@ def first_settings(repository, *, approve, interrupted):
         hint = f" [{candidate}]" if candidate else ""
         answer = _prompt_line(
             f"Trusted OpenCode executable to check with --version{hint}\n"
-            "Enter its path, accept the displayed default, or import a settings file or checkout: ",
+            "Enter its path or accept the displayed default: ",
             interrupted=interrupted)
         if answer and (answer.strip() or candidate):
             path = Path(answer.strip() or candidate).expanduser()
-            if path.is_dir() or not os.access(path, os.X_OK):
-                return load_source(path, repository)
+            if not path.is_file() or not os.access(path, os.X_OK):
+                _invalid("DIRECTED_SETTINGS_INVALID", "expected an executable file",
+                         "select a trusted independent OpenCode executable outside the checkout")
             choice = _prompt_line(f"OpenCode model for build and plan [{DEFAULT_MODEL}]: ",
                                   interrupted=interrupted)
             if choice:
                 return propose_opencode(repository, path, choice.strip() or DEFAULT_MODEL)
-    elif not approve:
-        # Retain scripted path imports. Only interactive input may select a new executable.
-        source = _prompt_line("Trusted settings file or previous checkout: ", interrupted=interrupted).strip()
-        if source:
-            return load_source(source, repository)
     _invalid("DIRECTED_SETTINGS_REQUIRED", "no approved local settings are retained",
-             "run interactively without --yes to select OpenCode, or pass --settings-source PATH")
+             "run interactively without --yes to select OpenCode")
 
 
 def confirm_plan(plan, *, approve, interrupted):
@@ -249,7 +245,7 @@ def confirm_plan(plan, *, approve, interrupted):
         f"timeout_seconds={plan['validation'].get('timeout_seconds')} "
         f"allow_inherited_preexisting={plan['validation'].get('allow_inherited_preexisting', False)}",
         f"  Settings: reused={plan['settings']['reused']} "
-        f"retention={plan['settings'].get('retention')} source={plan['settings'].get('source')}",
+        f"retention={plan['settings'].get('retention')}",
         f"  F0 evidence: {plan['f0_evidence']}",
         f"  Mandatory repair: {plan.get('mandatory_repair')}",
         f"  Full contract scope: {plan['scope']}",
@@ -835,7 +831,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
          f"keep the checkout exclusive and inspect retained logs at {progress.path}; no fresh attempt or replacement evidence is accepted until cleanup is proven")
 
 
-def prepare_first_run(repository, store, lock, *, target, scope=None, settings_source=None,
+def prepare_first_run(repository, store, lock, *, target, scope=None,
                       destination=None, upstream=None, mandatory_repair=None, approve=False,
                       evidence=None, recover_measurement=False, measure_f0=False, interrupted=lambda: False):
     """Discover inputs, obtain approval, recover/retain evidence and build validated config."""
@@ -901,22 +897,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         _invalid("DIRECTED_REPAIR_REQUIRED", "a named mandatory F0 repair must be nonempty")
 
     retained = local_settings(store, repository)
-    selected_source = None
-    if settings_source is not None:
-        selected_source = load_source(settings_source, repository)
-        if retained is not None:
-            if not same_settings(retained, selected_source):
-                _invalid("DIRECTED_SETTINGS_DRIFT",
-                         "the selected settings source differs from this repository's retained local settings",
-                         "use an explicit directed configuration for changed settings")
-            settings = retained
-        else:
-            settings = selected_source
-    elif retained is not None:
-        settings = retained
-    else:
-        settings = first_settings(repository, approve=approve, interrupted=interrupted)
-
+    settings = retained or first_settings(repository, approve=approve, interrupted=interrupted)
     runtime = settings["settings"]["runtime"]
     env = settings["settings"]["validation"]["environment"]
     timeout = settings["settings"]["validation"]["timeout_seconds"]
@@ -1074,8 +1055,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
         "scope": scope_candidate,
         "settings": {
             "reused": bool(retained is not None),
-            "source": settings.get("source"),
-            "retention": settings.get("retention", "selected"),
+            "retention": "local" if retained else "proposed",
         },
         "f0_evidence": evidence_info,
         "mandatory_repair": mandatory_repair.strip() if mandatory_repair else None,
@@ -1083,7 +1063,8 @@ def prepare_first_run(repository, store, lock, *, target, scope=None, settings_s
     confirm_plan(plan, approve=approve, interrupted=interrupted)
     if interrupted():
         hold("DIRECTED_INTERRUPTED", "stopped before starting the first update", "rerun directed run to approve and start")
-    remember_settings(store, settings)
+    if retained is None:
+        store.local_set("settings", settings)
     if stopped_incomplete is not None:
         if reusable_payload is not None:
             raw, exit_code = reusable_payload

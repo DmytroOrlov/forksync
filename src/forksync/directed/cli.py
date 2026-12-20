@@ -36,8 +36,7 @@ def register(subparsers):
             parser.add_argument("--candidate", action="append", default=[], metavar="COMMIT",
                                 help="also preview this integrated endpoint (repeatable)")
             parser.add_argument("--evidence-only", action="store_true", help="local comparisons without OpenCode")
-            parser.add_argument("--settings-source", metavar="PATH", help="trusted settings or previous checkout")
-            parser.add_argument("--yes", action="store_true", help="approve one turn using supplied or retained settings")
+            parser.add_argument("--yes", action="store_true", help="approve one turn using retained settings")
         if name == "run":
             source = parser.add_mutually_exclusive_group(required=True)
             source.add_argument("--config")
@@ -45,8 +44,6 @@ def register(subparsers):
                                 help="local commit ID. On first use select OpenCode interactively without a config file")
             parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--scope", help="authorize this update under the full fork contract, local delivery only")
-            parser.add_argument("--settings-source", "--settings", dest="settings_source", metavar="PATH",
-                                help="optional import from a trusted config or prior checkout with directed settings")
             parser.add_argument("--destination", metavar="BRANCH", help="separate local destination branch")
             parser.add_argument("--upstream", metavar="COMMIT", help="explicit common base when the merge base is ambiguous")
             parser.add_argument("--mandatory-repair", metavar="TEXT",
@@ -56,7 +53,7 @@ def register(subparsers):
             parser.add_argument("--f0-evidence", "--evidence", dest="f0_evidence", metavar="ZIP",
                                 help="existing complete verified native F0 receipt archive")
             parser.add_argument("--yes", "--approve", dest="approve", action="store_true",
-                                help="approve the printed plan using retained or explicitly supplied settings")
+                                help="approve the printed plan using retained settings")
         if name == "retire":
             parser.add_argument("--run-id", required=True)
             parser.add_argument("--reason", required=True)
@@ -145,15 +142,15 @@ def _handle(args, interrupted=None, *, emit):
         elif name == "run" and args.target is not None:
             payload = init_batch(args.checkout, None, target=args.target, scope=args.scope,
                                  engineering_context=args.engineering_context, interrupted=interrupted,
-                                 settings_source=args.settings_source, destination=args.destination,
+                                 destination=args.destination,
                                  upstream=args.upstream, mandatory_repair=args.mandatory_repair,
                                  evidence=args.f0_evidence, approve=args.approve, measure_f0=args.measure_f0,
                                  recover_measurement=args.recover_measurement)
         elif name == "run" and (args.scope is not None or args.engineering_context is not None
-                                or args.settings_source is not None or args.destination is not None
+                                or args.destination is not None
                                 or args.upstream is not None or args.mandatory_repair is not None
                                 or args.f0_evidence is not None or args.recover_measurement or args.measure_f0):
-            hold("DIRECTED_CONFIG_INVALID", "--scope, --settings-source and target options require --target")
+            hold("DIRECTED_CONFIG_INVALID", "scope and other target options require --target")
         elif name in {"run", "resume"}:
             payload = drive_batch(args.checkout, args.config, interrupted=interrupted, run_id=getattr(args, "run_id", None),
                                   recover_prompt=getattr(args, "recover_prompt", None),

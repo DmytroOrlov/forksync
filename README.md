@@ -20,6 +20,11 @@ printf 'Local destination branch: ' && read -r destination &&
 forksync directed run --target "${target:?}" --destination "${destination:?}"
 ```
 
+Each fresh clone starts independently. Press Enter to accept the proposed
+trusted OpenCode path and default model, or enter your own choices. ForkSync
+checks the executable before showing the plan. Approving the plan saves the
+settings in this clone for reuse. No configuration file is needed.
+
 Check the source, base, target, destination, runtime, model, limits and scope
 before approving. ForkSync reuses exact baseline evidence when available.
 Otherwise the first update can start with an unmeasured baseline. Add

@@ -10,7 +10,7 @@ from ..selected_endpoint import verify_endpoint_interval
 from . import endpoints, native
 from .config import DirectedConfig, shape, string
 from .first_run import _prompt_line, first_settings, require_measurement_clear_for_mutation
-from .settings import load_source, local_settings
+from .settings import local_settings
 from .state import DirectedStore, canonical, hold, state_directory, unique_json
 
 
@@ -163,7 +163,7 @@ def recommend(lock, args, interrupted):
             require_measurement_clear_for_mutation(store, repo)
             if batch:
                 recorded = store.accepted(batch["project_id"])
-            if not args.evidence_only and not args.settings_source:
+            if not args.evidence_only:
                 settings = local_settings(store, repo)
     pins = endpoints.pin(repo, args.target, args.upstream)
     if recorded and (recorded["accepted_fork"], recorded["accepted_upstream"]) != (pins["fork"], pins["upstream"]):
@@ -174,8 +174,6 @@ def recommend(lock, args, interrupted):
     payload = dict(status="evidence", comparison=report, highlights=highlights(rows, report),
                    detail="\n" + describe(report))
     if not args.evidence_only:
-        if args.settings_source:
-            settings = load_source(args.settings_source, repo)
         if not settings:
             settings = first_settings(repo, approve=args.yes, interrupted=interrupted)
         payload.update(advise(repo, settings, report, steps, rows, fork_paths, args, interrupted))

@@ -42,7 +42,7 @@ def _lock(checkout):
 
 
 def _config_for_init(path, repository, store, *, target=None, scope=None, approve=False,
-                     settings_source=None, destination=None, upstream=None,
+                     destination=None, upstream=None,
                      mandatory_repair=None, evidence=None, interrupted):
     latest = store.batch()
     if latest and (latest["status"] not in {"accepted", "retired"} or latest["next_operation"] != "done"):
@@ -63,15 +63,13 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
         if destination is not None and destination != latest_config["destination_branch"]:
             hold("DIRECTED_DESTINATION_CHANGED",
                  "an accepted-pair update keeps the recorded destination branch",
-                 "keep the recorded destination, or start a fresh clone of the desired fork branch "
-                 "with --settings-source pointing to this checkout")
+                 "keep the recorded destination, or start a fresh clone of the desired fork branch")
         if upstream is not None:
             selected_upstream = resolve_target_commit(repository, upstream)
             if selected_upstream != accepted["accepted_upstream"]:
                 hold("DIRECTED_UPSTREAM_CHANGED",
                      "an accepted-pair update cannot rebind the recorded accepted upstream",
-                     "select the recorded accepted upstream, or start a fresh clone of the intended fork branch "
-                     "with --settings-source pointing to this checkout")
+                     "select the recorded accepted upstream, or start a fresh clone of the intended fork branch")
         if evidence is not None:
             hold("DIRECTED_EVIDENCE_CHANGED",
                  "an accepted-pair update uses the recorded accepted validation receipt; --f0-evidence is not accepted",
@@ -93,17 +91,9 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
         if observation.head != config.data["accepted_fork"]:
             hold("DIRECTED_START_DIRTY",
                  "the clean source branch differs from the recorded accepted fork",
-                 "for a new product-commit baseline, start a fresh clone of this branch with --settings-source "
-                 "pointing to this checkout; otherwise check out the recorded accepted fork")
-        from .settings import (load_source, local_settings, remember_settings,
-                               same_settings, settings_core_from_config)
+                 "for a new product-commit baseline, start a fresh clone of this branch or check out the recorded accepted fork")
+        from .settings import local_settings, settings_core_from_config
         retained = local_settings(store, repository)
-        if settings_source is not None:
-            selected_settings = load_source(settings_source, repository)
-            if retained is None or not same_settings(retained, selected_settings):
-                hold("DIRECTED_SETTINGS_DRIFT",
-                     "the selected settings source differs from the retained local settings",
-                     "use an explicit directed configuration for changed settings")
         effective_core = settings_core_from_config(config.data)
         original_core = settings_core_from_config(accepted_batch["authority"]["config"]
                                                   if accepted_batch else config.data)
@@ -168,7 +158,6 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
             "scope": effective_scope,
             "settings": {
                 "reused": True,
-                "source": (retained.get("source") if retained else {"kind": "accepted pair"}),
                 "retention": "local" if retained else "accepted history",
             },
             "f0_evidence": {
@@ -189,12 +178,7 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
             hold("DIRECTED_INTERRUPTED", "stopped before starting the next update",
                  "rerun directed run when ready")
         if refresh_bindings and retained is not None:
-            remember_settings(store, {
-                "schema_version": 1,
-                "settings": effective_core,
-                "config_files": retained["config_files"],
-                "source": retained.get("source") or {"kind": "local"},
-            })
+            store.local_set("settings", {**retained, "settings": effective_core})
         return config, latest
     if latest and latest["status"] == "retired" and accepted is None:
         # The first batch has no accepted row. Its frozen U0 still binds later init.
@@ -217,7 +201,7 @@ def _read_context(engineering_context):
 
 
 def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=None,
-               engineering_context=None, interrupted=None, settings_source=None,
+               engineering_context=None, interrupted=None,
                destination=None, upstream=None, mandatory_repair=None, evidence=None,
                approve=False, recover_measurement=False, measure_f0=False):
     signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
@@ -237,7 +221,7 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                 from .first_run import prepare_first_run
                 config = prepare_first_run(
                     repository, store, lock, target=target, scope=scope,
-                    settings_source=settings_source, destination=destination, upstream=upstream,
+                    destination=destination, upstream=upstream,
                     mandatory_repair=mandatory_repair, approve=approve, evidence=evidence,
                     recover_measurement=recover_measurement, measure_f0=measure_f0,
                     interrupted=interrupted)
@@ -249,7 +233,7 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                 require_measurement_clear_for_mutation(store, repository, recover=recover_measurement)
                 config, previous = _config_for_init(
                     config_path, repository, store, target=target, scope=scope, approve=approve,
-                    settings_source=settings_source, destination=destination, upstream=upstream,
+                    destination=destination, upstream=upstream,
                     mandatory_repair=mandatory_repair, evidence=evidence, interrupted=interrupted)
             values = config.data
             fork, upstream = values["accepted_fork"], values["accepted_upstream"]

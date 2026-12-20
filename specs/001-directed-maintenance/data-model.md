@@ -14,7 +14,7 @@ The same private `state.db` contains `local_state(key, value_json)`. A first mea
 
 | Key | Contents |
 |---|---|
-| `settings` | Confirmed runtime, roles, public environment, timeouts, limits, source metadata and per-file digests. No imported scope, waiver, acceptance or session. |
+| `settings` | Confirmed runtime, roles, public environment, timeouts, limits and per-file digests. Preserve any historical source metadata as inert provenance. Scope, waivers, acceptance and sessions remain separate. |
 | `measurement` | Current F0 intent and identities, process observations, streams, progress path, exit, release and receipt when available. |
 | `measurement_history` | Prior attempts archived with their resolution when superseded. Retain the original files. |
 | `evidence` | Index of verified baseline archives bound to commit, tree, recipe, digest and exit. |

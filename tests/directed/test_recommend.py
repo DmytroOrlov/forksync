@@ -151,7 +151,9 @@ class RecommendTests(unittest.TestCase):
                  patch.object(native, "verify_runtime_writers"), \
                  patch.object(native, "close_owned_runtime", return_value=0) as shutdown, \
                  patch.object(f.native, "prompt", side_effect=respond) as send:
-                code, data, _ = run(f, "--settings-source", str(f.config_path), "--yes")
+                with f.interactive_profile():
+                    code, data, _ = run_cli(["recommend", "--target", f.target], cwd=r.path,
+                                            terminal=True, stdin_text=f"{f.executable}\nfixture/reviewer#max\ny\n")
             self.assertEqual(code, 0, data)
             self.assertEqual(data["status"], "recommended")
             self.assertEqual(data["recommendation"]["endpoint"], f.endpoint)
@@ -164,27 +166,28 @@ class RecommendTests(unittest.TestCase):
 
     def test_refusal_and_pending_batch_never_launch_or_replace_the_active_work(self):
         with DirectedFixture() as f, patch.object(native.NativeProcess, "start") as launch:
-            code, data, _ = run(f, "--settings-source", str(f.config_path))
+            f.retain_settings()
+            code, data, _ = run(f)
             self.assertEqual((code, data["blocker"]["code"]), (3, "DIRECTED_INTERRUPTED"))
             self.assertEqual(f.command("init")[0], 1)
             before = snapshot(f.repository)
-            code, data, _ = run(f, "--yes", "--settings-source", str(f.config_path))
+            code, data, _ = run(f, "--yes")
             self.assertEqual((code, data["blocker"]["code"]), (3, "DIRECTED_BATCH_EXISTS"))
             self.assertEqual(snapshot(f.repository), before)
             launch.assert_not_called()
 
     def test_rejects_unjustified_or_unknown_steps_and_rechecks_the_fork(self):
         with DirectedFixture() as f:
-            args = ["--settings-source", str(f.config_path), "--yes"]
+            f.retain_settings()
             with patch.object(native, "scratch_runtime") as planner:
                 for response in [reply(0), reply(3), reply(True), reply(1, "target"), reply(2, "feasibility"),
                                  dict(reply(), evidence=[3]), dict(reply(), why="")]:
                     planner.return_value = canonical(response), "private"
-                    code, data, _ = run(f, *args)
+                    code, data, _ = run(f, "--yes")
                     self.assertEqual(code, 3, data)
                     self.assertEqual(data["blocker"]["code"], "DIRECTED_ADVICE_INVALID")
                 planner.return_value = canonical(reply(None, "blocked")), "private"
-                code, data, _ = run(f, *args)
+                code, data, _ = run(f, "--yes")
                 self.assertEqual((code, data["status"]), (3, "blocked"))
                 self.assertIsNone(data["recommendation"]["endpoint"])
 
@@ -193,5 +196,5 @@ class RecommendTests(unittest.TestCase):
                     f.repository.commit("operator advanced")
                     return canonical(reply(2, "target")), "private"
                 planner.side_effect = changed
-                code, data, _ = run(f, *args)
+                code, data, _ = run(f, "--yes")
                 self.assertEqual(data["blocker"]["code"], "DIRECTED_ADVICE_STALE")

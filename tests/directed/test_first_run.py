@@ -6,8 +6,8 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import threading
@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 from forksync import cli
 from forksync.directed import controller, first_run, native, validation
-from forksync.directed.settings import load_source
 from forksync.directed.state import DirectedStore, canonical, digest
 from forksync.git_engine import GitRepository
 from forksync.runtime import native as process_api
@@ -64,22 +63,6 @@ def run_recipe_at(f, commit):
         f.repository.switch("main")
 
 
-def prior_checkout_with_settings(f, destination):
-    source = f.config_path
-    repository = GitRepository.open(f.repository.path)
-    record = load_source(source, repository)
-    state = destination / ".git" / "forksync-directed"
-    state.mkdir(parents=True)
-    database = sqlite3.connect(state / "state.db")
-    try:
-        database.execute("CREATE TABLE local_state (key TEXT PRIMARY KEY, value_json TEXT NOT NULL)")
-        database.execute("INSERT INTO local_state VALUES ('settings', ?)", (canonical(record),))
-        database.commit()
-    finally:
-        database.close()
-    return destination
-
-
 def store(f):
     return DirectedStore(GitRepository.open(f.repository.path).layout)
 
@@ -105,8 +88,8 @@ sys.stdin.buffer.read()
 
     def run_target(self, f, *, seconds=3):
         f.config["runtime"]["limits"]["quiescence_seconds"] = seconds
-        f.write_config()
-        return run_cli(["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path),
+        f.retain_settings()
+        return run_cli(["run", "--target", f.endpoint[:10],
                         "--destination", "forksync/first-10", "--yes"], cwd=f.repository.path)
 
     def test_ten_commits_finish_in_one_run_despite_transient_process_reads(self):
@@ -118,9 +101,11 @@ sys.stdin.buffer.read()
                 f.repository.write("next.txt", f"revision {number}\n".encode())
                 target = f.repository.commit(f"upstream {number}")
             f.repository.switch("main")
+            f.retain_settings()
             clone = f.root / "maintenance"
             f.repository.git("clone", "--no-hardlinks", "--branch", "main", str(original), str(clone))
             f.repository.path = clone
+            shutil.rmtree(original)
             self.assertEqual(f.repository.text("rev-list", "--count", f"{f.u0}..{target}"), "10")
             f.config_path.unlink()
             profile = f.config["runtime"]["profile"]
@@ -422,8 +407,9 @@ sys.stdin.buffer.read()
         with DirectedFixture(conflict=False, skip=True) as f:
             f.write_profile(failures=[CASE_IDENTITIES[0]])
             f.native.steps.extend([implement, readiness, implement])
+            f.retain_settings()
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, held)
             self.assertEqual(held["blocker"]["code"], "DIRECTED_NO_PROGRESS")
@@ -445,8 +431,9 @@ sys.stdin.buffer.read()
             with self.subTest(outcome=outcome), DirectedFixture(conflict=False, skip=True) as f:
                 f.write_profile(failures=[CASE_IDENTITIES[0]])
                 f.native.steps.extend([implement, readiness, implement])
+                f.retain_settings()
                 code, held, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--yes"],
                     cwd=f.repository.path, with_checkout=False)
                 self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
                 evidence = f.config_path.with_name("comparison.zip")
@@ -632,8 +619,9 @@ sys.stdin.buffer.read()
                 if green_on_retry:
                     f.native.steps.append(summarize)
                 f.native.steps.extend([retry_readiness, review if green_on_retry else repair])
+                f.retain_settings()
                 code, result, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--yes"],
                     cwd=f.repository.path, with_checkout=False)
                 turns = f.batch()["details"]["turns"]
                 purposes = [turn["purpose"] for turn in turns]
@@ -887,9 +875,8 @@ sys.stdin.buffer.read()
             with patch.object(first_run.shutil, "which", side_effect=installed_opencode(None)):
                 self.assertIsNone(first_run.default_opencode(repo))
 
-    def test_clean_first_run_reuses_prior_checkout_settings_then_second_update_without_source(self):
+    def test_measured_first_run_reuses_local_settings_and_receipt_on_second_update(self):
         with DirectedFixture(conflict=False, skip=True) as f:
-            prior = prior_checkout_with_settings(f, f.root / "prior-checkout")
             f.native.steps.extend([implement, readiness, review])
             original = first_run._execute_measurement
             measurements = []
@@ -899,8 +886,9 @@ sys.stdin.buffer.read()
                 return original(*args, **kwargs)
 
             with patch.object(first_run, "_execute_measurement", measure):
+                f.retain_settings()
                 code, first, progress = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(prior), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--measure-f0", "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 0, first)
             self.assertEqual(len(measurements), 1)
@@ -925,10 +913,6 @@ sys.stdin.buffer.read()
                 self.assertTrue(evidence["records"][0]["execution_complete"])
                 self.assertTrue(evidence["records"][0]["cleanup_verified"])
             first_id = f.batch()["batch_id"]
-            # The original settings source may go away after confirmation.
-            for path in sorted(prior.rglob("*"), reverse=True):
-                path.unlink() if path.is_file() else path.rmdir()
-            prior.rmdir()
             f.config_path.unlink()
             f.native.steps.extend([implement, readiness, review])
             with patch.object(first_run, "_execute_measurement", measure):
@@ -968,8 +952,9 @@ sys.stdin.buffer.read()
 
                 with patch.object(first_run, "_execute_measurement", measure), \
                         patch.object(DirectedStore, "begin", stop_at_validation):
+                    f.retain_settings(source={"kind": "config", "path": str(f.config_path)})
                     code, held, progress = run_cli(
-                        ["run", "--target", f.endpoint[:10], *(["--measure-f0"] if measure_first else []), "--settings-source", str(f.config_path), "--yes"],
+                        ["run", "--target", f.endpoint[:10], *(["--measure-f0"] if measure_first else []), "--yes"],
                         cwd=f.repository.path, with_checkout=False)
                 self.assertEqual(code, 3, held)
                 self.assertTrue(held["blocker"]["stop_requested"])
@@ -981,11 +966,17 @@ sys.stdin.buffer.read()
                 self.assertEqual(f.repository.ref_value(f"refs/heads/{destination}"), f.f0)
                 self.assertIn(f"forksync directed resume --checkout {f.repository.path} --run-id {batch_id}",
                               held["blocker"]["next_action"])
+                with store(f) as journal:
+                    historical = journal.local_get("settings")
+                frozen = f.batch()["authority"]
                 f.config_path.unlink()
                 code, resumed, _ = run_cli(
                     ["resume", "--run-id", batch_id],
                     cwd=f.repository.path, with_checkout=False)
                 self.assertEqual(code, 0, resumed)
+                with store(f) as journal:
+                    self.assertEqual(journal.local_get("settings"), historical)
+                self.assertEqual(f.batch()["authority"], frozen)
                 self.assertEqual(len(measurements), int(measure_first))
                 self.assertEqual(len(f.native.calls), 3)
                 self.assertEqual(resumed["consumption"]["validation_runs"], 1)
@@ -997,10 +988,10 @@ sys.stdin.buffer.read()
         for stdin_text in ("n\n", ""):
             with self.subTest(answer=stdin_text), DirectedFixture(conflict=False, skip=True) as f:
                 refs = f.repository.text("show-ref")
-                with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("measured before approval")):
+                with f.interactive_profile(), patch.object(first_run, "_execute_measurement", side_effect=AssertionError("measured before approval")):
                     code, held, progress = run_cli(
-                        ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path)],
-                        cwd=f.repository.path, stdin_text=stdin_text, with_checkout=False)
+                        ["run", "--target", f.endpoint[:10]],
+                        cwd=f.repository.path, terminal=True, stdin_text=f"{f.executable}\n\n{stdin_text}", with_checkout=False)
                 self.assertEqual(code, 3, held)
                 self.assertEqual(held["blocker"]["code"], "DIRECTED_APPROVAL_REQUIRED")
                 self.assertEqual(f.repository.text("show-ref"), refs)
@@ -1015,6 +1006,29 @@ sys.stdin.buffer.read()
                 with store(f) as directed:
                     self.assertIsNone(directed.local_get("settings"))
 
+    def test_retired_options_are_absent_and_rejected(self):
+        for command in ("run", "recommend"):
+            with redirect_stdout(StringIO()) as help_text, self.assertRaises(SystemExit) as result:
+                cli.main(["directed", command, "--help"])
+            self.assertEqual(result.exception.code, 0)
+            self.assertNotIn("--settings", help_text.getvalue())
+            for option in ("--settings", "--settings-source"):
+                with redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as result:
+                    cli.main(["directed", command, "--target", "abcdef0", option, "old.json"])
+                self.assertEqual(result.exception.code, 2)
+                self.assertIn(option, errors.getvalue())
+
+    def test_redirected_selection_and_yes_never_discover_or_probe(self):
+        with DirectedFixture() as f, patch.object(first_run, "default_opencode") as discover, \
+                patch("forksync.directed.settings.identify_executable") as probe:
+            for command in ("run", "recommend"):
+                for options in ([], ["--yes"]):
+                    code, held, _ = run_cli([command, "--target", f.endpoint, *options], cwd=f.repository.path,
+                                            terminal=bool(options), stdin_text=f"{f.executable}\n\ny\n")
+                    self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_SETTINGS_REQUIRED"))
+            discover.assert_not_called()
+            probe.assert_not_called()
+
     def test_missing_and_ambiguous_inputs_hold_before_work(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             refs = f.repository.text("show-ref")
@@ -1025,7 +1039,7 @@ sys.stdin.buffer.read()
                 self.assertEqual(code, 3, missing)
                 self.assertEqual(missing["blocker"]["code"], "DIRECTED_SETTINGS_REQUIRED")
                 code, invalid, _ = run_cli(
-                    ["run", "--target", "HEAD", "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", "HEAD", "--yes"],
                     cwd=f.repository.path, with_checkout=False)
                 self.assertEqual(code, 3, invalid)
                 self.assertEqual(invalid["blocker"]["code"], "DIRECTED_TARGET_INVALID")
@@ -1033,7 +1047,7 @@ sys.stdin.buffer.read()
             unrelated = f.repository.git("commit-tree", tree, "-m", "unrelated root").stdout.decode().strip()
             with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("measured")):
                 code, missing_base, _ = run_cli(
-                    ["run", "--target", unrelated[:10], "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", unrelated[:10], "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, missing_base)
             self.assertEqual(missing_base["blocker"]["code"], "DIRECTED_BASE_MISSING")
@@ -1054,7 +1068,7 @@ sys.stdin.buffer.read()
             before = f.repository.text("show-ref")
             with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("measured")):
                 code, ambiguous, _ = run_cli(
-                    ["run", "--target", second[:10], "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", second[:10], "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, ambiguous)
             self.assertEqual(ambiguous["blocker"]["code"], "DIRECTED_BASE_AMBIGUOUS")
@@ -1077,11 +1091,12 @@ sys.stdin.buffer.read()
             corrupt_path = f.root / "corrupt-f0.zip"
             corrupt_path.write_bytes(b"not a native receipt archive")
             f.write_profile()
+            f.retain_settings()
             refs = f.repository.text("show-ref")
             for path in (corrupt_path, target_path, incomplete_path):
                 with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("measured")):
                     code, refused, _ = run_cli(
-                        ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path),
+                        ["run", "--target", f.endpoint[:10],
                          "--f0-evidence", str(path), "--yes"],
                         cwd=f.repository.path, with_checkout=False)
                 self.assertEqual(code, 3, refused)
@@ -1091,7 +1106,7 @@ sys.stdin.buffer.read()
             f.native.steps.extend([implement, readiness, review])
             with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("remeasured")):
                 code, accepted, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path),
+                    ["run", "--target", f.endpoint[:10],
                      "--f0-evidence", str(valid_path), "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 0, accepted)
@@ -1121,8 +1136,9 @@ sys.stdin.buffer.read()
 
             sender = threading.Thread(target=interrupt, daemon=True)
             sender.start()
+            f.retain_settings()
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--measure-f0", "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             sender.join(timeout=5)
             self.assertEqual(failures, [])
@@ -1143,7 +1159,7 @@ sys.stdin.buffer.read()
             measurement_count = len(list((f.repository.path / ".git" / "forksync-directed" / "local" / "measurements").iterdir()))
             with patch.object(first_run, "_execute_measurement", side_effect=AssertionError("replayed measurement")):
                 code, blocked, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, blocked)
             self.assertEqual(blocked["blocker"]["code"], "DIRECTED_MEASUREMENT_INCOMPLETE")
@@ -1157,10 +1173,10 @@ sys.stdin.buffer.read()
         with DirectedFixture(conflict=False, skip=True) as f:
             f.config["runtime"]["config_files"] = ["fixture-settings.json"]
             (f.root / "fixture-settings.json").write_text("{}")
-            f.write_config()
             f.native.steps.extend([implement, readiness, review])
+            f.retain_settings()
             code, first, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 0, first)
             destination = "forksync/maintenance"
@@ -1174,25 +1190,14 @@ sys.stdin.buffer.read()
             self.assertEqual(held["blocker"]["code"], "DIRECTED_SETTINGS_DRIFT")
             self.assertEqual(f.repository.ref_value(f"refs/heads/{destination}"), tip)
             self.assertEqual(f.native.calls, calls)
-            # A changed explicit source is also a changed choice, never adopted silently.
-            (f.root / "fixture-settings.json").write_text("{}")
-            changed = f.root / "changed-settings.json"
-            f.config["validation"]["environment"] = {"FIXTURE_PROFILE": str(f.root / "other-profile.json")}
-            changed.write_text(canonical(f.config))
-            code, refused, _ = run_cli(
-                ["run", "--target", f.target[:10], "--settings-source", str(changed), "--scope", "Changed"],
-                cwd=f.repository.path, with_checkout=False)
-            self.assertEqual(code, 3, refused)
-            self.assertEqual(refused["blocker"]["code"], "DIRECTED_SETTINGS_DRIFT")
-            self.assertEqual(f.repository.ref_value(f"refs/heads/{destination}"), tip)
-            self.assertEqual(f.native.calls, calls)
 
     def test_measured_failure_requires_named_mandatory_repair_without_waiver(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             f.write_profile(failures=[CASE_IDENTITIES[0]])
             refs = f.repository.text("show-ref")
+            f.retain_settings()
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--measure-f0", "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, held)
             self.assertEqual(held["blocker"]["code"], "DIRECTED_F0_REPAIR_REQUIRED")
@@ -1218,7 +1223,7 @@ sys.stdin.buffer.read()
                     patch.object(DirectedStore, "create", side_effect=Hold(
                         "fixture stop after preparation", code="FIXTURE_STOP", stage="fixture")):
                 code, stopped, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path),
+                    ["run", "--target", f.endpoint[:10],
                      "--mandatory-repair", "Repair the named fixture assertion before final ACCEPT.", "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, stopped)
@@ -1230,8 +1235,9 @@ sys.stdin.buffer.read()
         with DirectedFixture(conflict=False, skip=True) as f:
             f.native.ack_loss = "admitted"
             f.native.steps.append(implement)
+            f.retain_settings()
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, held)
             batch = f.batch()
@@ -1244,7 +1250,7 @@ sys.stdin.buffer.read()
             calls = list(f.native.calls)
             refs = f.repository.text("show-ref")
             code, refused, _ = run_cli(
-                ["run", "--target", f.target[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.target[:10], "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, refused)
             self.assertEqual(refused["blocker"]["code"], "DIRECTED_BATCH_EXISTS")
@@ -1260,7 +1266,7 @@ sys.stdin.buffer.read()
             external = f.root / "fixture-settings.json"
             external.write_text("{}")
             f.config["runtime"]["config_files"] = ["fixture-settings.json"]
-            f.write_config()
+            f.retain_settings()
             approved_sha = digest(external.read_bytes())
             f.native.steps.extend([implement, readiness, review])
             original = first_run._execute_measurement
@@ -1275,7 +1281,7 @@ sys.stdin.buffer.read()
                 code, held, progress = run_cli(
                     ["run", "--target", f.endpoint[:10], "--measure-f0"],
                     cwd=f.repository.path,
-                    stdin_text=f"{f.config_path}\ny\n", with_checkout=False)
+                    stdin_text="y\n", with_checkout=False)
             self.assertEqual(code, 3, held)
             self.assertEqual(held["blocker"]["code"], "DIRECTED_FREEZE_FAILED")
             self.assertIn("fixture-settings.json", held["blocker"]["message"])
@@ -1374,10 +1380,11 @@ sys.stdin.buffer.read()
             root = Path(__file__).resolve().parents[2]
             environment = dict(os.environ, PYTHONPATH=str(root / "src"))
             self.assertTrue({"TELEGRAM", "TELEGRAM_CHAT_ID"}.isdisjoint(environment))
+            f.retain_settings()
             child = subprocess.Popen(
                 [sys.executable, "-m", "forksync", "directed", "run",
                  "--checkout", str(f.repository.path), "--target", f.endpoint[:10], "--measure-f0",
-                 "--settings-source", str(f.config_path), "--yes", "--json"],
+                 "--yes", "--json"],
                 cwd=f.repository.path, env=environment,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
@@ -1465,10 +1472,11 @@ sys.stdin.buffer.read()
                         return
                     time.sleep(0.02)
                 os.kill(os.getpid(), signal.SIGINT)
+            f.retain_settings()
             sender = threading.Thread(target=interrupt, daemon=True)
             sender.start()
             code, held, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--measure-f0", "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             sender.join(timeout=5)
             self.assertEqual(code, 3, held)
@@ -1506,11 +1514,12 @@ sys.stdin.buffer.read()
                         return
                     time.sleep(0.02)
                 os.kill(os.getpid(), signal.SIGINT)
+            f.retain_settings()
             sender = threading.Thread(target=interrupt, daemon=True)
             sender.start()
             with patch.object(first_run, "group_gone", return_value=False):
                 code, held, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--measure-f0", "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--measure-f0", "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             sender.join(timeout=5)
             self.assertEqual(code, 3, held)
@@ -1550,8 +1559,9 @@ sys.stdin.buffer.read()
     def test_repeat_rejects_changed_choices_before_work_and_honors_repair(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             f.native.steps.extend([implement, readiness, review])
+            f.retain_settings()
             code, first, _ = run_cli(
-                ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint[:10], "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 0, first)
             destination = "forksync/maintenance"
@@ -1576,7 +1586,6 @@ sys.stdin.buffer.read()
                     self.assertEqual(refused["blocker"]["code"], code_name)
                     if code_name in {"DIRECTED_DESTINATION_CHANGED", "DIRECTED_UPSTREAM_CHANGED"}:
                         self.assertIn("fresh clone", refused["blocker"]["next_action"])
-                        self.assertIn("--settings-source", refused["blocker"]["next_action"])
                     self.assertEqual(f.repository.text("show-ref"), refs)
                     self.assertEqual(f.native.calls, calls)
                     self.assertEqual(f.batch()["batch_id"], accepted_batch["batch_id"])
@@ -1602,8 +1611,9 @@ sys.stdin.buffer.read()
         with DirectedFixture(conflict=False, skip=True) as f:
             original = f.repository.path
             f.native.steps.extend([implement, readiness, review])
+            f.retain_settings()
             code, first, _ = run_cli(
-                ["run", "--target", f.endpoint, "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", f.endpoint, "--yes"],
                 cwd=original, with_checkout=False)
             self.assertEqual(code, 0, first)
             accepted_batch = f.batch()
@@ -1619,7 +1629,6 @@ sys.stdin.buffer.read()
                                        cwd=original, with_checkout=False)
             self.assertEqual((code, refused["blocker"]["code"]), (3, "DIRECTED_START_DIRTY"))
             self.assertIn("fresh clone of this branch", refused["blocker"]["next_action"])
-            self.assertIn("--settings-source", refused["blocker"]["next_action"])
             self.assertEqual(f.repository.text("show-ref"), refs)
             self.assertEqual(f.native.calls, calls)
             self.assertEqual(f.batch()["batch_id"], accepted_batch["batch_id"])
@@ -1629,10 +1638,11 @@ sys.stdin.buffer.read()
             f.repository.path = clone
             try:
                 f.native.steps.extend([implement, readiness, review])
-                code, second, _ = run_cli(
-                    ["run", "--target", f.target, "--upstream", f.endpoint,
-                     "--destination", "forksync/next", "--settings-source", str(original), "--yes"],
-                    cwd=clone, with_checkout=False)
+                with f.interactive_profile():
+                    code, second, _ = run_cli(
+                        ["run", "--target", f.target, "--upstream", f.endpoint,
+                         "--destination", "forksync/next"],
+                        cwd=clone, terminal=True, stdin_text=f"{f.executable}\nfixture/editor#max\ny\n", with_checkout=False)
                 self.assertEqual(code, 0, second)
                 self.assertEqual(second["accepted_upstream"], f.target)
                 self.assertEqual(f.repository.rev_parse(second["accepted_fork"] + "^"), f.target)
@@ -1653,8 +1663,9 @@ sys.stdin.buffer.read()
             refs = f.repository.text("show-ref")
             prefix = f.endpoint[:7]
             f.repository.git("branch", prefix, f.target)
+            f.retain_settings()
             code, plan_refused, progress = run_cli(
-                ["run", "--target", prefix, "--settings-source", str(f.config_path)],
+                ["run", "--target", prefix],
                 cwd=f.repository.path, stdin_text="n\n", with_checkout=False)
             self.assertEqual(code, 3, plan_refused)
             self.assertEqual(plan_refused["blocker"]["code"], "DIRECTED_APPROVAL_REQUIRED")
@@ -1669,7 +1680,7 @@ sys.stdin.buffer.read()
             f.repository.git("branch", branch_only, f.target)
             before = f.repository.text("show-ref")
             code, refused, _ = run_cli(
-                ["run", "--target", branch_only, "--settings-source", str(f.config_path), "--yes"],
+                ["run", "--target", branch_only, "--yes"],
                 cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, refused)
             self.assertEqual(refused["blocker"]["code"], "DIRECTED_TARGET_INVALID")
@@ -1690,8 +1701,9 @@ sys.stdin.buffer.read()
                 return effect
 
             with patch.object(DirectedStore, "begin", stop_at_validation):
+                f.retain_settings()
                 code, held, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--settings-source", str(f.config_path), "--yes"],
+                    ["run", "--target", f.endpoint[:10], "--yes"],
                     cwd=f.repository.path, with_checkout=False)
             self.assertEqual(code, 3, held)
             batch_id = held["batch_id"]

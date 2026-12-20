@@ -32,7 +32,7 @@ printf 'Local destination branch: ' && read -r destination &&
   --target "${target:?}" --destination "${destination:?}"
 ```
 
-For a new update the CLI prepares the plan without a separate `init` or JSON
+Each fresh clone starts independently. For a new update the CLI prepares the plan without a separate `init` or JSON
 file. Check the proposed fork tip (F0), its common upstream base (U0), the
 selected endpoint and target (E = T), local destination and scope. Decline
 unexpected choices. If Git cannot resolve the commit, fetch the intended
@@ -53,7 +53,7 @@ upstream history into this clone before retrying.
    recipe, limits and scope. The interactive defaults include a 7,200-second
    validation timeout and no whole-turn limit. The default destination is
    `forksync/maintenance`. Answer `y` to approve or `n` to decline.
-   Noninteractive `--yes` needs previously selected or supplied settings.
+   Noninteractive `--yes` requires settings already approved in this clone.
 
 Before approval, Ctrl+C once cancels the prompt, releases the lock and
 returns `DIRECTED_INTERRUPTED` (exit 3). Retry the same target command.
@@ -202,7 +202,7 @@ Check `forksync directed status` in the maintenance clone first. Resolve any exi
 | `DIRECTED_INTERRUPTED` at a selection or plan prompt | The update was cancelled before approval. Retry the same target command once the foreground invocation exits. An earlier accepted pair is unchanged. |
 | No dedicated clone exists | With a clean source on the intended branch, `git clone --no-hardlinks "$HOME/git/opencode" "$HOME/git/forksync-opencode"` creates one in an unused location. Preserve any existing directory and choose another unused path if needed. |
 | `no directed batch` and the older suggestion to run `init` | Expected on a new clone. The target command handles initialization. This message establishes neither Git eligibility nor runtime readiness. |
-| `prior checkout has no retained directed settings` or `DIRECTED_SETTINGS_REQUIRED` | Omit `--settings-source` and `--yes` and select OpenCode interactively, or use an existing trusted source. A Git clone carries tracked files and objects. It does not restore the directed journal, frozen evidence or local approvals. |
+| `DIRECTED_SETTINGS_REQUIRED` | Run in a terminal without `--yes` and select OpenCode interactively. A Git clone carries tracked files and objects. It does not restore the directed journal, frozen evidence or local approvals. |
 | The selected executable, version, profile, model or configuration differs | Stop before approval. Verify the intended runtime. Keep credentials with OpenCode. A probe config, receipt ZIP or private batch manifest cannot substitute for an approved settings choice. |
 
 ### Pre-batch measurement recovery versus batch resume
@@ -267,7 +267,7 @@ Use a clean maintenance clone with the prepared fork at its branch tip. Preserve
 forksync directed recommend --target 43c6f6d60c2f6e4bca7269d8a0d1c72e97f6d56c --candidate 0440877
 ```
 
-Check U0 and F0 before approving the one planning turn. The historical example used `2a8604c` and `61ff932d`. The default model is Ember 1.1 max on interactive first use. The command can use retained settings or `--settings-source PATH`. Approval allows the selected provider to see the supplied history, documents and diffs. Use `--evidence-only` to stay local. Add `--json` for a machine-readable report on stdout. Keep that report outside the checkout and treat it as private. Progress and prompts go to stderr.
+Check U0 and F0 before approving the one planning turn. The historical example used `2a8604c` and `61ff932d`. The default model is Ember 1.1 max on interactive first use. The command uses local settings when available. Otherwise it asks for the executable and model for this turn. Approval allows the selected provider to see the supplied history, documents and diffs. Use `--evidence-only` to stay local. Add `--json` for a machine-readable report on stdout. Keep that report outside the checkout and treat it as private. Progress and prompts go to stderr.
 
 Inspect the comparison and the actual tradeoff. A useful early checkpoint should complete durable work and isolate a meaningful later task. A recommendation to cross a large reset should explain what would otherwise be discarded and how the implementation can be sliced. See [endpoint advice](../../docs/endpoint-selection/README.md) for column definitions and limits. No migration starts. If you later choose an earlier E, the normal `run --target E` treats E as that run's target. Use the existing explicit configuration path to carry a distinct ultimate T into engineering.
 
@@ -349,7 +349,7 @@ From the clean accepted tip in the same repository, choose a local descendant of
 forksync directed run --target "${target:?}"
 ```
 
-The controller reuses the accepted delivery's exact green receipt, effective authorized models, profile, configuration and limits. It reloads tracked knowledge and the recipe at the accepted fork. A later retired experiment cannot supply a different baseline. No external JSON, previous settings source or separate init is needed.
+The controller reuses the accepted delivery's exact green receipt, effective authorized models, profile, configuration and limits. It reloads tracked knowledge and the recipe at the accepted fork. A later retired experiment cannot supply a different baseline. No external JSON or separate init is needed.
 
 For existing automation, an explicit nonempty `--scope` on a repeat authorizes that scope without another prompt. Use `--mandatory-repair` to include specific required work and `--engineering-context` for supporting evidence. The target path rejects destination changes, upstream rebinding, `--measure-f0` and alternate F0 archives on repeats. Repeat updates already avoid a second full F0 run by reusing the preceding accepted final receipt (including independently assessed permitted inherited red); the new deferral saves time for a first-use checkout without such a receipt. Changed settings or an exceptional policy require the explicit workflow within the recorded pair and destination constraints.
 
@@ -386,11 +386,11 @@ Develop, test and commit the wanted product changes there. Keep the fork contrac
   test "$(git merge-base --all HEAD "$target")" = "$base"
   printf 'Maintenance checkout %s; product F0 %s\n' "$checkout" "$(git rev-parse HEAD)"
   "$fs/.venv/bin/forksync" directed run --target "$target" --upstream "$base" \
-    --destination forksync/next --settings-source "$HOME/git/forksync-opencode"
+    --destination forksync/next
 )
 ```
 
-Approve only if U0 is the previous endpoint, F0 is the committed product tip, E=T is the new target, and the runtime, roles, recipe and scope are correct. The settings import carries executable, model, environment and limit choices, not accepted history or qualification. Retain the two useful project-specific lessons from the [review](opencode-first-10.md#accepted-update-review) in the product branch’s tracked seams when applicable, or supply the note with `--engineering-context "$fs/specs/001-directed-maintenance/opencode-first-10.md"` in the launch block as attributed evidence. If the old executable/configuration changed, select current trusted settings interactively instead of importing stale settings. The new F0 is unmeasured by default; choose `--measure-f0` when a new baseline measurement is materially useful. The exact final candidate still requires the complete green native profile and final ACCEPT. On success, push the new destination back to the development repository if wanted. Continue using the same accepted pair in the old maintenance journal only when the checkout is at its exact recorded accepted fork.
+Approve only if U0 is the previous endpoint, F0 is the committed product tip, E=T is the new target, and the runtime, roles, recipe and scope are correct. Select the trusted executable and model in this clone. Retain the two useful project-specific lessons from the [review](opencode-first-10.md#accepted-update-review) in the product branch’s tracked seams when applicable, or supply the note with `--engineering-context "$fs/specs/001-directed-maintenance/opencode-first-10.md"` in the launch block as attributed evidence. The new F0 is unmeasured by default; choose `--measure-f0` when a new baseline measurement is materially useful. The exact final candidate still requires the complete green native profile and final ACCEPT. On success, push the new destination back to the development repository if wanted. Continue using the same accepted pair in the old maintenance journal only when the checkout is at its exact recorded accepted fork.
 
 The same workflow applies if you reorganize the fork delta into product commits: preserve the intended fork behavior and verify the actual common base and resulting F0 before the new run. The old acceptance cannot certify a changed tree. If the common base differs, choose the actual verified one rather than asserting the previous endpoint.
 

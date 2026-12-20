@@ -53,7 +53,7 @@ def foreground_case():
 
 
 class ForegroundTests(unittest.TestCase):
-    def cancel_admission(self, f, target, exchanges, *, options=(), remote=False, terminal=True):
+    def cancel_admission(self, f, target, exchanges, *, remote=False, terminal=True):
         """Exercise actual input and the public CLI before approving work."""
         checkout = f.repository.path
         layout = GitRepository.open(checkout).layout
@@ -87,7 +87,7 @@ class ForegroundTests(unittest.TestCase):
             with log.open("wb") as stderr:
                 child = subprocess.Popen(
                     [sys.executable, "-B", "-c", harness, "directed", "run", "--target", target,
-                     "--checkout", str(checkout), "--json", *options],
+                     "--checkout", str(checkout), "--json"],
                     stdin=slave, stdout=subprocess.PIPE, stderr=stderr, env=environment,
                     cwd=checkout, start_new_session=True)
                 os.close(slave)
@@ -134,23 +134,26 @@ class ForegroundTests(unittest.TestCase):
 
     def test_ctrl_c_at_executable_selection_without_enter(self):
         with DirectedFixture(conflict=False, skip=True) as f:
-            self.cancel_admission(f, f.endpoint, [(b"import a settings file or checkout: ", None)])
+            self.cancel_admission(f, f.endpoint, [(b"Enter its path or accept the displayed default: ", None)])
 
     def test_ctrl_c_at_model_selection_without_enter(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             self.cancel_admission(f, f.endpoint, [
-                (b"import a settings file or checkout: ", os.fsencode(f.executable) + b"\n"),
+                (b"Enter its path or accept the displayed default: ", os.fsencode(f.executable) + b"\n"),
                 (b"OpenCode model for build and plan", None)])
 
     def test_stop_at_first_plan_confirmation(self):
         for remote in (False, True):
             with self.subTest(remote=remote), DirectedFixture(conflict=False, skip=True) as f:
-                self.cancel_admission(f, f.endpoint, [(b"Approve this exact plan? [y/N]", None)],
-                                      options=("--settings-source", str(f.config_path)), remote=remote)
+                self.cancel_admission(f, f.endpoint, [
+                    (b"Enter its path or accept the displayed default: ", os.fsencode(f.executable) + b"\n"),
+                    (b"OpenCode model for build and plan", b"fixture/editor#max\n"),
+                    (b"Approve this exact plan? [y/N]", None)], remote=remote)
 
-    def test_directed_interrupt_at_incomplete_redirected_settings_input(self):
+    def test_directed_interrupt_at_incomplete_redirected_plan_approval(self):
         with DirectedFixture(conflict=False, skip=True) as f:
-            self.cancel_admission(f, f.endpoint, [(b"Trusted settings file or previous checkout: ", None)],
+            f.retain_settings()
+            self.cancel_admission(f, f.endpoint, [(b"Approve this exact plan? [y/N]", None)],
                                   remote=True, terminal=False)
 
     def test_ctrl_c_at_ambiguous_base_selection(self):

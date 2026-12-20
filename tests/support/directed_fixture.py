@@ -12,10 +12,12 @@ from unittest.mock import patch
 from forksync import cli
 from forksync.directed import native, results
 from forksync.directed.config import LOCATOR
-from forksync.directed.state import canonical, digest, identity, write_once
+from forksync.directed.settings import settings_core_from_config
+from forksync.directed.state import DirectedStore, canonical, digest, identity, write_once
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
 from forksync.runtime.native import observe_process
+from forksync.store import RepositoryLock
 from tests.support.git_fixture import DisposableRepository
 
 
@@ -302,6 +304,24 @@ class DirectedFixture:
 
         if not native.runtime_stopped(record, sessions):
             raise Hold("missing fixture shutdown", code="DIRECTED_RUNTIME_SHUTDOWN_UNKNOWN", stage="fixture")
+
+    def retain_settings(self, *, source=None):
+        """Seed this checkout's approved fixture runtime and recipe environment."""
+        runtime = self.config["runtime"]
+        files = {name: digest((Path(runtime["config_dir"]) / name).read_bytes())
+                 for name in runtime["config_files"]}
+        record = {"schema_version": 1, "settings": settings_core_from_config(self.config), "config_files": files}
+        if source:
+            record["source"] = source
+        layout = GitRepository.open(self.repository.path).layout
+        with RepositoryLock.acquire(self.repository.path) as lock, DirectedStore(layout, lock=lock) as journal:
+            journal.local_set("settings", record)
+
+    def interactive_profile(self):
+        profile = self.config["runtime"]["profile"]
+        return patch.dict(os.environ, HOME=profile["home"], OPENCODE_DB=profile["database"],
+                          FIXTURE_PROFILE=str(self.profile),
+                          **{key.upper(): value for key, value in profile.items() if key.startswith("xdg_")})
 
     def write_profile(self, **patches):
         self.profile.write_text(canonical(dict(identities=CASE_IDENTITIES) | patches))

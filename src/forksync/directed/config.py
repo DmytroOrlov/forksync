@@ -285,7 +285,29 @@ def _load(data, repository, accepted, frozen, *, retained=None, allow_deferred=F
     if not set(applicable) <= {entry["id"] for entry in policy["reference_receipts"]
                               if entry["candidate_commit"] == data["ultimate_target"]}:
         raise ValueError("endpoint applicability must identify qualified target receipts")
-    runtime = shape(data["runtime"], "executable profile config_dir config_files implement accept limits", "shell_action")
+    normalize_runtime(data["runtime"], checkout, frozen)
+    supplied = shape(data.setdefault("instructions", {}), "", "implement accept")
+    for role, (_, expected) in INSTRUCTIONS.items():
+        # Omitted defaults belong to the original admission, even across upgrades.
+        if frozen:
+            expected = frozen["instructions"][role]["sha256"]
+        instruction = shape(supplied.setdefault(role, {"sha256": expected}), "sha256", "path")
+        path_value = instruction.setdefault("path", None)
+        if path_value not in (None, "<packaged default>"):
+            prior = frozen["instructions"][role]["path"] if frozen else None
+            instruction["path"] = external(path_value, checkout, frozen=prior)
+        else:
+            instruction["path"] = None
+        if instruction["sha256"] not in instruction_versions(role):
+            raise ValueError("instruction version does not match its approved locator")
+    if type(data.setdefault("skip_implement", False)) is not bool:
+        raise ValueError("skip_implement must be boolean")
+    normalize_limits(data)
+    return data
+
+
+def normalize_runtime(runtime, checkout, frozen=None):
+    runtime = shape(runtime, "executable profile config_dir config_files implement accept limits", "shell_action")
     exe = shape(runtime["executable"], "path sha256 version")
     exe["path"] = external(exe["path"], checkout)
     string(exe["sha256"], SHA256)
@@ -317,28 +339,14 @@ def _load(data, repository, accepted, frozen, *, retained=None, allow_deferred=F
         "wait_seconds": None if wait is None else positive(wait),
         "quiescence_seconds": positive(native_limits["quiescence_seconds"]),
     }
-    supplied = shape(data.setdefault("instructions", {}), "", "implement accept")
-    for role, (_, expected) in INSTRUCTIONS.items():
-        # Omitted defaults belong to the original admission, even across upgrades.
-        if frozen:
-            expected = frozen["instructions"][role]["sha256"]
-        instruction = shape(supplied.setdefault(role, {"sha256": expected}), "sha256", "path")
-        path_value = instruction.setdefault("path", None)
-        if path_value not in (None, "<packaged default>"):
-            prior = frozen["instructions"][role]["path"] if frozen else None
-            instruction["path"] = external(path_value, checkout, frozen=prior)
-        else:
-            instruction["path"] = None
-        if instruction["sha256"] not in instruction_versions(role):
-            raise ValueError("instruction version does not match its approved locator")
-    if type(data.setdefault("skip_implement", False)) is not bool:
-        raise ValueError("skip_implement must be boolean")
+
+
+def normalize_limits(data):
     caps = ("max_model_turns", "max_validation_runs", "max_active_seconds")
     budget = shape(data.setdefault("limits", {}), "", " ".join(caps))
     for key in caps:
         if budget.setdefault(key, None) is not None:
             positive(budget[key], integer=key != "max_active_seconds")
-    return data
 
 
 def tracked_text(repository, commit, path):

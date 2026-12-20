@@ -127,11 +127,11 @@ class DiskBudgetTests(unittest.TestCase):
         with DirectedFixture(conflict=False, skip=True) as f:
             marker = f.root / "lane.pid"
             f.write_profile(slow_lane=str(marker))
+            f.retain_settings()
             refs = f.repository.text("show-ref")
             with patch.object(disk.shutil, "disk_usage", return_value=space(18)):
                 code, held, _ = run_cli(
-                    ["run", "--target", f.endpoint[:10], "--measure-f0",
-                     "--settings-source", str(f.config_path), "--yes"], cwd=f.repository.path)
+                    ["run", "--target", f.endpoint[:10], "--measure-f0", "--yes"], cwd=f.repository.path)
             self.assertEqual(code, 3, held)
             self.assertEqual(held["blocker"]["code"], "DIRECTED_DISK_LOW")
             self.assertFalse(marker.exists())

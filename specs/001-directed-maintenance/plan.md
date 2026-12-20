@@ -113,7 +113,7 @@ specs/001-directed-maintenance/
 | File | Responsibility (owns) |
 |---|---|
 | `first_run.py` | Resolve local commit objects, propose a baseline, obtain approval, measure or reuse exact F0 and prepare the first batch. |
-| `settings.py` | Validate reusable runtime and role settings, configuration file hashes, validation environment and limits. Import from the selected source and retain locally. |
+| `settings.py` | Validate reusable runtime and role settings, configuration file hashes, validation environment and limits. Build interactive proposals and verify locally retained approvals. |
 | `config.py` | Load and normalize `DirectedConfig`, verify approved file bytes during freeze and derive repeat inputs from the accepted batch. |
 | `state.py` | `DirectedStore` (SQLite) stores local settings, measurement intent and history, batch/next operation, runtime identity, pending effect, turns, checkpoints, raw validation receipts, findings, accepted pair and amendments. It provides immutable receipt helpers. No test inventory or disposition registry. |
 | `instructions/implement-v5.md`, `instructions/accept-v4.md` and retained earlier bodies | Packaged instruction bodies with SHA256 digests in [the configuration contract](contracts/config.md) and corresponding tests. |
