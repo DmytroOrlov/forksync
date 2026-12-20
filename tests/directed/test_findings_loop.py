@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
@@ -135,6 +136,9 @@ class FindingsLoopTests(unittest.TestCase):
 
             def repair(state):
                 self.assertEqual(state["current_checkpoint"], held["current_checkpoint"]["commit"])
+                pins = json.loads(Path(state["git_evidence"]).read_text().splitlines()[0])
+                self.assertEqual(pins["C"], state["current_checkpoint"])
+                self.assertNotEqual(pins["C"], prior["manifest"]["checkpoint"]["commit"])
                 self.assertEqual(Path(state["previous_implementation"]).read_bytes(), read_evidence(prior["report"]))
                 result, changes = implement(state)
                 return dict(result, knowledge_proposals={"keepers": "Retain the behavior"}), changes

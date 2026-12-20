@@ -90,9 +90,13 @@ def owner_paths(repo, fork):
     if not repo.run(["ls-tree", "-z", fork, "--", path]).stdout:
         return {}
     tracked = {os.fsdecode(entry.path) for entry in repo.tree_entries(fork)}
+    return resolve_owners(tracked_text(repo, fork, path).decode(), tracked)
+
+
+def resolve_owners(seams, tracked):
     owners = {}
     current = None
-    for line in tracked_text(repo, fork, path).decode().splitlines():
+    for line in seams.splitlines():
         if line.startswith("#"):
             current = line[4:].strip() if line.startswith("### ") else None
         if current and line.startswith("|") and line.count("|") >= 3:

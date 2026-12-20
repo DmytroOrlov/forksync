@@ -206,7 +206,7 @@ class ReadinessTests(unittest.TestCase):
             original = []
 
             def missing(state):
-                original.append(state["latest_validation"])
+                original.append((state["latest_validation"], Path(state["git_evidence"]).read_bytes()))
                 return review(state, verdict="findings", findings=[dict(
                     FINDING, required_outcome="Demonstrate fork text survives")], missing_evidence=["F1"])
 
@@ -223,7 +223,7 @@ class ReadinessTests(unittest.TestCase):
 
             def close(state):
                 self.assertEqual(fixture.destination(), fixture.f0)
-                self.assertEqual(original, [state["latest_validation"]])
+                self.assertEqual(original, [(state["latest_validation"], Path(state["git_evidence"]).read_bytes())])
                 self.assertEqual(state["review_purpose"], "final_followup")
                 self.assertIn("evidence", state["review_followup"])
                 return review(state, resolved_finding_ids=[state["open_findings"][0]["id"]])
@@ -371,6 +371,7 @@ true"""
                 self.assertEqual(final["authority"], original["authority"])
                 turns = final["details"]["turns"]
                 self.assertEqual(turns[0]["prompt"], pending["invocation"]["prompt"])
+                self.assertEqual(turns[0]["visible"], pending["invocation"]["visible"])
                 self.assertEqual(len(fixture.native.calls), 2)
                 for turn in turns:
                     body = final["authority"]["instructions"][turn["role"]]

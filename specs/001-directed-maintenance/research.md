@@ -1066,3 +1066,44 @@ managed admission, browser selection, event delivery and Rust AI.
 The operator's hands-on time was not measured. This assisted recovery
 leaves T031, SC-005 and SC-006 open. See the
 [retrospective and proposed evidence experiment](../../docs/v0.2-experiment/opencode-migration-lessons.md).
+
+## Git evidence for runtime changes (2026-12-20)
+
+The [assisted acceptance](#ac31884-assisted-acceptance-2026-12-20)
+exposed two independent gaps. An old check may live outside every documented
+owner, and a second implementation may appear while every original owner
+survives. A third risk is mistaking a new explanation for an approved exception.
+
+Both roles now receive a pointer in `batch-state.json` to a bounded
+`git-evidence.txt` receipt. The four pins are U0, F0, E and C. C is the
+dispatch checkpoint for IMPLEMENT and the shaped candidate for ACCEPT.
+Future T remains separate. Four read-only tree inventories suffice without
+walking history or repeating merge previews. The invocation manifest binds
+the digest. A new dispatch replaces the same locator name, while pending
+dispatch recovery uses the recorded invocation and historical receipts survive.
+
+The view ranks upstream directories by exact-path churn, resolves original
+topics against F0, independently highlights test-like paths in the fork delta
+and prioritizes changed AGENTS.md files in E to C. Each section reports
+omissions. Full object IDs distinguish absence from identical content.
+Use the pinned Git commands for arbitrary paths and exact hunks. A new line
+can describe an old limitation. Determine actual behavior and permission
+independently against the applicable frozen contract. No signal changes
+scope, validation policy, F0 qualification, findings or promotion.
+
+A read-only local diagnostic on the four historical trees above found
+all 33 missing test-like paths in the fork section, including 10 private
+additions. None belonged to the resolved F0 map. S6 retained zero of five
+paths at C and S1 retained nine of nine. The directory view showed 302
+additions in Rust AI and 4,839 additions, 439 removals and three edits in
+Desktop. The E to C hunk for Rust AI guidance added line 26 in an existing
+file (0d9fddf9 to 0639c54c). The view occupied 55,640 bytes. Five local
+preparations took 134–166 ms each (median 139 ms), including Git reads
+and serialization, excluding receipt publication and model consumption.
+This diagnostic used Git object reads only. It did not replay the migration.
+
+For the next authorized wanted update, distinguish first-submission misses,
+independent catches, escaped defects and false holds. Use existing records
+for operator minutes, full-profile repeats and total effort through repair.
+Record unknowns explicitly. These local controls establish discoverability
+only. T031, SC-005 and SC-006 remain open.

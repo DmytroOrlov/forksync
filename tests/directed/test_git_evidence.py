@@ -1,0 +1,93 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from forksync.directed.git_evidence import git_evidence
+from forksync.directed.state import read_evidence
+from forksync.git_engine import GitRepository
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
+from tests.support.git_fixture import DisposableRepository
+
+
+class GitEvidenceTests(unittest.TestCase):
+    def test_parallel_consumer_and_replaced_check_in_one_pass(self):
+        with DirectedFixture(conflict=False) as fixture:
+            repo = fixture.repository
+            repo.write("docs/seams.md", b"### Colour\n| paint | `script/n.py` |\n")
+            old = "checks/colour.spec.py"
+            repo.write(old, b"assert 0 <= 3 < 4\nassert not 0 <= 4 < 4\n")
+            fork = repo.commit("add a private check outside the topic map")
+            repo.switch("renderer", create_from=fixture.endpoint)
+            guide = "renderer/AGENTS.md"
+            repo.write(guide, b"Rendering\n")
+            repo.write("renderer/new.py", b"def valid(n): return n in range(4)\n")
+            endpoint = repo.commit("add a parallel renderer")
+            repo.write("later/new.py", b"# future\n")
+            target = repo.commit("future work")
+            repo.switch("main")
+            fixture.config.update(accepted_fork=fork, endpoint=endpoint, ultimate_target=target)
+            fixture.frozen_references()
+            fixture.write_config()
+            code, result = fixture.command("init")
+            self.assertEqual(code, 1, result)
+
+            def inspect(state, commit):
+                lines = Path(state["git_evidence"]).read_text().splitlines()
+                self.assertEqual(json.loads(lines[0]), dict(U0=fixture.u0, F0=fork, E=endpoint, C=commit))
+                rows = [json.loads(line) for line in lines if line.startswith("[")]
+                self.assertIn(["renderer", [2, 0, 0]], rows)
+                self.assertNotIn(["later", [1, 0, 0]], rows)
+                self.assertIn(["Colour", "script/n.py", [repo.rev_parse(fork + ":script/n.py")] * 4], rows)
+                self.assertIn([old, [None, repo.rev_parse(fork + ":" + old), None,
+                                     None if state["final_candidate"] else repo.rev_parse(fork + ":" + old)]], rows)
+                return rows
+
+            def replace(state):
+                inspect(state, state["current_checkpoint"])
+                repo.remove(old)
+                return implement(state, changes={
+                    guide: b"Rendering\nOnly four colours are available.\n",
+                    "renderer/test_palette.py": b"from new import valid\nassert valid(3) and not valid(4)\n",
+                })
+
+            def assess(state):
+                commit = state["final_candidate"]["commit"]
+                rows = inspect(state, commit)
+                self.assertIn([guide, [None, None, repo.rev_parse(endpoint + ":" + guide),
+                                       repo.rev_parse(commit + ":" + guide)]], rows)
+                self.assertIn("+Only four colours", repo.text("diff", endpoint, commit, "--", guide))
+                if state["review_purpose"] == "readiness":
+                    subprocess.run([sys.executable, "-B", "renderer/test_palette.py"], cwd=repo.path, check=True)
+                    return readiness(state)
+                return review(state)
+
+            fixture.native.steps.extend([replace, assess, assess])
+            code, result = fixture.command("run")
+            self.assertEqual(code, 0, result.get("blocker"))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            first, ready, final = fixture.batch()["details"]["turns"]
+            self.assertNotEqual(first["visible"]["git-evidence.txt"], ready["visible"]["git-evidence.txt"])
+            self.assertEqual(ready["visible"]["git-evidence.txt"], final["visible"]["git-evidence.txt"])
+            for turn in (first, ready, final):
+                self.assertIn(b"git_evidence", read_evidence(turn["prompt"]))
+
+    def test_existing_directory_replaced_without_topic_hints(self):
+        with DisposableRepository() as repo:
+            repo.write("engine/old", b"v1")
+            base = repo.commit("original engine")
+            for number in range(500):
+                repo.write(f"copies/{number}", b"copy")
+            repo.write("z/last.test.py", b"assert True")
+            fork = repo.commit("private checks after a large unrelated delta")
+            repo.switch("replacement", create_from=base)
+            repo.remove("engine/old")
+            repo.write("engine/new", b"v2")
+            endpoint = repo.commit("replace the engine")
+            pins = dict(U0=base, F0=fork, E=endpoint, C=endpoint)
+            view = git_evidence(GitRepository.open(repo.path), pins, "").decode()
+            self.assertIn('["engine",[1,1,0]]', view)
+            self.assertIn('["z/last.test.py",[null,', view)
+            self.assertRegex(view, r"Omitted rows: [1-9]")
+            self.assertLess(len(view), 64 * 1024)

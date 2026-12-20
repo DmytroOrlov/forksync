@@ -7,6 +7,7 @@ import shlex
 from uuid import uuid4
 
 from .config import LOCATOR, shape, string, strings
+from .git_evidence import git_evidence
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json
 from .validation import applicable_references
 
@@ -297,6 +298,11 @@ def build_invocation(controller, role, turn_id, binding):
     refs = {f"T{len(details['turns']) + 1}.{i}": key for i, key in enumerate(open_ids, 1)}
     if refs:
         manifest["finding_refs"] = refs
+    pins = dict(U0=config["accepted_upstream"], F0=config["accepted_fork"], E=config["endpoint"],
+                C=(candidate or manifest["checkpoint"])["commit"])
+    seams = read_evidence(authority["documents"]["fork-seams.md"]).decode()
+    navigation = git_evidence(controller.repository, pins, seams)
+    manifest["git_evidence_sha256"] = digest(navigation)
     manifest_hash = identity(manifest)
     directory = controller.repository.checkout / LOCATOR.parent
     visible = details.get("visible", {}).copy()
@@ -351,6 +357,7 @@ def build_invocation(controller, role, turn_id, binding):
     state = dict(schema_version=1, batch_id=batch["batch_id"], role=role, repository=config["checkout"],
                  work_branch=details["work_branch"], review_scope=scope, review_purpose=purpose if candidate else None,
                  U0=config["accepted_upstream"], F0=config["accepted_fork"], E=config["endpoint"], T=config["ultimate_target"],
+                 git_evidence=save("git-evidence.txt", navigation),
                  draft=draft, current_checkpoint=details["current_checkpoint"]["commit"],
                  current_tree=details["current_checkpoint"]["tree"], final_candidate=candidate,
                  authority=documents, validation_recipe={"path": recipe["argv"][-1], "argv_prefix": recipe["argv"],
@@ -427,6 +434,9 @@ def build_invocation(controller, role, turn_id, binding):
     schema = canonical(result_schema)
     qualifier = "authorized" if controller.recipe_evolution else "frozen"
     coverage_guidance = (
+        "batch-state.json links optional git_evidence. Look beyond the candidate diff when behavior moves "
+        "or gains consumers. Check claimed exceptions against frozen authority and independent sources. "
+        "New wording alone cannot date or authorize a constraint.\n"
         "Treat upstream E as the baseline. Migrate only the fork delta. Reuse applicable documentation and "
         "receipts. Preserve each comparable upstream test's outcome and coverage. Check changes in either "
         "direction for a fork contribution. Never debug, fix or request fixes for upstream defects or flakes. "
