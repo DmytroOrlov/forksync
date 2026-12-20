@@ -9,7 +9,7 @@ describe the evidence available at each observation, including prior HOLDs.
 
 | OpenCode trial | Recorded outcome |
 |---|---|
-| [6,790 commits to `ac31884`](#ac31884-finding-id-hold-2026-12-19) | [Resumed](#ac31884-resumed-stat-only-hold-2026-12-19), three complete red profiles, retained new candidate; stale Git stat metadata blocked a valid evidence-only turn. |
+| [6,790 commits to `ac31884`](#ac31884-assisted-acceptance-2026-12-20) | Assisted final ACCEPT after the [finding ID](#ac31884-finding-id-hold-2026-12-19) and [stat-only](#ac31884-resumed-stat-only-hold-2026-12-19) HOLDs. Later product review found gaps. |
 | [Modern target `43c6f6d`](#modern-target-trial-terminal-idle-with-running-job-2026-12-19) | The terminal session still had a running job. See [stop reconciliation](#modern-target-follow-up-stop-and-resume-2026-12-19). |
 | [Sixteen commits to `0440877`](#sixteen-commit-product-baseline-trial-2026-12-18) | HOLD after two complete red profiles. |
 | [Ten commits to `2a8604c`](#accepted-ten-commit-update-2026-12-18) | Independent acceptance in 47m03s after one green full profile. [An earlier attempt](#ten-commit-trial-outcome-2026-12-18) held on a different fork baseline. |
@@ -1042,3 +1042,27 @@ skip and five failures/errors. All five reproduce at the unmodified
 `56e9843b` baseline in this environment (measurement subprocess, reboot
 and runtime/database observation); no live macOS qualification follows
 from this run.
+
+## ac31884 assisted acceptance (2026-12-20)
+
+This updates the [December 19 observation](#ac31884-resumed-stat-only-hold-2026-12-19).
+The operator's subsequent journal audit for the same batch and the final
+`accepted — done` result establish completion. The destination
+[`test-ac31884`](https://github.com/DmytroOrlov/opencode/commit/f1c5c1e8c9632129f584230718191eba0c0cfcc3)
+contains the accepted candidate. F0 was unmeasured.
+
+| Observation | Recorded outcome |
+| --- | --- |
+| Work | 24,137.9 recorded active seconds, 23 IMPLEMENT and 8 ACCEPT turns, 14 checkpoints including the draft |
+| Readiness | Turn 12 raised eight blockers. Turn 14 found three residual cases. Turn 17 passed readiness. |
+| Validation | Six runs, five complete and one partial. The last complete receipt recorded exit 1 with a red `packages-tui` lane among 45 entries. |
+| Disposition | Operator supplied comparison evidence and authorized inherited-failure review. Independent final follow-up passed at turn 31 on the same candidate. The original exit remains red. |
+
+The [published product series](https://github.com/DmytroOrlov/opencode/commit/a94a293422cd7d71cb9a6a1b6ccb8ba8b122afb7)
+has the same packages tree, `195c49d1405772555bcbdda004d7acd717a6980e`,
+and different validation infrastructure. The receipt cannot be transferred
+to a later recipe or repair. Later review identified missed behaviors in
+managed admission, browser selection, event delivery and Rust AI.
+The operator's hands-on time was not measured. This assisted recovery
+leaves T031, SC-005 and SC-006 open. See the
+[retrospective and proposed evidence experiment](../../docs/v0.2-experiment/opencode-migration-lessons.md).

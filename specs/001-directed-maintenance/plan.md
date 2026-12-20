@@ -6,10 +6,11 @@
 
 ## Summary
 
-**Current recovery work.** The [ac31884 trial](research.md#ac31884-finding-id-hold-2026-12-19)
-reached HOLD with a clean checkpoint. See [recovery phases](#long-running-directed-recovery-slice-2026-12-19),
-[open tasks](tasks.md#long-run-recovery-slice-2026-12-19) and the
-[operator procedure](quickstart.md#resume-a-held-update). The dated handoffs
+**Current recovery work.** The [assisted ac31884 update](research.md#ac31884-assisted-acceptance-2026-12-20)
+reached final ACCEPT. Subsequent product repair is outside that decision.
+See the [evidence proposal](../../docs/v0.2-experiment/opencode-migration-lessons.md),
+[recovery phases](#long-running-directed-recovery-slice-2026-12-19) and
+[open tasks](tasks.md#long-run-recovery-slice-2026-12-19). The dated handoffs
 below describe the original trials and their pinned inputs.
 
 **2026-12-19 · Endpoint advice prototype.** Compare reusable work, actual merge conflicts and known subsequent replacements before admission. One optional native plan turn reads a private evidence snapshot. The operator owns selection. Exercise [the public command](quickstart.md#try-endpoint-advice) against the full wanted horizon. A smaller batch must close useful work or isolate a concrete feasibility problem. Test discovery, disjoint work, subsequent removal, owner changes without conflicts, invalid proposals and unchanged fork state. The human trial judges the proposed tradeoff.
