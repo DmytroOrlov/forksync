@@ -1107,3 +1107,34 @@ independent catches, escaped defects and false holds. Use existing records
 for operator minutes, full-profile repeats and total effort through repair.
 Record unknowns explicitly. These local controls establish discoverability
 only. T031, SC-005 and SC-006 remain open.
+
+## Recovered native transport error misclassified as HOLD (2026-12-21)
+
+The target `9b31adad` run on ForkSync `bb514b5e` stopped after
+1,497.7 seconds with `DIRECTED_TURN_INCOMPLETE` despite a successful
+native turn. The retained export has one intermediate `provider.transport`
+error (WebSocket data timeout), 160 subsequent assistant messages, 232
+completed tool events and a final `stop` assistant with a valid
+`ready_for_acceptance` envelope. Its correlated terminal idle outcome is
+`succeeded`. The journal committed the attributed work at provisional
+checkpoint `5a9e0bead4`; the original source and destination were unchanged.
+No full validation or independent ACCEPT had run.
+
+The fault was ForkSync's reduction of all historical assistant errors into
+a terminal failure. The runtime already recovered within the same prompt;
+ordering another prompt or requesting operator intervention is not recovery.
+Treat an earlier failed attempt as retained evidence, not a failed turn,
+when the same attributed turn reaches successful idle after a non-error
+final assistant. A failed/interrupted idle or contradictory final assistant
+error still fails. Prompt correlation, identity, terminal completion,
+quiescence, export, checkpoint, result and acceptance gates are unchanged.
+The original incomplete record remains immutable; ordinary resume can reuse
+the already recorded checkpoint and report.
+
+The retained native export reproduces the old classification and parses as
+ready for independent acceptance with the corrected classifier, without
+replaying a paid model or a Git mutation. The regression exercises both
+terminal classification and the normal controller flow through readiness,
+validation and final acceptance. This is a real autonomy failure: the
+controller must not undo the executor's demonstrated recovery. The result
+is not evidence that the actual migration has passed validation or ACCEPT.

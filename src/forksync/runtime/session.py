@@ -677,9 +677,12 @@ def _terminal_turn(
             code="AUTH_EXECUTION_IDENTITY_MISMATCH",
             stage="session",
         )
-    failed = outcome != "succeeded" or any(
-        assistant.get("error") is not None for assistant in assistants
-    )
+    # Native retries may leave failed assistant attempts in a successful turn.
+    # Keep them in the export; only a terminal failure or a conflicting final
+    # assistant error prevents successful turn classification.
+    final_assistant = assistants[-1] if assistants else {}
+    failed = (outcome != "succeeded" or final_assistant.get("error") is not None
+              or final_assistant.get("finish") == "error")
     error = idle.get("error")
     error_type = error.get("type") if outcome == "failed" and isinstance(error, dict) else None
     return (

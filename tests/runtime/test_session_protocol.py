@@ -382,6 +382,39 @@ class SessionProtocolTests(unittest.TestCase):
         self.assertEqual(tools[0].status, "error")
         self.assertEqual(tools[0].name, "edit")
 
+    def test_recovered_assistant_error_is_not_a_terminal_turn_failure(self) -> None:
+        user = dict(id="msg_current", type="user",
+                    metadata=dict(forksync_attempt_id="current", forksync_request_hash="hash"))
+        failed = dict(id="msg_failed", type="assistant", agent=ROLES["planning"],
+                      model=MODEL, time={"completed": 1}, finish="error", content=[],
+                      error={"type": "provider.transport", "message": "Timed out waiting for WebSocket data"})
+        recovered = dict(id="msg_recovered", type="assistant", agent=ROLES["planning"],
+                         model=MODEL, time={"completed": 2}, finish="stop",
+                         content=[{"type": "text", "text": "recovered"}])
+        idle = dict(id="msg_idle", type="idle", outcome="succeeded")
+
+        def terminal(messages):
+            return _terminal_turn(messages, session_id="ses_fixture",
+                                  prompt_message_id="msg_current", attempt_id="current",
+                                  request_hash="hash", expected_identity=EXPECTED_IDENTITY)
+
+        outcome, _, assistants, _, _, report, _ = terminal([user, failed, recovered, idle])
+        self.assertEqual(outcome, "succeeded")
+        self.assertEqual(assistants, ("msg_failed", "msg_recovered"))
+        self.assertEqual(report, "recovered")
+
+        for messages in (
+            [user, failed, idle],
+            [user, recovered, failed, idle],
+            [user, dict(failed, error=None), idle],
+            [user, failed, recovered, dict(idle, outcome="failed")],
+            [user, failed, recovered, dict(idle, outcome="interrupted")],
+        ):
+            with self.subTest(messages=messages):
+                self.assertEqual(terminal(messages)[0], "failed")
+        with self.assertRaises(SecurityViolation):
+            terminal([user, failed, dict(recovered, agent="other"), idle])
+
     def test_messages_follow_short_pages_and_reverse_once(self) -> None:
         with FakeNativeServer(page_size=2, short_page_next=True) as server:
             client = self.client(server, deadline=5)

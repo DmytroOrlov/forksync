@@ -23,6 +23,37 @@ def reject_first_prompts(fixture, count, *, error_type="provider.no-route", assi
 
 
 class DirectedModelRetry(unittest.TestCase):
+    def test_native_recovered_transport_error_does_not_dispatch_again(self):
+        with DirectedFixture() as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+
+            def after_post():
+                if len(fixture.native.calls) == 1:
+                    session = fixture.native.calls[-1]["sessionID"]
+                    messages = fixture.native.history[session]
+                    messages.insert(-2, dict(messages[-2], id="msg_transport_error",
+                                             finish="error", content=[],
+                                             error={"type": "provider.transport",
+                                                    "message": "Timed out waiting for WebSocket data"}))
+
+            fixture.native.after_post = after_post
+            fixture.native.steps.extend([
+                lambda state: implement(state, changes={"feature.txt": b"resolved\n"}),
+                readiness, review,
+            ])
+            with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                code, result = fixture.command("run")
+            self.assertEqual(code, 0, result)
+            wait.assert_not_called()
+            turns = fixture.batch()["details"]["turns"]
+            self.assertEqual([turn["role"] for turn in turns], ["implement", "accept", "accept"])
+            self.assertEqual([turn["status"] for turn in turns], ["succeeded"] * 3)
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertNotEqual(fixture.destination(), fixture.f0)
+            exported = unique_json(read_evidence(turns[0]["export"]))
+            self.assertEqual(exported["messages"][1]["error"]["type"], "provider.transport")
+            self.assertEqual(exported["messages"][-1]["outcome"], "succeeded")
+
     def test_two_retries_then_success_preserves_same_role_and_candidate(self):
         with DirectedFixture() as fixture:
             self.assertEqual(fixture.command("init")[0], 1)
