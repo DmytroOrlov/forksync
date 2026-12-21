@@ -96,6 +96,26 @@ After local promotion the batch may be accepted with `return_checkout` still pen
 
 Progress goes to stderr and `<git-common-dir>/forksync-directed/<batch-id>.progress.log`. Times are Unix seconds and elapsed command seconds. Native notices distinguish the timestamp in the latest observed message from poll time. A session tail outside the prompt boundary cannot establish attribution. A repeated timestamp, unavailable sample or idle event proves no writer cleanup. Private export spools stay with the runtime generation, including failed downloads. Only validated payloads become turn receipts.
 
+### Decision diagnostics
+
+`run`, `resume` and `status --json` expose the current `blocker` and
+`next_action`, current checkpoint and expected and observed destination,
+pending effect, retained native evidence, review count, validation and
+release. Status observes without modifying state. `decisions` records
+per-role duration, model, contract and normalization proof. `rejections`
+links the original cause, contract, affected boundary, model-reported
+objections, checkpoint, evidence paths, eligibility, subsequent recovery
+and its outcome. `stops` survives later progress. `continuation_requests`
+counts recorded continuation commands, not unique operators or updates.
+Archives and model reports remain private local evidence.
+
+A normalization progress event identifies the turn and form. An invalid
+result after completed work can prompt one authorized ordinary reassessment.
+This can use shell tools, edit files in IMPLEMENT, consume turns and proceed
+through validation and delivery. `DIRECTED_CORRECTION_EXHAUSTED` blocks
+another unchanged attempt. A previous substantive rejection requires a
+specific evidence-based resolution. See [recovery examples](../quickstart.md#resume-a-held-update).
+
 ### Foreground run and resume
 
 The startup line gives the operation, Ctrl+C and batch. Interactive stderr updates one line, with waiting notices after two seconds without an update. Redirected stderr uses plain phase lines and waiting notices after 15 seconds of silence. A native wait can refresh its message, job and shell sample about every ten seconds. Elapsed seconds use the invocation monotonic clock. The display thread never calls the server or changes the journal. A notice can repeat the last sample. Poll time, historical activity and evidence of fresh output are distinct.

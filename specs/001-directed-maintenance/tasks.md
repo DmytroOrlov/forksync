@@ -278,4 +278,4 @@ Open:
 - [x] T033 Qualify a deterministic versioned representation on that source. Replay the incident diagnostically and retain historical contracts.
 - [x] T034 Bind the new review contract to an invocation reference, purpose, evidence and explicit outstanding objections.
 - [x] T035 Keep rejection causes and bounded recovery durable, tighten unchanged-tree retry evidence and expose actionable dispositions.
-- [ ] T036 Qualify with isolated native experiments and repository regressions. Publish the verified changes. Leave operator migrations open.
+- [x] T036 Qualify with isolated native experiments and repository regressions. Publish the verified changes. Leave operator migrations open.

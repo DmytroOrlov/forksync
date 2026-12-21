@@ -1259,3 +1259,113 @@ had SHA256 `b9fe1d4458d853cc0b7143061f613795ddb90f92d234b89ba5a373463e014ab7`.
 All 15 receipt digests matched. Turn `d522eaf25a2d4e0580ddfeed07b5ba55`
 had report SHA256 `0c7e1f3d389e6e17d9bbec4158cdeaced16aff40b50608f4eac9d25db546f8c5`.
 The operator reserved the checkout and journal for a future recovery test.
+
+## Directed decision qualification (2026-12-21)
+
+The earlier [9b31adad report HOLD](#9b31adad-implement-report-hold-2026-12-21)
+remains historical evidence. This qualification used the supplied terminal
+bytes and disposable repositories. The original checkout, database and
+migration were left untouched. The reviewed implementation was `31f9f6b`.
+The development tip `79266f9` added the incident documentation. Before
+changing the gate, new public CLI tests against that implementation produced
+23 failing attribution and continuation subcases and four further failures
+covering mixed decisions, bare implementation and both unsupported re-votes.
+
+### Exact response
+
+The supplied 3,464 UTF-8 bytes had SHA-256
+`6309ddabb699929da56186af6b101dd8b5b47ac8ea57599fc9d31dbb0e32f65e`.
+The old fence contract returned `DIRECTED_RESULT_INCOMPLETE` on both the
+terminal response and a synthetic aggregate. Fencing the whole response
+also failed. Fencing only the object reproduced the claim.
+
+The new paragraph form identified bytes `[1994,3464)` with SHA-256
+`705acdc14f0c56d2efe1803cd0ae5648fa0ccd467cd725f01af75095f4493c14`.
+All fields compared equal, including the seams proposal. A separate
+`--target` run used that exact terminal text in a synthetic interval of
+168 assistants, 43 text parts, 212 tools and three synthetic events.
+A disposable edit reached the retained tree and local destination after
+IMPLEMENT, independent readiness, one complete green fixture profile and
+final ACCEPT. No format-only request was issued. The historical database
+cannot supply missing independent part boundaries. A disposable legacy
+null claim remained rejected through resume and supplied no proposal.
+
+### Failure matrix
+
+The before column combines the reproduced CLI failures above with the
+owner's historical native and masked-exit experiments. The after column
+uses the current controller. A blocked readiness case launched zero
+unauthorized children. A blocked final case preserved the real fixture
+destination and original accepted pair.
+
+| Condition | Before | After |
+|---|---|---|
+| Failed transport assistant with PASS, then empty stop | Advanced | Empty terminal result rejected |
+| PASS and read call, then empty stop | Advanced | No decision from tool step |
+| Fence split across a read or a length continuation | Advanced in both | Both incomplete |
+| Decision split across independent parts | Advanced | Incomplete, no joining |
+| Final length, tool-calls, empty finish, interrupted, content-filter or unknown finish | Advanced | Ineligible source |
+| PASS, idle, background wake and HOLD | Advanced | Earlier permission withdrawn in immediate and delayed cases |
+| HOLD, idle, unsolicited PASS | Earlier negative held | Both retained, no permission from unsolicited output |
+| Material append after export or intent, at readiness or final | Advanced | Prelaunch stop or unchanged CAS tip, fresh independent review required |
+| Identical aggregate relocated between assistants | Advanced | Conflicting export retained, prompt stays pending |
+| Completed tool exported running | Advanced | Execution mismatch blocks progress |
+| Different actual user text with unchanged metadata | Advanced | Correlation rejected |
+| Bare objection competing with fenced approval | Advanced in mixed case | Both orders and duplicate decisions rejected |
+| Unexplained PASS after readiness or final HOLD | Advanced | Outstanding veto blocks both. An explicit supported explanation can reuse the receipt |
+| Shell zero hiding a failed child under a pipeline or command chain | A second full run could start | One full run retained. Masked checks and unbound citations cannot authorize a repeat |
+| Earlier diagnostic JSON or failed assistant followed by a complete decision | False HOLD in competing-text controls | Eligible terminal answer used |
+| Bare IMPLEMENT or final ACCEPT | False HOLD | Accepted with the ordinary three controller turns and one run |
+
+Duplicate keys, malformed values, missing fields, trailing prose, stale
+references, wrong purpose, candidate, scope or model, ambiguous closure,
+lost exits and unresolved writers remain negative controls. Controller
+recovery retained the original prompt across lost acknowledgements and
+crashes at initial capture, export, checkpoint and correction intent.
+The expected old destination requires the full current gate. The intended
+new value reconciles once. A third value blocks. Tests also injected
+activity inside validation preflight before child creation.
+
+### Native and repository evidence
+
+The [opt-in native procedure](quickstart.md#decision-qualification-on-a-disposable-checkout)
+used OpenCode `0.0.0-dev-202612202307`, SHA-256
+`77af6ff6836135ba090a07c3ebaf36687553dc0c8706baf719ca6b210d8ff5af`.
+Both test methods passed. The controller method exercised ten cases
+through the real HTTP session and export interfaces. A temporary isolated
+profile and loopback scripted provider supplied the replies. Fixture
+supervision replaced normal installation startup and reattachment. No
+recorded message or export was edited. Initial fixture runs exposed a
+disconnect race and a missing ordinary final reply for the bare IMPLEMENT
+control. Flushing the SSE delta, observing it before disconnection and
+correcting the script made the intended sequences reproducible.
+
+| Native scenario | Provider requests | CLI exit |
+|---|---:|---:|
+| Disconnect, read step, read split, length split | 4 each | 3 each |
+| Tool-calls finish without a call | 3 | 3 |
+| Immediate and delayed background completion | 5 each | 3 each |
+| Earlier diagnostic JSON | 4 | 0 |
+| Bare IMPLEMENT and bare final ACCEPT | 3 each | 0 each |
+
+The ordinary gate used Python 3.15 with Telegram and live provider opt-ins
+disabled. Methods from unittest discovery ran in isolated processes.
+The first 314 methods included 281 directed, 20 shared session and 13
+Git draft tests. Six failed on the first pass. The evidence comparison
+was still being implemented, two first-use tests imported an intermediate
+objection signature, the paging fixture lacked actual prompt text, the
+safety guard blocked a verified instruction-removal checkpoint and an
+unrelated export was treated as conflicting execution. Each passed after
+correction. Six later controls ran separately. Across the final inventory,
+285 of 287 directed methods passed, including four deterministic grammar
+methods and 18 decision-source and recovery methods. Two existing skips
+concern the live operator profile and a concurrent writer violating
+exclusive ownership. All 33 shared methods passed. Counts include focused
+reruns once per method. Native qualification is separate.
+
+The run demonstrates protocol behavior, recovery and local delivery on
+fixtures. It provides no Ember success frequency, pricing, project semantic
+qualification or evidence of 99% autonomous delivery. The next unit of
+measurement is a real approved wanted update, including any assistance
+and subsequent defects. Keep the assisted ac31884 outcome and the later
+reported omissions visible.

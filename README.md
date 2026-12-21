@@ -57,6 +57,12 @@ git --no-optional-locks status --short --branch
 | F0 measurement without a batch | Follow [measurement recovery](specs/001-directed-maintenance/quickstart.md#pre-batch-measurement-recovery-versus-batch-resume). |
 | Accepted and done | [Repeat from the accepted tip](specs/001-directed-maintenance/quickstart.md#repeat-maintenance) or [start from new product commits](specs/001-directed-maintenance/quickstart.md#next-update-after-product-commits). |
 
+A rejected report can coexist with a retained checkpoint. Read the
+reason, pending effect and release in `status` before acting. Ordinary
+`resume` may start writable engineering, consume model turns, run validation
+and promote. It cannot convert a rejected historical claim into approval.
+See the [recovery rules](specs/001-directed-maintenance/quickstart.md#resume-a-held-update).
+
 ### Automatic Telegram completion notifications
 
 If your shell already exports the OpenCode notification plugin's

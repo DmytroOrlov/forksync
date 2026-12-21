@@ -7,6 +7,27 @@
 
 Deliver a wanted upstream update through the simplest useful directed path (normally E = T). The [living design](../../docs/v0.2-design.md) governs. The [first-use reconciliation](../../docs/v0.2-experiment/coordination.md#first-use-architecture-reconciliation--2026-12-13) records evidence. An assisted rescue alone is not the useful autonomous maintenance outcome required by SC-005. Preserve T031's assisted local acceptance and its evidence. The [completed F4 review](research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) records the verified local test correction and its original scope. The [December 17 handoff](plan.md#prepared-opencode-fork-2026-12-17) identifies the selected fork that already includes it.
 
+## Directed decisions and recovery
+
+For every new dispatch, establish [native origin and freshness](data-model.md#decision-origin-and-admission-t032)
+before accepting a [versioned result](contracts/operation-results.md).
+An explanation followed by a blank line and a complete object needs no
+extra turn. Competing or split decisions confer no permission. Preserve
+both native observations and the exact rejected claim through later progress.
+
+Require an independent evidence-linked resolution of each prior objection.
+Reconsideration may use applicable existing receipts. Only an observed,
+discriminating focused check and specific independent assessment can support
+the single autonomous retry on an unchanged red tree. Keep operator
+amendments, inherited-red rules, full coverage and delivery gates intact.
+
+The CLI must explain the affected role, retained work, remaining risk,
+actual disposition and consequences of the next action. Recheck every
+recommendation under the repository lock. An unresolved POST, unknown
+writer, contradictory execution or lost exit cannot be retried as a report
+defect. Exercise these rules through disposable public commands and the
+isolated native adapter. The next real update remains operator-owned.
+
 ## Prepared fork and repeat use (2026-12-17)
 
 An operator with a prepared OpenCode fork can select the target through the installed CLI, choose trusted runtime settings once and approve the proposed local update. ForkSync owns configuration assembly, exact baseline measurement or reuse, and the transition into the existing controller. Requiring a coordinator script or manual preparation of run JSON for this case is a usability defect. Each fresh maintenance checkout must work independently even after deletion of the previous checkout. Select the executable and model interactively, then retain approved settings only in the current checkout.

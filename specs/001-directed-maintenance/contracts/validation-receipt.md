@@ -64,6 +64,30 @@ Tests exercise pushes to a disposable local remote across recovery
 and reject changes during writes, changes to tags or configuration, and
 missing release evidence.
 
+### Evidence for a repeat on an unchanged tree
+
+Link the prior complete red receipt, exact candidate, IMPLEMENT turn and
+focused evidence to the next readiness dispatch. Compare observations
+on the tree by command, working directory, output and outcome. Ignore
+new call IDs and common clock, date and elapsed-time changes. A repeated
+summary cannot cancel genuinely new observed evidence.
+
+A native shell exit describes the shell. Preserve raw output and unknown
+`child_exit_code` and `source_at_command` as such. A known child failure,
+an incomplete command or a pipeline or command chain with unknown child
+status cannot be selected as a passing check. No project log parser can
+supply an authoritative exit here. The reviewer selects an eligible
+`retry_check` and assesses the actual source, working directory, affected
+operation, changed premise and relationship to the failure. A successful
+check in a different package by itself resolves nothing. The controller
+can verify the citation and eligibility. Semantic relevance, invisible
+intermediate changes and wrapper behavior remain review limitations.
+
+An unchanged tree gets one autonomous retry. Preserve every full receipt.
+Further qualification needs explicit `--retry-validation` and new context
+for that exact candidate and receipt. No new waiver follows from a focused
+check. Historical validation order and permissions stay frozen.
+
 ## Before a first batch
 
 The first target run normally reuses exact available evidence or explicitly defers initial F0 measurement in its approved plan. Without exact evidence, `--measure-f0` or a named mandatory repair invokes the approved F0 recipe under the repository lock. Record intent in [local state](../data-model.md#local-state-before-a-batch) before launch. Verify the observed exit, process and observed lane release, workspace, Git identities and native archive. The final candidate still needs its own validation. A released process can leave an unusable ZIP. A complete measurement can have a nonzero exit. Neither condition is a green result. See [recovery and its current limitation](../quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).

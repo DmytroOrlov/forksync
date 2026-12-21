@@ -6,6 +6,16 @@
 
 ## Summary
 
+**December 21 decision integrity.** Verify native ownership and continuing
+applicability first. Decode one supported representation, then bind independent
+review to controller-owned evidence through a short reference and purpose.
+Keep bounded recovery with the original effect handlers. The
+[write order](data-model.md#decision-origin-and-admission-t032) and
+[operator guidance](quickstart.md#resume-a-held-update) govern new work.
+Retain existing v5 instruction bytes and hashes for both roles. The
+controller footer, grammar and review schema are versioned separately.
+Historical trials and their frozen identities remain evidence of those runs.
+
 **Current recovery work.** The [assisted ac31884 update](research.md#ac31884-assisted-acceptance-2026-12-20)
 reached final ACCEPT. Subsequent product repair is outside that decision.
 See the [evidence proposal](../../docs/v0.2-experiment/opencode-migration-lessons.md),

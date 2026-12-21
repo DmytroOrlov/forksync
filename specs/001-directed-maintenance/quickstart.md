@@ -90,7 +90,7 @@ receipts in the journal.
 
 On an ordinary target run, a complete red result returns to IMPLEMENT. A fork repair requires review of the changed candidate and a new full result. If an upstream failure still blocks delivery under the approved scope, preserve the evidence and HOLD. Neither role repairs upstream defects.
 
-An unchanged tree gets at most one autonomous retry. IMPLEMENT must supply a new successful focused command and explain how its result bears on the specific failure. Independent ACCEPT checks that evidence before the controller repeats the profile. A later request for evidence alone can reuse a sufficient accepted receipt.
+An unchanged tree gets at most one autonomous retry. IMPLEMENT must supply a new successful focused command and explain how its result bears on the specific failure. Use the approved operation directly in the affected working directory on a prepared candidate. A successful pipeline can hide an earlier failure. Independent ACCEPT selects the specific `retry_check` and explains the changed evidence before the controller repeats the profile. A later request for evidence alone can reuse a sufficient accepted receipt.
 
 If the full red receipt is complete and actual focused reference comparisons
 may establish the failures as inherited, prefer `forksync directed resume --run-id <id> --review-inherited-red <comparison.zip>` over another unchanged full run. This explicitly authorizes independent assessment, not automatic acceptance. The exact candidate and receipt are reused, and the independent reviewer must account for every observed failure and any material coverage gap. Do not combine it with retry or engineering-context amendments.
@@ -147,8 +147,11 @@ and follow [stop and check release](#stop-and-check-release).
 
 | Observation | Next step |
 |---|---|
-| `DIRECTED_RESULT_INCOMPLETE` after IMPLEMENT, no pending effect, work stopped | Check that the clean work branch is at `current_checkpoint.commit` and the destination still matches `destination_expected`. A retained code change can coexist with a rejected report. Resume the same batch to let IMPLEMENT inspect the report and correct its result. |
-| `GIT_ASSIGNMENT_EMPTY` after an evidence-only retry proposal, no pending effect, work stopped | Update ForkSync and resume the same batch without touching the index or inventing an edit. A [known older observation defect](research.md#ac31884-resumed-stat-only-hold-2026-12-19) can be reconciled from the exact completed turn and clean candidate; independent readiness and actual green validation are still required. Other empty assignments retain their normal HOLD behavior. |
+| `DIRECTED_RESULT_INCOMPLETE`, no pending effect and work stopped | Check the rejection and report. Check that the clean work branch is at `current_checkpoint.commit` and the destination matches `destination_expected`. Ordinary resume authorizes one new judgment on the retained work. IMPLEMENT is writable. |
+| `DIRECTED_ACCEPT_HOLD` or `DIRECTED_IMPLEMENT_HOLD` | Check the reported objection. Independent review needs a specific explanation tied to identified evidence to resolve it. A sufficient unchanged validation receipt can be reused. |
+| `DIRECTED_DECISION_SUPERSEDED` | Preserve both answers. Only after a settled continuation, verified release and withdrawal of unused permission can a fresh reviewer address it. Follow the actual next action. |
+| `DIRECTED_CORRECTION_EXHAUSTED` | Stop repeating the same request. Supply material new engineering evidence with `--engineering-context PATH` if appropriate or retire without acceptance once eligible. |
+| `GIT_ASSIGNMENT_EMPTY` after an evidence-only retry proposal, no pending effect, work stopped | Do not touch the index or invent an edit. The [stale-stat correction](research.md#ac31884-resumed-stat-only-hold-2026-12-19) requires the exact valid decision, verifiable source, focused evidence and clean candidate. A missing original observation cannot be recreated. Independent review and actual green validation are still required. |
 | Pending prompt or recorded stop | Preserve the original session and Git identity. [Reconcile that effect](#stop-and-check-release) before launching more work. Never resend the prompt manually. |
 | Recipe stopped between commands | ForkSync returns the original evidence to IMPLEMENT after verifying cleanup. For an older HOLD, resume the same batch with the checkout, refs and local Git configuration intact. A repaired candidate still needs independent readiness, full validation and final ACCEPT. |
 | Validation timed out | Check the recorded exit, gaps, logs and release. Keep the checkout exclusive while cleanup is unknown. Resume the same batch to check a pending timeout after the writers stop. The run stays charged and incomplete. IMPLEMENT must justify a repair before another full run. If the limit itself is inadequate, the frozen budget still applies. |
@@ -168,15 +171,34 @@ printf 'Batch ID from directed status: ' && read -r batch_id &&
 forksync directed resume --run-id "${batch_id:?}"
 ```
 
-A terminal `provider.no-route` with no assistant or tool work, or a terminal
-`provider.transport` with at most one empty assistant record and no tool work,
-gets at most two automatic model-turn retries if workspace/Git state is unchanged: immediately,
-then after 10 seconds. Each is a new correlated turn in the same role/session
-and counts toward the existing turn/time caps. No native validation is repeated
-by this recovery. If the model remains unavailable, HOLD reports
-`DIRECTED_MODEL_UNAVAILABLE`, the selected model, and the exact resume command.
-Resume once the model is available; changing models is optional. An uncertain
-prompt, partial work, other failure or operator stop is not automatically replayed.
+Read `rejections` in `status --json` for earlier failures, checkpoint
+consequences, evidence paths and recovery outcomes. `stops` keeps the
+recorded release at each intervention. Check current activity too.
+
+New turns accept [three JSON forms](contracts/operation-results.md#representation-and-origin).
+One terminal object after a blank line needs no human action. A missing
+or ambiguous result after completed work is different. Both native profiles
+can run shell commands. Ordinary resume can spend model resources, change
+the checkout through engineering, run validation and advance the local
+destination. The single reassessment allowance survives a restart. The
+`--recover-prompt` option concerns a specified acknowledged IMPLEMENT or
+its checkpoint. It cannot change a completed rejected result.
+
+Existing historical HOLDs stay held. A rejected bare IMPLEMENT under the
+old fence rule stays null, including its unapplied proposals. Only a
+fresh authorized turn can submit a claim. A rejected or insufficiently
+attributed historical ACCEPT cannot authorize a new effect. Sufficient
+existing validation can still be reused. Leave the preserved `b-4ca084b1`
+specimen untouched.
+
+An empty terminal `provider.no-route` requires no assistant.
+`provider.transport` permits at most one empty failed assistant. With
+no visible text, tools, interruption, unresolved writer or change to
+the checkout or Git state, the controller can retry immediately and after
+10 seconds. Each dispatch consumes a new turn. On exhaustion
+`DIRECTED_MODEL_UNAVAILABLE` survives restart. Use the reported command
+with an authorized available `--replace-model 'role=provider/model#variant'`
+if appropriate. An ordinary unchanged resume cannot reset this series.
 
 For `implementation cites unknown findings`, the controller retains the
 original report and rejects the claim. IDs must match the [dispatched set](contracts/operation-results.md#finding-identities)
@@ -332,6 +354,21 @@ native compatibility evidence.
 Destination advancement occurs only in the explicitly authorized positive
 paths (including A14); every negative case asserts exact unchanged ref.
 Retain original native and Git regression controls.
+
+### Decision qualification on a disposable checkout
+
+The ordinary discovery gate covers scripted sessions. The extra command
+below exercises the actual selected executable with disposable settings,
+a loopback provider and no real provider credentials. Substitute the
+absolute path of the approved binary. Keep the two Telegram variables
+unset throughout development.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 GIT_OPTIONAL_LOCKS=0 \
+  FORKSYNC_NATIVE_TEST=/absolute/path/to/opencode \
+  .venv/bin/python -m unittest -v tests.directed.native_qualification
+```
 
 ## B. Native runtime (optional diagnostics, not admission authority)
 

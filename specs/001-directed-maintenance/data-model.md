@@ -175,7 +175,8 @@ promotion-critical refs are re-hashed at the gate (mismatch = HOLD).
 
 The immutable prompt intent identifies the submitted bytes, attempt, role,
 session, binding, manifest and approved authority. Mark possible submission
-before POST. On lost acknowledgement observe only that attempt. Persist
+before POST. On lost acknowledgement observe only that attempt. Record
+`initial_source` and `initial_report` before waiting for quiescence. Link
 `terminal_observation` and the aggregate `terminal_report` before export.
 Keep the quiet Git and workspace observations, then link `terminal_export`
 before comparing it. Objects reach protected storage before their SQLite
@@ -205,3 +206,34 @@ tip requires the current gate and a fresh check after intent, immediately
 before mutation. Any third tip blocks. Validation has its own intent and
 exit protocol. Only a synchronous prelaunch rejection can abandon a new
 validation as unlaunched. A lost exit never qualifies for replay.
+
+### Rejection and recovery records
+
+The prompt intent charges its turn and freezes the exact invocation and
+optional `recovery` link in one transaction. Each new decision records the
+assistant, part, idle, grammar, byte interval and hashes. Complete the effect
+together with the turn, observation references, result or `rejection` and
+next operation. For attributable edits persist the checkpoint intent,
+retain its commit and verify the work ref before exposing the deferred HOLD.
+Unexpected changes stay in place without attribution.
+
+A later gate rejection is keyed by original turn ID in batch `rejections`.
+`revocations` preserves conflicting native evidence. A settled append can
+be retired only after dropping the unused permission. Compare it again
+on session reuse. A response for another dispatch stays in
+`unmatched_exports` while the original request remains pending. A
+contradiction inside the same execution cannot be replaced by a later read.
+
+Each `directed-recovery/1` dispatch links the previous effect, turn,
+observation digest, reason and material premise to the new attempt.
+Empty provider retries carry their prior count. Ordinary reassessment
+carries the spent correction through provider failures. A new UUID or
+commit with the same tree cannot renew that allowance. The narrow
+`stat-only/1` reconciliation retains the original status, blocker, effect
+ID, observation digest and before/after workspace identities. It requires
+an already valid result and verified source. It adds no model charge.
+
+`stops` keeps the intervention history independently of the current
+blocker. Status joins turn IDs to retained checkpoints and subsequent
+attempts. Historical records missing independent part boundaries cannot
+acquire them by rereading an export. They retain their original meaning.

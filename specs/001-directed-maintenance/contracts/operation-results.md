@@ -90,7 +90,8 @@ The example shows ACCEPT with a receipt. For new batches,
 work. Before the first full run on a candidate, `latest_validation` is null.
 When set, `validation_retry` identifies the previous red receipt by
 `receipt_id`, the IMPLEMENT turn by `turn_id` and the visible evidence path
-by `focused_commands`. A focused check may come from an earlier IMPLEMENT
+by `focused_commands`. Its `checks` maps local C references to zero-based
+command indices and digests of the compared facts. A focused check may come from an earlier IMPLEMENT
 slice on the same candidate and receipt since the last review. Check the
 affected behavior against those observations.
 At final review, `readiness_review` links the applicable turn in the history.
@@ -219,7 +220,9 @@ independent role under the full approved scope.
   expected. PASS permits the controller to run it. A retry requires a
   separate decision that the new evidence addresses the actual failure.
   With `validation_retry`, explain the failed check, new witness and reason
-  for the one repeat in `validation_assessment`.
+  for the one repeat in `validation_assessment`. A PASS for this retry
+  must include `retry_check` set to one exact key from `validation_retry.checks`,
+  for example `"C1"`. Omit it on other results.
 - `final` or `final_followup` checks the actual receipt and changed premises.
   Reuse applicable semantic conclusions. Account for all outstanding findings,
   failures and material coverage gaps. Only this review can authorize promotion
@@ -244,10 +247,11 @@ An explicitly unresolved mandatory obligation blocks PASS; a lost exit or
 incomplete execution is never an inherited-red exception. Correctable review
 evidence/closure omissions before CAS preserve the rejected result and return
 to ACCEPT with the exact blocker, reusing sufficient unchanged evidence.
-Do not dispatch another turn on an unchanged unsuccessful premise. On an
-envelope-only HOLD, reuse sufficient retained review work on the exact same
-candidate and validation; preserve the rejected report and reissue an actual
-independent result, not a fabricated corrected result. New invocations record
+An authorized ordinary reassessment can reuse sufficient review work
+on the same candidate and validation. It must give a new judgment. The
+controller preserves the original rejection, reports and terminal evidence.
+`history.json` includes earlier causes, any superseding assistant text,
+recovery links and the later outcomes. The prompt names the prior cause. New invocations record
 the expected schema version. Retained v3 invocations still require exact candidate commit, tree and purpose. Retained v2 invocations (without that marker)
 still require their original exact scope echo; no history or frozen authority
 is rewritten. Focused native observations remain raw turn evidence. Knowledge proposals after shaping
