@@ -106,7 +106,7 @@ class NativeQualification(unittest.TestCase):
 
     def test_simulated_export_conflicts(self):
         """Adapter fault injection only. The real server retains its original PASSes."""
-        for fault in ("hash", "earlier"):
+        for fault in ("hash", "earlier", "partial"):
             with self.subTest(fault=fault), DirectedFixture(conflict=False, real_native=True) as f:
                 checkout = f.repository.path
 
@@ -136,6 +136,8 @@ class NativeQualification(unittest.TestCase):
                         part = assistant["content"][-1]
                         value = json.loads(part["text"].strip().splitlines()[1])
                         part["text"] = fenced(dict(value, verdict="hold", missing_evidence=["unresolved"]))
+                        if fault == "partial":
+                            copy["messages"] = [assistant]
                         return copy
 
                     with patch.object(controller, "export_session", conflicting_read):
@@ -157,6 +159,8 @@ class NativeQualification(unittest.TestCase):
             responses = []
             completed = threading.Event()
             late = threading.Event()
+            rejected = case.startswith("competing") or case in ("malformed-hold", "upper-hold")
+            shutdown_loss = case in ("loss-before-stop", "loss-after-stop")
 
             def responder(_):
                 state = json.loads((checkout / LOCATOR).read_text())
@@ -172,16 +176,19 @@ class NativeQualification(unittest.TestCase):
                 decision = review(state)
                 answer = fenced(decision)
                 responses.append(True)
-                if case.startswith("competing") or case == "malformed-hold":
+                if rejected:
                     if len(responses) > 1:
                         return ProviderReply(answer)  # unsupported change of vote
                     hold = dict(decision, verdict="hold", missing_evidence=["unresolved"])
                     if case == "malformed-hold":
                         return ProviderReply(fenced(dict(hold, knowledge_proposals={"seams": ["invalid"]})))
+                    if case == "upper-hold":
+                        return ProviderReply(fenced(dict(decision, verdict="HOLD",
+                                                         validation_assessment="The required negative check failed.")))
                     return ProviderReply("Decision: " + json.dumps(hold, indent=2) + "\n\n"
                                          + (answer if case == "competing-fenced" else canonical(decision)))
                 read = ToolCall("inspect", "read", {"path": "feature.txt"})
-                if case in ("bare-implement", "late-promotion"):
+                if shutdown_loss or case in ("bare-implement", "late-promotion"):
                     return ProviderReply(answer)
                 if case == "bare-final":
                     return ProviderReply(canonical(decision))
@@ -223,6 +230,10 @@ class NativeQualification(unittest.TestCase):
                 stop = native.stop_client
 
                 def stop_after_wake(record, limits, sessions):
+                    if shutdown_loss and len(session_ids) == 2:
+                        if case == "loss-after-stop":
+                            stop(record, limits, sessions)
+                        raise RuntimeError("controller loss around the readiness server stop")
                     # Admit real work through the native API *after* all controller
                     # HTTP reads. Even a settled new idle must invalidate the cut.
                     if not late.is_set() and ((case == "late-validation" and len(session_ids) == 2)
@@ -251,6 +262,13 @@ class NativeQualification(unittest.TestCase):
                       patch.object(native, "stop_client", stop_after_wake)):
                     code, outcome, log = run_cli(["run", "--target", f.endpoint[:10], "--destination",
                                                   "test-9b31ad", "--yes"], cwd=checkout)
+                if shutdown_loss:
+                    self.assertEqual((code, len(api.requests)), (6, 2), log)
+                    self.assertEqual(f.repository.ref_value("refs/heads/test-9b31ad"), f.f0)
+                    status = f.command("status")[1]
+                    self.assertEqual(status["pending_effect"]["phase"], "preparing")
+                    self.assertEqual(status["consumption"]["validation_runs"], 0)
+                    code, outcome, log = run_cli(["resume", "--run-id", status["batch_id"]], cwd=checkout)
                 actual = f.repository.ref_value("refs/heads/test-9b31ad")
                 turns = f.batch()["details"]["turns"]
                 events = []
@@ -262,7 +280,7 @@ class NativeQualification(unittest.TestCase):
                     else:
                         events.append(message["type"])
                 print(case, code, len(api.requests), (outcome.get("blocker") or {}).get("code"), events, flush=True)
-                success = case in ("bare-implement", "bare-final", "diagnostic")
+                success = shutdown_loss or case in ("bare-implement", "bare-final", "diagnostic")
                 self.assertEqual(code, 0 if success else 3, (outcome.get("blocker"), log))
                 if case.startswith("late-"):
                     self.assertTrue(late.is_set(), log)
@@ -282,7 +300,7 @@ class NativeQualification(unittest.TestCase):
                 self.assertEqual(actual, outcome["final_candidate"]["commit"] if success else f.f0)
                 self.assertEqual(actual, outcome["accepted_fork"])
                 self.assertEqual(outcome["accepted_upstream"], f.endpoint if success else f.u0)
-                if case.startswith("competing") or case == "malformed-hold":
+                if rejected:
                     self.assertEqual(outcome["blocker"]["code"], "DIRECTED_RESULT_INCOMPLETE")
                     code, held, _ = run_cli(["resume", "--run-id", outcome["batch_id"]], cwd=checkout)
                     self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VETO_OPEN"))
@@ -302,11 +320,12 @@ class NativeQualification(unittest.TestCase):
                 if case == "length":
                     self.assertIn("synthetic", events)
                 self.assertEqual(len(api.requests), 5 if case.startswith("background") else
-                                 3 if case in ("bare-final", "bare-implement", "anomalous") else 4)
+                                 3 if shutdown_loss or case in ("bare-final", "bare-implement", "anomalous") else 4)
 
     def test_controller(self):
         for case in os.environ.get("FORKSYNC_NATIVE_CASES", "diagnostic tool split length anomalous "
                                    "disconnect background background-delayed bare-implement bare-final "
-                                   "competing-fenced competing-bare malformed-hold late-validation late-promotion").split():
+                                   "competing-fenced competing-bare malformed-hold upper-hold late-validation "
+                                   "late-promotion loss-before-stop loss-after-stop").split():
             with self.subTest(case=case):
                 self.exercise(case)

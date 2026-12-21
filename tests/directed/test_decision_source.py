@@ -104,8 +104,12 @@ class DecisionSource(unittest.TestCase):
                     wake(native.history[native.calls[-1]["sessionID"]], self.objection)
                 return effect
 
+            # execute_recipe includes shutdown and may reject before there is
+            # any permission to launch. Count the durable transition itself.
+            authorize = controller.DirectedStore.authorize_validation_launch
             with patch.object(controller.DirectedStore, "begin", late), \
-                    patch.object(controller, "execute_recipe", wraps=controller.execute_recipe) as launches:
+                    patch.object(controller.DirectedStore, "authorize_validation_launch",
+                                 autospec=True, side_effect=authorize) as launches:
                 code, result = f.command("run")
             self.assertEqual(code, 0 if success else 3, (case, result.get("blocker"), f.destination()))
             self.assertEqual(launches.call_count, int(success or not ready))

@@ -29,7 +29,7 @@ from .results import (build_invocation, check_locator, check_retry, focused_comm
                       native_result, objections, publish_inputs, REVIEW_VERSION)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
-                         receipt_from_observation, reconcile_validation_stop)
+                         preparing_validation, receipt_from_observation, reconcile_validation_stop)
 
 
 INIT_OPERATIONS = {"destination_init", "draft", "activate"}
@@ -422,7 +422,7 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
             hold("DIRECTED_RETIRE_PENDING", "retirement is pending", RETIRE_RETRY)
         if confirm_reboot and recover_prompt is None and (
                 run_id != batch["batch_id"] or not pending or pending["kind"] != "validation"
-                or batch["next_operation"] != "validation" or engineering_context is not None
+                or preparing_validation(pending) or batch["next_operation"] != "validation" or engineering_context is not None
                 or replace_model or retry_validation):
             hold("DIRECTED_RECOVERY_SCOPE", "confirm reboot only for a selected prompt or the exact pending validation")
         selected = None
@@ -600,6 +600,9 @@ def _prompt_activity(batch, intent, client=None, *, include_inventory=False):
 def _validation_activity(root, batch, pending):
     """Read only the recorded process and bounded native recipe announcements."""
     intent = pending["intent"]
+    if preparing_validation(pending):
+        return dict(source="native validation", event="preparing, recipe not launched", polled_at=time.time(),
+                    process_observation="not launched")
     result = dict(source="native validation", event="outcome unknown", polled_at=time.time(),
                   process_observation="unknown")
     process = intent.get("process")
@@ -670,6 +673,14 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                                       if key in {"initial_source", "initial_report", "terminal_observation",
                                                  "terminal_export", "conflicting_observation", "conflicting_export",
                                                  "conflicting_messages", "continuation"}}
+    if fragment := details.get("conflicting_history"):
+        result.setdefault("pending_evidence", {})["conflicting_history"] = fragment
+    if pending and pending["kind"] == "validation":
+        preparing = preparing_validation(pending)
+        result["pending_effect"].update(phase=pending["intent"].get("phase", "legacy"), launch_possible=not preparing)
+        if preparing:
+            result["next_action"] = ("Keep the checkout exclusive. Resume to verify shutdown and repeat admission "
+                                     "before spending a validation run.")
     if result["rejections"] and result["blocker"]:
         reason = result["rejections"][-1]
         if reason["code"] == result["blocker"]["code"]:
@@ -830,7 +841,7 @@ def _read_status(checkout, repository):
                 next_step = "repository lock held; do not start another controller"
             elif result["blocker"]:
                 next_step = f"{result['detail']} → {next_step}"
-            elif pending:
+            elif pending and not preparing_validation(pending):
                 next_step = "observe or reconcile the pending effect before resuming"
             event = activity.get("unavailable_reason", activity["event"])
             if pending:
@@ -866,6 +877,8 @@ class Controller:
         self.runtime = self.config["runtime"]
         self.interrupted = interrupted
         self.client = None
+        self.checked_fragments = set()
+        self.interval_ids = {}
         self.progress = Progress(store.root, batch, interrupted)
         pending = self.store.pending()
         self.charged_at = (self.details.get("charged_at", time.time()) if pending else time.time())
@@ -1251,6 +1264,91 @@ class Controller:
         revoke = self.details.get("revocations", {}).get(turn["turn_id"], {})
         return revoke.get("boundary", turn.get("boundary"))
 
+    def known_continuation(self, turn):
+        revoked = self.details.get("revocations", {}).get(turn["turn_id"], {})
+        reference = revoked.get("continuation") or turn.get("continuation")
+        return unique_json(read_evidence(reference)) if reference else []
+
+    def verify_fragment(self, messages, session, *, export_session_id=None, through=None):
+        """Check shared identities even if neither end of an interval is visible.
+
+        Substitute the observed slots in the retained interval and use the same
+        material comparison as full reads. This can only disqualify a decision.
+        No reconstructed interval is ever returned as evidence of completion.
+        """
+        if not messages:
+            return
+        turns = [t for t in self.details["turns"][:through] if t["session_id"] == session and t.get("boundary")]
+        # Distinct attempts can carry byte-identical prompts. Each known
+        # prompt must match its own dispatch, even if its hash is shared.
+        prompts = {t["prompt_message_id"] for t in turns}
+        attempts = {t["attempt_id"] for t in turns}
+        hashes = {t["request_hash"] for t in turns}
+        positions = {}
+        for i, message in enumerate(messages):
+            mid = message.get("id")
+            metadata = message.get("metadata")
+            if mid not in prompts and isinstance(metadata, dict):
+                attempt, request = metadata.get("forksync_attempt_id"), metadata.get("forksync_request_hash")
+                if (isinstance(attempt, str) and attempt in attempts) or (isinstance(request, str) and request in hashes):
+                    hold("AUTH_ATTRIBUTION_AMBIGUOUS", "a recorded dispatch appears under another message ID")
+            positions[mid] = i
+        previous = -1
+        for turn in turns:
+            # Keep just the immutable IDs in memory. A long reused session
+            # need not reload unrelated reports on every bounded poll.
+            ref = turn["observation"]
+            observed = None
+            if ref["sha256"] not in self.interval_ids:
+                observed = unique_json(read_evidence(ref))
+                self.interval_ids[ref["sha256"]] = [
+                    turn["prompt_message_id"], *(m["id"] for m in observed["source"]["messages"]),
+                    observed["idle_message_id"]]
+            tail = self.known_continuation(turn)
+            ids = self.interval_ids[ref["sha256"]] + [m["id"] for m in tail]
+            shared = [positions[mid] for mid in ids if mid in positions]
+            if not shared:
+                continue
+            if (len(positions) != len(messages) or shared != sorted(shared) or shared[0] <= previous
+                    or export_session_id is not None and export_session_id != session):
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "overlapping session history changed identity or order")
+            previous = shared[-1]
+            observed = observed or unique_json(read_evidence(ref))
+            sample = [messages[i] for i in shared]
+            if len(shared) < len(ids):
+                original = unique_json(read_evidence(turn["export"]))["messages"]
+                retained = {m.get("id"): m for m in original + tail}
+                sample = [messages[positions[mid]] if mid in positions else retained[mid] for mid in ids]
+            try:
+                actual = verify_messages(sample, observed, allow_continuation=True)
+            except ForksyncError:
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "partial history contradicts the recorded dispatch")
+            if actual != tail:
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "recorded continuation changed")
+
+    def check_recorded_fragment(self, evidence):
+        if evidence["sha256"] in self.checked_fragments:
+            return
+        try:
+            self.verify_fragment(**unique_json(read_evidence(evidence)))
+        except ForksyncError:
+            self.details["conflicting_history"] = evidence
+            raise
+        self.checked_fragments.add(evidence["sha256"])
+
+    def record_fragment(self, messages, session):
+        """Link a bounded sample before comparing it or fetching more history."""
+        if not messages or not any(t["session_id"] == session and t.get("boundary") for t in self.details["turns"]):
+            return
+        # A later dispatch cannot turn an old sample into evidence about it.
+        raw = self.json_bytes(dict(session=session, messages=messages, through=len(self.details["turns"])))
+        fragments = self.details.setdefault("history_fragments", {})
+        key = digest(raw)
+        if key not in fragments:
+            fragments[key] = self.store.receipt(self.batch["batch_id"], raw)
+            self.store.save(self.batch)
+        self.check_recorded_fragment(fragments[key])
+
     def verify_history(self, messages, session, prompt_id, *, full=True):
         """A later full export must reproduce the dispatch intervals it subsumes."""
         positions = {}
@@ -1268,28 +1366,30 @@ class Controller:
             start = positions.get(turn["prompt_message_id"])
             if start is None and not full:
                 # The bounded API page may end inside the preceding interval.
+                self.record_fragment(messages[:end], session)
                 return False
             if start is None or start >= end:
                 hold("AUTH_ATTRIBUTION_AMBIGUOUS", "recorded dispatch missing or reordered in full export")
             observed = unique_json(read_evidence(turn["observation"]))
             tail = verify_messages(messages[start:end], observed, allow_continuation=True)
-            revoked = self.details.get("revocations", {}).get(turn["turn_id"], {})
-            reference = revoked.get("continuation") or turn.get("continuation")
-            if tail != (unique_json(read_evidence(reference)) if reference else []):
+            if tail != self.known_continuation(turn):
                 hold("AUTH_ATTRIBUTION_AMBIGUOUS", "unaccounted native work between dispatches")
             end = start
         return True
 
-    @staticmethod
-    def overlaps_dispatch(exported, observation):
+    def overlaps_dispatch(self, exported, observation):
         # A match on any specific identity makes the remaining fields assertions
         # to verify. In particular a wrong hash cannot erase a contradictory vote.
         ids = {observation["prompt_message_id"], observation["idle_message_id"], *observation["assistant_message_ids"]}
+        ids.update(m["id"] for m in observation["source"]["messages"] if m.get("id"))
+        prior = {turn["prompt_message_id"] for turn in self.details["turns"]
+                 if turn["session_id"] == observation["session_id"] and turn.get("boundary")}
         for message in exported["messages"]:
+            mid = message.get("id")
             metadata = message.get("metadata")
-            if (message.get("id") in ids or (isinstance(metadata, dict) and (
+            if (mid in ids or (isinstance(metadata, dict) and (
                     metadata.get("forksync_attempt_id") == observation["attempt_id"]
-                    or metadata.get("forksync_request_hash") == observation["request_hash"]))):
+                    or mid not in prior and metadata.get("forksync_request_hash") == observation["request_hash"]))):
                 return True
         return False
 
@@ -1297,7 +1397,8 @@ class Controller:
         exported = unique_json(read_evidence(evidence))
         if self.overlaps_dispatch(exported, observed):
             hold("AUTH_ATTRIBUTION_AMBIGUOUS", "a previously unmatched export identifies this dispatch")
-        return exported
+        self.verify_fragment(exported["messages"], observed["session_id"],
+                             export_session_id=exported.get("info", {}).get("id") or "")
 
     def fresh_decisions(self, *, closing=False):
         """Reconcile the latest dispatch per session, including other roles' tails."""
@@ -1326,8 +1427,8 @@ class Controller:
                 if current or closing:
                     observed = unique_json(read_evidence(turn["observation"]))
                     tail = verify_messages(messages, observed, allow_continuation=True)
-                    reference = (revoked or {}).get("continuation") or turn.get("continuation")
-                    known = unique_json(read_evidence(reference)) if reference else []
+                    complete = self.verify_history(messages, session, turn["prompt_message_id"], full=False)
+                    known = self.known_continuation(turn)
                     if tail[:len(known)] != known:
                         hold("AUTH_ATTRIBUTION_AMBIGUOUS", "recorded continuation changed")
                     if tail != known:
@@ -1335,22 +1436,24 @@ class Controller:
                         settled = dict(continuation=self.store.receipt(self.batch["batch_id"], self.json_bytes(tail)),
                                        boundary=tail[-1]["id"])
                         hold("DIRECTED_DECISION_SUPERSEDED", "session continued after the recorded decision")
-                    complete = self.verify_history(messages, session, turn["prompt_message_id"], full=False)
                     if closing and not complete:
                         # Do not extend paged history limits for long sessions.
                         # The native full export is the independent backstop.
                         exported = export_session(self.client, session)
+                        messages = exported["messages"]
                         if (exported.get("info", {}).get("id") != session
                                 and not self.overlaps_dispatch(exported, observed)):
+                            self.verify_fragment(messages, session, export_session_id=exported.get("info", {}).get("id") or "")
                             raise Hold("received an unrelated session during shutdown",
                                        code="AUTH_CURRENT_TURN_MISSING", stage="runtime")
-                        messages = exported["messages"]
                         self.verify_history(messages, session, turn["prompt_message_id"])
                         if verify_export(exported, observed, allow_continuation=True) != tail:
                             hold("AUTH_ATTRIBUTION_AMBIGUOUS", "native history changed at shutdown")
                     ends[session] = messages[-1]["id"]
-                elif material_tail(messages[positions[0]+1:]):
-                    hold("DIRECTED_DECISION_SUPERSEDED", "another role session continued after its last dispatch")
+                else:
+                    self.record_fragment(messages[:positions[0]+1], session)
+                    if material_tail(messages[positions[0]+1:]):
+                        hold("DIRECTED_DECISION_SUPERSEDED", "another role session continued after its last dispatch")
             except ForksyncError as exc:
                 # Missing transport is retryable. Only contradictory evidence
                 # or observed execution can revoke a recorded decision.
@@ -1401,12 +1504,12 @@ class Controller:
             proof["after"] = after
             self.store.save(self.batch)
 
-    def retire_superseded_review(self, blocker):
-        """Only a settled append can go back to review. A stop conflict stays blocking."""
+    def retire_unused_permission(self, blocker):
+        """Only a settled append can go back to review. Never strand an unused CAS on expiry."""
         turn = self.details["turns"][-1]
         revoke = self.details.get("revocations", {}).get(turn["turn_id"])
-        conflict = blocker["code"] == "DIRECTED_FINALITY_UNKNOWN"
-        if not conflict and (not revoke or not revoke.get("continuation") or revoke.get("retired")):
+        reassess = blocker["code"] == "DIRECTED_DECISION_SUPERSEDED"
+        if reassess and (not revoke or not revoke.get("continuation") or revoke.get("retired")):
             return
         if turn["role"] != "accept" or self.batch["next_operation"] not in {"accept", "validation", "promotion"}:
             return
@@ -1420,7 +1523,7 @@ class Controller:
                     or intent["gate"]["review"] != turn["turn_id"]
                     or checked_tip(self.repository, self.config["destination_branch"]) != intent["expected_old"]):
                 return
-        if not conflict:
+        if reassess:
             reason = rejection(turn, blocker)
             self.details.setdefault("rejections", {})[turn["turn_id"]] = reason
             self.details["final_review"] = None
@@ -1596,6 +1699,7 @@ class Controller:
                                              self.runtime, self.interrupted, stop_turn,
                                              read_only=read_only, verify_full_export_afterward=True,
                                              on_source=lambda source, text: self.record_interval(pending, source, text),
+                                             on_history=lambda page: self.record_fragment(page, prompt.session_id),
                                              on_wait=lambda: self.waiting(pending["intent"], client))
         report, observed = self.capture_source(pending, observation)
         self.require_quiet(wait_for_writers=not read_only, writer_deadline=intent["deadline"])
@@ -1621,6 +1725,11 @@ class Controller:
                 unmatched = dict(intent.get("unmatched_exports", {}))
                 unmatched[native_export["sha256"]] = native_export
                 self.store.amend_intent(pending, dict(intent, unmatched_exports=unmatched))
+                try:
+                    self.verify_unmatched(native_export, original)
+                except ForksyncError:
+                    self.store.amend_intent(pending, dict(pending["intent"], conflicting_export=native_export))
+                    raise
                 hold("AUTH_CURRENT_TURN_MISSING", "export does not identify this session and request",
                      "preserve the session and resume to read the original prompt again without replay")
             # Link each new read before checking it. A restart must also check
@@ -1634,9 +1743,7 @@ class Controller:
             try:
                 messages = None
                 for evidence in intent.get("unmatched_exports", {}).values():
-                    unmatched = self.verify_unmatched(evidence, original)
-                    if unmatched.get("info", {}).get("id") == prompt.session_id:
-                        self.verify_history(unmatched["messages"], prompt.session_id, None, full=False)
+                    self.verify_unmatched(evidence, original)
                 tail = []
                 for evidence in reads:
                     prior = exported if evidence == native_export else unique_json(read_evidence(evidence))
@@ -2255,33 +2362,28 @@ class Controller:
         self.complete(pending, "validation", observed)
         self.progress("Interrupted validation cleanup reconciled; restarting the same qualification")
 
-    def check_validation_launch(self, pending, *, launch=False):
-        try:
-            if launch and self.review_before_validation:
-                self.close_decisions()
-            else:
-                self.fresh_decisions()
-            if not launch:
-                self.check_stop()
-                return
-            intent = pending["intent"]
-            before = self.repository.observe()
-            check_validation_identity(before.snapshot() != intent["before"], intent["git_before"],
-                                      git_identity(self.repository), "Before validation")
-            recipe = self.validation_binding(intent)
-            self.check_stop()
-            # Closing the generation also consumes the active-time allowance.
-            return before, recipe, self.budget()
-        except ForksyncError:
-            # Synchronously before Popen. A crash without this proof remains
-            # an unresolved validation with no authoritative exit.
-            self.details["consumption"]["validation_runs"] -= 1
-            self.store.complete(self.batch, pending, {"launched": False}, abandoned=True)
-            raise
+    def check_validation_launch(self, pending):
+        if self.review_before_validation:
+            self.close_decisions()
+        else:
+            self.fresh_decisions()
+        intent = pending["intent"]
+        before = self.repository.observe()
+        check_validation_identity(before.snapshot() != intent["before"], intent["git_before"],
+                                  git_identity(self.repository), "Before validation")
+        return before, self.validation_binding(intent)
 
     def validation(self, pending, *, confirm_reboot=False):
         resuming = pending is not None
         recovered_cleanup = False
+        if preparing_validation(pending):
+            # Reconcile the original generation, including a lost stop reply.
+            # Leave any pre-created streams intact. A fresh effect ID gets its
+            # own directory after the ordinary approval and budget gates.
+            self.check_validation_launch(pending)
+            self.charge_time()
+            self.store.complete(self.batch, pending, {"launched": False}, abandoned=True)
+            return
         if pending:
             if "validation_receipt" in pending["intent"]:
                 receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
@@ -2307,8 +2409,8 @@ class Controller:
                     "candidate_tree": candidate["tree"], "exit_code": None, "execution_complete": False,
                     "gaps": ["the original child exit has no durable observation"],
                 }
-                hold("DIRECTED_VALIDATION_EXIT_LOST", "a validation effect has no durable child exit",
-                     "reconcile the retained validation process and original result")
+                hold("DIRECTED_VALIDATION_EXIT_LOST", "the recipe may have launched without a durable child exit",
+                     "keep the checkout exclusive and inspect the original process and logs. A missing exit cannot be replayed")
         else:
             if self.interrupted():
                 hold("DIRECTED_INTERRUPTED", "controller interrupted before validation launch")
@@ -2351,16 +2453,14 @@ class Controller:
             self.budget("validation_runs")
             self.check_stop()
             self.check_disk()
-            self.details["consumption"]["validation_runs"] += 1
-            self.details.pop("validation_restart_of", None)
             pending = self.store.begin(self.batch, "validation", dict(
-                **approval,
+                phase="preparing", **approval,
                 **({"candidate_recipe": self.details["candidate_recipe"]} if self.recipe_evolution else {}),
                 candidate=candidate, before=before.snapshot(), git_before=git_identity(self.repository),
                 argv=recipe["argv"], cwd=self.config["checkout"], recipe_sha256=recipe["sha256"], argv_sha256=identity(recipe["argv"]),
             ))
             timeout = self.config["validation"]["timeout_seconds"]
-            self.check_validation_launch(pending)
+            self.check_stop()
             receipt = execute_recipe(self, pending, self.interrupted, timeout)
         if "validation_receipt" not in pending["intent"]:
             evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(receipt))
@@ -2440,10 +2540,19 @@ class Controller:
                 or validation["intent"].get("validation_receipt") != self.details["validation_ref"]):
             hold("DIRECTED_VALIDATION_STALE", "missing matching completed validation effect")
         self.validation_binding(validation["intent"], receipt)
-        if self.review_before_validation and (
-                not self.details.get("readiness_turn_id")
-                or validation["intent"].get("readiness_turn_id") != self.details["readiness_turn_id"]):
-            hold("DIRECTED_VALIDATION_STALE", "validation belongs to another readiness review")
+        if self.review_before_validation:
+            ready_id = self.details.get("readiness_turn_id")
+            ready = next((t for t in self.details["turns"] if t["turn_id"] == ready_id), None)
+            if (not ready or validation["intent"].get("readiness_turn_id") != ready_id
+                    or ready["purpose"] != "readiness" or (ready.get("result") or {}).get("verdict") != "pass"):
+                hold("DIRECTED_VALIDATION_STALE", "validation belongs to another readiness review")
+            # A prior controller could have spent a run on a split competing
+            # decision. A matching export reproduces those bytes, not permission.
+            if ready.get("decision"):
+                observed = unique_json(read_evidence(ready["observation"]))
+                open_ids = {k for k, item in ready["manifest"]["findings"].items() if item["status"] != "closed"}
+                if native_result(observed, ready, open_ids) != (ready["result"], ready["decision"]):
+                    hold("DIRECTED_REVIEW_STALE", "the retained readiness decision changed")
         if (receipt != self.details["last_validation"]
                 or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
                 or not receipt["writers_reconciled"]):
@@ -2627,6 +2736,7 @@ class Controller:
         if self.evaluate_promotion_gate() != gate:
             hold("DIRECTED_GATE_CHANGED", "promotion premises changed during private runtime shutdown")
         self.check_stop()
+        self.budget()
         if not self.repository.update_ref_cas(self.lock, intent["destination_ref"], candidate["commit"], old).updated:
             hold("DIRECTED_DESTINATION_MOVED", "destination compare-and-swap failed")
         self.finish_promotion(pending, checked_tip(self.repository, branch))
@@ -2754,6 +2864,10 @@ class Controller:
                 # Reconcile a completed CAS even if its prior premises no longer hold.
                 completed_cas = bool(pending and pending["kind"] == "promotion" and
                                      checked_tip(self.repository, self.config["destination_branch"]) == pending["intent"]["new_value"])
+                # A crash can land after linking a page but before comparing it.
+                if not completed_cas and operation not in {"return_checkout", "done"}:
+                    for evidence in self.details.get("history_fragments", {}).values():
+                        self.check_recorded_fragment(evidence)
                 if not completed_cas and any(stop.get("conflict") for stop in self.details.get("decision_stops", {}).values()):
                     hold("DIRECTED_FINALITY_UNKNOWN", "a recorded session changed across private runtime shutdown")
                 # Preserve specific failures (for example an ACCEPT edit) and
@@ -2832,6 +2946,9 @@ class Controller:
         except (ForksyncError, OSError, ValueError, SyntaxError) as exc:
             blocker = (exc.as_dict() if isinstance(exc, ForksyncError)
                        else {"code": "DIRECTED_IO_ERROR", "message": str(exc)})
+            pending = self.store.pending()
+            if preparing_validation(pending) and pending["batch_id"] == self.batch["batch_id"]:
+                self.store.complete(self.batch, pending, {"launched": False}, abandoned=True)
             if blocker.get("next_action") in (None, "reconcile the recorded evidence before resuming"):
                 if blocker["code"] == "DIRECTED_FINALITY_UNKNOWN":
                     blocker["next_action"] = ("Keep the batch sessions exclusive. Inspect their native events and "
@@ -2843,9 +2960,10 @@ class Controller:
                 else:
                     blocker.setdefault("next_action", "reconcile the recorded blocker before resuming")
             if blocker["code"] == "DIRECTED_DECISION_SUPERSEDED" or (
+                    blocker["code"] == "DIRECTED_BUDGET_EXHAUSTED" and pending and pending["kind"] == "promotion") or (
                     blocker["code"] == "DIRECTED_FINALITY_UNKNOWN"
                     and any(stop.get("conflict") for stop in self.details.get("decision_stops", {}).values())):
-                self.retire_superseded_review(blocker)
+                self.retire_unused_permission(blocker)
             if self.batch["status"] != "accepted":
                 self.batch["status"] = "hold"
             recovering_stop = blocker["code"] == "DIRECTED_STOP_PENDING"

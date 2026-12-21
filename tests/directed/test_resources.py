@@ -261,6 +261,40 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(held["consumption"]["validation_runs"], 0)
             self.assertEqual(fixture.destination(), fixture.f0)
 
+    def test_expiry_during_last_receipt_check_cannot_issue_or_strand_a_cas(self):
+        from forksync.directed.controller import Controller
+
+        with DirectedFixture(conflict=False, skip=True) as f:
+            f.config["limits"]["max_active_seconds"] = 120
+            f.write_config()
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([readiness, review])
+            verify = Controller.verified_validation
+            update = GitRepository.update_ref_cas
+            delayed = []
+
+            def last_check(ctrl, workspace):
+                receipt = verify(ctrl, workspace)
+                if ctrl.batch["next_operation"] == "promotion" and ctrl.client is None:
+                    ctrl.charged_at -= 121
+                    delayed.append(receipt["receipt_id"])
+                return receipt
+
+            def observe(repo, lock, name, *args, **kwargs):
+                self.assertNotEqual(name, "refs/heads/destination", "expired promotion attempted a CAS")
+                return update(repo, lock, name, *args, **kwargs)
+
+            with (patch.object(Controller, "verified_validation", last_check),
+                  patch.object(GitRepository, "update_ref_cas", observe)):
+                for command in ("run", "resume"):
+                    code, held = f.command(command)
+                    self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_BUDGET_EXHAUSTED"))
+                    self.assertGreaterEqual(held["consumption"]["active_seconds"], 120)
+                    self.assertIsNone(held["pending_effect"])
+                    self.assertEqual((f.destination(), held["accepted_fork"]), (f.f0, f.f0))
+            self.assertEqual(delayed, [held["last_validation"]["receipt_id"]])
+            self.assertEqual(f.command("retire", "--run-id", held["batch_id"], "--reason", "expired")[0], 0)
+
     def test_no_full_profile_if_readiness_used_the_last_model_turn(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             fixture.config["limits"]["max_model_turns"] = 1

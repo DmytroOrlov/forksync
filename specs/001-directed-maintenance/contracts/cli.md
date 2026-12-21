@@ -121,8 +121,16 @@ promotion. A successor for final review uses the same session and profile.
 `DIRECTED_FINALITY_UNKNOWN` means the controller cannot establish a stable
 decision through shutdown. A changed native event cursor is a durable
 conflict. A new read cannot erase it. A contradictory export likewise
-stays linked in `pending_evidence`. A genuinely unrelated export permits
-another read of the original request without a second POST.
+stays linked in `pending_evidence`. A conflicting page is retained as
+`conflicting_history`. A genuinely unrelated export or a consistent
+fragment missing the current request permits another read without a second POST.
+
+For a pending validation, `pending_effect.phase` shows `preparing`,
+`launch_possible` or `legacy`. Only `launch_possible=false` establishes
+that the validation process could not have started. The preparing status
+reports zero new runs and directs the owner to resume ordinary admission
+after release. A possible launch without a durable exit remains pending
+with `DIRECTED_VALIDATION_EXIT_LOST`. A reboot cannot substitute for a wait result.
 
 ### Foreground run and resume
 

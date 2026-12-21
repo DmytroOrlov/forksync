@@ -275,6 +275,22 @@ class DirectedStore:
                 raise RuntimeError("cannot amend a resolved effect")
         effect["intent"] = intent
 
+    def authorize_validation_launch(self, batch, effect):
+        """Charge once, atomically with the last durable boundary before Popen."""
+        intent = dict(effect["intent"], phase="launch_possible")
+        with self.transaction():
+            changed = self.db.execute(
+                """UPDATE effects SET intent_json=? WHERE effect_id=? AND batch_id=?
+                   AND kind='validation' AND status='pending' AND intent_json=?
+                   AND json_extract(intent_json, '$.phase')='preparing'""",
+                (canonical(intent), effect["effect_id"], batch["batch_id"], canonical(effect["intent"])))
+            if changed.rowcount != 1:
+                raise RuntimeError("validation no longer in preparation")
+            batch["details"]["consumption"]["validation_runs"] += 1
+            batch["details"].pop("validation_restart_of", None)
+            self._save(batch)
+        effect["intent"] = intent
+
     def complete(self, batch, effect, observed, *, accepted=None, abandoned=False):
         with self.transaction():
             if effect["kind"] == "retire":

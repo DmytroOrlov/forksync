@@ -14,22 +14,32 @@ before accepting a [versioned result](contracts/operation-results.md).
 An explanation followed by a blank line and a complete object needs no
 extra turn. Competing or split decisions confer no permission. Preserve
 both native observations and the exact rejected claim through later progress.
+Splitting an earlier claim across text parts of the same terminal assistant
+must never hide it from the competition check. Positive authority still
+requires one complete eligible part.
 
-Allow a repeated export read only for an unrelated response or a recoverable
-read failure. A partial identity match with conflicting evidence blocks the
-dispatch. A reused session must reproduce its previously verified intervals.
+Allow another read after a transport failure, an unrelated response or a
+consistent fragment missing the current dispatch. Check the visible portion
+of each earlier decision even if pagination omitted its prompt. Preserve
+contradictions across fallback, session reuse and restart.
 Before each readiness-authorized launch and destination CAS, establish the
 end of the private generation and unchanged session events across the last
 live observation and shutdown. An ordinary user session in another project
 can continue using the same profile.
 
 Require an independent evidence-linked resolution of each prior objection.
-Competing formal claims and a negative decision with invalid proposals
+Competing formal claims and a negative decision with invalid proposals or casing
 remain objections even though the rejected result grants no authority.
 Reconsideration may use applicable existing receipts. Only an observed,
 discriminating focused check and specific independent assessment can support
 the single autonomous retry on an unchanged red tree. Keep operator
 amendments, inherited-red rules, full coverage and delivery gates intact.
+
+Distinguish validation preparation from possible execution. Only proven
+preparation can be abandoned without a charge and admitted again under
+the ordinary gates. Recheck the active-time cap after the last receipt
+check before any new destination CAS. Reconcile a completed CAS even if
+the allowance has expired.
 
 The CLI must explain the affected role, retained work, remaining risk,
 actual disposition and consequences of the next action. Recheck every

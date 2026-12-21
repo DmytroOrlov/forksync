@@ -18,6 +18,64 @@ def fenced(value):
 
 
 class DecisionIntegrity(unittest.TestCase):
+    def test_split_competition_and_misspelled_hold_survive_another_vote(self):
+        reason = "A required negative test failed. Do not promote."
+        for case in ("split", "HOLD", " Hold "):
+            with self.subTest(case=case), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+
+                def answer(state):
+                    if case == "split":
+                        return review(state)
+                    return review(state, verdict=case, validation_assessment=reason,
+                                  knowledge_proposals={"seams": "Discard me"})
+
+                def split():
+                    if case == "split" and len(f.native.calls) == 2:
+                        parts = f.native.history[f.native.calls[-1]["sessionID"]][-2]["content"]
+                        claim = json.loads(parts[-1]["text"].splitlines()[1])
+                        veto = canonical(dict(claim, verdict="hold", missing_evidence=[reason]))
+                        parts[:0] = [text("Decision: {"), text(veto[1:])]
+
+                f.native.after_post = split
+                f.native.steps.extend([readiness, answer, review])
+                code, held = f.command("run")
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_RESULT_INCOMPLETE"))
+                code, again = f.command("resume")
+                self.assertEqual((code, again["blocker"]["code"]), (3, "DIRECTED_VETO_OPEN"))
+                self.assertEqual((f.destination(), again["accepted_fork"]), (f.f0, f.f0))
+                details = f.batch()["details"]
+                turn, next_vote = details["turns"][1:]
+                self.assertIsNone(turn["result"])
+                self.assertFalse(details["pending_knowledge"])
+                objection = next_vote["manifest"]["objections"]["V2"]
+                self.assertEqual(objection["report_sha256"], turn["report"]["sha256"])
+                if case != "split":
+                    self.assertEqual(objection["reasons"], [reason])
+
+    def test_used_readiness_with_a_hidden_competing_claim_cannot_promote_after_upgrade(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([readiness, review])
+
+            def split_readiness():
+                if len(f.native.calls) == 1:
+                    parts = f.native.history[f.native.calls[-1]["sessionID"]][-2]["content"]
+                    claim = json.loads(parts[-1]["text"].splitlines()[1])
+                    veto = canonical(dict(claim, verdict="hold", missing_evidence=["unresolved"]))
+                    parts[:0] = [text("Decision: {"), text(veto[1:])]
+
+            f.native.after_post = split_readiness
+            # Reproduce 2087cca's successful single-part parse, then upgrade
+            # after the receipt and final vote have already been recorded.
+            with (patch.object(results, "decision_text", lambda parts: parts[-1]["text"]),
+                  patch.object(controller.Controller, "promotion", side_effect=RuntimeError("controller stopped"))):
+                self.assertEqual(f.command("run")[0], 6)
+            self.assertEqual(f.batch()["next_operation"], "promotion")
+            code, held = f.command("resume")
+            self.assertEqual((code, f.destination(), held["accepted_fork"]), (3, f.f0, f.f0))
+            self.assertEqual((len(f.native.calls), held["consumption"]["validation_runs"]), (2, 1))
+
     def test_inline_multiline_objection_blocks_fenced_and_bare_pass(self):
         for wrap in (fenced, canonical):
             with self.subTest(wrap=wrap.__name__), DirectedFixture(conflict=False, skip=True) as f:
@@ -124,6 +182,62 @@ class DecisionIntegrity(unittest.TestCase):
                     self.assertEqual(f.destination(), f.f0)
                 self.assertEqual(len(f.native.calls), 2)
                 self.assertEqual(outcome["consumption"]["validation_runs"], 1)
+
+    def test_partial_readiness_seen_only_once_survives_restart(self):
+        for case in ("first page", "crash", "shutdown", "export", "consistent export"):
+            with self.subTest(case=case), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.extend([readiness, review])
+                read, export = f.native.messages, f.native.export_session
+                compare = controller.Controller.verify_fragment
+                seen = []
+                closing = False
+
+                def clipped(sid):
+                    page = deepcopy(read(sid)[1:])
+                    if case != "consistent export":
+                        page[0]["content"] = [text("Earlier readiness now reports HOLD")]
+                    seen.append(sid)
+                    return page
+
+                def once(sid, **kwargs):
+                    if len(f.native.calls) == 2 and not seen and (
+                            case in ("first page", "crash") or case == "shutdown" and closing):
+                        return clipped(sid)
+                    return read(sid, **kwargs)
+
+                def partial(sid):
+                    result = export(sid)
+                    if len(f.native.calls) == 2 and not seen and case.endswith("export"):
+                        return dict(result, messages=clipped(sid)[:1])
+                    return result
+
+                def compare_or_crash(current, *args, **kwargs):
+                    if case == "crash" and seen:
+                        raise RuntimeError("lost between linking and checking a partial observation")
+                    return compare(current, *args, **kwargs)
+
+                def opening(database, sessions):
+                    nonlocal closing
+                    closing = len(f.native.calls) == 2
+                    return f.session_cursors(database, sessions)
+
+                with (patch.object(f.native, "messages", once), patch.object(f.native, "export_session", partial),
+                      patch.object(controller.Controller, "verify_fragment", compare_or_crash),
+                      patch.object(native, "session_cursors", opening)):
+                    code, first = f.command("run")
+                self.assertEqual(len(seen), 1)
+                self.assertEqual((code, f.destination()), (6 if case == "crash" else 3, f.f0))
+                if case != "crash":
+                    self.assertEqual(first["blocker"]["code"], "AUTH_CURRENT_TURN_MISSING" if case == "consistent export"
+                                     else "AUTH_ATTRIBUTION_AMBIGUOUS")
+                code, again = f.command("resume")
+                self.assertEqual((len(f.native.calls), again["consumption"]["validation_runs"]), (2, 1))
+                if case == "consistent export":
+                    self.assertEqual((code, f.destination()), (0, again["final_candidate"]["commit"]))
+                else:
+                    self.assertEqual((code, again["blocker"]["code"]), (3, "AUTH_ATTRIBUTION_AMBIGUOUS"))
+                    self.assertEqual((f.destination(), again["accepted_fork"]), (f.f0, f.f0))
 
     def test_accept_wakes_while_controller_reads_implement(self):
         for effect in ("promotion", "validation"):

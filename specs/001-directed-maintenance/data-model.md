@@ -51,7 +51,7 @@ finish/reconcile it before any new batch. `hold` preserves all rows/files. Only 
 | Field | Meaning |
 |---|---|
 | `effect_id` PK, `batch_id`, `kind` | `destination_init`, `draft`, `activate`, `runtime_start`, `session_create`, `prompt`, `checkpoint`, `restore`, `shape`, `validation`, `promotion`, `return_checkout`, `retire` |
-| `status` | `pending`, `completed`, `abandoned_not_dispatched` (undispatched prompt or synchronous promotion still at the exact old tip with new context) |
+| `status` | `pending`, `completed`, `abandoned_not_dispatched` (unsent prompt, proven validation preparation or unused synchronous promotion at the exact old tip) |
 | `intent_json` | Exact intended identity persisted **before** the external effect (FR-002) |
 | `observed_json` | Actual observation used to reconcile/complete |
 | `created_at`, `completed_at` | Ordering evidence |
@@ -75,7 +75,7 @@ Per-kind intent/observation:
   Persist exact written tree/commit and expected/intended refs before a
   dependent ref mutation. A dirty workspace is not itself attribution proof.
 - `shape`: intent `{anchor, tree, parent=E}`; record observed created commit/details and exact old/new work ref before adopting. For new batches persist the content-addressed `candidate_recipe` metadata reference before adoption. Keep the protected copy under the batch inputs by shaped commit.
-- `validation`: intent `{receipt_id, candidate_commit/tree, recipe_sha256, argv_sha256, candidate_recipe, readiness_turn_id (new batches)}`;
+- `validation`: intent `{phase, candidate, recipe_sha256, argv_sha256, candidate_recipe, readiness_turn_id (new batches)}`;
   observed = receipt file refs + real exit.
 - `promotion`: intent `{destination_ref, expected_old=F0, new_value=final_commit, gate_sha256, final_tree}`.
   Reconcile: obs==expected_old → not performed (re-gate before issuing);
@@ -127,7 +127,21 @@ bound to its candidate and evidence manifest; no new disposition table,
 per-test coverage registry or full derived inventory is required. Historical
 receipts remain unchanged; no automatic migration of obsolete active batch state.
 
-An in-flight validation intent may contain `validation_observation`: the
+The initial validation intent freezes the approved invocation in
+`phase=preparing`. No run is charged yet. Only this explicit phase without
+any process, stream link, execution observation or receipt permits recovery
+as unlaunched. Recheck the original shutdown, Git and inputs. Preserve the
+old effect and directory, record `launched=false` and abandon the preparation.
+Repeat normal admission, including approval, disk and budget checks, with
+a new effect ID. A failure during preparation can also close the unused
+intent while the underlying conflict remains blocking.
+
+After opening exclusive streams, commit `phase=launch_possible`, the run
+charge and consumption of any interruption restart authorization together
+before `Popen`. A crash from this point until the exit observation is
+durable leaves an uncertain launch or exit, even with no recorded PID.
+
+An in-flight validation intent may contain `validation_observation` with the
 original wait exit (or null), error/child and lane observations, process and
 prepared recipe identity, immutable stdout/stderr/archive references,
 before/after workspace and after Git identity, cleanliness, observation time
@@ -135,8 +149,8 @@ and elapsed time. It is committed only after raw evidence is retained, before
 the final `validation_receipt` reference. Recovery materializes the same
 receipt from that observation, verifies the current workspace/Git and retained
 digest identities, and never performs a second wait or launch. A legacy
-intent with its linked receipt remains valid; an intent with neither receipt
-nor observation retains the lost-exit HOLD.
+intent with its linked receipt remains valid. An intent without a phase,
+receipt or observation retains the lost-exit HOLD.
 
 ### Finding (`findings`)
 `finding_id` (controller identity namespaced by ACCEPT turn and local ID),
@@ -204,9 +218,26 @@ before another dispatch and at review and effect admission. On session
 reuse, split the full export at the controller's recorded prompts. Replay
 each earlier interval against its own source and known continuation.
 Identical IDs alone cannot establish that the earlier readiness still
-matches. Keep ordinary live reads bounded. If the last page omits an earlier
-interval at shutdown, check the full export. An old aggregate-only review
+matches. Keep ordinary live reads bounded. An old aggregate-only review
 cannot confer unused permission.
+
+Link bounded history samples in `history_fragments` before comparison.
+Each digest identifies the session, visible messages and recorded turn
+count. Check every overlapping identity in its original order, including
+when the page starts mid-turn. Fill absent positions from retained evidence
+only for comparison with the original observation. The reconstructed
+interval cannot supply a new decision. An additional full export at
+shutdown must independently confirm omitted history. Recheck stored
+fragments on restart and check prior overlaps in `unmatched_exports`
+before authorizing further work. A material disagreement remains blocking
+even when the next full export agrees with the original.
+
+Separate requests can carry identical prompt bytes, particularly after
+an empty provider failure. Check the message and attempt IDs of each
+known prompt against its own record. The hash alone cannot distinguish
+these attempts. When reusing a receipt, recheck its recorded readiness
+decision against its original part boundaries. A stable history can
+faithfully reproduce a previously overlooked competing decision.
 
 #### Closing the private generation
 
@@ -230,7 +261,8 @@ cannot confer unused permission.
 5. Recheck Git, the frozen invocation and remaining active time before
    child creation. Shutdown consumes active time and can shorten the
    validation timeout or prevent launch. Recompute the full promotion gate
-   after closure before issuing CAS. Only a later authorized prompt requires
+   after closure, then check stop and active time again immediately before
+   issuing CAS. Only a later authorized prompt requires
    a successor generation on the same database.
 
 This depends on OpenCode committing each event sequence together with its
@@ -241,9 +273,9 @@ was bookkeeping. No shared profile write lock spans a Git or process call.
 
 At promotion, an already observed exact CAS is reconciled first. The old
 tip requires the current gate and a fresh check after intent, immediately
-before mutation. Any third tip blocks. Validation has its own intent and
-exit protocol. Only a synchronous prelaunch rejection can abandon a new
-validation as unlaunched. A lost exit never qualifies for replay.
+before mutation. Any third tip blocks. Expiry at the exact old tip can
+retire an unused promotion intent so explicit batch retirement stays
+available. A lost validation exit never qualifies for replay.
 
 ### Rejection and recovery records
 
