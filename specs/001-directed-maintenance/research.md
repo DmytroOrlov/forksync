@@ -1469,3 +1469,63 @@ require an operator profile or violate exclusive checkout ownership.
 All 20 shared session and 13 Git draft methods passed. This counts each
 method once across the gate and targeted runs. Native qualification above
 is separate. No real migration ran.
+
+## Evidence and launch recovery after 2087cca (2026-12-21)
+
+The supplied `forksync_review_2087cca.py` ran unchanged under Python 3.15.3
+on macOS, with disposable repositories and Telegram variables unset.
+At `2087cca`, nine controls passed and seven checks failed. Five failures
+advanced both destination and accepted fork. Two left an unlaunched
+validation charged and pending. The 200/201 comparison used ForkSync's
+pagination client. The contradictory data came from the test adapter.
+
+| Case | At 2087cca | Corrected behavior |
+|---|---|---|
+| Readiness prompt drops off the page, its changed assistant is still visible | HOLD at 200, acceptance at 201 | Both block. A consistent partial page can deliver. |
+| Only earlier contradictory readiness messages arrive in an export | Missing turn, then acceptance on resume | The conflict survives a clean reread. No prompt replay. |
+| Earlier inline negative object split after its opening brace, identical LF report | Later PASS wins | The competing claim blocks the decision and leaves an objection. |
+| Uppercase HOLD with an assessment | An unexplained later PASS wins | The result remains null. Independent review sees the reason. Missing resolution blocks. |
+| Controller loss before or after stopping the server | Zero launches, one charged run, lost exit | Zero charges during preparation. Resume verifies the stop and admits one validation under ordinary gates. |
+| Active time expires inside last receipt verification | Destination advanced past the cap | No new CAS. At the unchanged old tip the controller closes the unused intent. |
+
+### Additional controls
+
+The [controller tests](../../tests/directed/test_decision_integrity.py)
+exercise a single contradictory page on the first observation or at
+shutdown, a crash between linking and checking it, and an export containing
+only one earlier assistant. A consistent earlier fragment permits recovery
+of the dispatched prompt. The partial-history comparison reuses the full
+interval projection, including role/model identity, parts, finish and tool
+state. It cannot authorize execution. A fresh full read must still pass.
+
+The first fix exposed two more boundary cases. A retained successful
+readiness parse from the old grammar could still authorize promotion
+after an upgrade. The upgrade test isolated this by preserving the old
+parse, validation and final vote and resuming before promotion. Rechecking
+the recorded readiness decision blocked the mutation without another
+model or validation run. Conversely, two retries after an empty provider
+failure can have identical IMPLEMENT prompt bytes. Treating the request
+hash as unique rejected these legitimate attempts. Known prompts now
+require their own message ID, attempt ID, text and hash. An unrelated ID
+cannot appropriate a known attempt.
+
+The [launch tests](../../tests/directed/test_validation_gate.py) cover
+both sides of the stop, exclusive streams already created, changed native
+state during the interruption, loss immediately after launch authorization,
+legacy intents missing a phase and actual child-exit loss. The first
+three allow one launch. Changed native state prevents a launch. The last
+three retain the charge and forbid replay. The budget check also covers
+resume and retirement. Recovery of a destination already at the exact
+new tip still reconciles the recorded CAS even after budget expiry.
+
+### Historical incident
+
+The [original terminal specimen](#directed-decision-qualification-2026-12-21)
+still yields `DIRECTED_RESULT_INCOMPLETE` under the historical fence
+contract. The 3,464-byte text under `forksync-text/2` yields
+`ready_for_acceptance` at `[1994,3464)` with every field intact, including
+`seams`. An isolated target run using that exact text, synthetic earlier
+history (168 assistants, 43 text parts and 212 tools in total), a disposable
+edit, scripted reviews and a fixture recipe delivered in three turns and
+one validation. The historical batch remains untouched. Its null result
+and checkpoint carry no new validation or promotion permission.

@@ -129,6 +129,17 @@ of the private generation that supplied readiness. A later authorized
 review resumes its session in a new generation. This does not consume an
 extra model turn or validation allowance.
 
+The initial intent records `phase=preparing` with no run charged. Shutdown,
+input verification and opening exclusive output files belong to preparation.
+Commit `phase=launch_possible` and the run charge together immediately
+before process creation. Preserve any interrupted-run linkage until that
+commit. A crash during preparation permits rechecking shutdown, abandoning
+the unused intent and repeating ordinary admission under a fresh effect ID.
+Preserve any old stream directory. Once launch is possible, absence of a PID,
+empty streams or an emitted archive cannot prove that the child never ran.
+Without a durable outcome, keep that effect pending and block replay. Apply
+the same conservative rule to older intents without a phase.
+
 Under explicit configuration a nonzero exit blocks unless
 the run is complete, writers are reconciled, frozen policy expressly permits the
 observed inherited-failure class, applicable executed reference evidence exists,

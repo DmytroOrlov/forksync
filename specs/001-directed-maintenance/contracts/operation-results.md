@@ -41,8 +41,11 @@ A JSON object after an inline label still counts as a competing opening.
 Whitespace between its opening brace and the first key can include line
 breaks. Moving a key to another line cannot hide an earlier decision.
 A competing object, incomplete fence or trailing prose prevents a decision.
-Earlier text parts of that assistant cannot supply or compete with the
-decision. Diagnostic JSON in an earlier tool step is outside this grammar.
+Scan the terminal assistant's substantive text parts with LF separators
+for earlier formal openings, including an opening brace in one part and
+the first quoted key in the next. This scan can only reject competition.
+Decode the complete decision solely from the last eligible part. Diagnostic
+JSON in an earlier tool step is outside this grammar.
 
 Decode once with unique keys, valid Unicode and finite JSON values, up to
 4 MiB in the selected part. Apply identical field checks to every spelling,
@@ -209,6 +212,10 @@ A prior substantive HOLD is an outstanding objection. The controller
 includes its ID, source turn, report digest and reasons in `objections`.
 When an otherwise identifiable negative claim fails schema validation,
 retain its objection while keeping the result null and ignoring proposals.
+For objection detection only, trim and case-fold negative verdicts and
+statuses. For instance, `HOLD` remains invalid. Carry its missing evidence,
+blockers or assessment to the next review. Never normalize a positive
+spelling into approval.
 An ambiguous formal answer requires independent resolution of the whole
 report. The controller never selects a winner from competing claims.
 Only an independent PASS can resolve it. Include a `resolutions` object

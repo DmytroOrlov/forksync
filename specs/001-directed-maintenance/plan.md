@@ -24,6 +24,13 @@ Exercise the real supervisor, a post-observation wake, contradictory reads,
 mixed claims and masked retries on disposable repositories. Retain the
 current result schema and fix the whitespace handling within its grammar.
 
+**Follow-up to 2087cca.** Reuse the native interval verifier to check
+overlaps at page boundaries and in partial exports. Keep those observations
+through restart. Share the competition check between extraction and
+objection recovery. Preserve the private shutdown protocol, record the
+validation charge with launch permission, and check remaining active time
+at the last point before issuing a CAS.
+
 **Current recovery work.** The [assisted ac31884 update](research.md#ac31884-assisted-acceptance-2026-12-20)
 reached final ACCEPT. Subsequent product repair is outside that decision.
 See the [evidence proposal](../../docs/v0.2-experiment/opencode-migration-lessons.md),
