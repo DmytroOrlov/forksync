@@ -222,3 +222,68 @@ The live run reached IMPLEMENT after about eleven seconds and continued from a c
 **Why the mistake persisted.** On December 18 the operator [completed the ten-commit update](../specs/001-directed-maintenance/research.md#accepted-ten-commit-update-2026-12-18) in a fresh clone through interactive selection. We still [extended import to recommendation](https://github.com/DmytroOrlov/forksync/commit/3885860d703aef0552e6d5d2a64941a1beb4bc22). I recommended the old checkout again when the operator wanted to delete it. That made a disposable directory look necessary for the next update.
 
 **Correction.** [Removing import](https://github.com/DmytroOrlov/forksync/commit/af8f8207718a89c56858859d1faaf200edc1258b) kept local reuse, explicit full configuration and recovery from frozen inputs. For a new update, test the [ordinary command](../specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) with the old checkout absent. For an unfinished update, preserve its journal. Revisit settings transfer if an operator requests it or a real run shows that local setup blocks the update.
+
+## A stored checkpoint was mistaken for a recovery plan (2026-12-21)
+
+**Coordinator error.** After the [`9b31adad` report HOLD](../specs/001-directed-maintenance/research.md#9b31adad-implement-report-hold-2026-12-21)
+I recommended continuing the existing batch and implied that no engineering
+would be repeated. The operator wanted to preserve a real failure, understand
+what had succeeded and find out why a coordinator was needed to interpret
+the screen. I inferred the behavior of `resume` from the existence of a
+checkpoint. A checkpoint tells us which changes survived. The pending
+operation, dispatch authority and evidence determine what can happen next.
+
+**What changed the diagnosis.** The report passed the existing IMPLEMENT
+checks when a copy of its final JSON object was fenced. The original turn
+had completed work and requested review. Its correctness was still unknown.
+On three disposable copies, `resume` charged a fresh writable IMPLEMENT.
+The model could correct the report, repeat the same failure or change the
+tree. The operator learned none of this from `review the retained evidence`.
+The [controller](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/directed/controller.py#L2351-L2365)
+had a bounded path for an empty provider failure. A rejected operation
+result instead surfaced a deferred HOLD after checkpointing. The
+[CLI](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/directed/cli.py#L215-L230)
+showed an IMPLEMENT report for an explicit model HOLD, but omitted its
+location for this parser rejection.
+
+**Why the earlier delivery was misleading.** The [6,790-commit update](../specs/001-directed-maintenance/research.md#ac31884-assisted-acceptance-2026-12-20)
+took 31 model turns, six validation runs and human assistance. An earlier
+[incorrect finding ID](../specs/001-directed-maintenance/research.md#ac31884-finding-id-hold-2026-12-19)
+and today's missing fence both produced `DIRECTED_RESULT_INCOMPLETE`.
+Two reviews had an `F2`, so guessing the intended finding would have changed
+the claim. In today's case the JSON already expressed a single request for
+review. The same error code concealed a material difference. The
+[99% goal](../docs/v0.2-design.md#1-product-intent) counts ordinary approved
+updates reaching independent local acceptance without further coordination.
+A successful assisted run cannot establish that rate.
+
+**Why a parser fix alone was insufficient.** In a separate experiment,
+a failed assistant attempt supplied the text of a PASS while the final
+assistant supplied only a successful stop. The fixture advanced a local ref. Reinstating the old rule that any
+earlier error fails the turn would break genuine native recovery. The
+operator's criterion was to tolerate differences in representation while
+remaining strict about meaning, evidence and authority.
+
+**Decision pending external challenge.** I moved from advice to resume,
+to a handoff for implementation, to a local experiment before completing
+the architectural review the operator requested. The operator stopped that
+sequence and reserved the unchanged batch as a test case. The experiment
+is evidence for a possible direction. It grants no authority to reinterpret
+the original journal or advance a ref.
+
+The operator requested an independent challenge on four questions before
+selecting a design.
+
+1. Can one final assistant reliably carry the decision under real retries,
+   continuation and compaction? Which synthetic failures can occur natively?
+2. Which facts should the controller bind itself, and what decision must the
+   model express? Can a native interface provide stronger attribution?
+3. When can the controller resolve presentation locally, request a bounded
+   correction without replaying engineering, or explain a necessary stop
+   with the exact reason, evidence location and consequences of continuing?
+4. Does the retained export plus the older aggregate observation prove enough
+   to recover this IMPLEMENT under its frozen authority? A historical ACCEPT
+   presents a separate question because it can authorize a ref change.
+
+The incident remains open. No new protocol, recovery policy or migration
+outcome follows from this entry.

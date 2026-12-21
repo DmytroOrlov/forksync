@@ -9,6 +9,7 @@ describe the evidence available at each observation, including prior HOLDs.
 
 | OpenCode trial | Recorded outcome |
 |---|---|
+| [IMPLEMENT report at `9b31adad`](#9b31adad-implement-report-hold-2026-12-21) | A valid JSON object without a Markdown fence stopped review after checkpointing. Includes the three `resume` experiments and separate decision attribution controls. |
 | [6,790 commits to `ac31884`](#ac31884-assisted-acceptance-2026-12-20) | Assisted final ACCEPT after the [finding ID](#ac31884-finding-id-hold-2026-12-19) and [stat-only](#ac31884-resumed-stat-only-hold-2026-12-19) HOLDs. Later product review found gaps. |
 | [Modern target `43c6f6d`](#modern-target-trial-terminal-idle-with-running-job-2026-12-19) | The terminal session still had a running job. See [stop reconciliation](#modern-target-follow-up-stop-and-resume-2026-12-19). |
 | [Sixteen commits to `0440877`](#sixteen-commit-product-baseline-trial-2026-12-18) | HOLD after two complete red profiles. |
@@ -1162,3 +1163,99 @@ and unrelated errors. Target and current upstream WebSocket transport and
 pool blobs were identical; no specific upstream correction for this
 incident was established. The actual full validation and final ACCEPT
 remain outstanding; the 99% autonomous outcome is not established.
+
+## 9b31adad IMPLEMENT report HOLD (2026-12-21)
+
+**Observed on the operator's Mac.** The operator approved
+`forksync directed run --target 9b31adad77 --destination test-9b31ad`.
+Batch `b-4ca084b1910b461089adf8077e13a861` used `opencode-go/muse-ember-1.1#max`
+with `build` for IMPLEMENT and `plan` for ACCEPT. The archive records a clean
+ForkSync source checkout at [31f9f6b](https://github.com/DmytroOrlov/forksync/commit/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2).
+The code references and replay below use that revision.
+
+| Boundary | Evidence at collection |
+|---|---|
+| Input | U0 `ac31884e0c86bb879844f2832257c6fa8d503314`, F0 `a19d5e2ca252ca51a1f1afb653d2ed9327329e69`, E = T `9b31adad77abef9b98e00ac0453dd05cc91c4e41`. F0 measurement deferred. |
+| Work | Draft `2545783790eb90e553b7a7d892f01bf364a55b23` had 12 conflicted paths. The controller recorded 27 path changes and a clean worktree at checkpoint `c5d652ccd98dd24abf380a54af2bb0a03a78bc68`, tree `339ce71aeb9514ec82f8a034efd23c2e9a16cff3`. |
+| Native turn | 167 `tool-calls` assistant messages followed by one `stop` assistant. 212 tool events, 43 text parts, no assistant error. Correlated idle `succeeded` and confirmed quiescence. |
+| Journal | All seven effects completed, including prompt and checkpoint. No pending effect or lock owner observed. One charged IMPLEMENT. The batch recorded 1,486.3 active seconds. Work stopped, private runtime idle. |
+| Disposition | `DIRECTED_RESULT_INCOMPLETE`, turn `incomplete`, `result=null`. No proposal was applied. No candidate was shaped. Readiness, controller validation and final ACCEPT had not run. Both `dev` and `test-9b31ad` still pointed at F0. |
+
+The terminal reported `one terminal fenced JSON result is required` and
+`Next: review the retained evidence`. The final assistant ended with one
+bare `forksync-implement-result/1` object requesting `ready_for_acceptance`.
+The [prompt footer](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/directed/results.py#L567-L571)
+asked for a fence and displayed the field layout without one. The original
+report reproduced the rejection. Wrapping only the final object in a JSON
+fence on a copy passed the [same IMPLEMENT parser and field checks](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/directed/results.py#L54-L126)
+with the proposed `seams` text intact. The [R5 contract](#r5-operation-result-envelope-instruction-bodies-unchanged)
+required the fence. Rejection preceded the IMPLEMENT field checks.
+
+The claim still needed review. For example, the focused recipe reported
+exit 1 for `packages/client`, `bun run check:generated`. The shell continued
+through a Git status pipeline and returned 0. A later green check ran in
+`packages/protocol`. These observations establish neither a candidate defect
+nor a successful rerun of the client check. They did not cause this HOLD.
+
+**Separate runs at this target.** The evidence covers at least four stops
+across three batches. Batch `b-ad015ece` had an unresolved validation writer
+or process exit on a different F0. Batch `b-a8720e15` first encountered a
+[recovered transport error](#recovered-native-transport-error-misclassified-as-hold-2026-12-21)
+and later an [empty failed readiness call](#empty-terminal-transport-failure-after-repair-2026-12-21).
+Here the native turn succeeded without any transport error. Counting all
+four as one failure mode would hide the different recovery decisions.
+
+### What the replay established
+
+The public CLI ran against disposable Git repositories and journals with
+`ScriptedNative` and a fixture recipe on Linux, Python 3.13, using a test
+adapter for macOS process observation. The incident replay preserved the
+report bytes, assistant text boundaries and finish reasons. It substituted
+one fixture edit for the private migration. No live batch was resumed.
+
+* Three independent runs from the same reproduced HOLD each dispatched a
+  fresh writable IMPLEMENT on `resume`. A corrected report left the tree
+  unchanged, repeating the bare answer held again, and another edit changed
+  the candidate tree. The original turn stayed `incomplete`. Its exact
+  rejection was absent from the next prompt and cleared from current batch
+  details after progress. The original report remained available.
+* The selected 56 existing tests passed. A separate 19-case experiment
+  found eight differences from the proposed criteria below. It counted the
+  incident once and varied the final review in 18 controls after successful
+  fixture validation.
+
+| Input to the experiment | Result on `31f9f6b` | Cases |
+|---|---|---:|
+| Bare IMPLEMENT, bare final ACCEPT, or a diagnostic JSON block in an earlier step before a valid final PASS | HOLD | 3 |
+| PASS in a failed or tool-calling assistant followed by an empty final assistant, or a fenced result split across attempts | Local test destination advanced | 3 |
+| Bare HOLD with missing evidence followed by fenced PASS in the same final message | Local test destination advanced | 1 |
+| Export moved the text to an earlier assistant while preserving assistant IDs and aggregate text | Local test destination advanced | 1 |
+| Normal final PASS or a valid final PASS after an empty failed attempt | Local test destination advanced | 2 |
+| Empty result, two fences, trailing text, duplicate key, wrong candidate or purpose, explicit HOLD, terminal error or failed idle | Destination unchanged | 9 |
+
+The five disputed advances were synthetic. Their reachability on the live
+provider remains open. The operator's branch never advanced in this incident.
+The mixed bare/fenced case tests a proposed ambiguity rule. The historical
+contract recognized only the fenced result.
+
+[Turn classification](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/runtime/session.py#L623-L696)
+uses the last assistant for terminal failure but joins text across all
+assistants. [Export verification](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/runtime/session.py#L1261-L1273)
+compares that aggregate. Both [initial parsing](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/directed/controller.py#L1654)
+and [review verification](https://github.com/DmytroOrlov/forksync/blob/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2/src/forksync/directed/controller.py#L2142)
+consume the same text. Substituting only `_terminal_turn` from `bb514b5`
+blocked the failed-attempt PASS but also rejected the genuine recovered
+transport turn from the earlier batch. Both versions classified the real
+`4ca084b1` native turn as successful.
+
+A local experiment separating the terminal source and accepting either
+representation met all 19 proposed checks. It did not exercise historical
+batch recovery or establish live runtime behavior. No implementation or
+contract change was adopted. See the [coordinator retrospective](../../design-history/forksync-decision-retrospective-2026-12-11.md#a-stored-checkpoint-was-mistaken-for-a-recovery-plan-2026-12-21)
+for the disputed assumptions and open review.
+
+**Provenance.** The private archive `forksync-hold-4ca084b1-20261221T135804Z.zip`
+had SHA256 `b9fe1d4458d853cc0b7143061f613795ddb90f92d234b89ba5a373463e014ab7`.
+All 15 receipt digests matched. Turn `d522eaf25a2d4e0580ddfeed07b5ba55`
+had report SHA256 `0c7e1f3d389e6e17d9bbec4158cdeaced16aff40b50608f4eac9d25db546f8c5`.
+The operator reserved the checkout and journal for a future recovery test.
