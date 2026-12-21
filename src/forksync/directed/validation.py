@@ -377,7 +377,7 @@ def check_validation_identity(workspace_changed, expected_git, actual_git, conte
 
 def preparing_validation(effect):
     """Only an explicit pre-launch record proves the recipe could not have run."""
-    if not effect or effect["kind"] != "validation":
+    if not effect or effect.get("kind") != "validation":
         return False
     intent = effect["intent"]
     return (intent.get("phase") == "preparing" and not
