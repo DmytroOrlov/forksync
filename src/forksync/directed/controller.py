@@ -34,6 +34,19 @@ MODEL_UNAVAILABLE = "DIRECTED_MODEL_UNAVAILABLE"
 MODEL_RETRY_DELAYS = (0, 10)
 
 
+
+def _retryable_empty_provider_turn(observation):
+    """Retry a correlated terminal provider failure only before visible work."""
+    if observation.outcome != "failed" or observation.tool_events or observation.assistant_text.strip():
+        return False
+    if observation.terminal_error_type == "provider.no-route":
+        return not observation.assistant_message_ids
+    # A transport close can itself create one empty failed assistant record.
+    # This is a new bounded turn, never a replay of an unresolved prompt.
+    return (observation.terminal_error_type == "provider.transport"
+            and len(observation.assistant_message_ids) <= 1)
+
+
 def _lock(checkout):
     observation = observe_process(os.getpid())
     return RepositoryLock.acquire(checkout, owner_identity={
@@ -1624,6 +1637,9 @@ class Controller:
                 if observation.terminal_error_type == "provider.no-route":
                     binding = invocation["manifest"]["binding"]
                     reason = f"provider.no-route: model {binding['provider_id']}/{binding['model_id']} unavailable"
+                elif observation.terminal_error_type == "provider.transport":
+                    binding = invocation["manifest"]["binding"]
+                    reason = f"provider.transport: model {binding['provider_id']}/{binding['model_id']} transport failed"
                 hold("DIRECTED_TURN_INCOMPLETE", reason)
             result = parse_result(observation.assistant_text, invocation, open_ids, blocking_ids=blocking_ids)
         except ForksyncError as exc:
@@ -1656,11 +1672,10 @@ class Controller:
                 delta = self.implementation_delta(intent, authority, turn_id, role)
                 preserve_delta = True
             if blocker:
-                # A new prompt is safe only after a verified terminal no-route
-                # with no assistant/tool work and exactly unchanged Git/workspace.
+                # All earlier attribution, quietness and Git checks still apply.
+                # An empty terminal transport error is no more useful than no-route.
                 if (blocker["code"] == "DIRECTED_TURN_INCOMPLETE"
-                        and observation.terminal_error_type == "provider.no-route"
-                        and not observation.assistant_message_ids and not observation.tool_events
+                        and _retryable_empty_provider_turn(observation)
                         and workspace.snapshot() == intent["before"] and not intent.get("interrupted")):
                     hold(MODEL_UNAVAILABLE, blocker["message"],
                          f"when the model is available, run forksync directed resume --run-id {self.batch['batch_id']}")

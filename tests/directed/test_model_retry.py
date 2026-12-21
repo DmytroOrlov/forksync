@@ -16,9 +16,12 @@ def reject_first_prompts(fixture, count, *, error_type="provider.no-route", assi
         if len(fixture.native.calls) <= count:
             session = fixture.native.calls[-1]["sessionID"]
             messages = fixture.native.history[session]
-            messages[-1].update(outcome=outcome, error={"type": error_type, "message": "Model unavailable"})
+            error = {"type": error_type, "message": "Model unavailable"}
+            messages[-1].update(outcome=outcome, error=error)
             if not assistant:
                 del messages[-2]
+            elif error_type == "provider.transport":
+                messages[-2].update(finish="error", error=error)
     fixture.native.after_post = after_post
 
 
@@ -78,6 +81,55 @@ class DirectedModelRetry(unittest.TestCase):
                 observation = unique_json(read_evidence(turn["observation"]))
                 self.assertEqual(observation["terminal_error_type"], "provider.no-route")
                 self.assertEqual(observation["assistant_message_ids"], [])
+
+    def test_terminal_transport_error_before_work_retries_readiness(self):
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            self.assertEqual(fixture.command("init")[0], 1)
+            reject_first_prompts(fixture, 2, error_type="provider.transport", assistant=True)
+            fixture.native.steps.extend([lambda _: None, lambda _: None, readiness, review])
+            with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                code, result = fixture.command("run")
+            self.assertEqual(code, 0, result)
+            self.assertEqual([call.args[1] for call in wait.call_args_list], [0, 10])
+            turns = fixture.batch()["details"]["turns"]
+            self.assertEqual([t["purpose"] for t in turns], ["readiness", "readiness", "readiness", "final"])
+            self.assertEqual([t["status"] for t in turns], ["incomplete", "incomplete", "succeeded", "succeeded"])
+            self.assertEqual(len({t["session_id"] for t in turns[:3]}), 1)
+            self.assertEqual(len({t["prompt_message_id"] for t in turns[:3]}), 3)
+            self.assertTrue(all(t["manifest"]["checkpoint"] == turns[0]["manifest"]["checkpoint"]
+                                for t in turns[:3]))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            for turn in turns[:2]:
+                observation = unique_json(read_evidence(turn["observation"]))
+                self.assertEqual(observation["terminal_error_type"], "provider.transport")
+                self.assertEqual(len(observation["assistant_message_ids"]), 1)
+                self.assertEqual(observation["assistant_text"], "")
+                self.assertEqual(observation["tool_events"], [])
+
+    def test_transport_after_visible_output_or_tool_activity_does_not_retry(self):
+        for content in (
+            [{"type": "text", "text": "Partial answer"}],
+            [{"type": "tool", "id": "tool-one", "name": "read",
+              "state": {"status": "completed", "input": {}}}],
+        ):
+            with self.subTest(content=content), DirectedFixture(conflict=False, skip=True) as fixture:
+                self.assertEqual(fixture.command("init")[0], 1)
+                reject_first_prompts(fixture, 1, error_type="provider.transport", assistant=True)
+                reject = fixture.native.after_post
+
+                def after_post():
+                    reject()
+                    session = fixture.native.calls[-1]["sessionID"]
+                    fixture.native.history[session][-2]["content"] = content
+
+                fixture.native.after_post = after_post
+                fixture.native.steps.append(lambda _: None)
+                with patch.object(Controller, "wait_model_retry", autospec=True) as wait:
+                    _, result = fixture.command("run")
+                wait.assert_not_called()
+                self.assertEqual(result["blocker"]["code"], "DIRECTED_TURN_INCOMPLETE")
+                self.assertIn("provider.transport", result["blocker"]["message"])
+                self.assertEqual(len(fixture.native.calls), 1)
 
     def test_persistent_unavailability_holds_with_exact_resume_hint(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:

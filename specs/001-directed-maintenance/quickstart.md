@@ -167,8 +167,9 @@ printf 'Batch ID from directed status: ' && read -r batch_id &&
 forksync directed resume --run-id "${batch_id:?}"
 ```
 
-A terminal `provider.no-route` with no assistant or tool work and an unchanged
-workspace/Git state gets at most two automatic model-turn retries: immediately,
+A terminal `provider.no-route` with no assistant or tool work, or a terminal
+`provider.transport` with at most one empty assistant record and no tool work,
+gets at most two automatic model-turn retries if workspace/Git state is unchanged: immediately,
 then after 10 seconds. Each is a new correlated turn in the same role/session
 and counts toward the existing turn/time caps. No native validation is repeated
 by this recovery. If the model remains unavailable, HOLD reports

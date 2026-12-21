@@ -1138,3 +1138,27 @@ terminal classification and the normal controller flow through readiness,
 validation and final acceptance. This is a real autonomy failure: the
 controller must not undo the executor's demonstrated recovery. The result
 is not evidence that the actual migration has passed validation or ACCEPT.
+
+## Empty terminal transport failure after repair (2026-12-21)
+
+The same run resumed, completed IMPLEMENT and independent readiness, and
+retained one complete red native profile (core, SDK and server lanes).
+A subsequent IMPLEMENT reported focused recovery evidence on the unchanged
+candidate. The next readiness call ended after 1.7 seconds with
+`provider.transport` (WebSocket closed with code 1006), one empty failed
+assistant record, no tool events, a correlated failed idle and verified
+quiescence. Its effect was completed, with an unchanged workspace and no
+pending effect. The 2,413.3-second foreground HOLD therefore followed
+successful engineering, not 40 minutes of failed model work.
+
+Reuse the existing bounded provider retry path for this empty terminal
+transport failure. Keep the failed turn/export, exact Git/workspace checks,
+writer reconciliation and budgets. A new correlated model turn can consume
+provider resources even without visible output from the previous call; do
+not replay an unresolved request or retry a turn after text or tool work.
+The retained transcript reproduces eligibility, while negative controls
+reject partial text, tool work, multiple assistant attempts, interruption
+and unrelated errors. Target and current upstream WebSocket transport and
+pool blobs were identical; no specific upstream correction for this
+incident was established. The actual full validation and final ACCEPT
+remain outstanding; the 99% autonomous outcome is not established.
