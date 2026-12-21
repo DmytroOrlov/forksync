@@ -1,11 +1,11 @@
 # Contract: Directed CLI (public entry points)
 
-One new public path, additive to the existing `forksync` CLI. Legacy commands
-are not part of the directed workflow. Under the same canonical lock, legacy
-mutating entry points refuse a directed-owned repository (durable directed
-state exists); read-only legacy commands remain available. Do not import the
-old database or provide another route to directed ref mutation. Preserve
-legacy behavior for other repositories.
+[Documentation index](../../../docs/README.md) · [Operator guide](../quickstart.md) · [Configuration](config.md) · [Status fields](#status-payload-minimum-keys)
+
+Use `forksync directed` for this workflow. Once durable directed state
+exists, legacy mutating commands refuse the repository under the same
+canonical lock. Read-only legacy commands remain available. Directed
+maintenance uses its own journal and never imports the legacy database.
 
 ## Commands
 
@@ -13,17 +13,41 @@ All directed commands accept `--checkout <path>`. Omitting it selects the curren
 
 | Command | Effect |
 |---|---|
-| `forksync directed recommend --target COMMIT [--upstream COMMIT] [--candidate COMMIT]... [--evidence-only] [--yes] [--json]` | Compare integrated endpoints locally. By default request one advisory OpenCode plan. No branch operation, batch, implementation, validation or promotion. |
-| `forksync directed probe --config <directed.json> [--checkout <path>] [--json]` | Run optional diagnostics in a scratch repository. Reconcile earlier writers and retain private shutdown evidence. A probe does not authorize a batch or move its destination. |
-| `forksync directed init --config <directed.json> [--checkout <path>] [--recover-measurement] [--json]` | Lock and verify the repository, inputs and interval. Freeze the governing files, recipe and evidence. Create or verify the destination at F0, retain the draft and activate the work branch without model dispatch. Refuse unresolved prior work. Resume can finish interrupted initialization. |
-| `forksync directed run [--checkout <path>] --target <commit> [--scope TEXT] [--destination BRANCH] [--upstream COMMIT] [--f0-evidence ZIP] [--measure-f0] [--mandatory-repair TEXT] [--recover-measurement] [--yes] [--engineering-context PATH] [--json]` | Prepare and run a first or repeat update under the rules below. |
-| `forksync directed resume [--checkout <path>] --run-id <batch> [--retry-validation --engineering-context PATH | --review-inherited-red ZIP] [--json]` | Resume a first or repeat target batch from its frozen authority using the exact current ID. Explicitly configured batches still require their config. |
-| `forksync directed run --config <directed.json> [--checkout <path>] [--json]` | Reconcile pending work first. New batches run IMPLEMENT with checkpoints as needed → shape → independent readiness review → full validation → final ACCEPT on the receipt → protected promotion. Findings return to IMPLEMENT. Stops at `accepted`, `hold`, or an explicit operator cap. |
-| `forksync directed resume --config <directed.json> [--checkout <path>] [--run-id <id>] [--engineering-context PATH] [--replace-model implement=<provider/id#variant>] [--replace-model accept=...] [--json]` | Same code path as `run` after reconciling the pending effect. Existing batches retain their frozen order. Config must match frozen authority except explicit model replacement, which is recorded as an amendment and creates a fresh session for that role. |
-| `forksync directed resume --config <directed.json> [--checkout <path>] --run-id <batch> --recover-prompt <effect-id> [--confirm-reboot] [--json]` | Reconcile only this acknowledged IMPLEMENT and its own checkpoint under the repository lock. No model or context amendment. Return partial (1) or HOLD (3). |
-| `forksync directed status [--checkout <path>] [--json]` | Read the current measurement or batch, accepted pair, target, destination, checkpoint, pending effect, validation, findings, usage and next action when available. Report an active lock owner without acquiring the lock. |
-| `forksync directed interrupt [--checkout <path>] [--json]` | Signal only the verified lock owner (process start + uid re-checked, as in legacy `interrupt`). Returns `signalled` (0) for delivery of the request. The foreground controller owns all reconciliation and release evidence. |
-| `forksync directed retire [--checkout <path>] --run-id <exact-current-batch-id> --reason <nonempty-operator-reason> [--json]` | Use frozen authority under the repository lock. Return from the clean activated checkpoint to unchanged F0 after positive writer and owned shutdown reconciliation. Keep all refs and evidence. Success returns exit 0, `status=retired`, `operation=done`, `retirement_reason` and a separate init action. |
+| `recommend --target COMMIT [--upstream COMMIT] [--candidate COMMIT]... [--evidence-only] [--yes]` | Preview merges and optionally request one [advisory plan](#endpoint-advice). |
+| `run --target COMMIT` | [Approve and run](#target-admission) a first or repeat update. Initialize the batch and continue through local delivery or HOLD. |
+| `init --config PATH [--recover-measurement]` | Verify inputs, freeze authority, create or verify the destination at F0, retain the draft and activate the work branch. Stop before model dispatch. |
+| `run --config PATH` | Run an initialized batch under its frozen configuration. |
+| `status` | Read current activity, state, evidence and next action. A successful read can report a HOLD. |
+| `interrupt` | Signal a verified controller. Wait for [release evidence](#foreground-run-and-resume) in its foreground terminal. |
+| `resume --run-id ID` | Reconcile the current target batch. Ordinary resume can start writable engineering and continue through promotion. |
+| `resume --config PATH [--run-id ID]` | Continue a configured batch using the original configuration and any authorized amendments. |
+| `retire --run-id ID --reason TEXT` | Return from a clean, activated checkpoint to unchanged F0 after verified release. Preserve refs and history. Success is `retired/done` without acceptance. |
+| `probe --config PATH` | Optional diagnostics in a scratch repository. Retain shutdown evidence. This grants no authority to run a batch. |
+
+Prefix each row with `forksync directed`. Every command also accepts
+`--json` for structured output. Run `forksync directed COMMAND --help`
+for the complete syntax and aliases.
+
+**Target runs** accept `--destination BRANCH`, `--upstream COMMIT`,
+`--scope TEXT`, `--mandatory-repair TEXT`, `--engineering-context PATH`
+and `--yes`. First-use baseline options are `--measure-f0`,
+`--f0-evidence ZIP` and `--recover-measurement`. The configuration path
+uses its own inputs.
+
+**Resume options** apply to the exact current batch. Keep `--config PATH`
+for configured batches. Use the exact `--run-id ID` for target batches,
+selected prompt recovery, reboot confirmation and either red-result action.
+
+| Option | Effect and restrictions |
+|---|---|
+| `--engineering-context PATH` | [Supply engineering evidence](#engineering-evidence-and-progress). An identical digest is idempotent. |
+| `--replace-model ROLE=provider/model#variant` | Record an authorized amendment for `implement` or `accept` and start a fresh session for that role. Repeat for the other role if needed. |
+| `--recover-prompt EFFECT_ID` | [Bounded recovery](#bounded-recovery-of-a-sent-implement) of an acknowledged IMPLEMENT or its own checkpoint. No amendments or follow-on work. |
+| `--confirm-reboot` | Only for that prompt recovery or an eligible [interrupted validation](#validation-recovery) after an actual reboot of this Mac. |
+| `--retry-validation --engineering-context PATH` | Authorize one extra qualification on a stopped unchanged red candidate with new evidence after the autonomous retry. |
+| `--review-inherited-red ZIP` | Request independent review of a complete red receipt against executed comparisons. No other amendment. |
+
+Both red-result actions require no pending effect. See [evidence and approval rules](#engineering-evidence-and-progress).
 
 A pending retirement blocks init, run and resume. Retry retire with the same ID and reason. Once retired, status reports the terminal outcome without acceptance and the identical current request returns it without cleanup. A different reason or stale ID is refused. Run and resume cannot reactivate the batch.
 
@@ -41,7 +65,7 @@ Exit 0 with `evidence` returns the comparison alone. Exit 0 with `recommended` a
 
 At any unanswered admission prompt (base, executable, model or first/repeat plan approval), one Ctrl+C or verified SIGUSR1 interrupts the input read, including a partially supplied redirected line. Return HOLD with `DIRECTED_INTERRUPTED` (exit 3), release the lock, and start no new measurement or batch. Do not retain unapproved settings or update refs. The next invocation may retry the same target. Cancellation does not remove an already accepted pair. Restore the cooperative signal handler before leaving the prompt. A stop already requested before confirmation prevents approval even when the invocation uses `--yes`.
 
-Both target paths use the ordinary initialization checks, one lock through activation and execution, and the same promotion gate. Both use `E = T`, include a supplied mandatory repair in the approved scope and keep local delivery subject to complete green final validation and independent ACCEPT. Completed red routes to IMPLEMENT to check the fork delta. On the same tree the controller may repeat once after new successful focused evidence and an independent readiness decision about its relevance. Neither model role runs the complete profile.
+Both target paths use the ordinary initialization checks, one lock through activation and execution, and the same promotion gate. Both use `E = T`, include any mandatory repair in scope and require complete green validation and independent ACCEPT by default. Only a [separate authorization](#engineering-evidence-and-progress) permits review of an exact held red result on this path. Completed red routes to IMPLEMENT to check the fork delta. On the same tree the controller may repeat once after new successful focused evidence and an independent readiness decision about its relevance. Neither model role runs the complete profile.
 
 - **First update.** With no batch and no accepted state, propose the clean branch tip as F0, a verified merge base as U0 and a separate local destination, default `forksync/maintenance`. Resolve multiple bases explicitly. Obtain [settings](config.md#who-supplies-each-input) and show the plan. Require confirmation or `--yes` before measurement or model work. Retain confirmed settings and bind the approved runtime file hashes to the bytes frozen for dispatch. Refuse drift before batch creation. Reuse complete exact baseline evidence. If absent, the approved plan explicitly defers initial F0 measurement, freezes `f0_qualification.status=unmeasured` (no exit or reference receipt), and requires complete green final validation and independent ACCEPT. `--measure-f0` or a named mandatory repair requests measurement if evidence is missing. Started incomplete measurements retain the existing recovery gate. A complete nonzero result requires an explicitly named mandatory repair. Freeze the internal configuration with `internal_config=true`.
 - **Repeat.** Use `accepted_state.batch_id`, including after retirement of a later experiment. Verify the delivered commit, tree, parent, complete accepted validation (green or independently assessed permitted inherited red), cleanup, recipe and archive. Freeze the accepted reference again and record `repeat_from`. Retain the established destination and pair. Reject a different `--destination`, a different `--upstream` or any `--f0-evidence` or `--measure-f0`. Reuse authorized effective bindings. Do not inherit prior scope, exceptions, skip, sessions or notes. Explicit nonempty `--scope` preserves noninteractive repeat authorization. Otherwise obtain confirmation or `--yes`.
@@ -56,13 +80,15 @@ Select the current batch and pending prompt by their journal IDs. A retry can fi
 
 Use `--confirm-reboot` only when the owner confirms that **this Mac** rebooted after dispatch. For a missing shutdown record the controller checks the local kernel boot time against elapsed time including sleep, the retained process start, launch and acknowledgement times, the exact batch launch and profile, and absence of the PID, group and conflicting shutdown records. A missing or contradictory observation holds. This evidence establishes only that the old generation ended. It records neither a clean exit nor a turn outcome.
 
+The replacement launch and workspace digest stay inside the original intent. Recovery after readiness uses that same generation and retained database. Until a terminal observation is available even ordinary resume reads this interrupted generation's turn without waiting or sending an interrupt. Preserve the checkout and original effect on missing evidence. Ordinary resume can advance after reconciliation.
+
+### Validation recovery
+
 When a recipe stops between commands, ForkSync checks the actual nonzero exit, process groups, unchanged workspace and Git identity, and the bound archive, logs and launch trace. Each launch must have a matching completion and explicit cleanup. Pending commands must be distinct from launched commands. The diagnostic explains the stop to IMPLEMENT. Its wording does not select a recovery path.
 
 When those checks and runtime quiescence succeed, the controller records cleanup and the handoff to IMPLEMENT together. The original incomplete receipt and consumed run remain in history. If the private runtime exited after the stop, a matching supervisor exit record and a verified later boot can establish that this runtime generation ended. This applies only to the pending validation after completed turns. Unresolved effects still block new work.
 
 For a pending interrupted validation with a retained actual nonzero exit, ordinary `resume --run-id <batch>` can reconcile cleanup by checking the recorded process groups and an independently identified private temporary work root from the bound native archive against live process and file inventories. An unavailable inventory or remaining associated process stays on HOLD; ForkSync does not kill unrelated processes. A verified boot after the interruption (`--confirm-reboot`) is an optional alternative, never required when scoped cleanup is established. The incomplete receipt is retained, and the exact invocation, workspace, artifacts and independent readiness must still match. Restart the approved qualification on the same candidate, preserving consumption and frozen policy. A lost child exit or incomplete coverage is not turned into successful validation.
-
-The replacement launch and workspace digest stay inside the original intent. Recovery after readiness uses that same generation and retained database. Until a terminal observation is available even ordinary resume reads this interrupted generation's turn without waiting or sending an interrupt. Preserve the checkout and original effect on missing evidence. Ordinary resume can advance after reconciliation.
 
 ### Engineering evidence and progress
 
@@ -83,6 +109,8 @@ independent final ACCEPT against retained executed comparison evidence without
 another full profile. Select the exact batch and supply no other amendment.
 The controller checks the exact clean candidate, completed receipt, writer
 release and raw ZIP, retaining the comparison by digest in the review manifest.
+Supply a regular, nonempty ZIP of at most 64 MiB with at most 256 MiB of
+uncompressed entries. The archive must pass the integrity check.
 This explicit authorization supersedes the exit-zero-only condition for that
 candidate and receipt; it does not waive any observation, change the original
 authority, close findings or direct a PASS. The reviewer must distinguish
@@ -90,7 +118,6 @@ all failures from fork regressions and missing coverage using actual applicable
 executed evidence (focused comparisons can suffice). Otherwise HOLD/FINDINGS.
 An accepted nonzero receipt retains its real exit and is eligible as the next
 F0 reference. Future batches do not inherit the authorization.
-
 
 After local promotion the batch may be accepted with `return_checkout` still pending. Resume with the same retained context digest, or without `--engineering-context`, to reconcile shutdown and checkout. A repeated retained receipt is idempotent even after acceptance; newly supplied context remains forbidden. This leaves the recorded CAS intact. A prior supervisor's obsolete foreign-holder error requires durable pre-stop proof, matching cleanup and group disappearance even for exit 143. Check for `done` and no pending effect.
 
@@ -152,21 +179,57 @@ The original prompt intent retains the session interrupt and each attempted job 
 
 The recipe receives SIGINT and owns its lane cleanup. Allow up to 25 seconds for cleanup and archive capture before escalation to the unreaped child's own group. Record observed independent groups and require native cleanup evidence even if those groups disappeared. Preserve an incomplete run and its real exit. Missing cleanup keeps validation pending and blocks automatic retry and promotion.
 
+## Completion notifications
+
+When both `TELEGRAM` (bot token) and `TELEGRAM_CHAT_ID` are set, `run` and
+`resume` attempt one best-effort notification on return. This includes HOLD,
+partial recovery, interruption and reported failure. Other commands do not
+notify. Unset either variable to opt out.
+
+The message can include the short host name, batch, phase, elapsed time,
+exit and blocker codes, abbreviated candidate or checkpoint, last validation
+exit and observed release state. It omits source, logs, model reports, full
+paths and credentials. The CLI removes both variables from the environment
+inherited by engineering and validation subprocesses of these commands and
+stores neither setting in the batch.
+
+Delivery waits at most seven seconds. Failure produces a warning on stderr
+and leaves the journal and command result unchanged. Power loss, SIGKILL
+or a network error can prevent delivery. Check `status` before recovery.
+For [development](../testing.md#prerequisites), always unset both variables
+in the parent shell and use dummy values only with a stubbed transport.
+
 ## Exit codes (reusing `cli.py` constants)
-`0` accepted/command succeeded · `1` partial (init/probe completed without
-acceptance) · `2` failed · `3` hold (gate block, budget, reconciliation needed;
-payload carries `blocker` + `next_action`) · `4` invalid input · `5` security
-violation · `6` fatal. Every command emits one JSON object with `--json`
-(statuses `accepted|retired|hold|failed|security_failure|partial|signalled|evidence|recommended|blocked`), otherwise
-a human-readable summary. Return actionable errors. Unexpected failures retain private diagnostics. Exit 0 means command succeeded, not necessarily a migration accepted (status/probe/init/retire distinguish their actual outcomes).
+
+| Exit | Interpretation |
+|---|---|
+| 0 | Command succeeded. Check `accepted/done` for delivery. Reading a held state, requesting an interrupt, obtaining advice and retiring a batch can also succeed. |
+| 1 | Partial success, including prepared init, completed probe or bounded prompt recovery. |
+| 2 | Command or input failure. Argument parsing can exit here with usage on stderr before the JSON handler runs. |
+| 3 | HOLD or a blocked recommendation. An accepted destination can still have checkout return pending. |
+| 4 | Reserved by the shared CLI for invalid input. |
+| 5 | Security violation. |
+| 6 | Fatal error. |
+
+With `--json` the command handler emits one result object on stdout. Read
+`status`, `operation`, `blocker` and `next_action` where present. Diagnostics,
+prompts and progress use stderr.
 
 ## Status payload (minimum keys)
-`batch_id, status, operation, role|null, activity, accepted_upstream, accepted_fork, endpoint,
-ultimate_target, destination_branch, destination_tip, destination_expected,
-work_branch, current_checkpoint{commit,tree}, final_candidate{commit,tree,parent}|null,
-pending_effect{kind,effect_id}|null, open_findings, last_validation{receipt_id,
-candidate_commit, exit_code, execution_complete, writers_reconciled, raw_receipt_ref}|null,
-consumption{turns, validation_runs, active_seconds}, blocker|null, next_action`.
+The shape depends on the state. A fresh clone can return `status=hold`
+and `detail` beginning with `no directed batch`, with no batch fields.
+Pre-batch [measurement](#measurement-before-a-batch) has its own payload.
+For an active batch `status` reports `partial` with `batch_status=active`.
+
+| Batch fields | How to read them |
+|---|---|
+| `batch_id`, `status`, `operation`, `role`, `activity`, `owner` | The current batch, recorded next step and available activity or lock observations. |
+| `accepted_upstream`, `accepted_fork`, `endpoint`, `ultimate_target` | The accepted pair, or starting pair before first delivery, and this batch's E and T. |
+| `destination_branch`, `destination_tip`, `destination_expected`, `work_branch` | Observed destination and expected prior tip for compare-and-swap (CAS). |
+| `current_checkpoint`, `checkpoint_count`, `final_candidate`, `open_findings` | Retained progress and shaped commit, tree and parent when available. |
+| `pending_effect`, `blocker`, `next_action` | Pending kind and effect ID, last recorded problem and proposed next action. Validation adds `phase` and `launch_possible`. |
+| `last_validation`, `validation_qualification` | When available, inspect `exit_code`, `execution_complete`, `writers_reconciled` and exact candidate identity. Raw file references live under `last_validation.archive`, `stdout` and `stderr`. |
+| `consumption`, `decisions`, `rejections`, `stops` | Cumulative turns, validation runs and active seconds, with [decision and recovery history](#decision-diagnostics). |
 
 For a dispatched prompt, status reads the verified runtime's messages once
 using the existing request and pagination limits. It matches prompt, attempt

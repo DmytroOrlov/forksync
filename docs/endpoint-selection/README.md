@@ -2,9 +2,14 @@
 
 Prototype, design proposal and research record, 2026-12-19. The [living v0.2 design](../v0.2-design.md), [Constitution](../../.specify/memory/constitution.md) and [active specification](../../specs/001-directed-maintenance/spec.md) remain authoritative. FR-001 currently requires operator selection of the target and endpoint. The optional `directed recommend` command gives advice before admission. The operator decides whether to proceed.
 
+[Documentation index](../README.md) · [CLI options](../../specs/001-directed-maintenance/contracts/cli.md#endpoint-advice) · [Measurements](#what-the-command-measures) · [Proposal](#proposed-outer-loop) · [Evidence](#evidence-and-remaining-evaluation)
+
 ## Test the first prototype
 
-Follow the [operator trial](../../specs/001-directed-maintenance/quickstart.md#try-endpoint-advice) or run `forksync directed recommend --target "$target"` from the clean fork clone. Add `--candidate "$earlier"` to preview a particular earlier alternative. The candidate list does not limit what the model can propose.
+Start with the [local comparison](../../specs/001-directed-maintenance/quickstart.md#try-endpoint-advice)
+using `--evidence-only`. For an advisory model turn, run
+`forksync directed recommend --target "$target"` from the clean fork clone.
+Approval allows the provider to see selected history, documents and diffs. Add `--candidate "$earlier"` to preview a particular earlier alternative. The candidate list does not limit what the model can propose.
 
 A good answer explains which obligations can ship together now, what the next step would leave intact, what would have to be redone and why another full acceptance would be worthwhile. Compare these two decisions.
 
@@ -111,7 +116,11 @@ The [public CLI tests](../../tests/directed/test_recommend.py) exercise disposab
 
 For replay, use exact historical visible heads and corresponding fork authority where reconstructible. Exclude later commit IDs, current ref state, archive labels and research summaries from model input. Record missing historic context and distinguish topology tests from predictive tests. Compare target-first choice with direct T and fixed-size batching using whole-contract validity, redundant adaptations and validation passes, accepted progress, actual effort and operator interventions. No benchmark or metric is a prerequisite for an independently useful product update.
 
-The [planning instruction](../../src/forksync/directed/instructions/recommend.md) is packaged with ForkSync. A live model recommendation, a successful Rune build, a substantial modern fork ACCEPT and model capacity estimates remain unverified.
+The [planning instruction](../../src/forksync/directed/instructions/recommend.md) is packaged with ForkSync. The [assisted `ac31884` delivery](../../specs/001-directed-maintenance/research.md#ac31884-assisted-acceptance-2026-12-20)
+and [accepted `9b31adad` batch](../../specs/001-directed-maintenance/research.md#endpoint-choice-direct-is-supported-the-alternative-comparison-is-open)
+provide later evidence of direct integration. Neither compares the same
+migration executed through an earlier endpoint. Live recommendation
+quality, comparative cost and model capacity remain open questions.
 
 ## Research materials
 

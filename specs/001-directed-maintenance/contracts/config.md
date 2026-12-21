@@ -2,7 +2,7 @@
 
 The schema below describes the resolved inputs. The [target command](cli.md#commands) builds them internally. The operator approves the exact plan. An external `directed.json` is needed for the explicit `--config` workflow only. Keep that file outside the maintained checkout. The explicit loader rejects unknown fields and checks the configuration against the frozen authority on resume. Use the supported model amendment for an authorized role change.
 
-### Who supplies each input
+## Who supplies each input
 
 | Source | Inputs for a first OpenCode update |
 |---|---|
@@ -15,11 +15,25 @@ The target workflow uses this checkout's approved settings or asks the operator 
 
 Verify executable identity and version before plan approval. On reuse, check the selected profile and configuration file hashes. Freeze the exact bytes matching the approved digests. Historical source paths are provenance only. Resume checks the batch's frozen authority and still requires its live runtime dependencies.
 
-**First-use defaults.** An interactive operator may select OpenCode directly. The [proposal](../quickstart.md#first-use-without-a-settings-file) uses absolute existing HOME and XDG profile locations with the standard data, cache and state defaults. The database is `OPENCODE_DB` when set, otherwise `opencode/opencode.db` under the data root. The native instance uses its private configuration directory. Additional runtime files default to none. The proposed model is editable and defaults to `opencode-go/muse-ember-1.1#max` for separate build and plan sessions. It uses the Go subscription allowance. The executable is proposed from a local source build or PATH. Capture its observed digest and version upon selection, and retain all existing drift checks. Internal record, validation and promotion contracts remain intact.
+**First-use defaults.** An interactive operator may select OpenCode directly. The [proposal](../quickstart.md#first-use-without-a-settings-file) uses absolute existing HOME and XDG profile locations with the standard data, cache and state defaults. The database is `OPENCODE_DB` when set, otherwise `opencode/opencode.db` under the data root. The native instance uses its private configuration directory. Additional runtime files default to none. The proposed model is editable and defaults to `opencode-go/muse-ember-1.1#max` for separate build and plan sessions. The executable is proposed from a local source build or PATH. Capture its observed digest and version upon selection, and retain all existing drift checks. Internal record, validation and promotion contracts remain intact.
 
 For repeat use in the same repository, select the actual accepted delivery, including its effective authorized model replacements. Reconcile retained role bindings against the original and effective accepted bindings. Refresh after approval. Refuse unrelated drift. Ordinary OpenCode activity can continue in other projects under the [owned runtime boundary](../spec.md#operator-outcome-and-first-use-boundary-2026-12-14).
 
 ## Schema
+
+This example is a template for `init --config`. Replace placeholders,
+absolute paths, hashes and model bindings with verified values. The
+`qualification` block repeats the exact previous pair and chosen endpoint.
+Its reference IDs must match the supplied archives. For E different from T,
+use `endpoint_applicable_reference_ids` only for target receipts that the
+operator has established also apply at E.
+
+Omit `instructions` to use the packaged [IMPLEMENT v5](../../../src/forksync/directed/instructions/implement-v5.md)
+and [ACCEPT v5](../../../src/forksync/directed/instructions/accept-v5.md)
+on new batches. The explicit digests below pin those bodies. The
+[controller's result schema](operation-results.md) has its own version.
+Omitting a pin during resume retains the original choice.
+
 ```json
 {
   "schema_version": 1,
@@ -129,13 +143,13 @@ For repeat use in the same repository, select the actual accepted delivery, incl
   receipt requirement. Only the normal first `run --target` plan may approve initial
   F0 deferral when no exact receipt is available; frozen internal
   `qualification.f0_measurement="deferred"` is not an explicit-config input.
-  This records unknown status and requires complete green final validation.
+  The ordinary target path records unknown status and requires complete green final validation.
   It neither authorizes inherited red nor bypasses pre-batch recovery. Explicit bounded repair-and-maintenance
   admission may name a measured F0 defect as mandatory work before final ACCEPT, not
   as an allowed failure. E/T receipts are required when the selected authority or a
   material claim requires them, not by the inherited-red flag alone. Missing material
-  evidence prevents acceptance; no mutable frozen-config
-  workaround or new amendment workflow in this slice. Existing configuration names and identity records may
+  evidence prevents acceptance. The [separate review authorization](cli.md#engineering-evidence-and-progress)
+  for an exact held red receipt leaves this frozen configuration intact. Existing configuration names and identity records may
   be reused; environment and timeout overrides are optional. Use the existing
   native evidence location convention (OpenCode prints its archive path).
   `allow_inherited_preexisting` defaults to false; enabling it requires frozen

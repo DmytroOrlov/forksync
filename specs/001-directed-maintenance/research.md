@@ -1,27 +1,33 @@
-# Phase 0 Research: Directed Maintenance (001)
+# Directed maintenance research and trial record
+
+[Documentation index](../../docs/README.md) · [Operator guide](quickstart.md) · [Current scope](spec.md) · [Open work](tasks.md#long-run-recovery-slice-2026-12-19)
 
 Historical implementation research at `bb9a35a33ad99617adbf589cffd92e6199f0e5aa`, subsequent targeted corrections and first-use observations. Prior decision text is provenance; the living design and active specification determine current requirements. The first-use amendment supersedes mandatory whole-turn cutoffs and permanently protected candidate recipe source while retaining exact immutable controller originals and mechanical guarantees.
 
 ## Trial index
 
-See the [independent review of 2087cca](#independent-review-of-2087cca-2026-12-21) for the original findings and the [follow-up fixes and checks](#evidence-and-launch-recovery-after-2087cca-2026-12-21) for their disposition.
-
-For current commands, use the [operator guide](quickstart.md). Entries below
-describe the evidence available at each observation, including prior HOLDs.
+Read each outcome against its own source, batch and evidence. The same
+endpoint can have several attempts. Use the [whole-update measures](../../docs/v0.2-design.md#measuring-product-outcomes-on-real-migrations)
+when comparing results. Dated commands and recovery decisions below refer
+to the state observed at the time.
 
 | OpenCode trial | Recorded outcome |
 |---|---|
-| [IMPLEMENT report at `9b31adad`](#9b31adad-implement-report-hold-2026-12-21) | A valid JSON object without a Markdown fence stopped review after checkpointing. Includes the three `resume` experiments and separate decision attribution controls. |
+| [Accepted `9b31adad` update](#independent-review-of-the-accepted-9b31adad-update-2026-12-21) | Batch `b-90346009…` delivered `77c811b` in 49m06s with one green full profile and no post-approval intervention. Earlier attempts count toward the [whole update](#product-measurements-and-next-decisions). See [residual findings](#migration-code-quality-and-residual-findings). |
+| [Earlier IMPLEMENT report at `9b31adad`](#9b31adad-implement-report-hold-2026-12-21) | A valid JSON object without a Markdown fence stopped review after checkpointing. Includes the three `resume` experiments and separate decision attribution controls. |
 | [6,790 commits to `ac31884`](#ac31884-assisted-acceptance-2026-12-20) | Assisted final ACCEPT after the [finding ID](#ac31884-finding-id-hold-2026-12-19) and [stat-only](#ac31884-resumed-stat-only-hold-2026-12-19) HOLDs. Later product review found gaps. |
 | [Modern target `43c6f6d`](#modern-target-trial-terminal-idle-with-running-job-2026-12-19) | The terminal session still had a running job. See [stop reconciliation](#modern-target-follow-up-stop-and-resume-2026-12-19). |
 | [Sixteen commits to `0440877`](#sixteen-commit-product-baseline-trial-2026-12-18) | HOLD after two complete red profiles. |
 | [Ten commits to `2a8604c`](#accepted-ten-commit-update-2026-12-18) | Independent acceptance in 47m03s after one green full profile. [An earlier attempt](#ten-commit-trial-outcome-2026-12-18) held on a different fork baseline. |
 | [Earlier runtime and first-use work](#r16-t031-opencode-profile-handoff-2026-12-13) | Assisted delivery, interrupted work and [bounded recovery](#t031-bounded-implement-recovery-2026-12-16). |
 
-[Decision finality after 9ac31f2](#decision-finality-after-9ac31f2-2026-12-21),
-[disposable recovery tests](#directed-recovery-hardening-2026-12-19) and
-[remaining real-platform checks](plan.md#long-running-directed-recovery-slice-2026-12-19)
-are tracked separately.
+### Engineering evidence by topic
+
+- **Initial architecture** — [native dispatch](#r1-native-dispatch-boundary-without-the-legacy-three-role-profile), [state](#r8-durable-state-compact-per-repository-sqlite--refs--immutable-files) and [branch topology](#r10-branch-topology-and-recurrence).
+- **First use** — [resource limits](#r12-t027-directed-resource-semantics-2026-12-13), [recipe evolution](#r13-t028-project-native-recipe-evolution-2026-12-13), [readiness](#r14-t029-whole-update-readiness-and-evidence-handoff-2026-12-13), [retirement](#r15-t030-explicit-unaccepted-retirement-2026-12-13) and [operator admission](#first-update-verification-2026-12-17).
+- **Long runs** — [disposable recovery tests](#directed-recovery-hardening-2026-12-19), [transport failure](#empty-terminal-transport-failure-after-repair-2026-12-21) and [remaining platform checks](plan.md#long-running-directed-recovery-slice-2026-12-19).
+- **Decisions** — [qualification](#directed-decision-qualification-2026-12-21), [finality after 9ac31f2](#decision-finality-after-9ac31f2-2026-12-21), [review of 2087cca](#independent-review-of-2087cca-2026-12-21) and [follow-up fixes](#evidence-and-launch-recovery-after-2087cca-2026-12-21).
+- **Product review** — [Git evidence for runtime changes](#git-evidence-for-runtime-changes-2026-12-20), [endpoint choice](#endpoint-choice-direct-is-supported-the-alternative-comparison-is-open), [full profile audit](#execution-order-and-independent-audit-of-the-single-full-profile) and [architecture follow-up](#controller-architecture-delivery-worked-simplification-remains-a-goal).
 
 ## R1. Native dispatch boundary without the legacy three-role profile
 
@@ -729,9 +735,9 @@ At `9181de7` the controller [shapes the candidate and schedules validation](http
 
 | Cause | What the controller does at this revision | Evidence |
 |---|---|---|
-| A green candidate fails semantic review and requires code changes | Shape a different candidate and run the profile again | [Independent closure test](../../tests/directed/test_findings_loop.py#L81-L120) |
-| A green candidate only lacks a focused witness | Bind new evidence to the same candidate and reuse the original receipt for review | [Evidence-only test](../../tests/directed/test_readiness.py#L135-L170) |
-| The profile is red and IMPLEMENT declares the same tree ready again | Allow one repeat if the mechanical retry predicate passes | [First-run test](../../tests/directed/test_first_run.py#L442-L486) |
+| A green candidate fails semantic review and requires code changes | Shape a different candidate and run the profile again | [Independent closure test](https://github.com/DmytroOrlov/forksync/blob/9181de785c2be135895234f7937341f9b71cf72d/tests/directed/test_findings_loop.py#L81-L120) |
+| A green candidate only lacks a focused witness | Bind new evidence to the same candidate and reuse the original receipt for review | [Evidence-only test](https://github.com/DmytroOrlov/forksync/blob/9181de785c2be135895234f7937341f9b71cf72d/tests/directed/test_readiness.py#L135-L170) |
+| The profile is red and IMPLEMENT declares the same tree ready again | Allow one repeat if the mechanical retry predicate passes | [First-run test](https://github.com/DmytroOrlov/forksync/blob/9181de785c2be135895234f7937341f9b71cf72d/tests/directed/test_first_run.py#L442-L486) |
 
 The last row describes the live snapshot. Earlier semantic review could avoid some repeats in the first row. It could not have prevented the observed transition on its own.
 
@@ -1331,7 +1337,7 @@ activity inside validation preflight before child creation.
 
 ### Native and repository evidence
 
-The [opt-in native procedure](quickstart.md#decision-qualification-on-a-disposable-checkout)
+The [opt-in native procedure](testing.md#decision-qualification-on-a-disposable-checkout)
 used OpenCode `0.0.0-dev-202612202307`, SHA-256
 `77af6ff6836135ba090a07c3ebaf36687553dc0c8706baf719ca6b210d8ff5af`.
 Both test methods passed. The controller method exercised ten cases
@@ -1424,7 +1430,7 @@ checkpoint remain untouched.
 
 ### Native evidence and limits
 
-The [isolated procedure](quickstart.md#decision-qualification-on-a-disposable-checkout)
+The [isolated procedure](testing.md#decision-qualification-on-a-disposable-checkout)
 used OpenCode `0.0.0-dev-202612202307`, SHA-256
 `77af6ff6836135ba090a07c3ebaf36687553dc0c8706baf719ca6b210d8ff5af`.
 The session test checked the native last message and showed that creating

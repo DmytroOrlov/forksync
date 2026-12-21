@@ -1,6 +1,6 @@
 # Post-017 quality research: confirmed historical regression and matched migration
 
-Status: historical scoped HTTP regression confirmed; the selected 017 interval was used for independent live migrations. The original/improved matched comparison was not executed. No promotion. Source: [unaltered evidence bundle](../../evidence/forksync-v0.2-pilot-63-20261208/operator-observations/post017-probe-and-selection.zip).
+Status: historical scoped HTTP regression confirmed; the selected 017 interval was used for independent live migrations. The original/improved matched comparison was not executed. No promotion. Source: unaltered evidence bundle (local file `evidence/forksync-v0.2-pilot-63-20261208/operator-observations/post017-probe-and-selection.zip`).
 
 ## Historical H4 result
 

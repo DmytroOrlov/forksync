@@ -1,6 +1,6 @@
 # Quality-first migration research — five combinations
 
-Status: proposed experiments, not adopted v0.2 requirements. Recorded after pilot B's first IMPLEMENT/ACCEPT pair (2026-12-08). See [pilot results](pilot-63-results.md) and [B acceptance audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-accept-v2-audit.md).
+Status: proposed experiments, not adopted v0.2 requirements. Recorded after pilot B's first IMPLEMENT/ACCEPT pair (2026-12-08). See [pilot results](pilot-63-results.md) and B acceptance audit (local file `evidence/forksync-v0.2-pilot-63-20261208/reviews/B-accept-v2-audit.md`).
 
 ## Objective and evidence
 
@@ -76,7 +76,7 @@ Retain two operations, independent final acceptance, target-first engineering, e
 
 ## Independent Astra XHigh review — research refinement
 
-Source: [complete reviewer report](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/quality-independent-astra-xhigh.report.md). Model/effort attribution is operator-reported; only the final report was supplied, not a native session export. The report is preserved verbatim, including its original local file references. Its primary-evidence citations and tool activity have not been independently re-audited here. The following records the research direction after considering the review; it does not amend product requirements or the frozen B protocol. The historical report informed the current order above; its original proposals are evidence, not current dispatch instructions.
+Source: complete reviewer report (local file `evidence/forksync-v0.2-pilot-63-20261208/reviews/quality-independent-astra-xhigh.report.md`). Model/effort attribution is operator-reported; only the final report was supplied, not a native session export. The report is preserved verbatim, including its original local file references. Its primary-evidence citations and tool activity have not been independently re-audited here. The following records the research direction after considering the review; it does not amend product requirements or the frozen B protocol. The historical report informed the current order above; its original proposals are evidence, not current dispatch instructions.
 
 ### Findings worth retaining
 

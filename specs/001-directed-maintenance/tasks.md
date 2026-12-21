@@ -1,14 +1,22 @@
 # Tasks: Directed Fork Maintenance
 
-**Input**: Design documents from `/specs/001-directed-maintenance/`
+[Documentation index](../../docs/README.md) · [Specification](spec.md) · [Plan](plan.md) · [Testing](testing.md) · [Trial index](research.md#trial-index)
 
-**Prerequisites**: plan.md (required), spec.md (required for user stories), research.md, data-model.md, contracts/, quickstart.md
+## Current status
 
-**Tests**: Included — required by spec FR-017/SC-001–SC-004 and quickstart §A. Synthetic tests use a scripted fake native client; they never count as live-runtime evidence (FR-018).
+T031 and [SC-005 and SC-006](spec.md#measurable-outcomes) remain open.
+The [accepted `9b31adad` batch](research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21)
+demonstrated unassisted delivery within one run. The [whole-update review](research.md#product-measurements-and-next-decisions)
+also records earlier holds, missing behavioral checks and unknown operator time.
 
-**Organization**: Retain the existing four-story feature and historical T001–T026 verification. The first-use correction below reopens only affected behaviors; historical [x] entries are not proof of the proposed changes.
+- [First-use work](#first-use-architecture-correction--2026-12-13-t027t030-completed-t031-open) records T027–T030 and the T031 handoffs.
+- [Long-run recovery](#long-run-recovery-slice-2026-12-19) distinguishes disposable coverage and outstanding platform checks.
+- [Decision integrity](#directed-decision-integrity-owner-assignment-december-21) records T032–T037. See [subsequent evidence and launch checks](research.md#evidence-and-launch-recovery-after-2087cca-2026-12-21).
 
-For the latest status, see [open recovery work](#long-run-recovery-slice-2026-12-19) and the [trial index](research.md#trial-index).
+The original tasks and dated handoffs below retain their historical status.
+Use [current requirements](spec.md#functional-requirements) and the
+[operator guide](quickstart.md) for new work. Scripted tests exercise the
+public controller path. They cannot establish live compatibility or usability.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -50,7 +58,7 @@ For the latest status, see [open recovery work](#long-run-recovery-slice-2026-12
 
 **Goal**: Public directed path takes a valid pair to a protected destination CAS with exact final validation and fresh final ACCEPT; mechanical-only still passes the full gate; a second batch starts from the recorded accepted pair. (FR-001–FR-005, FR-013–FR-015; SC-001)
 
-**Independent Test**: quickstart A1, A2 (happy half), A14 green, plus second-batch control (quickstart §A addendum).
+**Independent Test**: [test scenarios](testing.md#synthetic-public-path-scenarios) A1, A2 (happy half), A14 green, plus second-batch control (see the scenario addendum).
 
 ### Tests for User Story 1
 
@@ -71,7 +79,7 @@ For the latest status, see [open recovery work](#long-run-recovery-slice-2026-12
 
 **Goal**: ACCEPT FINDINGS are retained verbatim and handed unchanged to IMPLEMENT through the same public path; only explicit independent verification closes a blocking finding; incomplete/no-progress turns HOLD safely. (FR-005, FR-014; SC-002)
 
-**Independent Test**: quickstart A5, A6, and A2 second half (FINDINGS after initial skip still dispatches IMPLEMENT).
+**Independent Test**: [test scenarios](testing.md#synthetic-public-path-scenarios) A5, A6, and A2 second half (FINDINGS after initial skip still dispatches IMPLEMENT).
 
 ### Tests for User Story 2
 
@@ -88,7 +96,7 @@ For the latest status, see [open recovery work](#long-run-recovery-slice-2026-12
 
 **Goal**: Interruption at any protected boundary resumes from durable next-operation + pending effect without duplicate dispatch, destructive restore, or lost consumption. (FR-002, FR-008, FR-009, FR-016; SC-003)
 
-**Independent Test**: quickstart A8–A13 plus init/activate/runtime-start/session-create/shape/return-checkout crash controls (§A addendum).
+**Independent Test**: [test scenarios](testing.md#synthetic-public-path-scenarios) A8–A13 plus init/activate/runtime-start/session-create/shape/return-checkout crash controls (see the scenario addendum).
 
 ### Tests for User Story 3
 
@@ -105,11 +113,11 @@ For the latest status, see [open recovery work](#long-run-recovery-slice-2026-12
 
 **Goal**: Preserve native execution facts and adequate independent semantic acceptance without deterministic test-level accounting. Complete permitted red remains nonzero; incomplete execution, forbidden red, unresolved mandatory evidence and unknown writers block. (FR-010–012, SC-004)
 
-**Independent Test**: quickstart A14–A17 through the final gate, plus offline extractor validation against retained archives (no baseline rerun).
+**Independent Test**: [test scenarios](testing.md#synthetic-public-path-scenarios) A14–A17 through the final gate, plus offline extractor validation against retained archives (no baseline rerun).
 
 ### Tests for User Story 4
 
-- [x] T020 [P] [US4] Adapt `tests/directed/test_validation_gate.py` to quickstart A15–A17: complete permitted red with exact independent explanation and applicable executed reference preserves exit 1; forbidden red, absent explanation, stale review, reported unresolved evidence and incomplete execution advance zero refs. Preserve reference/identity/cleanup negative controls and reuse of sufficient unchanged receipt. No tests prescribing per-test extraction or generated IDs. (SC-002, SC-004)
+- [x] T020 [P] [US4] Adapt `tests/directed/test_validation_gate.py` to [test scenarios](testing.md#synthetic-public-path-scenarios) A15–A17: complete permitted red with exact independent explanation and applicable executed reference preserves exit 1; forbidden red, absent explanation, stale review, reported unresolved evidence and incomplete execution advance zero refs. Preserve reference/identity/cleanup negative controls and reuse of sufficient unchanged receipt. No tests prescribing per-test extraction or generated IDs. (SC-002, SC-004)
 - [x] T021 [P] [US4] Narrow `tests/unit/test_validation_observations.py` to actual execution receipt/evidence integrity and cleanup. Exercise retained original OpenCode archive as an offline witness, not as proof of current baseline qualification. Verify lost exit, empty/partial command records, absent/nonempty pending, corrupt evidence and unresolved stability-server cleanup cannot prove completion or writer reconciliation. Delete obsolete parser/AST/inventory fixtures. (FR-012, FR-017)
 
 ### Implementation for User Story 4
@@ -264,13 +272,13 @@ Completed on disposable fixtures, with [verification limits](research.md#directe
 - [x] Guard new work on [disk headroom](contracts/cli.md#local-disk-headroom) while allowing pending recovery and checkpoints.
 - [x] [Test](../../tests/directed/test_findings_loop.py) a rejected unknown finding, retained checkpoint, local tracking push after release and successful same-batch resume.
 - [x] Reproduce the [stat-only assignment HOLD](research.md#ac31884-resumed-stat-only-hold-2026-12-19); derive tracked-worktree status from one content-aware observation and reconcile an exact completed retry proposal without another IMPLEMENT turn.
-
-Open:
-
 - [x] Reproduce [the ac31884 ID typo](research.md#ac31884-finding-id-hold-2026-12-19) across two reviews with overlapping local IDs. Bind [short references](plan.md#finding-reference-follow-up) to each dispatch and test lost acknowledgement, resume, stale and duplicate references and final closure.
+
+**Open work**
+
 - [ ] Exercise [phase 4 on macOS](plan.md#long-running-directed-recovery-slice-2026-12-19), including controller loss before durable wait evidence, reboot and ambiguous runtime teardown.
 - [ ] Measure full export growth, disk headroom and cache reuse on macOS. Establish ownership and lifetime before cleanup or changes to the build profile.
-- [ ] Complete phase 5 on a substantial wanted update. Record actual validation, independent final ACCEPT, destination, elapsed time and operator interventions.
+- [ ] Complete phase 5 on a substantial wanted update. Record actual validation, independent final ACCEPT, destination, elapsed time and operator interventions. See the [observed result](research.md#exact-experiment-and-evidence) and [remaining evidence gaps](research.md#product-measurements-and-next-decisions).
 
 ### Directed decision integrity (owner assignment, December 21)
 

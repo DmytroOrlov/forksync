@@ -1,10 +1,19 @@
 # Data Model: Directed Maintenance (001)
 
-Minimal durable state. Location: `<git-common-dir>/forksync-directed/`
-(`state.db`, `inputs/<batch_id>/`, `receipts/<batch_id>/<sha256>.json|log|zip`).
-Agent-visible inputs live in the checkout at the configured ignored relpath
-(default `node_modules/.forksync-inputs/`). Nothing below is stored in the
-product tree or in the legacy v0.1 store.
+[Documentation index](../../docs/README.md) · [Write ordering](#invariants) · [Decision verification](#decision-origin-and-admission-t032) · [Recovery](quickstart.md#resume-a-held-update)
+
+The private journal lives at `<git-common-dir>/forksync-directed/`.
+It holds `state.db`, frozen `inputs/<batch_id>/` and content-addressed
+`receipts/<batch_id>/`. The checkout also has disposable agent-visible
+copies under the ignored `node_modules/.forksync-inputs/`. The controller
+verifies these copies against its protected originals. A Git push cannot
+transfer the journal or restore a batch in another clone.
+
+The [SQLite schema](../../src/forksync/directed/state.py) has four tables.
+`local_state` holds settings and pre-batch evidence. `batches` stores frozen
+authority and evolving details. `effects` records intended and observed
+operations. `accepted_state` holds the last delivered pair. Turns, checkpoints,
+findings and validation references are nested records inside batch details.
 
 ## Entities
 
@@ -24,23 +33,26 @@ The measurement directory is `local/measurements/<effect_id>/`. Content-addresse
 The first target batch marks its frozen authority `internal_config=true`. A repeat records `repeat_from` with the accepted source batch ID. These allow resume by exact current batch ID. Only completed promotion establishes acceptance. A first-target timing deferral records frozen `f0_qualification` (status unmeasured, exact commit/tree, frozen recipe and guide hashes, exit null, required final exit zero). It is not a reference receipt. Status derives `validation_qualification` from actual retained final validation observations and archive identity; it is not persisted in the product tree.
 
 ### Batch (`batches`, one row per batch; at most one non-terminal)
-| Field | Meaning |
+| Column | Meaning |
 |---|---|
-| `batch_id` PK | Operator-independent id, e.g. `b-<date>-<rand>`; safe ref component |
-| `project_id` | Operator project id from directed config |
-| `status` | `active`, `hold`, `accepted`, `retired`. The last is terminal without acceptance |
-| `authority_json` | Frozen canonical directed config (all of FR-003: U0/F0/E/T, branches, knowledge paths+hashes, recipe metadata, runtime binding, instructions, policy, limits) |
-| `authority_sha256` | Hash of `authority_json`; re-verified on every entry |
-| `destination_branch`, `destination_expected` | Destination ref and its F0 tip for the promotion CAS |
-| `work_branch` | Checked-out engineering branch |
-| `next_operation`, `runtime_identity_json` | Durable next operation and operator-selected frozen native profile/database, batch-owned instance directory, verified process identity and launch/connection evidence (private credential reference, not secret bytes in logs); survive controller restart |
-| `draft_commit`, `draft_tree` | Provisional net-delta commit (parent = E) |
-| `current_checkpoint_commit/tree` | Latest attributable checkpoint on the work branch |
-| `final_candidate_commit/tree` | Shaped endpoint-parent candidate under review (null until shaped) |
-| `implement_session_id`, `accept_session_id` | Current role sessions (distinct; recorded) |
-| `consumption_json` | Cumulative turns, validation runs, active seconds, tokens (nulls allowed) |
-| `amendments_json` | Append-only operator amendments (model replacement) with old/new values |
-| `blocker_json` | Current HOLD code/message/next action (status output, FR-008) |
+| `batch_id` | Primary key, `b-` followed by 32 hexadecimal digits |
+| `project_id` | Project from the approved configuration |
+| `status` | `active`, `hold`, `accepted` or `retired` |
+| `authority_json`, `authority_sha256` | Frozen configuration, protected document and instruction references, recipe, policy, runtime, limits and authority digest |
+| `next_operation` | Durable next controller step |
+| `details_json` | Current operational state and retained history |
+
+The approved destination is `authority.config.destination_branch`.
+The controller reads these fields from the decoded `details_json`.
+
+| Keys | Meaning |
+|---|---|
+| `initial_branch`, `initial_destination`, `destination_expected`, `work_branch` | Starting branch, original destination tip if present, F0 expected for promotion and engineering branch |
+| `draft`, `current_checkpoint`, `final_candidate` | Initial integration, current recoverable work and exact shaped candidate when available |
+| `runtime`, `sessions`, `session_history` | Private generation, verified launch evidence and distinct role sessions |
+| `turns`, `checkpoints`, `findings`, `pending_knowledge` | Attributed decisions, retained commits, review issues and proposals |
+| `last_validation`, `validation_ref`, `final_review` | Applicable execution evidence and review when available |
+| `consumption`, `amendments`, `blocker` | Cumulative turns, validation runs and active seconds, authorized changes and current HOLD |
 
 State transitions: `active -> hold` (any gate/reconciliation block; resumable),
 `hold -> active` (reconciled on resume), `active -> accepted` (promotion effect
@@ -56,9 +68,11 @@ finish/reconcile it before any new batch. `hold` preserves all rows/files. Only 
 | `observed_json` | Actual observation used to reconcile/complete |
 | `created_at`, `completed_at` | Ordering evidence |
 
-Per-kind intent/observation:
+The following summaries describe the facts bound by each operation. Some identities come from the frozen batch or an intermediate observation. See the [Git steps](../../src/forksync/directed/gitsteps.py) and [controller](../../src/forksync/directed/controller.py) for the serialized fields.
+
+- `destination_init` records the branch, observed old value and intended F0 before creating a missing destination.
 - `retire` binds the batch and authority digest, work branch and checkpoint commit/tree, destination and F0, full accepted value and original byte digest (both null if absent), reason, prior operation and blocker. Preserve the blocker here before clearing it in the terminal batch. Retry from the exact clean source or clean destination with the work ref intact. Record the returned branch and commit atomically with `retired/done`. Consumption and all existing evidence remain unchanged.
-- `prompt`: intent `{session_id, prompt_message_id, attempt_id, request_hash, role, purpose, anchor_commit}`.
+- `prompt` binds the session, prompt and attempt IDs, request hash, role, purpose and anchor commit.
   Completion requires the current-turn terminal observation, not the ack.
   `abandoned_not_dispatched` only on positive proof of non-admission (e.g.
   failure before sending or authoritative native rejection). Absence from
@@ -71,26 +85,29 @@ Per-kind intent/observation:
   identity. Preserve PID/start/UID/process-group and actual returned identity.
   Reuse that instance's durable session history across resume. Never replace
   it with a fresh empty database while an old turn may be pending.
-- `checkpoint`: intent `{anchor_commit, observation_snapshot_sha256, changed_paths, protected_check}`.
+- `checkpoint` binds the prior checkpoint, observed workspace, source turn and work branch.
   Persist exact written tree/commit and expected/intended refs before a
   dependent ref mutation. A dirty workspace is not itself attribution proof.
-- `shape`: intent `{anchor, tree, parent=E}`; record observed created commit/details and exact old/new work ref before adopting. For new batches persist the content-addressed `candidate_recipe` metadata reference before adoption. Keep the protected copy under the batch inputs by shaped commit.
+- `shape` binds the old checkpoint, branch and parent E. Record the created commit and exact old and new work refs before adoption. For new batches persist the content-addressed `candidate_recipe` metadata reference before adoption. Keep the protected copy under the batch inputs by shaped commit.
 - `validation`: intent `{phase, candidate, recipe_sha256, argv_sha256, candidate_recipe, readiness_turn_id (new batches)}`;
   observed = receipt file refs + real exit.
 - `promotion`: intent `{destination_ref, expected_old=F0, new_value=final_commit, gate_sha256, final_tree}`.
   Reconcile: obs==expected_old → not performed (re-gate before issuing);
   obs==new_value → complete this exact effect; anything else → HOLD.
-- `draft`: intent `{U0, F0, E}`; observed draft tree/stages + retained provisional commit. `activate` records exact prior checkout and intended work ref; reconcile both. `return_checkout` records expected and intended branch/head after accepted CAS; switch with `--no-overwrite-ignore` using the actual post-CAS accepted tip, not the old F0 authority. Unknown state is HOLD, not destructive reset.
-- `restore`: intent `{target_anchor, allowed_paths=observed turn paths, observation_snapshot_sha256}`.
+- `draft` anchors F0 and uses the frozen U0/F0/E interval. Retain the draft tree, stages and provisional commit. `activate` records exact prior checkout and intended work ref; reconcile both. `return_checkout` records expected and intended branch/head after accepted CAS; switch with `--no-overwrite-ignore` using the actual post-CAS accepted tip, not the old F0 authority. Unknown state is HOLD, not destructive reset.
+- `restore` limits recovery to the recorded anchor and attributed turn paths.
 
 ### Turn (`turns`)
-One row per dispatched model prompt: `turn_id`, `batch_id`, `effect_id`,
-`role` (`implement|accept`), `purpose` (`implement|readiness|final|final_followup`),
-`session_id`, `prompt_message_id`, `attempt_id`, `request_hash`,
-requested binding vs actual `{provider, model, variant, agent}`,
-`status` (`succeeded|failed|interrupted|incomplete`),
-result-envelope JSON (parsed), raw `assistant_text` receipt ref,
-native export receipt ref, tool-event count, started/finished, active seconds.
+
+A prompt in flight belongs to the pending effect. On completion the
+controller appends a turn to `details.turns` and resolves the effect in
+the same transaction. Each turn links the batch, effect, turn and prompt
+identities, role, purpose, manifest, requested and actual bindings, request
+hash, times and tool count. A recorded turn has `status=succeeded` or
+`incomplete`. Consult the native observation for the original outcome.
+The record retains the parsed result or null, decision metadata and
+`report`, `export` and `observation` references.
+
 The optional protected `focused_commands` receipt links observations to the
 prompt, assistant, call and workspace snapshots. An evidence-only continuation
 adds a turn without a checkpoint. A same-candidate evidence followup binds
@@ -106,22 +123,29 @@ turns and receipts. Only `final` or `final_followup` can bind the applicable
 receipt to a promotion verdict. Resume keeps the order frozen at admission.
 
 ### Checkpoint (`checkpoints`)
-`checkpoint_id`, `batch_id`, `seq`, `commit`, `tree`, `parent`, `kind`
-(`draft|provisional|shaped_final`), `source_turn_id` (nullable for draft),
-retained ref name. Operational history; final product history is the single
-endpoint-parent commit only.
+`details.checkpoints` starts with `kind=draft` at sequence zero. Each
+`kind=implement` entry identifies the source turn. Entries retain
+`checkpoint_id`, `batch_id`, `seq`, `commit`, `tree`, `parent` and `retained_ref`.
+Shaping updates `current_checkpoint` and `final_candidate` separately.
+The delivered history contains a single commit with E as its only parent.
 
-### Validation receipt (`validation_receipts` + files)
-`receipt_id`, `batch_id`, `candidate_commit/tree`, `parent`,
-`recipe_sha256`, `recipe_metadata_sha256` (exact prepared candidate invocation; preserve original F0 and every evolved invocation),
-`exit_code` (int, or null = lost/incomplete), `execution_complete` (bool),
-`writers_reconciled` (bool, independent of test completion),
-`archive_ref/sha256`, `stdout_ref/sha256`, `stderr_ref/sha256`,
-`workspace_before/after` observation hashes, operational blockers/limitations,
-`created_at`. Retain actual invocation and native execution facts through these
-receipts. Incomplete execution cannot promote; unresolved writers keep the
-original effect pending. Reference evidence is retained once by hash and exact
-source and actual recipe identity in frozen authority, with operator-approved applicability. Complete exact F0 remains required for explicit and repeat admission. The approved first-target-only timing deferral without a receipt requires green final validation and cannot bypass known red or recovery. No unconditional E/T receipt for either red policy. Distinct legitimate recipe bytes alone do not invalidate references. No silent authority rewrite.
+### Validation receipt
+
+The validation effect ID is the `receipt_id`. The pending intent links the
+immutable receipt under `validation_receipt`. Batch details use
+`validation_ref` and `last_validation`. The [receipt builder](../../src/forksync/directed/validation.py)
+records the batch, candidate commit, tree and parent, recipe and metadata
+digests, argv, working directory, process, actual exit, streams, archive,
+before and after workspace hashes, gaps, timing and separate
+`execution_complete` and `writers_reconciled` flags.
+
+An unknown exit or incomplete execution blocks promotion. Unresolved writers
+keep the original effect pending. The [reference policy](contracts/validation-receipt.md#acceptance-and-reference-evidence-fr-011012)
+governs first-target measurement deferral, exact F0 reuse and assessment of
+a complete nonzero result. Keep the source, recipe, digest and applicability
+of each reference. A changed recipe alone cannot establish or disprove
+applicability.
+
 The exact independent ACCEPT turn contains the red assessment, when needed,
 bound to its candidate and evidence manifest; no new disposition table,
 per-test coverage registry or full derived inventory is required. Historical
@@ -155,7 +179,7 @@ receipt or observation retains the lost-exit HOLD.
 ### Finding (`findings`)
 `finding_id` (controller identity namespaced by ACCEPT turn and local ID),
 `batch_id`, `source_turn_id`, `status` (`open|addressed|closed`), verbatim
-payload JSON (requirement, owner, evidence, required outcome, decisive
+`payload` (requirement, owner, evidence, required outcome, decisive
 verification, blocking flag), `created_at`, `addressed_by_turn_id`,
 `closed_by_accept_turn_id`. IMPLEMENT can record addressed, never close.
 Only explicit independent verification of the finding on the current final
@@ -163,18 +187,32 @@ candidate closes it; omission from a later report cannot close it. Retain
 all historical results and reopen affected review when material premises change.
 
 ### Accepted state (`accepted_state`, at most one row per repository)
-`project_id`, `accepted_upstream=E`, `accepted_fork=final_commit`,
-`batch_id`, `contract/keepers/seams` hashes **as of the final tree**,
-`updated_at`. Written only when the promotion effect completes FR-015
-reconciliation. The next `directed init` defaults its accepted pair from here. If the first batch retired before any acceptance, use its frozen U0/F0 for both defaults and explicit mismatch checks. Retirement never writes this table.
+Keyed by `project_id`. The `value_json` object records `project_id`,
+`accepted_upstream=E`, `accepted_fork=final_commit`, `batch_id`,
+`knowledge` and `updated_at`. The controller hashes the tracked documents
+in the final tree. Entries in `pending_knowledge` do not edit those documents
+or automatically carry into the next baseline. See the [observed gap](research.md#p1--accumulated-knowledge-is-not-published-with-the-accepted-baseline).
+
+The controller writes this row only when it reconciles the observed
+promotion under FR-015. The next `directed init` defaults its accepted pair from here. If the first batch retired before any acceptance, use its frozen U0/F0 for both defaults and explicit mismatch checks. Retirement never writes this table.
 
 ### Immutable receipts (files)
 Write-once (`O_EXCL`), content-addressed by sha256 under
 `receipts/<batch_id>/`: turn exports, assistant texts, validation
-stdout/stderr/archive copies, probe reports. DB rows store `{ref, sha256}`;
-promotion-critical refs are re-hashed at the gate (mismatch = HOLD).
+stdout/stderr/archive copies. References store `{path, sha256}`.
+Promotion-critical refs are re-hashed at the gate (mismatch = HOLD).
 
 ## Invariants
+
+For a new promotion the controller checks final acceptance, journals the
+expected and intended tips, closes the private runtime, repeats the gate,
+checks stop and budget, then performs Git compare-and-swap. It reads back
+the tip before committing the effect outcome, accepted pair, finding closure
+and `return_checkout` step in one SQLite transaction. Git and SQLite commit
+separately. A crash between them requires observing the ref on resume.
+An exact new tip completes that intent once. The original tip requires
+a fresh gate before any new write. Any third tip blocks promotion.
+
 1. `RepositoryLock` (actual class from `store.py`) held for every mutating
    entry; `GitRepository._require_lock` type+identity checks apply unchanged.
 2. At most one `pending` effect per repository (one active/held batch); intent persisted before effect; dependent effects only after reconciliation/observation. Record intermediate observed identities before dependent writes within a compound operation. Resume continues the recorded next operation, including incomplete init, not a fresh loop from IMPLEMENT.

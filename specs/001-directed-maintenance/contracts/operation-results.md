@@ -1,6 +1,11 @@
 # Contract: Invocation Data and Operation Results
 
 ## Dispatch text (exact composition)
+
+The [invocation builder](../../../src/forksync/directed/results.py) combines
+the frozen [instruction body](config.md#schema) with the following footer.
+The diagram shows the two possible identity lines. Each dispatch uses one.
+
 ```
 <instruction body bytes, sha256 == frozen hash>
 ## Controller invocation
@@ -13,8 +18,7 @@ Batch state: <actual instruction-pair locator> (contains verbatim outstanding fi
 ```
 The body bytes are the frozen versions from the configuration contract. The invocation
 footer, result schema and locator together form a new effective prompt version;
-retain its hash and exact submitted text. Do not claim the full envelope was
-already tested. Regenerate batch-state per turn at the single locator the
+retain its hash and exact submitted text. Regenerate batch-state per turn at the single locator the
 body names. Keep verbatim ACCEPT findings once there and complete reports by
 reference, rather than duplicating findings in a potentially oversized prompt.
 The controller supplies the authoritative review purpose/scope and exact
@@ -56,11 +60,20 @@ version denotes the historical fence contract. Replaying a historical report
 with a different version is diagnostic only and never grants authority.
 
 ## Batch-state (at the instruction-pair locator, generated `batch-state.json`)
+
+This abbreviated final review illustrates the fields. The controller
+supplies real paths, bindings, digests and the exact evidence available
+to the role. `review_purpose` is null on IMPLEMENT. Only ACCEPT receives
+`review_ref` and `evidence_bases`.
+
 ```json
 {
-  "schema_version": 1, "batch_id": "...", "role": "implement|accept",
+  "schema_version": 1, "batch_id": "...", "role": "accept",
   "repository": "/absolute/checkout", "work_branch": "...",
-  "review_scope": "<full approved scope>", "review_purpose": "null for IMPLEMENT, readiness|final|final_followup for ACCEPT",
+  "review_scope": "<full approved scope>", "review_purpose": "final",
+  "review_ref": "R123456abcdef", "evidence_manifest_sha256": "<full manifest hash>",
+  "evidence_bases": ["candidate", "authority", "recipe", "validation"],
+  "objections": {}, "git_evidence": "<absolute path to git-evidence.txt>",
   "U0": "...", "F0": "...", "E": "...", "T": "...",
   "allow_inherited_preexisting": false,
   "remaining_obligations": [],
@@ -80,12 +93,12 @@ with a different version is diagnostic only and never grants authority.
   "runtime": {"executable_sha256": "...", "implement": {}, "accept": {}},
   "latest_validation": {"receipt_id": "...", "candidate_commit": "...", "candidate_tree": "...", "exit_code": 0, "execution_complete": true, "writers_reconciled": true, "raw_receipt_ref": "<absolute archive path>", "stdout_ref": "<absolute path>", "stderr_ref": "<absolute path>"},
   "reference_evidence": {"f0-full": {"candidate_commit": "...", "candidate_tree": "...", "applicable": true, "archive": "<absolute protected archive path>"}},
-  "review_followup": {"rejected_turn_id": "...", "code": "...", "message": "..."},
-  "previous_implementation": "reports/<turn>.md",
-  "previous_review": "reports/<review-turn>.md",
+  "review_followup": null,
+  "previous_implementation": "<absolute path to IMPLEMENT report>",
+  "previous_review": "<absolute path to readiness report>",
   "open_findings": [],
   "history": "<absolute history index path>",
-  "budget": {"turns": 0, "validation_runs": 0, "active_seconds": 0, "max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null},
+  "budget": {"turns": 2, "validation_runs": 1, "active_seconds": 120, "max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null},
   "execution_boundaries": "<explicit operator-owned restrictions>",
   "validation_environment": "<exact native invocation and cwd/environment guidance>",
   "boundaries": {"protected_paths": [".git/**", "<agent-inputs-dir>/**", "<validation authority>"], "git_mutations": "forbidden", "live_services": "forbidden"}
@@ -101,7 +114,11 @@ command indices and digests of the compared facts. A focused check may come from
 slice on the same candidate and receipt since the last review. Check the
 affected behavior against those observations.
 At final review, `readiness_review` links the applicable turn in the history.
-The controller supplies `allow_inherited_preexisting` from frozen policy.
+The controller sets `allow_inherited_preexisting` from the frozen policy or
+the [authorization for this exact red receipt](cli.md#engineering-evidence-and-progress).
+In the latter case `inherited_red_review` includes the comparison path.
+A deferred first measurement appears as `f0_qualification`. It supplies
+no PASS or FAIL for F0.
 
 For new batches, both roles receive `original_recipe` with F0 metadata and a protected readable copy at `path`. IMPLEMENT receives the configured working path in `validation_recipe`, using the original interpreter and environment. Its bytes may change during engineering, so no dispatch hash represents command-time source. Restore valid regular source before use. ACCEPT receives the pinned invocation with `metadata_sha256` and a readable `source_copy` for comparison. Its manifest includes the exact `candidate_recipe` metadata reference. Each `reference_evidence` entry includes its own recorded `recipe_sha256`. The latest validation retains its own `argv`, `recipe_sha256` and `recipe_metadata_sha256` across repairs. Authorities without the evolution marker retain the original protected project path and F0-only invocation.
 
@@ -252,8 +269,9 @@ finding; reviewer session is distinct from all IMPLEMENT sessions. Bind the
 result to its actual current turn, candidate, frozen authority and evidence
 manifest; reject duplicate/malformed envelopes. The controller checks exact
 identity and permission, not the correctness or exhaustive enumeration of
-semantic claims. For nonzero PASS, require a complete reconciled run, frozen
-inherited-red permission, applicable executed reference evidence and a nonempty
+semantic claims. For a final PASS with a nonzero exit, require a complete reconciled run,
+permission from frozen policy or the exact receipt authorization,
+applicable executed reference evidence and a nonempty
 `validation_assessment` explaining the observed failures, reference evidence
 and preservation of required behavior. ACCEPT must address each observed
 failure and material gap; do not parse the prose or require synthetic IDs.
@@ -273,5 +291,9 @@ remain pending unless applied, reshaped and independently accepted on the exact
 candidate. This is a result-format change, not a claim of verified reviewer quality.
 
 ### First real ACCEPT observation (2026-12-13)
+
+This record describes the transition from result schema v2 to v3. Its
+recovery instructions applied at the time. Use [current batch recovery](../quickstart.md#resume-a-held-update)
+and the contract retained for the actual dispatch today.
 
 Batch `b-1dafc8474bb348139c09a155547684ef`, archive `forksync-checkpoint-result-t8vyq_wz.zip` SHA256 `7325f81e02c240008b9bf7d61e9c7fc6b8c503cc7beea426ffb0854e55e5b9c1`. Native checkpoint controls passed 2/2; the first implementation delta was retained, its envelope corrected in a subsequent turn, and candidate `71261cda96109604217db71c8840d05eeecbf45d` (tree `e0b31d63e868745faeb64cc8a559d9793c2094de`, parent E) shaped. Full native receipt SHA256 `1c6472e0059951be0d023678247cb7e1595d33831c9b59c498941ce60f4ba5bd`: 57 commands, complete, raw exit 1, writers reconciled, no gaps. ACCEPT returned the correct candidate/tree and a real blocking codemode finding, but abbreviated the full approved scope; v2 rejected the result as `DIRECTED_REVIEW_STALE`. Scope transcription is redundant with the controller-owned dispatch and frozen authority and has now obstructed actual engineering. V3 retires only the redundant echo, not the exact candidate, purpose, independent session, prompt/observation, frozen scope/authority, evidence, findings or final gate checks. A shortened narrative is not permission to narrow obligations. The old report remains incomplete, not an admitted finding or PASS. Resume ACCEPT with the retained candidate and receipt, then continue the established correction loop. No full validation rerun solely for result format, no journal edits, no new reference waiver. The drawer witness and three additional red titles remain to be adjudicated under the original scope; F04 remains open.

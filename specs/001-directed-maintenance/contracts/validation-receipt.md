@@ -1,5 +1,7 @@
 # Contract: Native Validation Execution and Independent Assessment
 
+[Operator guide](../quickstart.md#when-to-expect-the-full-run) · [Launch and write order](#launch-and-write-order) · [Timeout and release](#timeout-and-release) · [Nonzero exits](#permission-to-assess-a-nonzero-exit)
+
 ## Invocation and evidence (FR-010)
 
 Freeze the validation authority, authorized recipe path, environment and original F0 recipe. At shaping use `prepare_validation` and `verify_validation` to pin the exact candidate recipe and retain both sets of metadata. IMPLEMENT may adapt the tracked recipe within that authority. Preserve the protected controller copies.
@@ -25,6 +27,24 @@ block replay, restore, further writes and promotion unless the actual relevant
 writers are positively reconciled. A conclusively stopped incomplete run may
 close the effect but cannot authorize promotion. Preserve lost exits, timeout,
 interrupt and failed runs; no retry that replaces the original evidence.
+
+### Launch and write order
+
+Before creating the child, require [verified shutdown](../data-model.md#closing-the-private-generation)
+of the private generation that supplied readiness. A later authorized
+review resumes its session in a new generation. This does not consume an
+extra model turn or validation allowance.
+
+The initial intent records `phase=preparing` with no run charged. Shutdown,
+input verification and opening exclusive output files belong to preparation.
+Commit `phase=launch_possible` and the run charge together immediately
+before process creation. Preserve any interrupted-run linkage until that
+commit. A crash during preparation permits rechecking shutdown, abandoning
+the unused intent and repeating ordinary admission under a fresh effect ID.
+Preserve any old stream directory. Once launch is possible, absence of a PID,
+empty streams or an emitted archive cannot prove that the child never ran.
+Without a durable outcome, keep that effect pending and block replay. Apply
+the same conservative rule to older intents without a phase.
 
 After the actual child wait and collection of process/cleanup observations,
 retain stdout, stderr and the raw archive by digest, then journal their exact
@@ -124,23 +144,9 @@ metadata. A zero shell status cannot establish an unknown child exit,
 the source at execution, or the relevance of the command. Independent
 review must assess the selected observation against the failed lane.
 
-Before creating the child, require [verified shutdown](../data-model.md#closing-the-private-generation)
-of the private generation that supplied readiness. A later authorized
-review resumes its session in a new generation. This does not consume an
-extra model turn or validation allowance.
+### Permission to assess a nonzero exit
 
-The initial intent records `phase=preparing` with no run charged. Shutdown,
-input verification and opening exclusive output files belong to preparation.
-Commit `phase=launch_possible` and the run charge together immediately
-before process creation. Preserve any interrupted-run linkage until that
-commit. A crash during preparation permits rechecking shutdown, abandoning
-the unused intent and repeating ordinary admission under a fresh effect ID.
-Preserve any old stream directory. Once launch is possible, absence of a PID,
-empty streams or an emitted archive cannot prove that the child never ran.
-Without a durable outcome, keep that effect pending and block replay. Apply
-the same conservative rule to older intents without a phase.
-
-Under explicit configuration a nonzero exit blocks unless
+Under an explicit inherited-failure policy a nonzero exit blocks unless
 the run is complete, writers are reconciled, frozen policy expressly permits the
 observed inherited-failure class, applicable executed reference evidence exists,
 and the exact independent final ACCEPT explicitly explains the failures against
@@ -148,7 +154,7 @@ that evidence and establishes required behavior. Preserve the real nonzero exit.
 An unresolved failure, missing mandatory execution/evidence or lost exit is not
 waivable. No automatic blacklist expansion or weakened mandatory behavior.
 
-A held complete red candidate can receive explicit, receipt-bound authorization
+Separately, a held complete red candidate can receive explicit, receipt-bound authorization
 for the same independent final gate with focused executed comparison evidence
 (`resume --review-inherited-red ZIP`). The source/recipe identity and actual
 semantic applicability of the comparison require independent review: the
@@ -157,7 +163,6 @@ retained receipt and original authority, not to individual framework cases.
 The real exit, complete execution, cleanup, independent assessment and finding
 closure remain mandatory; an approval is not a waiver. Repeat admission uses
 the actual accepted receipt and assessment, not a fabricated green measurement.
-
 
 The controller enforces actual execution, evidence identity, policy, current
 finality and reported missing mandatory evidence. ACCEPT owns semantic adequacy.

@@ -1,96 +1,27 @@
 # Implementation Plan: Directed Fork Maintenance
 
-**Branch**: `main` (active feature directory `001-directed-maintenance`) | **Date**: 2026-12-10 | **Spec**: [spec.md](spec.md) | **Research**: [research.md](research.md) | **Data model**: [data-model.md](data-model.md) | **Contracts**: [contracts/](contracts/cli.md) | **Quickstart**: [quickstart.md](quickstart.md)
-
-**Input**: [Active specification](spec.md), [living v0.2 design](../../docs/v0.2-design.md) and the first-use architecture reconciliation (2026-12-13). Earlier thin-controller and standalone-profile decisions remain verified reuse evidence. No new planning phase.
+[Documentation index](../../docs/README.md) · [Specification](spec.md) · [Design](../../docs/v0.2-design.md) · [Data model](data-model.md) · [Testing](testing.md) · [Tasks](tasks.md#current-status)
 
 ## Summary
 
-**December 21 decision integrity.** Verify native ownership and continuing
-applicability first. Decode one supported representation, then bind independent
-review to controller-owned evidence through a short reference and purpose.
-Keep bounded recovery with the original effect handlers. The
-[write order](data-model.md#decision-origin-and-admission-t032) and
-[operator guidance](quickstart.md#resume-a-held-update) govern new work.
-Retain existing v5 instruction bytes and hashes for both roles. The
-controller footer, grammar and review schema are versioned separately.
-Historical trials and their frozen identities remain evidence of those runs.
+This plan covers one operator-selected upstream interval in a dedicated
+maintenance checkout. The [controller loop](#flow-single-loop-controllerdrive_batch)
+keeps implementation checkpoints separate from the delivered commit.
+The [module map](#source-code-repository-root--concrete-file-map) describes
+the current code. [Recovery phases](#long-running-directed-recovery-slice-2026-12-19)
+and the [trial index](research.md#trial-index) distinguish tested mechanisms
+from open product questions. [Dated handoffs](#implementation-history) follow the current plan.
 
-**Follow-up to 9ac31f2.** Close the batch-owned server at each reviewed
-effect boundary. Keep the existing supervisor, session identities and
-intent journal. Check the per-session OpenCode v2 event cursor and work
-state in read-only snapshots spanning live verification and shutdown.
-Exercise the real supervisor, a post-observation wake, contradictory reads,
-mixed claims and masked retries on disposable repositories. Retain the
-current result schema and fix the whitespace handling within its grammar.
-
-**Follow-up to 2087cca.** Reuse the native interval verifier to check
-overlaps at page boundaries and in partial exports. Keep those observations
-through restart. Share the competition check between extraction and
-objection recovery. Preserve the private shutdown protocol, record the
-validation charge with launch permission, and check remaining active time
-at the last point before issuing a CAS.
-
-**Current recovery work.** The [assisted ac31884 update](research.md#ac31884-assisted-acceptance-2026-12-20)
-reached final ACCEPT. Subsequent product repair is outside that decision.
-See the [evidence proposal](../../docs/v0.2-experiment/opencode-migration-lessons.md),
-[recovery phases](#long-running-directed-recovery-slice-2026-12-19) and
-[open tasks](tasks.md#long-run-recovery-slice-2026-12-19). The dated handoffs
-below describe the original trials and their pinned inputs.
-
-**2026-12-19 · Endpoint advice prototype.** Compare reusable work, actual merge conflicts and known subsequent replacements before admission. One optional native plan turn reads a private evidence snapshot. The operator owns selection. Exercise [the public command](quickstart.md#try-endpoint-advice) against the full wanted horizon. A smaller batch must close useful work or isolate a concrete feasibility problem. Test discovery, disjoint work, subsequent removal, owner changes without conflicts, invalid proposals and unchanged fork state. The human trial judges the proposed tradeoff.
-
-**Small-scope acceptance, 2026-12-18.** The [new ten-commit trial](research.md#accepted-ten-commit-update-2026-12-18) delivered an independently accepted fork in 47m03s with Ember in both roles and one full green run. Preserve the [earlier held trial](research.md#ten-commit-trial-outcome-2026-12-18) as historical evidence. Use the [new product baseline workflow](quickstart.md#next-update-after-product-commits) for the next meaningful target. New instruction versions move project-native premise checks earlier and avoid unnecessary duplication of required profile lanes. Existing frozen batches keep their instruction bodies and order. No new migration or validation mechanism.
-
-**Runtime correction status, 2026-12-14:** [FR-006](spec.md) requires ordinary user OpenCode work to remain available. Whole-profile exclusivity is superseded by the [causal finding](../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14). The [selected correction](research.md#selected-runtime-correction-and-execution-map-2026-12-14) retains the existing owned native stdio runtime and replaces profile-wide absence checks with positive owned-runtime/database/session/job/process-family/PTY checks. The installed pair sustained a concurrent session-tagged shell command through a disposable owned HOLD, recovery and shutdown on December 14. See the T031 measurements in R16. Preserve the pending effect, original frozen authority and writer guarantees while replacing the faulty premise. This remains T031 and continuation of the already-authorized batch, not another migration or planning program.
-
-Retain the existing directed loop and demonstrated safety invariants. Default to the wanted target, useful internal slices, complete final native invocation and independent ACCEPT. Correct first-use discrepancies in the existing feature: mandatory experimental cutoffs and frozen recipe evolution, then the observed lifecycle/handoff/progress limitations where needed for real use. No new controller, mandatory planner or validation scheduler. The next wanted update tests usefulness.
-
-The [December 14 operating boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14) prioritizes the first useful accepted update and removal of manual message transfer. The December 14 correction started from the preserved pending turn and [local evidence](research.md#retained-export-and-current-inputs-2026-12-14). It covered file-backed export ingestion, coexistence, actual progress and return of unresolved findings to IMPLEMENT before full validation. App installation, fork-feature evolution, sleep/lid recovery and resource scheduling do not expand this slice. Weekly use and roughly half-day completion are practical targets, not hard caps. See R16 for the measured limits of this correction.
-
-### Prepared OpenCode fork (2026-12-17)
-
-**Historical setup for the [ten-commit operator trial](quickstart.md#opencode-ten-commit-trial).** The [first operator attempt](research.md#operator-admission-failure-2026-12-17) stopped before the plan. The December 16 instructions below concerned a repeat from `16d786e` in the supervised repository. The selected `dev-next-clean` tip `cff22b3` is a different fork baseline. Its tracked test already includes the reviewed F4 correction. Measure that exact source or reuse matching evidence. Keep development hooks intact. The old directory now contains a new clone without the previous journal. Use [interactive OpenCode selection](quickstart.md#first-use-without-a-settings-file) on current main, or import existing trusted settings. Preserve any historical backup. The earlier continuation instructions below require the original state.
-
-Use a single interactive target run through the installed CLI with `E = T = 2a8604c`. Keep `dev-next-clean` at its original tip and deliver locally to `forksync/first-10` if accepted. Record the result, time and interventions, including any [incomplete archive recovery](research.md#first-update-verification-2026-12-17). A successful trial alone leaves the substantial-update and recurring-use questions open.
-
-### Operator trial (2026-12-15)
-
-The assisted delivery at `16d786e` on upstream `c617e09` remains the accepted pair. The [F4 correction](research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) is separate from this history. The December 14 recovery plan below describes that earlier delivery.
-
-The next supervised attempt targeted `978d8a8`. Its upstream diff touched 10,368 files and the initial draft reported 137 conflicted paths. This tests a large jump. It cannot tell us whether an ordinary weekly update needs supervision.
-
-On December 15 at 12:57:37 and 12:57:52 UTC, OpenCode reported the same running shell job for the owned session. The session appeared inactive and the directory's running-shell list had no match. The controller had exited with `DIRECTED_WRITER_ACTIVE` after one dispatched IMPLEMENT request and no validation. Neither an empty list nor a cancellation acknowledgement proves exit. The [subsequent recovery](research.md#t031-checkpoint-recovered-2026-12-15) verified the job identity and owned processes, cleared the writer obstruction and retained the work.
-
-The [same-export comparison](research.md#t031-rust-prerequisite-2026-12-15) confirmed the local tool reader fix. The operator supplied pinned Rust tools. The [first validation](research.md#t031-first-validation-of-aeaf4c5-2026-12-15) of the Desktop migration stopped between commands. The [following run](research.md#t031-findings-and-operator-handoff-2026-12-16) reconciled that effect, repaired the candidate and reached independent findings. The subsequent IMPLEMENT ended in failure. Recovery preserved the edits at `309b440` and cleared the pending effect.
-
-### First independent cycle (2026-12-16)
-
-Continuing the supervised migration was useful for exercising recovery and the real findings loop. That feedback is available. Completing it is optional under the [first-use boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14). Continue toward `978d8a8` if the operator wants this specific update. The number of sunk turns and passing checks does not determine that choice.
-
-1. Preserve [bounded recovery](research.md#t031-bounded-implement-recovery-2026-12-16) and the [disposable foreground measurements](research.md#t031-disposable-foreground-verification-2026-12-16). Installed native cancellation and complete project-lane release remain unverified.
-2. For a switch, obtain explicit retirement authorization and use FR-019 once the batch is eligible. Retain work, receipts and findings. Verify the unchanged accepted pair and returned checkout. After delivery instead, start from the new accepted pair.
-3. Choose a useful interval. From the accepted pair the [ten-commit comparison](https://github.com/anomalyco/opencode/compare/c617e0993708983edb469fef5508c0d023507d25...2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491) is present locally, with seven paths in common with the fork delta among 89 changed files. The operator decides its value. Do not substitute this target into the active batch.
-4. Exercise repeat use from the prepared fork. Use the recorded accepted pair, tracked knowledge and recipe, exact complete F0 reference and unchanged authorized settings. Carry the one-input correction as mandatory work for this baseline. Use [the target form of run](quickstart.md#repeat-maintenance) with explicit scope. The operator should not reconstruct JSON or transfer receipts.
-5. Hand off through the public CLI. Let ForkSync handle focused work, validation at whole-update readiness and independent findings. Count time and interventions. A coordinator rescue identifies a product defect to address before repeating the same experiment.
-
-A smaller trial can establish first use. Claim SC-005 only for a substantial wanted update that actually qualifies. The outstanding client, TUI and Desktop evidence is required for the affected candidate. Reassess applicability on the chosen interval. F04 packaging and later economics do not gate this first run.
-
-### Earlier T031 runtime correction (2026-12-14)
-
-- Preserve ordinary RPC bounds and frozen config; give large native export its own file-backed transport using the existing authenticated loopback/watchdog and receipt semantics. Recover the original prompt with zero new prompt POSTs. Standard-library JSON decoding may still materialize the payload; transport streaming is not a constant-memory parsing claim.
-- Apply the narrower ownership fact consistently across launch, reattach, observation, checkpoint/promotion, retirement and stop. Require a positive owned-process database binding and own writer reconciliation. Unrelated user service/database holders and unrelated jobs remain available. Do not add managed-service attachment, profile copying or a new runtime architecture.
-- The retained supervisor still executes old Python code. Before requesting its stop, retain attributed own-writer quiescence and exact owned-helper closure. Handle only the source-identified obsolete foreign-holder failure with append-only reconciliation of this prior proof, unchanged failure receipt and actual owned-process disappearance. Never waive arbitrary nonzero exits or invent proof after death.
-- Add optional `directed resume --engineering-context PATH` through the existing locked receipt/manifest/history path. Preserve and checkpoint pending work, then schedule IMPLEMENT at an effect-free boundary before a new full profile. Keep old reports immutable, consume context atomically with the new prompt intent, and make repeated batch-scoped digests idempotent. Context is engineering evidence, not policy or acceptance authority; pending effects/CAS are reconciled first.
-- Expose real running progress through existing observation/validation/export points on stderr and a retained log, keeping JSON stdout valid and last native activity distinct from polling. Exercise affected positive/negative/restart controls, one applicable directed regression and a narrow real coexistence check. Then resume the real batch with its known findings and normally one complete native profile at whole-update readiness, followed by independent ACCEPT and authorized local CAS or a precise material HOLD.
-
-The first public recovery exposed a conflict between blanket protected-path refusal and frozen F0 absence of root instructions. Admit only the observed restoration of that absence. A completed prompt that already hit this refusal can supply its original, reverified delta to the checkpoint path without revising the report. See R16 for affected tests and real identities.
+The [accepted `9b31adad` run](research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21)
+demonstrated one unassisted batch after earlier attempts. The review
+documents behavioral gaps, a reported static check failure and knowledge
+proposals absent from the delivered tree. T031, SC-005 and SC-006 remain open.
 
 ## Technical Context
 
-- **Language/Version**: Python ≥3.15 (`pyproject.toml` requires-python; dev env 3.15.2). Standard library only (`dependencies = []`); no new dependencies.
+- **Language/Version**: Python ≥3.15 (`pyproject.toml` requires-python; recorded development environment 3.15.2). Standard library only (`dependencies = []`); no new dependencies.
 - **Primary Dependencies**: Existing modules only — `git_engine.GitRepository`, `store.RepositoryLock`, `runtime.native.NativeHTTPClient/NativeProcess/verify_executable`, `runtime.session` attribution core, `validation_recipe.prepare_validation/verify_validation`, `selected_endpoint.verify_endpoint_interval`, `outcomes` error types, `project_inputs.Limits`.
-- **Storage**: New compact per-repository SQLite (stdlib `sqlite3`, WAL) at `<git-common-dir>/forksync-directed/state.db`; retained Git refs under `refs/forksync/retained/` (existing namespace); immutable write-once receipt files (`receipts/<batch>/<sha256>.*`). Frozen controller originals under `forksync-directed/inputs/<batch>/`; agent-visible inputs at the configured ignored in-checkout relpath.
+- **Storage**: Per-repository SQLite (stdlib `sqlite3`) at `<git-common-dir>/forksync-directed/state.db`; retained Git refs under `refs/forksync/retained/` (existing namespace); immutable write-once receipt files (`receipts/<batch>/<sha256>.*`). Frozen controller originals under `forksync-directed/inputs/<batch>/`; agent-visible inputs at the configured ignored in-checkout relpath.
 - **Testing**: stdlib unittest, focused public-path controls and one applicable directed regression gate after the correction. Preserve evidence for unchanged reused mechanisms; do not rerun or repair unrelated legacy/live gates to obtain green aggregates. Live runtime compatibility is separate from synthetic evidence.
 - **Target Platform**: macOS operator workstation (native macOS OpenCode profile per coordination record); ordinary single checkout, no linked worktrees (`inspect_repository_layout` rejects them).
 - **Project Type**: CLI (`forksync` console entry → additive `directed` subcommands).
@@ -111,7 +42,7 @@ The first public recovery exposed a conflict between blanket protected-path refu
 
 Development gates: tests exercise the actual public directed path incl.
 negative/restart cases; decisive pre-existing assertions retained for reused
-mechanisms and ported for replaced harnesses (quickstart §A).
+mechanisms and ported for replaced harnesses ([test scenarios](testing.md#synthetic-public-path-scenarios)).
 
 ## Project Structure
 
@@ -120,9 +51,11 @@ mechanisms and ported for replaced harnesses (quickstart §A).
 specs/001-directed-maintenance/
 ├── spec.md            # requirements (existing)
 ├── plan.md            # this file
-├── research.md        # Phase 0 decisions R1–R10
+├── research.md        # implementation research and dated trials
 ├── data-model.md      # minimal durable state + invariants
-├── quickstart.md      # executable acceptance scenarios A1–A18, probe, first real run
+├── quickstart.md      # first run, recovery, repeat use and explicit configuration
+├── testing.md         # public scenarios A1–A18 and native qualification
+├── opencode-first-10.md  # project evidence from the ten-commit trial
 ├── contracts/
 │   ├── cli.md             # public entry points, exit codes, status payload
 │   ├── config.md          # directed.json schema + validation rules
@@ -133,23 +66,23 @@ specs/001-directed-maintenance/
 
 ### Source Code (repository root) — concrete file map
 
-**New package `src/forksync/directed/`** (exact responsibilities; no anticipatory interfaces):
+The [directed package](../../src/forksync/directed/) implements the workflow.
 
-| File | Responsibility (owns) |
+| Module | Responsibility |
 |---|---|
-| `first_run.py` | Resolve local commit objects, propose a baseline, obtain approval, measure or reuse exact F0 and prepare the first batch. |
-| `settings.py` | Validate reusable runtime and role settings, configuration file hashes, validation environment and limits. Build interactive proposals and verify locally retained approvals. |
-| `config.py` | Load and normalize `DirectedConfig`, verify approved file bytes during freeze and derive repeat inputs from the accepted batch. |
-| `state.py` | `DirectedStore` (SQLite) stores local settings, measurement intent and history, batch/next operation, runtime identity, pending effect, turns, checkpoints, raw validation receipts, findings, accepted pair and amendments. It provides immutable receipt helpers. No test inventory or disposition registry. |
-| `instructions/implement-v5.md`, `instructions/accept-v5.md` and retained earlier bodies | Packaged instruction bodies with SHA256 digests in [the configuration contract](contracts/config.md) and corresponding tests. |
-| `results.py` | Dispatch-text assembly, `batch-state.json`/`history.json` generation, IMPLEMENT/ACCEPT envelope parsing + mechanical checks (contracts/operation-results.md). No semantics. |
-| `native.py` | `DirectedNativeRuntime`: `prepare_directed_environment`, server start/stop via `NativeProcess`, `wait_for_model` for both bindings, session create/verify (`session_identity`), mini-dispatch (admission quiescence → `client.prompt` → ack check → `PromptDispatch`), chunked `observe_turn`, `interrupt_and_reconcile`, `export_session`, and `probe_runtime`. The *only* directed consumer of `NativeHTTPClient`. |
-| `gitsteps.py` | Directed Git sequencing over existing `GitRepository` ops: init/destination, draft retention, turn checkpoint, shaping (`create_provisional_commit`+adopt), safe restore to anchor with turn-path allowlist. Protected/unsafe checks live here. |
-| `validation.py` | Direct frozen child invocation, file-backed raw streams, true exit, exact before/after workspace, safe archive retention and minimal native execution receipt completion/cleanup. Reuse `prepare_validation/verify_validation`; no AST, framework parser, test inventory or semantic comparison. |
-| `controller.py` | `init_batch`, `drive_batch` (run==resume core loop), pending-effect reconciliation per kind, `evaluate_promotion_gate` (single gate), promotion CAS + accepted-pair completion, status assembly, interrupt-event handling, SIGUSR1/SIGINT cooperation. |
-| `cli.py` | Resolve the checkout, parse directed commands and return status, next actions and exit codes. |
+| `cli.py`, `progress.py`, `telegram.py` | Parse [commands](contracts/cli.md), report progress and outcomes, and send optional completion notifications. |
+| `first_run.py`, `settings.py`, `config.py` | Resolve commits and runtime settings, prepare and approve the plan, handle F0 evidence and freeze [configuration](contracts/config.md). |
+| `endpoints.py`, `recommend.py` | Compare integrated endpoints and optionally request one advisory plan. |
+| `git_evidence.py` | Prepare the source and path comparisons provided to engineering and review. |
+| `state.py` | Persist batch and effect records, local settings, evidence references and accepted state. |
+| `controller.py` | Initialize, drive and recover batches, check promotion, reconcile destination changes, retire and report status. |
+| `gitsteps.py` | Prepare the draft, activate the work branch, checkpoint changes, shape the candidate and return the checkout. |
+| `native.py`, `pty_writer.py` | Start and supervise the private OpenCode server, verify the selected database, session state, process family, PTY helper and shutdown. |
+| `results.py`, `recovery.py` | Build invocations, verify [operation results](contracts/operation-results.md), retain rejection history and determine bounded recovery options. |
+| `instructions/` | Package IMPLEMENT, ACCEPT, retained prior versions and the optional recommendation prompt. |
+| `validation.py`, `disk.py` | Check headroom before new work, execute the approved recipe and retain [native evidence](contracts/validation-receipt.md) including the actual exit and cleanup. |
 
-**Modified existing files (minimal, additive where possible):**
+**Shared modules and packaging**
 
 | File | Change |
 |---|---|
@@ -161,13 +94,10 @@ specs/001-directed-maintenance/
 
 **Explicitly not reused by the directed path** (left intact for legacy tests): `store.Store` schema + `_evidence_blockers`/`_promotion_blockers`, `maintenance.py`, `assignment_plan.py`, `review.py` legacy schema, `runtime.authority.NativeProfile/AuthorizedRole/canonical_permissions/prepare_native_environment/trusted_config_document`, `runtime.session.dispatch_prompt/prompt_and_observe/create_session` legacy wrappers, `candidate_validation.validate_candidate` defaults (600s cap, 64 KiB cap, all-zero acceptance).
 
-**Tests**: `tests/support/directed_fixture.py` (repo builder + scripted fake native client + fixture recipe/archive builder); `tests/directed/test_end_to_end.py`, `test_recovery.py`, `test_validation_gate.py`, `test_native_probe.py` (live-gated, skipped without operator env). Retained: `tests/git/test_draft_engine.py`, `tests/unit/test_validation_recipe.py`, `tests/runtime/test_session_protocol.py`, assignment/session legacy suites covering the `git_engine` refactor & reused attribution core.
-
-**Structure Decision**: Flat legacy package stays; one new `directed` package
-holds the whole slice. Injection seam for tests is a single factory callable
-in `controller.drive_batch(..., native_factory=...)` returning a context
-manager exposing `.client` + role bindings — production factory starts
-`NativeProcess`; tests inject the fake. No other new abstractions.
+The [directed fixture](../../tests/support/directed_fixture.py) exercises
+the CLI with disposable Git repositories. It substitutes scripted native
+session behavior and uses a fixture recipe. See the [testing guide](testing.md)
+for the scenario matrix, native opt-in and limits of each check.
 
 ## Design
 
@@ -210,17 +140,19 @@ For `run --target`, hold the repository lock from admission through execution. B
    approved scope. Require explicit closure and preserve rejected candidates
    and reports. Reuse an applicable receipt for evidence-only follow-up.
    Keep knowledge proposals pending until included in the reviewed tree.
-7. Single final promotion gate; persist CAS intent, perform and observe CAS,
-   atomically reconcile accepted pair and verified knowledge. Record safe
-   return to destination separately; no unrecorded checkout mutation. Next
-   batch starts from recorded E/final; old source branch need not move.
+7. Verify the final gate, persist the expected and intended destination,
+   close the private runtime and recheck the gate, stop and budget. Perform
+   and observe compare-and-swap (CAS). In one SQLite transaction reconcile
+   the effect, accepted pair and tracked knowledge hashes, then schedule
+   checkout return. See [write ordering](data-model.md#invariants) for the
+   crash boundary. The next batch starts from the recorded E and final tip.
 
 Gate (`evaluate_promotion_gate`, the only authorization for a new destination
 CAS): exact controller-dispatched final purpose/scope and actual independent
 review turn, candidate commit/tree/parent, evidence manifest and frozen
 inputs/runtime/qualification/policy; Contract and validation authority
 unchanged; actual complete authorized validation, true exit, and for nonzero exit
-frozen inherited-red permission plus explicit evidence-linked independent assessment;
+permission under FR-011 plus explicit evidence-linked independent assessment,
 no missing mandatory evidence or open blocking findings; positive writer reconciliation
 and expected destination tip. Python does not prove semantic completeness. A different
 tree or material evidence change invalidates affected review. Normal and
@@ -241,16 +173,15 @@ work; unknown changes/effects remain preserved. Ref old/intended/third and
 crash-after-CAS outcomes follow the data-model contract. Consumption and
 prior evidence never reset.
 
-### Contradictions & prerequisites (precise; none reopen product decisions)
+### Integration constraints
 1. **Native runtime ownership** — use the independent pinned executable, frozen operator-selected configuration and explicitly selected existing native profile (R1/R3). Use the proven `serve --stdio` lease, independent HTTP password, private per-instance config/TMPDIR and exact native HOME/data/cache/state/database. Preserve the actual state/refresh-lock domain. Verify the owned server's open database on macOS at launch and every live writer boundary. Keep unrelated service and sidecar users running. Do not touch managed service settings, attach to Desktop, copy credentials or require login/probe success. Actual model and session operations establish compatibility.
 2. **Permission model vs validation** — legacy rules deny shell; directed requires it. R4: preserve actual ordered permission readback (including recovery/dispatch), native shell action and mechanical gates. Scratch-tool choreography is optional diagnostics, not an authority token.
 3. **Legacy validation defaults vs spec** — 600s cap / 64 KiB cap / all-zero rule conflict with FR-010–012. Resolution: new directed runner; legacy untouched.
 4. **Legacy promotion predicate** — `_evidence_blockers` cannot distinguish intermediate/final. Resolution: new single gate (R9); legacy store unused by directed path.
 5. **Prompt bodies lack a result schema** — resolution: controller envelope footer (R5); exact body hashes frozen, full dispatch is a new effective prompt version. Models ignoring the footer produce incomplete results; preserve attributable work and do not accept.
 6. **Native evidence boundary** — the removed AST, framework readers, inventories and disposition arrays remain removed. Reuse raw native receipts and minimal operational completion/cleanup checks. Adapt OpenCode's existing recipe to material target-native changes; no universal parser, second runner or required new protocol. Retain each actual recipe and receipt identity, independently assess applicability.
-7. **Real-pair qualification** — retain the exact F0 identity, available complete measurement and operator-approved admission scope under the selected OpenCode authority. First-target-only deferral records unknown F0, preserves the original recipe/guide and prohibits inherited red; final evidence is generated from actual native results. FR-011 permits explicit bounded repair-and-maintenance admission with mandatory closure of a named F0 defect before ACCEPT. Omit the unconditional E/T archive prerequisite for both red policies; require relevant endpoint evidence when the authority or material claims need it. Keep the existing final gate for applicable red reference evidence, independent assessment, complete execution and exact CAS. No new late-evidence ingestion workflow until needed. F04 and actual product delivery remain distinct.
+7. **Real-pair qualification** — retain the exact F0 identity, available complete measurement and operator-approved admission scope under the selected OpenCode authority. First-target-only deferral records unknown F0, preserves the original recipe and guide and grants no inherited-red permission by itself. Final evidence is generated from actual native results. FR-011 permits explicit bounded repair-and-maintenance admission with mandatory closure of a named F0 defect before ACCEPT. Omit the unconditional E/T archive prerequisite for both red policies; require relevant endpoint evidence when the authority or material claims need it. Keep the existing final gate for applicable red reference evidence, independent assessment, complete execution and exact CAS. The [receipt-bound comparison](contracts/cli.md#engineering-evidence-and-progress) authorizes independent assessment of that exact held candidate only. F04 and actual product delivery remain distinct.
 8. **Destination branch** must be at F0 or creatable by the recorded init effect; existing branch at any other commit = init HOLD (operator action).
-9. The working tree is on `main`; use the existing active feature directory without renaming history. Setup-plan's feature name is not authority to switch Git branches.
 
 ## Correction scope and stopping rule
 
@@ -319,3 +250,88 @@ before considering reducing debug info/incremental output, bounded cache
 retention, or sharing compatible build artifacts. Protect cleanup and do not
 weaken validation independence. Long-running disk growth and automatic
 reclamation remain unimplemented; the admission reserve is not a hard quota.
+
+## Implementation history
+
+These dated decisions and handoffs describe their original revisions.
+For a new update follow the [operator guide](quickstart.md).
+
+**December 21 decision integrity.** Verify native ownership and continuing
+applicability first. Decode one supported representation, then bind independent
+review to controller-owned evidence through a short reference and purpose.
+Keep bounded recovery with the original effect handlers. The
+[write order](data-model.md#decision-origin-and-admission-t032) and
+[operator guidance](quickstart.md#resume-a-held-update) govern new work.
+Retain existing v5 instruction bytes and hashes for both roles. The
+controller footer, grammar and review schema are versioned separately.
+Historical trials and their frozen identities remain evidence of those runs.
+
+**Follow-up to 9ac31f2.** Close the batch-owned server at each reviewed
+effect boundary. Keep the existing supervisor, session identities and
+intent journal. Check the per-session OpenCode v2 event cursor and work
+state in read-only snapshots spanning live verification and shutdown.
+Exercise the real supervisor, a post-observation wake, contradictory reads,
+mixed claims and masked retries on disposable repositories. Retain the
+current result schema and fix the whitespace handling within its grammar.
+
+**Follow-up to 2087cca.** Reuse the native interval verifier to check
+overlaps at page boundaries and in partial exports. Keep those observations
+through restart. Share the competition check between extraction and
+objection recovery. Preserve the private shutdown protocol, record the
+validation charge with launch permission, and check remaining active time
+at the last point before issuing a CAS.
+
+**December 20 recovery work.** The [assisted ac31884 update](research.md#ac31884-assisted-acceptance-2026-12-20)
+reached final ACCEPT. Subsequent product repair is outside that decision.
+See the [evidence proposal](../../docs/v0.2-experiment/opencode-migration-lessons.md),
+[recovery phases](#long-running-directed-recovery-slice-2026-12-19) and
+[open tasks](tasks.md#long-run-recovery-slice-2026-12-19). The dated handoffs
+below describe the original trials and their pinned inputs.
+
+**2026-12-19 · Endpoint advice prototype.** Compare reusable work, actual merge conflicts and known subsequent replacements before admission. One optional native plan turn reads a private evidence snapshot. The operator owns selection. Exercise [the public command](quickstart.md#try-endpoint-advice) against the full wanted horizon. A smaller batch must close useful work or isolate a concrete feasibility problem. Test discovery, disjoint work, subsequent removal, owner changes without conflicts, invalid proposals and unchanged fork state. The human trial judges the proposed tradeoff.
+
+**Small-scope acceptance, 2026-12-18.** The [new ten-commit trial](research.md#accepted-ten-commit-update-2026-12-18) delivered an independently accepted fork in 47m03s with Ember in both roles and one full green run. Preserve the [earlier held trial](research.md#ten-commit-trial-outcome-2026-12-18) as historical evidence. Use the [new product baseline workflow](quickstart.md#next-update-after-product-commits) for the next meaningful target. New instruction versions move project-native premise checks earlier and avoid unnecessary duplication of required profile lanes. Existing frozen batches keep their instruction bodies and order. No new migration or validation mechanism.
+
+**Runtime correction status, 2026-12-14:** [FR-006](spec.md) requires ordinary user OpenCode work to remain available. Whole-profile exclusivity is superseded by the [causal finding](../../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14). The [selected correction](research.md#selected-runtime-correction-and-execution-map-2026-12-14) retains the existing owned native stdio runtime and replaces profile-wide absence checks with positive owned-runtime/database/session/job/process-family/PTY checks. The installed pair sustained a concurrent session-tagged shell command through a disposable owned HOLD, recovery and shutdown on December 14. See the T031 measurements in R16. Preserve the pending effect, original frozen authority and writer guarantees while replacing the faulty premise. This remains T031 and continuation of the already-authorized batch, not another migration or planning program.
+
+Retain the existing directed loop and demonstrated safety invariants. Default to the wanted target, useful internal slices, complete final native invocation and independent ACCEPT. Correct first-use discrepancies in the existing feature: mandatory experimental cutoffs and frozen recipe evolution, then the observed lifecycle/handoff/progress limitations where needed for real use. No new controller, mandatory planner or validation scheduler. The next wanted update tests usefulness.
+
+The [December 14 operating boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14) prioritizes the first useful accepted update and removal of manual message transfer. The December 14 correction started from the preserved pending turn and [local evidence](research.md#retained-export-and-current-inputs-2026-12-14). It covered file-backed export ingestion, coexistence, actual progress and return of unresolved findings to IMPLEMENT before full validation. App installation, fork-feature evolution, sleep/lid recovery and resource scheduling do not expand this slice. Weekly use and roughly half-day completion are practical targets, not hard caps. See R16 for the measured limits of this correction.
+
+### Prepared OpenCode fork (2026-12-17)
+
+**Historical setup for the [ten-commit operator trial](quickstart.md#opencode-ten-commit-trial).** The [first operator attempt](research.md#operator-admission-failure-2026-12-17) stopped before the plan. The December 16 instructions below concerned a repeat from `16d786e` in the supervised repository. The selected `dev-next-clean` tip `cff22b3` is a different fork baseline. Its tracked test already includes the reviewed F4 correction. Measure that exact source or reuse matching evidence. Keep development hooks intact. The old directory now contains a new clone without the previous journal. Use [interactive OpenCode selection](quickstart.md#first-use-without-a-settings-file) on current main, or import existing trusted settings. Preserve any historical backup. The earlier continuation instructions below require the original state.
+
+Use a single interactive target run through the installed CLI with `E = T = 2a8604c`. Keep `dev-next-clean` at its original tip and deliver locally to `forksync/first-10` if accepted. Record the result, time and interventions, including any [incomplete archive recovery](research.md#first-update-verification-2026-12-17). A successful trial alone leaves the substantial-update and recurring-use questions open.
+
+### Operator trial (2026-12-15)
+
+The assisted delivery at `16d786e` on upstream `c617e09` remains the accepted pair. The [F4 correction](research.md#coordinator-acceptance-of-f4-evidence-2026-12-15) is separate from this history. The December 14 recovery plan below describes that earlier delivery.
+
+The next supervised attempt targeted `978d8a8`. Its upstream diff touched 10,368 files and the initial draft reported 137 conflicted paths. This tests a large jump. It cannot tell us whether an ordinary weekly update needs supervision.
+
+On December 15 at 12:57:37 and 12:57:52 UTC, OpenCode reported the same running shell job for the owned session. The session appeared inactive and the directory's running-shell list had no match. The controller had exited with `DIRECTED_WRITER_ACTIVE` after one dispatched IMPLEMENT request and no validation. Neither an empty list nor a cancellation acknowledgement proves exit. The [subsequent recovery](research.md#t031-checkpoint-recovered-2026-12-15) verified the job identity and owned processes, cleared the writer obstruction and retained the work.
+
+The [same-export comparison](research.md#t031-rust-prerequisite-2026-12-15) confirmed the local tool reader fix. The operator supplied pinned Rust tools. The [first validation](research.md#t031-first-validation-of-aeaf4c5-2026-12-15) of the Desktop migration stopped between commands. The [following run](research.md#t031-findings-and-operator-handoff-2026-12-16) reconciled that effect, repaired the candidate and reached independent findings. The subsequent IMPLEMENT ended in failure. Recovery preserved the edits at `309b440` and cleared the pending effect.
+
+### First independent cycle (2026-12-16)
+
+Continuing the supervised migration was useful for exercising recovery and the real findings loop. That feedback is available. Completing it is optional under the [first-use boundary](spec.md#operator-outcome-and-first-use-boundary-2026-12-14). Continue toward `978d8a8` if the operator wants this specific update. The number of sunk turns and passing checks does not determine that choice.
+
+1. Preserve [bounded recovery](research.md#t031-bounded-implement-recovery-2026-12-16) and the [disposable foreground measurements](research.md#t031-disposable-foreground-verification-2026-12-16). Installed native cancellation and complete project-lane release remain unverified.
+2. For a switch, obtain explicit retirement authorization and use FR-019 once the batch is eligible. Retain work, receipts and findings. Verify the unchanged accepted pair and returned checkout. After delivery instead, start from the new accepted pair.
+3. Choose a useful interval. From the accepted pair the [ten-commit comparison](https://github.com/anomalyco/opencode/compare/c617e0993708983edb469fef5508c0d023507d25...2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491) is present locally, with seven paths in common with the fork delta among 89 changed files. The operator decides its value. Do not substitute this target into the active batch.
+4. Exercise repeat use from the prepared fork. Use the recorded accepted pair, tracked knowledge and recipe, exact complete F0 reference and unchanged authorized settings. Carry the one-input correction as mandatory work for this baseline. Use [the target form of run](quickstart.md#repeat-maintenance) with explicit scope. The operator should not reconstruct JSON or transfer receipts.
+5. Hand off through the public CLI. Let ForkSync handle focused work, validation at whole-update readiness and independent findings. Count time and interventions. A coordinator rescue identifies a product defect to address before repeating the same experiment.
+
+A smaller trial can establish first use. Claim SC-005 only for a substantial wanted update that actually qualifies. The outstanding client, TUI and Desktop evidence is required for the affected candidate. Reassess applicability on the chosen interval. F04 packaging and later economics do not gate this first run.
+
+### Earlier T031 runtime correction (2026-12-14)
+
+- Preserve ordinary RPC bounds and frozen config; give large native export its own file-backed transport using the existing authenticated loopback/watchdog and receipt semantics. Recover the original prompt with zero new prompt POSTs. Standard-library JSON decoding may still materialize the payload; transport streaming is not a constant-memory parsing claim.
+- Apply the narrower ownership fact consistently across launch, reattach, observation, checkpoint/promotion, retirement and stop. Require a positive owned-process database binding and own writer reconciliation. Unrelated user service/database holders and unrelated jobs remain available. Do not add managed-service attachment, profile copying or a new runtime architecture.
+- The retained supervisor still executes old Python code. Before requesting its stop, retain attributed own-writer quiescence and exact owned-helper closure. Handle only the source-identified obsolete foreign-holder failure with append-only reconciliation of this prior proof, unchanged failure receipt and actual owned-process disappearance. Never waive arbitrary nonzero exits or invent proof after death.
+- Add optional `directed resume --engineering-context PATH` through the existing locked receipt/manifest/history path. Preserve and checkpoint pending work, then schedule IMPLEMENT at an effect-free boundary before a new full profile. Keep old reports immutable, consume context atomically with the new prompt intent, and make repeated batch-scoped digests idempotent. Context is engineering evidence, not policy or acceptance authority; pending effects/CAS are reconciled first.
+- Expose real running progress through existing observation/validation/export points on stderr and a retained log, keeping JSON stdout valid and last native activity distinct from polling. Exercise affected positive/negative/restart controls, one applicable directed regression and a narrow real coexistence check. Then resume the real batch with its known findings and normally one complete native profile at whole-update readiness, followed by independent ACCEPT and authorized local CAS or a precise material HOLD.
+
+The first public recovery exposed a conflict between blanket protected-path refusal and frozen F0 absence of root instructions. Admit only the observed restoration of that absence. A completed prompt that already hit this refusal can supply its original, reverified delta to the checkpoint path without revising the report. See R16 for affected tests and real identities.

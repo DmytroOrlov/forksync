@@ -1,15 +1,18 @@
 # ForkSync v0.2 — Execution experiment
 
-Status: historical pilots, calibration and first-use incidents retained as evidence. The [living design](../v0.2-design.md) and [active specification](../../specs/001-directed-maintenance/spec.md) govern the proposed first-use correction. See the [latest reconciliation](#first-use-architecture-reconciliation--2026-12-13) and [current R16 observation](../../specs/001-directed-maintenance/research.md#retained-export-and-current-inputs-2026-12-14); earlier dated recommendations are not current dispatch instructions.
-The product authority remains [v0.2 design](../v0.2-design.md).
-The original coordinator experiment is preserved in design history; it is
-not an active execution requirement.
+**Historical experiment log.** The [current specification](../../specs/001-directed-maintenance/spec.md)
+and [living design](../v0.2-design.md) govern new work. The pilot prompts
+below preserve earlier experiments. The controller uses [packaged instructions](../../specs/001-directed-maintenance/contracts/config.md#schema).
 
-See the [proposed next update](#proposed-next-update-2026-12-21) for the post-review experiment and decision sequence.
+- [Original pilot](#12-first-experiment) · [Historical reuse](#14-historical-reuse-and-delivery-mapping) · [Product transition](#product-transition-2026-12-10)
+- [First live batch](#first-live-batch--candidate-validation-and-independent-review-2026-12-13) · [First-use reconciliation](#first-use-architecture-reconciliation--2026-12-13)
+- [December 21 proposal](#proposed-next-update-2026-12-21) · [Executed update and subsequent review](../../specs/001-directed-maintenance/research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21)
+
+Paths under `evidence/` refer to local material excluded from Git.
 
 ## 1. Responsibility boundary
 
-The default path uses two fixed instructions: [IMPLEMENT](forksync.implement.md)
+The pilot used two fixed instructions, [IMPLEMENT](forksync.implement.md)
 and [ACCEPT](forksync.accept.md). IMPLEMENT owns planning and engineering.
 ACCEPT independently assesses behavior, assertions, evidence and knowledge
 proposals. Python owns deterministic preparation, state, checkpoints,
@@ -425,12 +428,12 @@ selective, not a reinstatement of all archived requirements.
 
 ## B first IMPLEMENT v2 — 2026-12-08
 
-Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Build prompt consumed 2781.281 active seconds; seven paths differ from the initial draft. Provisional checkpoint `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Reported ready, not accepted. See [full operator audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-implement-audit.md) for native evidence, limitations, scope deviations, economics and next plan. Remaining engineering 1418.719 seconds/five prompts; acceptance 1200 seconds/two prompts. The subsequent fresh Plan ACCEPT v2 is recorded below. A remains frozen.
+Arm B ran in relocated checkout C, with a distinct OpenCode project ID. One Build prompt consumed 2781.281 active seconds; seven paths differ from the initial draft. Provisional checkpoint `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Reported ready, not accepted. See full operator audit (local file `evidence/forksync-v0.2-pilot-63-20261208/reviews/B-implement-audit.md`) for native evidence, limitations, scope deviations, economics and next plan. Remaining engineering 1418.719 seconds/five prompts; acceptance 1200 seconds/two prompts. The subsequent fresh Plan ACCEPT v2 is recorded below. A remains frozen.
 
 
 ## B first ACCEPT v2 — 2026-12-08
 
-Candidate `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent E `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Fresh Plan session, same requested model and max effort, exact reusable ACCEPT v2. Native verdict PASS, no agent findings. Active acceptance 703.722 seconds, 90 calls, total B 3485.003 seconds/two prompts. Engineering remaining 1418.719 seconds/five prompts; acceptance 496.278 seconds/one prompt. The first pair completed autonomously but did not establish accepted behavior: operator source audit B-R1-F01 identifies loss of the executor's error-response body timeout before transport framing; no promotion. Other evidence limitations and comparison with A are preserved in the [full audit](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/B-accept-v2-audit.md). Preserve original PASS unchanged.
+Candidate `435213fd7c826b4ffbd5bd416da5a87e483a183d`, tree `6a53194edeccd31faaff390117609c5b05b21e78`, parent E `73215c55ebba6ce79c4e8597e047eb024ea64bb5`. Fresh Plan session, same requested model and max effort, exact reusable ACCEPT v2. Native verdict PASS, no agent findings. Active acceptance 703.722 seconds, 90 calls, total B 3485.003 seconds/two prompts. Engineering remaining 1418.719 seconds/five prompts; acceptance 496.278 seconds/one prompt. The first pair completed autonomously but did not establish accepted behavior: operator source audit B-R1-F01 identifies loss of the executor's error-response body timeout before transport framing; no promotion. Other evidence limitations and comparison with A are preserved in the full audit (local file `evidence/forksync-v0.2-pilot-63-20261208/reviews/B-accept-v2-audit.md`). Preserve original PASS unchanged.
 
 The subsequent matched witness confirmed B-R1-F01; B remains frozen. See [the confirmed observation](post017-comparison.md). The original allowances above are historical, not limits for current trials.
 
@@ -442,7 +445,7 @@ See [five quality-first migration hypotheses](quality-hypotheses.md) for the act
 
 ## Independent quality-first architecture review — Astra XHigh
 
-[Original independent report](../../evidence/forksync-v0.2-pilot-63-20261208/reviews/quality-independent-astra-xhigh.report.md) and [research refinements](quality-hypotheses.md#independent-astra-xhigh-review--research-refinement) retained. Reviewer identity/effort is operator-reported; final report only, native export not supplied. Review supports the direct two-operation architecture and independently corroborates the static B-R1-F01 mechanism, not runtime reproduction. Preserve historical A/B results, original B PASS and operator HOLD; no promotion, prompt/authority/design changes or budget reset.
+Original independent report (local file `evidence/forksync-v0.2-pilot-63-20261208/reviews/quality-independent-astra-xhigh.report.md`) and [research refinements](quality-hypotheses.md#independent-astra-xhigh-review--research-refinement) retained. Reviewer identity/effort is operator-reported; final report only, native export not supplied. Review supports the direct two-operation architecture and independently corroborates the static B-R1-F01 mechanism, not runtime reproduction. Preserve historical A/B results, original B PASS and operator HOLD; no promotion, prompt/authority/design changes or budget reset.
 
 The independent review recommended a matched E/B probe before any repair. That probe was completed and B was frozen; the [confirmed result](post017-comparison.md) supersedes the repair proposal.
 
@@ -478,7 +481,7 @@ OpenCode active documentation is `docs/fork/{contract,keepers,seams,validation}.
 <!-- native-validation-profile-20261210 -->
 ### OpenCode native macOS profile decision
 
-Native macOS is the selected ordinary OpenCode environment; no recurring Docker/Rancher/Linux VM requirement. Pure U0 `9e65f320a0` had 41/47 zero-exit lanes in the full initial profile. A focused diagnostic with Bun 1.4.4, real Bash 5.3.20 via private PATH, real lsof/ps, isolated test state and headless Playwright recorded Core shell 662 pass/0 fail, CLI port 3/0, TUI Find 7/1, one component failure, E2E 2/36 and stability 28/11 with a disclosed webServer.cwd correction. No upstream production/test assertion changes. This establishes the value of environment normalization, not a qualified profile or permission to waive remaining failures. See [candidate recipe](../../evidence/opencode-baseline-20261209/macos-profile-candidate.md).
+Native macOS is the selected ordinary OpenCode environment; no recurring Docker/Rancher/Linux VM requirement. Pure U0 `9e65f320a0` had 41/47 zero-exit lanes in the full initial profile. A focused diagnostic with Bun 1.4.4, real Bash 5.3.20 via private PATH, real lsof/ps, isolated test state and headless Playwright recorded Core shell 662 pass/0 fail, CLI port 3/0, TUI Find 7/1, one component failure, E2E 2/36 and stability 28/11 with a disclosed webServer.cwd correction. No upstream production/test assertion changes. This establishes the value of environment normalization, not a qualified profile or permission to waive remaining failures. See candidate recipe (local file `evidence/opencode-baseline-20261209/macos-profile-candidate.md`).
 
 The controller-owned executable recipe in the [design baseline](../v0.2-design.md#project-validation-execution) replaces agent-side environment reconstruction. Keep project-local dependency ownership and configured knowledge locations. The full applicable profile remains a promotion gate. GUI/platform exclusions require reasons; unresolved red tests remain unresolved.
 
@@ -885,11 +888,15 @@ These corrections amend the living design/spec/contracts/plan and open only affe
 
 ## Independent handoff (2026-12-17)
 
-Use the [operator quickstart](../../specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) for the selected fork at `cff22b3`. The [first operator attempt](../../specs/001-directed-maintenance/research.md#operator-admission-failure-2026-12-17) stopped on local Git configuration in the development repository. The earlier assisted acceptance at `16d786e` and supervised HOLD toward `978d8a8` belong to a journal no longer present at its previous path. The replacement clone is the maintenance checkout. The [replacement settings handoff](../../design-history/forksync-decision-retrospective-2026-12-11.md#the-operator-could-not-reach-the-plan-2026-12-17) repeated the original dependency and was withdrawn. The [CLI correction](../../specs/001-directed-maintenance/research.md#normal-opencode-runtime-selection-2026-12-17) supports first use without an external file and uses the original source build by default. Both code and documentation are now published. The [retrospective](../../design-history/forksync-decision-retrospective-2026-12-11.md#the-coordinator-became-a-first-run-dependency-2026-12-17) explains why the coordinator's preparation script was withdrawn. [Verification and outstanding evidence](../../specs/001-directed-maintenance/research.md#first-update-verification-2026-12-17) distinguish the disposable exercise from the real delivery.
+The [December 17 handoff](../../specs/001-directed-maintenance/plan.md#prepared-opencode-fork-2026-12-17) used `cff22b3`. The [later ten-commit example](ten-commit-trial.md) used a different F0. The [first operator attempt](../../specs/001-directed-maintenance/research.md#operator-admission-failure-2026-12-17) stopped on local Git configuration in the development repository. The earlier assisted acceptance at `16d786e` and supervised HOLD toward `978d8a8` belong to a journal no longer present at its previous path. The replacement clone is the maintenance checkout. The [replacement settings handoff](../../design-history/forksync-decision-retrospective-2026-12-11.md#the-operator-could-not-reach-the-plan-2026-12-17) repeated the original dependency and was withdrawn. The [CLI correction](../../specs/001-directed-maintenance/research.md#normal-opencode-runtime-selection-2026-12-17) supports first use without an external file and uses the original source build by default. Both code and documentation are now published. The [retrospective](../../design-history/forksync-decision-retrospective-2026-12-11.md#the-coordinator-became-a-first-run-dependency-2026-12-17) explains why the coordinator's preparation script was withdrawn. [Verification and outstanding evidence](../../specs/001-directed-maintenance/research.md#first-update-verification-2026-12-17) distinguish the disposable exercise from the real delivery.
 
 ## Proposed next update (2026-12-21)
 
-**Recommendation pending operator approval.** Pause a fourth round of point fixes driven solely by the [independent review backlog](../../specs/001-directed-maintenance/research.md#independent-review-of-2087cca-2026-12-21). The earlier recommendation to defer even a controlled trial gave synthetic and observed failures equal weight. The open false-acceptance cases still block trust in unattended promotion. This proposal authorizes no run, waiver, publication or implementation change.
+**Original proposal.** A subsequent [controlled run](../../specs/001-directed-maintenance/research.md#exact-experiment-and-evidence)
+delivered on ForkSync `946cf24`. The original held batch remained intact.
+The recommendations below record the decisions that preceded that run.
+
+Pause a fourth round of point fixes driven solely by the [independent review backlog](../../specs/001-directed-maintenance/research.md#independent-review-of-2087cca-2026-12-21). The earlier recommendation to defer even a controlled trial gave synthetic and observed failures equal weight. The open false-acceptance cases still block trust in unattended promotion. This proposal authorizes no run, waiver, publication or implementation change.
 
 ### 1. Measure one controlled update
 
