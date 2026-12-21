@@ -83,6 +83,9 @@ def main():
     commands = [] if profile.get("stop_before_lanes") or profile.get("omit_commands") else [command]
     if profile.get("command_patch") and commands:
         commands[0].update(profile["command_patch"])
+    if profile.get("setup_commands"):
+        commands = [dict(command, id=label, kind="setup", argv=argv, log=f"logs/{label}.log")
+                    for label, argv in profile["setup_commands"]]
     receipt = dict(status="NATIVE_PROFILE_RESULTS_COLLECTED", pending=["unit"] if profile.get("stop_before_lanes") else [],
                    source=source, exit=exit_code, tools={}, exclusions=[],
                    baseline_exclusions=[], invalidated_exclusions=[],
@@ -92,7 +95,9 @@ def main():
     output = Path(os.environ["FIXTURE_PROFILE"]).parent / f"{head}.zip"
     with zipfile.ZipFile(output, "w") as archive:
         if not profile.get("omit_log_member"):
-            archive.writestr("logs/unit.log", log_bytes + b"corrupt" if profile.get("corrupt_command_log") else log_bytes)
+            logs = [record["log"] for record in commands] if profile.get("setup_commands") else ["logs/unit.log"]
+            for log in logs:
+                archive.writestr(log, log_bytes + b"corrupt" if profile.get("corrupt_command_log") else log_bytes)
         for name, value in (("receipt", receipt), ("commands", commands)):
             if name not in profile.get("omit_members", []):
                 archive.writestr(f"{name}.json", json.dumps(value))

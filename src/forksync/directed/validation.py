@@ -40,6 +40,43 @@ def _members(archive):
     return members
 
 
+def _paired_stop(receipt, commands, members, trace):
+    """Account for every launch, including setup commands outside the pending plan."""
+    pending = receipt.get("pending")
+    error = receipt.get("error")
+    if (receipt.get("status") != "HOLD" or receipt.get("interrupted")
+            or receipt.get("all_selected_commands_green") or not isinstance(pending, list)
+            or not isinstance(error, str) or not error.strip() or error.splitlines() != [error]):
+        return False
+
+    labels = [command["id"] for command in commands] + pending
+    if (not all(isinstance(label, str) and label and label.splitlines() == [label] for label in labels)
+            or len(set(labels)) != len(labels)):
+        return False
+    logs = {command["log"] for command in commands}
+    if len(logs) != len(commands):
+        return False
+    if receipt.get("stability_server") is not None:
+        if "logs/stability-server.log" in logs:
+            return False
+        logs.add("logs/stability-server.log")
+    if logs != {name for name in members if name.startswith("logs/")}:
+        return False
+
+    lines = []
+    for command in commands:
+        if (type(command.get("test_ok")) is not bool or type(command.get("ok")) is not bool
+                or command.get("interrupted")):
+            return False
+        label = command["id"]
+        lines.extend([f"[{label}] starting",
+                      f"[{label}] exit={command['exit']} test_ok={command['test_ok']} ok={command['ok']}"])
+    # The diagnostic is opaque. Bind it to the same trace without allowing
+    # another launch to hide in a multiline label or error.
+    lines.append("HOLD: " + error)
+    return trace == ("\n".join(lines) + "\n").encode()
+
+
 def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, historical=False, launch_trace=None):
     """Check one native receipt archive's operational completion and cleanup.
 
@@ -135,43 +172,15 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
             elif log_member in members or "app-stability" in seen:
                 gaps.append("stability-server launch has no completed cleanup record")
                 stability_clean = False
-            # Pending lanes may never have started. Only recognize guards that
-            # run between commands in the disposable checkout. A generation
-            # check may rewrite tracked output and fail *after* child cleanup.
-            # Neither the guard message nor pending alone proves that boundary.
-            stopped_before_launch = False
-            if (launch_trace is not None and records_clean and stability is None
-                    and receipt.get("status") == "HOLD" and code == exit_code == 1
-                    and gaps == ["native execution is not affirmatively complete"]
-                    and isinstance(pending, list) and pending and all(isinstance(x, str) and x for x in pending)
-                    and len(set(pending)) == len(pending) and not seen.intersection(pending)
-                    and all(not any(ch in label for ch in "\r\n") for label in (*seen, *pending))
-                    and {name for name in members if name.startswith("logs/")} == {c["log"] for c in commands}):
-                last = commands[-1]
-                inventory_stop = (
-                    receipt.get("error") == "Baseline exclusion selector no longer matches: " + pending[0]
-                    and last["id"] == pending[0] + "-inventory" and last["argv"][-1] == "--list"
-                    and last["exit"] == 0 and last.get("ok") is True)
-                source_stop = (
-                    receipt.get("error") == "Native command changed tracked source: " + last["id"]
-                    and last["exit"] != 0 and last.get("test_ok") is False and last.get("ok") is False
-                    and len({c["log"] for c in commands}) == len(commands)
-                    and all(c["log"].startswith("logs/") and type(c.get("test_ok")) is bool
-                            and type(c.get("ok")) is bool for c in commands))
-                lines = []
-                for command in commands:
-                    label = command["id"]
-                    lines.extend([f"[{label}] starting",
-                                  f"[{label}] exit={command['exit']} test_ok={command.get('test_ok')} ok={command.get('ok')}"])
-                if inventory_stop or source_stop:
-                    lines.append("HOLD: " + receipt["error"])
-                    stopped_before_launch = launch_trace == ("\n".join(lines) + "\n").encode()
-            result["cleanup_verified"] = bool(
-                records_clean and stability_clean and (stopped_before_launch if launch_trace is not None else pending == [])
-                and receipt.get("source") == {"head": commit, "tree": tree}
-                and recipe_matches
-                and type(code) is int and code >= 0
-                and (exit_code is None or code == exit_code))
+            evidence_intact = (records_clean and stability_clean and recipe_matches
+                               and receipt.get("source") == {"head": commit, "tree": tree}
+                               and type(code) is int and code >= 0 and (exit_code is None or code == exit_code))
+            # The original receipt never infers cleanup from pending work.
+            # Only reconciliation also has the controller's retained launch trace.
+            if evidence_intact:
+                result["cleanup_verified"] = (pending == [] if launch_trace is None else
+                                              type(exit_code) is int and exit_code > 0
+                                              and _paired_stop(receipt, commands, members, launch_trace))
             result["execution_complete"] = bool(complete_claim and not gaps)
     except (BadZipFile, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         gaps.append(f"incomplete native inventory: {exc}")
@@ -262,24 +271,27 @@ def interrupted_validation_cleanup(intent, receipt):
         return None
 
 
-def reconcile_validation_stop(controller, intent, receipt):
+def reconcile_validation_stop(controller, effect, receipt):
     """Prove cleanup only. The original incomplete run remains ineligible."""
-    if (receipt["execution_complete"] or receipt["exit_code"] != 1 or not receipt["archive"]
-            or receipt["gaps"] != ["native execution is not affirmatively complete",
-                                  "native lane or outer process cleanup has not been established"]
-            or receipt["process"] != intent.get("process") or not receipt["process"]
-            or not group_gone(receipt["process"]["pgid"])):
+    intent = effect["intent"]
+    observation = intent.get("validation_observation") or {}
+    process = intent.get("process") or {}
+    groups = observation.get("lane_groups")
+    if (receipt["execution_complete"] or not receipt["archive"]
+            or type(observation.get("exit_code")) is not int or observation["exit_code"] <= 0
+            or observation.get("error") or observation.get("archive_error")
+            or observation.get("child_gone") is not True or observation.get("workspace_after_clean") is not True
+            or observation.get("workspace_after_sha256") != identity(intent["before"])
+            or observation.get("git_after") != intent["git_before"]
+            or process.get("pid") != process.get("pgid") or not isinstance(groups, list)
+            or not all(type(pid) is int and pid > 1 and group_gone(pid) for pid in [process.get("pgid"), *groups])):
         return False
+    if receipt_from_observation(controller, effect) != receipt:
+        hold("DIRECTED_VALIDATION_STALE", "stopped receipt differs from retained execution observation")
     evidence = extract_archive(read_evidence(receipt["archive"]), receipt["candidate_commit"],
                                receipt["candidate_tree"], receipt["recipe_sha256"], exit_code=receipt["exit_code"],
                                launch_trace=read_evidence(receipt["stderr"]))
-    if not evidence["cleanup_verified"]:
-        return False
-    controller.require_quiet()
-    if (controller.repository.observe().snapshot() != intent["before"]
-            or controller.git_identity() != intent["git_before"]):
-        hold("DIRECTED_VALIDATION_DRIFT", "candidate changed after the incomplete validation")
-    return True
+    return evidence["cleanup_verified"]
 
 
 def applicable_references(authority):

@@ -530,7 +530,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(len(fixture.native.calls), 1)
             self.assertEqual(fixture.destination(), fixture.f0)
 
-    def interrupted_generation(self, f, path="feature.txt"):
+    def recorded_launch(self, f):
         """Real launch receipts around ScriptedNative, with no supervisor shutdown."""
         from pathlib import Path
         from forksync.directed.state import canonical, write_once
@@ -549,6 +549,52 @@ class RecoveryTests(unittest.TestCase):
             current.store.amend_intent(effect, dict(effect["intent"], runtime=record))
             return client, record
 
+        return patch.object(native, "start_client", side_effect=launch)
+
+    def test_completed_turns_survive_runtime_exit_and_reboot_after_validation_stop(self):
+        from pathlib import Path
+        from forksync.directed.state import DirectedStore, canonical, write_once
+
+        with DirectedFixture(conflict=False) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            error = "Unexpected project prerequisite"
+            f.write_profile(receipt_patch=dict(status="HOLD", error=error, exit=2, pending=["later"],
+                                               all_selected_commands_green=False), actual_exit=2,
+                            trace="[unit] starting\n[unit] exit=0 test_ok=True ok=True\nHOLD: " + error)
+            f.native.steps.extend([implement, readiness])
+            with self.recorded_launch(f), patch.object(controller, "reconcile_validation_stop", return_value=False):
+                code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"))
+            old = f.batch()["details"]["runtime"]
+            f.stop_process(f.native_processes[old["pid"]])
+            stopped = Path(old["launch_directory"]) / "stopped.json"
+            write_once(stopped, canonical(dict(status="unreconciled", exit_code=143,
+                                               launch_sha256=old["launch_sha256"])).encode())
+            with patch.object(native, "mac_boot", return_value=dict(boot_time=time.time() - 300)):
+                code, unresolved = f.command("resume")
+            self.assertEqual((code, unresolved["blocker"]["code"]), (3, "DIRECTED_RUNTIME_UNRECONCILED"))
+            self.assertEqual(unresolved["pending_effect"], held["pending_effect"])
+            self.assertEqual(len(f.native.calls), 2)
+
+            def repair(state):
+                self.assertEqual(state["latest_validation"]["exit_code"], 2)
+                self.assertEqual(state["budget"]["validation_runs"], 1)
+                f.write_profile()
+                return implement(state, changes={"feature.txt": b"repaired"})
+
+            f.native.steps.extend([repair, readiness, review])
+            with patch.object(native, "mac_boot", return_value=dict(boot_time=time.time() + 10, boot_session="next")):
+                code, result = f.command("resume")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(len(f.native.calls), 5)
+            self.assertEqual(result["consumption"]["validation_runs"], 2)
+            with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                original = journal.effect(held["last_validation"]["receipt_id"])
+                self.assertEqual(original["observed"]["exit_code"], 2)
+                self.assertEqual(original["observed"]["runtime_reboot"]["exit_code"], 143)
+                self.assertIn(old, journal.batch()["details"]["runtime_history"])
+
+    def interrupted_generation(self, f, path="feature.txt"):
         f.config["runtime"]["limits"]["wait_seconds"] = None
         f.write_config()
         self.assertEqual(f.command("init")[0], 1)
@@ -558,7 +604,7 @@ class RecoveryTests(unittest.TestCase):
             f.native.calls[0]["time"] = {"created": int(time.time() * 1000)}
 
         f.native.after_post = acknowledge
-        with patch.object(native, "start_client", side_effect=launch), patch.object(
+        with self.recorded_launch(f), patch.object(
                 native, "observe_directed", side_effect=native.Hold("lost", code="LOST", stage="fixture")):
             code, held = f.command("run")
         self.assertEqual(code, 3, held)

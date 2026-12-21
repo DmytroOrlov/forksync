@@ -1966,12 +1966,27 @@ class Controller:
                 and (pending["intent"].get("validation_observation") or {}).get("error") == "validation interrupted"):
             self.recover_interrupted_validation(pending, receipt, confirm_reboot=confirm_reboot)
             return
+        if not receipt["execution_complete"] and reconcile_validation_stop(self, pending, receipt):
+            observed = dict(receipt=self.details["validation_ref"], exit_code=receipt["exit_code"],
+                            execution_complete=False, cleanup_trace=receipt["stderr"], writers_reconciled=True)
+            try:
+                self.require_quiet()
+            except Hold as exc:
+                if not resuming or exc.code != "DIRECTED_RUNTIME_UNRECONCILED":
+                    raise
+                observed["runtime_reboot"] = native.reboot_evidence(self, pending, self.details["runtime"])
+            intent = pending["intent"]
+            if (self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]):
+                hold("DIRECTED_VALIDATION_DRIFT", "candidate changed after the incomplete validation")
+            # Commit cleanup, any retired runtime generation and the repair
+            # handoff together. The original qualification stays incomplete.
+            if "runtime_reboot" in observed:
+                self.details.setdefault("runtime_history", []).append(self.details["runtime"])
+                self.details["runtime"] = None
+            self.complete(pending, "implement", observed)
+            self.progress("validation stopped between commands, cleanup verified, returning to IMPLEMENT")
+            return
         if not receipt["writers_reconciled"]:
-            if reconcile_validation_stop(self, pending["intent"], receipt):
-                self.progress("validation stopped between commands, cleanup verified, returning to IMPLEMENT")
-                self.complete(pending, "implement", dict(receipt=self.details["validation_ref"], exit_code=1,
-                              execution_complete=False, cleanup_trace=receipt["stderr"], writers_reconciled=True))
-                return
             hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "validation writer or process exit remains unresolved")
         if not receipt["execution_complete"]:
             self.details["deferred_hold"] = dict(

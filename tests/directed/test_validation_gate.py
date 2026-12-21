@@ -383,6 +383,47 @@ class ValidationGateTests(unittest.TestCase):
                 self.assertFalse(original["observed"]["execution_complete"])
                 self.assertEqual(original["observed"]["receipt"], original["intent"]["validation_receipt"])
 
+    def test_setup_stop_after_checkout_returns_to_repair_without_replaying_work(self):
+        from tests.support.directed_fixture import implement
+        from forksync.directed.state import unique_json
+
+        with DirectedFixture(conflict=False) as f:
+            commands = [("git-init", ["git", "init"]), ("git-fetch", ["git", "fetch"]),
+                        ("git-checkout", ["git", "checkout"])]
+            error = "Reviewed entrypoint changed: package.json"
+            trace = "".join(f"[{label}] starting\n[{label}] exit=0 test_ok=True ok=True\n"
+                            for label, _ in commands) + "HOLD: " + error
+            f.write_profile(setup_commands=commands, trace=trace, actual_exit=1,
+                            receipt_patch=dict(status="HOLD", exit=1, error=error,
+                                               pending=["unit"], all_selected_commands_green=False))
+
+            def repair(state):
+                prior = state["latest_validation"]
+                self.assertEqual(state["budget"]["validation_runs"], 1)
+                self.assertEqual(prior["exit_code"], 1)
+                self.assertFalse(prior["execution_complete"])
+                self.assertEqual(Path(prior["stderr_ref"]).read_text(), trace + "\n")
+                with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                    effect = journal.effect(prior["receipt_id"])
+                self.assertEqual(effect["status"], "completed")
+                self.assertTrue(effect["observed"]["writers_reconciled"])
+                self.assertFalse(effect["observed"]["execution_complete"])
+                original = unique_json(read_evidence(effect["intent"]["validation_receipt"]))
+                self.assertFalse(original["writers_reconciled"])
+                self.assertEqual(read_evidence(original["archive"]), Path(prior["raw_receipt_ref"]).read_bytes())
+                self.assertEqual(f.destination(), f.f0)
+                f.write_profile()
+                return implement(state, changes={"feature.txt": b"repaired"})
+
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([implement, readiness, repair, readiness, review])
+            code, result = f.command("run")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(result["consumption"]["validation_runs"], 2)
+            self.assertTrue(result["last_validation"]["execution_complete"])
+            self.assertEqual([turn["purpose"] for turn in f.batch()["details"]["turns"]],
+                             ["implement", "readiness", "implement", "readiness", "final"])
+
     def test_inventory_stop_requires_exact_cleanup_and_returns_only_to_engineering(self):
         from tests.support.directed_fixture import implement
 
@@ -433,16 +474,16 @@ class ValidationGateTests(unittest.TestCase):
 
         message = "Native command changed tracked source: generated"
         stopped = "[generated] starting\n[generated] exit=1 test_ok=False ok=False\nHOLD: "
-        for problem in (None, "unpaired", "other_lane", "overlap", "cleanup", "bad_log", "live", "unchanged"):
+        for problem in (None, "unpaired", "trace_mismatch", "overlap", "cleanup", "bad_log", "live", "drift", "unchanged"):
             with self.subTest(problem=problem), DirectedFixture(conflict=False, skip=True) as f:
-                error = message if problem != "other_lane" else message + "-other"
+                error = message if problem != "trace_mismatch" else message + "-other"
                 f.write_profile(
                     command_patch=dict(id="generated", exit=1, test_ok=False, ok=False,
                                        cleanup_errors=["writer"] if problem == "cleanup" else []),
                     receipt_patch=dict(status="HOLD", exit=1, error=error, all_selected_commands_green=False,
                                        pending=["generated" if problem == "overlap" else "later"]),
                     actual_exit=1, corrupt_command_log=problem == "bad_log",
-                    trace=("[later] starting\n" if problem == "unpaired" else "") + stopped + error)
+                    trace=("[later] starting\n" if problem == "unpaired" else "") + stopped + message)
                 self.assertEqual(f.command("init")[0], 1)
                 f.native.steps.append(readiness)
                 with patch.object(controller, "reconcile_validation_stop", return_value=False):
@@ -461,6 +502,8 @@ class ValidationGateTests(unittest.TestCase):
                     return implement(state, changes={} if problem == "unchanged" else {"feature.txt": b"regenerated"})
 
                 f.native.steps.extend([repair, readiness, review])
+                if problem == "drift":
+                    f.repository.git("config", "branch.main.remote", "changed")
                 if problem == "live":
                     with patch("forksync.directed.validation.group_gone", return_value=False):
                         code, result = f.command("resume")
@@ -481,6 +524,8 @@ class ValidationGateTests(unittest.TestCase):
                     self.assertEqual(code, 3, result)
                     self.assertEqual(result["pending_effect"], held["pending_effect"])
                     self.assertEqual(result["last_validation"], prior)
+                    if problem == "drift":
+                        self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_DRIFT")
                     self.assertEqual(f.destination(), f.f0)
                     self.assertEqual(len(f.native.calls), 1)
 

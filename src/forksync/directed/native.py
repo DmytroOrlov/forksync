@@ -682,7 +682,7 @@ def mac_boot():
 
 
 def reboot_evidence(controller, effect, record):
-    """Legacy readiness has no boot UUID. Require a local launch and acknowledged pre-boot dispatch."""
+    """Bind a verified local boot to the exact runtime generation and pending effect."""
     try:
         boot = mac_boot()
         directory = Path(record["launch_directory"])
@@ -705,17 +705,32 @@ def reboot_evidence(controller, effect, record):
                 or not record["owner_uid"] == ready.st_uid == database.st_uid == os.getuid()):
             hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "old readiness does not match the local batch launch")
         intent = effect["intent"]
-        ack = intent["acknowledgement"]
-        # Native message timestamps are Unix milliseconds, libproc and journal use seconds.
-        dispatch = ack["time"]["created"] / 1000
         if not (0 < database.st_birthtime <= launch["created_at"] <= started["launch_requested"]
-                <= float(record["process_start"]) <= ready.st_birthtime <= launch["completed_at"]
-                <= intent["started_at"] <= effect["created_at"] <= dispatch + .001
-                and dispatch + 2 < boot["boot_time"]):
-            hold("DIRECTED_BOOT_UNKNOWN", "no verified boot after the retained launch and dispatch")
-        if (any(os.path.lexists(directory / name) for name in ("pre-stop.json", "stop.json", "stopped.json"))
+                <= float(record["process_start"]) <= ready.st_birthtime <= launch["completed_at"]):
+            hold("DIRECTED_BOOT_UNKNOWN", "cannot establish the retained launch chronology")
+        if (any(os.path.lexists(directory / name) for name in ("pre-stop.json", "stop.json"))
                 or record["pid"] <= 1 or not _gone(record["pid"])):
             hold("DIRECTED_RUNTIME_UNRECONCILED", "old PID, process group or shutdown evidence conflicts with reboot")
+        stopped = directory / "stopped.json"
+        if effect["kind"] == "validation":
+            # The supervisor observed an unsolicited exit after both turns
+            # finished. Only a later boot proves that detached writers are gone.
+            outcome = unique_json(protected_bytes(stopped))
+            exit_code = outcome.get("exit_code")
+            if (type(exit_code) is not int or outcome != dict(status="unreconciled", exit_code=exit_code,
+                                                              launch_sha256=record["launch_sha256"])
+                    or not launch["completed_at"] <= effect["created_at"] <= intent["validation_observation"]["created_at"]
+                    <= stopped.stat().st_birthtime < boot["boot_time"] - 2):
+                hold("DIRECTED_RUNTIME_UNRECONCILED", "runtime exit does not match the pre-boot validation")
+            return dict(boot, ready_sha256=identity(record), stopped_sha256=identity(outcome), exit_code=exit_code)
+
+        # Native message timestamps are Unix milliseconds, libproc and journal use seconds.
+        dispatch = intent["acknowledgement"]["time"]["created"] / 1000
+        if not (launch["completed_at"] <= intent["started_at"] <= effect["created_at"] <= dispatch + .001
+                and dispatch + 2 < boot["boot_time"]):
+            hold("DIRECTED_BOOT_UNKNOWN", "no verified boot after the retained launch and dispatch")
+        if os.path.lexists(stopped):
+            hold("DIRECTED_RUNTIME_UNRECONCILED", "shutdown evidence conflicts with prompt reboot recovery")
         return dict(boot, owner_confirmed=True, ready_sha256=identity(record), dispatch=dispatch)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, subprocess.TimeoutExpired):
         hold("DIRECTED_BOOT_UNKNOWN", "local launch, dispatch or kernel evidence unavailable")

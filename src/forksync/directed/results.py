@@ -531,7 +531,7 @@ def build_invocation(controller, role, turn_id, binding):
         coverage_guidance += (
             "The last full native profile stopped before mandatory execution completed. Writer cleanup was "
             "reconciled separately. Read latest_validation stderr_ref and raw_receipt_ref, including the "
-            "inventory error and all nonzero command exits. Correct only fork integration or recipe drift, verify "
+            "reported error and actual command exits. Correct only fork integration or recipe drift, verify "
             "the affected lanes and selection with focused commands, and preserve all required assertions. "
             "Do not expand exclusions or repeat the full profile. Readiness requires a repaired candidate.\n"
         )
