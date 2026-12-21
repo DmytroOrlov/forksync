@@ -195,9 +195,16 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
             # The original receipt never infers cleanup from pending work.
             # Only reconciliation also has the controller's retained launch trace.
             if evidence_intact:
-                result["cleanup_verified"] = (pending == [] if launch_trace is None else
-                                              type(exit_code) is int and exit_code > 0
-                                              and _paired_stop(receipt, commands, members, launch_trace))
+                if launch_trace is None:
+                    result["cleanup_verified"] = pending == []
+                elif type(exit_code) is int and exit_code > 0:
+                    # A timed-out lane can leave a complete inventory without
+                    # a between-command HOLD. Its timeout remains an execution gap.
+                    lane_timeout = (complete_claim and not receipt.get("interrupted")
+                                    and not receipt.get("all_selected_commands_green")
+                                    and not any(command.get("interrupted") for command in commands)
+                                    and any(command.get("timeout") is True for command in commands))
+                    result["cleanup_verified"] = lane_timeout or _paired_stop(receipt, commands, members, launch_trace)
             result["execution_complete"] = bool(complete_claim and not gaps)
     except (BadZipFile, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
         gaps.append(f"incomplete native inventory: {exc}")

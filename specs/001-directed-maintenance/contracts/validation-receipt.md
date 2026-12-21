@@ -46,17 +46,21 @@ deadline instead interrupts the recipe mid-record, check the actual nonzero exit
 the bound private workspace and process groups using the interruption recovery
 checks. Missing proof keeps the effect pending. Commit verified cleanup and the
 handoff to IMPLEMENT together, leaving the incomplete receipt and consumed run
-in place. Only an operator interruption can restart the same approved invocation.
-A timeout requires a repaired candidate, remaining budget, applicable readiness,
-complete validation and independent final ACCEPT.
+in place. For both fresh and recovered timeouts, proceed automatically when
+the repair turn and another validation run fit the remaining budgets. Only an
+operator interruption can restart the same approved invocation. A timeout
+requires a repaired candidate, applicable readiness, complete validation and
+independent final ACCEPT.
 
 Record the full and non-remote refs hashes from one Git listing. Compare the
 full identity through the write. A subsequent tracking update can be ignored
 only after positive writer release, with an exact non-remote digest, local
 configuration and workspace. For prompts the quiescent terminal snapshot must
 match the full admission identity. For validation the retained exit and native
-cleanup evidence must establish release. A legacy full hash keeps its original
-meaning. Tests exercise pushes to a disposable local remote across recovery
+cleanup evidence must establish release. After waiting for quiescence, recheck
+the workspace and Git identity before closing a stopped validation or admitting
+repair or restart. A legacy full hash must still match exactly.
+Tests exercise pushes to a disposable local remote across recovery
 and reject changes during writes, changes to tags or configuration, and
 missing release evidence.
 

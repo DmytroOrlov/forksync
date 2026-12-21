@@ -1204,6 +1204,11 @@ class Controller:
         native.verify_profile(self.config)
         if pending is None or pending["kind"] != "prompt":
             if pending is None:
+                # A repair of incomplete execution needs another full run.
+                # Check after closing the old effect, including on resume.
+                prior = self.details.get("last_validation")
+                if role == "implement" and prior and not prior["execution_complete"]:
+                    self.budget("validation_runs")
                 self.budget("turns")
                 self.check_disk()
             self.check_stop()
@@ -1845,7 +1850,7 @@ class Controller:
         return recipe
 
     def recover_stopped_validation(self, pending, receipt, *, confirm_reboot=False):
-        """Reconcile stopped writers, never the incomplete qualification."""
+        """Return timeout cleanup for repair. Only interruption can restart qualification."""
         intent = pending["intent"]
         observation = intent.get("validation_observation") or {}
         process = intent.get("process") or {}
@@ -1868,17 +1873,15 @@ class Controller:
             if not proof:
                 hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "cannot establish cleanup of the stopped validation scope")
             cleanup = dict(interrupted_cleanup=proof)
+        if timed_out:
+            return cleanup
         self.require_quiet()
         candidate = self.details["final_candidate"]
         workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+        check_validation_identity(workspace.snapshot() != intent["before"], intent["git_before"],
+                                  git_identity(self.repository), "After interruption cleanup", released=True)
         observed = dict(receipt=intent["validation_receipt"], exit_code=receipt["exit_code"],
                         execution_complete=False, writers_reconciled=True, **cleanup)
-        if timed_out:
-            # A timeout consumes the run. Keep its incomplete receipt current so
-            # the ordinary repair gate refuses readiness on the unchanged tree.
-            self.complete(pending, "implement", observed)
-            self.progress("Validation timed out | cleanup verified, returning to IMPLEMENT")
-            return
         review = self.details["turns"][-1]
         if review["turn_id"] != intent["readiness_turn_id"]:
             hold("DIRECTED_REVIEW_STALE", "interrupted validation belongs to another readiness review")
@@ -2002,7 +2005,7 @@ class Controller:
             hold("DIRECTED_VALIDATION_STALE", "receipt belongs to a different effect")
         intent = pending["intent"]
         observation = intent.get("validation_observation") or {}
-        stopped = recovered_cleanup or (not receipt["execution_complete"] and reconcile_validation_stop(pending, receipt))
+        stopped = not receipt["execution_complete"] and reconcile_validation_stop(pending, receipt)
         if observation:
             # Full identity through the write. Only positive cleanup evidence
             # permits a later change confined to remote-tracking refs.
@@ -2013,24 +2016,27 @@ class Controller:
                                       git_identity(self.repository), "After validation observation",
                                       released=receipt["writers_reconciled"] or stopped)
         error = observation.get("error")
+        cleanup = None
         if (confirm_reboot or (error == "validation timed out" and not stopped and not receipt["writers_reconciled"])
                 or (resuming and not self.interrupted() and self.review_before_validation
                     and error == "validation interrupted")):
-            self.recover_stopped_validation(pending, receipt, confirm_reboot=confirm_reboot)
-            return
-        if stopped:
+            cleanup = self.recover_stopped_validation(pending, receipt, confirm_reboot=confirm_reboot)
+            if cleanup is None:
+                return
+        elif stopped or (error == "validation timed out" and receipt["writers_reconciled"]):
+            cleanup = (dict(cleanup_archive=receipt["archive"]) if recovered_cleanup or receipt["writers_reconciled"]
+                       else dict(cleanup_trace=receipt["stderr"]))
+        if cleanup:
             observed = dict(receipt=self.details["validation_ref"], exit_code=receipt["exit_code"],
-                            execution_complete=False, writers_reconciled=True)
-            if recovered_cleanup:
-                observed["cleanup_archive"] = receipt["archive"]
-            else:
-                observed["cleanup_trace"] = receipt["stderr"]
+                            execution_complete=False, writers_reconciled=True, **cleanup)
             try:
                 self.require_quiet()
             except Hold as exc:
                 if not resuming or exc.code != "DIRECTED_RUNTIME_UNRECONCILED":
                     raise
                 observed["runtime_reboot"] = native.reboot_evidence(self, pending, self.details["runtime"])
+            check_validation_identity(self.repository.observe().snapshot() != intent["before"], intent["git_before"],
+                                      git_identity(self.repository), "After validation cleanup", released=True)
             # Commit cleanup, any retired runtime generation and the repair
             # handoff together. The original qualification stays incomplete.
             if "runtime_reboot" in observed:
