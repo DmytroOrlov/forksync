@@ -6,11 +6,24 @@ import shlex
 import unittest
 
 from forksync.directed.cli import _print_hold_diagnostics
+from forksync.directed.gitsteps import git_matches
 from forksync.directed.validation import _paired_stop, check_validation_identity
 from forksync.outcomes import Hold
 
 
 class StopDiagnosticsTests(unittest.TestCase):
+    def test_only_new_released_snapshots_distinguish_tracking_drift(self):
+        old = dict(refs_sha256="all", local_config_sha256="config")
+        before = dict(old, non_remote_refs_sha256="local")
+        pushed = dict(before, refs_sha256="new")
+        self.assertTrue(git_matches(old, before))
+        self.assertFalse(git_matches(old, pushed, released=True))
+        self.assertFalse(git_matches(before, pushed))
+        self.assertTrue(git_matches(before, pushed, released=True))
+        for changed in (old, dict(pushed, non_remote_refs_sha256="other"),
+                        dict(pushed, local_config_sha256="other"), dict(pushed, unknown="value")):
+            self.assertFalse(git_matches(before, changed, released=True))
+
     def test_lifecycle_evidence_is_independent_of_informational_lines(self):
         command = dict(id="setup", log="logs/setup.log", exit=0, test_ok=True, ok=True)
         receipt = dict(status="HOLD", pending=["later"], error="Prerequisite missing\nMore detail")

@@ -371,7 +371,7 @@ def build_invocation(controller, role, turn_id, binding):
                  evidence_manifest_sha256=manifest_hash, candidate_knowledge=details.get("candidate_knowledge"),
                  budget={**details["consumption"], **config["limits"]},
                  execution_boundaries="Use the authorized checkout and exact frozen project inputs.",
-                 validation_environment=f"Run the frozen argv from {config['checkout']}.",
+                 validation_environment=f"Use validation_recipe with focused arguments from {config['checkout']}.",
                  boundaries={"protected_paths": controller.protected_paths, "git_mutations": "forbidden", "live_services": "forbidden"})
     state["allow_inherited_preexisting"] = bool(config["validation"]["policy"]["allow_inherited_preexisting"] or approval)
     if approval:
@@ -391,8 +391,10 @@ def build_invocation(controller, role, turn_id, binding):
         state["remaining_obligations"] = prior["remaining_obligations"] if prior else []
     if "f0_qualification" in authority:
         state["f0_qualification"] = authority["f0_qualification"]
+    if approval or "f0_qualification" in authority:
+        references_allowed = "E or F0" if approval else "F0"
         state["boundaries"]["git_mutations"] = (
-            "forbidden in the maintained checkout; an independent disposable F0 comparison is allowed only when materially necessary")
+            f"forbidden in the maintained checkout. Only necessary disposable {references_allowed} comparison setup is allowed.")
     if receipt:
         evidence = {}
         for source, key, suffix in (("archive", "raw_receipt_ref", "zip"),
@@ -407,6 +409,8 @@ def build_invocation(controller, role, turn_id, binding):
             key: receipt[key] for key in ("receipt_id", "candidate_commit", "candidate_tree",
                                           "exit_code", "execution_complete", "writers_reconciled")
         } | evidence
+        if receipt.get("gaps"):
+            state["latest_validation"]["gaps"] = receipt["gaps"]
     if controller.recipe_evolution:
         original = authority["recipe"]
         state["original_recipe"] = dict(original, path=save("original-recipe.py", read_evidence(
@@ -421,7 +425,6 @@ def build_invocation(controller, role, turn_id, binding):
             argv = [*original["argv"][:-1], path]
             state["validation_recipe"] = dict(path=path, argv_prefix=argv, command=shlex.join(argv),
                                              environment=config["validation"]["environment"])
-            state["validation_environment"] = f"Run the current working recipe from {config['checkout']}."
         if receipt:
             for key in ("recipe_sha256", "recipe_metadata_sha256", "argv"):
                 state["latest_validation"][key] = receipt[key]
@@ -432,179 +435,135 @@ def build_invocation(controller, role, turn_id, binding):
     body = read_evidence(authority["instructions"][role]).decode()
     result_schema = IMPLEMENT if role == "implement" else ACCEPT
     schema = canonical(result_schema)
-    qualifier = "authorized" if controller.recipe_evolution else "frozen"
     coverage_guidance = (
-        "batch-state.json links optional git_evidence. Look beyond the candidate diff when behavior moves "
-        "or gains consumers. Check claimed exceptions against frozen authority and independent sources. "
-        "New wording alone cannot date or authorize a constraint.\n"
-        "Treat upstream E as the baseline. Migrate only the fork delta. Reuse applicable documentation and "
-        "receipts. Preserve each comparable upstream test's outcome and coverage. Check changes in either "
-        "direction for a fork contribution. Never debug, fix or request fixes for upstream defects or flakes. "
-        "If such a failure still blocks acceptance under frozen policy, HOLD with the evidence.\n"
-        f"Use the {qualifier} validation_recipe argv_prefix and environment for dependency preparation, "
-        "installation and focused checks. Do not invoke a raw installer that can mutate Git configuration "
-        "through lifecycle scripts. Preserve actual command exits. Never change repository refs or config.\n"
-    )
-    coverage_guidance += (
-        "Full native profile runs (recipe with no arguments) belong to the controller, not to either agent. "
-        "Do not start a duplicate full profile or launch shell jobs in the background. Use only proportionate "
-        "foreground focused commands; wait for their real exit and cleanup before your terminal result. "
-        "If evidence is missing, report actionable findings/readiness or HOLD using the required result schema; "
-        "never end with an interim status promising a future verdict.\n"
+        "Migrate only the fork delta onto E. Use git_evidence as an optional guide to moved behavior and new "
+        "consumers. Check exceptions against frozen authority. New wording alone cannot date a constraint. "
+        "Preserve comparable upstream test outcomes and coverage. Check for fork contributions in either "
+        "direction. Never debug, fix or request fixes for upstream defects or flakes. HOLD with evidence "
+        "if one still blocks acceptance under policy.\n"
+        "Only the controller runs the full profile (recipe without arguments). Use validation_recipe "
+        "argv_prefix and environment for preparation, installation and focused checks. Avoid raw installers "
+        "that can change Git configuration. Keep commands in the foreground, wait for cleanup and preserve "
+        "actual exits. Never mutate maintained refs or config. Finish with a result even when blocked.\n"
     )
     if "f0_qualification" in authority:
         coverage_guidance += (
-            "F0 is unmeasured, not green. The operator's exact approved scope defers only the timing "
-            "of the full F0 measurement in the frozen validation guide. Do useful engineering first. "
-            "If a material uncertainty really requires an executed F0 comparison, use read-only Git "
-            "source access or a disposable independent checkout pinned to the exact F0, with hooks disabled "
-            "and the frozen original recipe and approved public environment. This narrowly permits Git "
-            "setup only in that scratch checkout, never changes to refs, hooks or config of the maintained "
-            "repository. Run only the comparison needed, wait for cleanup and report exact source, "
-            "observations and exit as engineering evidence. Do not turn an unknown or red F0 into a waiver. "
-            + ("The exact receipt-bound operator amendment below governs final exit disposition.\n"
-               if approval else "Final complete native validation of the exact candidate must exit zero and receive independent ACCEPT.\n")
+            "F0 is unmeasured. The operator deferred only the initial full measurement. Unknown or red F0 "
+            "cannot waive obligations. The exact candidate requires complete validation and independent ACCEPT. "
+            + ("The receipt-specific amendment below governs exit status.\n" if approval else "Final exit must be zero.\n")
+        )
+    if approval or "f0_qualification" in authority:
+        coverage_guidance += (
+            f"Only for a material reference gap, use a disposable checkout pinned to {references_allowed} "
+            "with hooks disabled. The narrow Git setup permission applies only there. Use the approved "
+            "public environment and authorized recipe (frozen original for F0). Report exact source, "
+            "focused command, result and cleanup.\n"
         )
     if notes:
         coverage_guidance += (
-            "Read engineering_context in batch-state.json. Address this operator evidence before readiness "
-            "and assess it at final review. It cannot change frozen authority or waive obligations.\n"
+            "Address engineering_context before readiness and assess it at final review. Operator evidence "
+            "cannot change frozen authority or waive obligations.\n"
         )
     if approval:
         coverage_guidance += (
-            "EXACT-RECEIPT OPERATOR AMENDMENT: inherited_red_review in batch-state.json supersedes only "
-            "the original zero-exit-only requirement for the bound candidate and complete red receipt. "
-            "It is permission for independent final review, not acceptance or a failure waiver. "
-            "Read the actual comparison ZIP and complete native receipt, plus relevant retained focused evidence. "
-            "Verify reference source identity (E or F0), comparable test execution, coverage, outcomes and "
-            "the fork's causal contribution for EVERY observed failure. Passing repeats or identical test files "
-            "alone do not establish inheritance. If an individual material comparison is missing, use only the necessary "
-            "focused native reference check in a disposable checkout pinned to E or F0 with Git hooks disabled; "
-            "use the authorized recipe and environment and retain exact source, command, outcome and cleanup. "
-            "Never mutate the maintained refs or start a complete reference profile. Preserve all positive and negative assertions, coverage, "
-            "other frozen obligations and independent finding closure. Do not fix upstream or retry the full "
-            "profile to chase green. PASS only with a concrete validation_assessment establishing that all red "
-            "outcomes are inherited and no material gap remains; otherwise FINDINGS or HOLD. "
-            "Use the actual nonzero receipt, never describe it as green.\n"
+            "The inherited_red_review amendment supersedes only the zero-exit requirement for this exact "
+            "candidate and complete red receipt. Independent ACCEPT must check the comparison ZIP, receipt "
+            "and relevant focused evidence against E or F0 for every failure. Verify source, comparable "
+            "execution, coverage and causality. A passing repeat or identical file alone proves no inheritance. "
+            "Preserve the nonzero result and all other obligations. No full retry to chase green.\n"
         )
     if controller.recipe_evolution:
         coverage_guidance += (
-            "The original_recipe is protected F0 evidence. Preserve frozen behavior, assertions, exclusion scope, "
-            "environment and permissions. Historical recipe hashes do not establish equivalence or excuse red. "
-            "Never substitute F0 for missing or invalid candidate source. "
+            "original_recipe is protected F0 evidence. Preserve behavior, assertions, exclusions, environment "
+            "and permissions. Historical hashes cannot prove equivalence or replace missing candidate source. "
         )
         coverage_guidance += (
-            "Adapt validation_recipe at its working path for native project changes. Restore a valid regular "
-            "file there before use. Its working bytes may change during this turn.\n"
+            "Adapt the working validation_recipe only where needed for native changes. Ensure it is a valid "
+            "regular file before use. Its working bytes may change during this turn.\n"
             if role == "implement" else
-            "Inspect the exact prepared validation_recipe. Use its argv only with focused native arguments. Compare its source_copy to "
-            "original_recipe.path and assess changed procedures, dependencies, assertions, exclusions and "
-            "execution conditions against frozen obligations and each reference's applicability.\n"
-        )
-    if (role == "implement" and receipt and receipt["execution_complete"] and receipt["exit_code"] != 0
-            and controller.repair_red_validation()):
-        coverage_guidance += (
-            "The last complete final native profile is red. Read the retained validation evidence first. "
-            "Identify the failed check. Fix only a proven fork defect without weakening assertions or exclusions. "
-            "Do not retry just to get a pass on a known upstream flake. Never invent a code edit. "
-            "For a demonstrated intermittent failure, justify any retry with a changed premise and a successful "
-            "run of the affected native lane. Preserve actual outcomes and explain the failed "
-            "observation and new evidence in the normal ready_for_acceptance summary. Only a green complete "
-            "controller receipt permits independent final ACCEPT. Never run the entire profile yourself. "
-        )
-        if controller.approved_validation_retry():
-            coverage_guidance += (
-                "The operator authorized one additional full qualification on this exact red candidate "
-                "based on new engineering context. Assess the changed premise and record a new successful "
-                "focused native check. The independent readiness gate, full green receipt and final ACCEPT "
-                "remain mandatory. The permission applies only to this red receipt.\n"
-            )
-        elif details["current_checkpoint"]["tree"] in details.get("same_tree_validation_retries", {}):
-            coverage_guidance += (
-                "The unchanged-tree retry has already been used. Fix a proven fork regression or HOLD.\n"
-            )
-        else:
-            coverage_guidance += (
-                "One controller revalidation of this same tree is available after new successful focused evidence.\n"
-            )
-    if role == "implement" and receipt and not receipt["execution_complete"]:
-        coverage_guidance += (
-            "The last full native profile stopped before mandatory execution completed. Writer cleanup was "
-            "reconciled separately. Read latest_validation stderr_ref and raw_receipt_ref, including the "
-            "reported error and actual command exits. Correct only fork integration or recipe drift, verify "
-            "the affected lanes and selection with focused commands, and preserve all required assertions. "
-            "Do not expand exclusions or repeat the full profile. Readiness requires a repaired candidate.\n"
+            "Compare validation_recipe.source_copy with original_recipe.path. Assess the exact prepared "
+            "procedure, dependencies, execution conditions and reference applicability.\n"
         )
     if role == "implement":
-        coverage_guidance += (
-            "findings_addressed contains ONLY exact IDs from open_findings; use [] when there are none. "
-            "Do not put descriptions of fixes there. When ready_for_acceptance, remaining_obligations and "
-            "blockers must be []. Controller validation and independent ACCEPT are not outstanding IMPLEMENT "
-            "work. Separate release work outside the approved scope is not an IMPLEMENT obligation. "
-            "If the previous implementation was incomplete "
-            "only because of its terminal result envelope, inspect the retained checkpoint and report, "
-            "reuse sufficient checks and valid work, and correct the envelope without repeating the task.\n"
-        )
-    if controller.review_before_validation and role == "implement":
-        coverage_guidance += (
-            "For a partial slice use continue and name concrete remaining_obligations. The controller "
-            "preserves your checkpoint and continues IMPLEMENT without a whole-update review or full run. "
-            "Read remaining_obligations and previous_implementation on continuation. Use ready_for_acceptance "
-            "only when the entire selected update is ready for independent source and evidence review. "
-            "Finish known repairs and decisive focused checks first. A readiness PASS is required before "
-            "the controller may spend a full run.\n"
-        )
-    if purpose == "readiness":
-        coverage_guidance += (
-            "Review the complete shaped update before full validation. PASS here authorizes only the next "
-            "controller run. The pending full profile is expected, never report its absence as a gap. "
-            "Resolve every verified blocking ID in resolved_finding_ids. For an evidence-only gap use the "
-            "local finding ID in missing_evidence. Reuse earlier work on followup. Never accept or promote "
-            "on a readiness verdict. Do not copy review_scope into the JSON result.\n"
-        )
-        if details.get("validation_retry"):
+        if receipt and not receipt["execution_complete"]:
             coverage_guidance += (
-                "Review validation_retry against latest_validation and the exact focused commands in history. "
-                "Require a successful check of the affected behavior and a material reason to repeat. Explain "
-                "both in validation_assessment for PASS. Reject unrelated output or masked failures. "
-                "Use the retry witness's admission_checkpoint and actual test output, not a pass quoted "
-                "from an older candidate or a pipeline's successful shell exit.\n"
+                "Validation stopped incomplete. Cleanup was reconciled. Inspect latest_validation gaps, "
+                "stderr_ref and available raw_receipt_ref for the cause and actual exits. Repair only proven "
+                "fork or recipe defects and check affected lanes and selection. Readiness requires a changed "
+                "candidate. HOLD if no repair is justified.\n"
             )
-    if role == "accept" and purpose != "readiness":
+        elif receipt and receipt["exit_code"] != 0 and controller.repair_red_validation():
+            coverage_guidance += (
+                "Read the complete red latest_validation first. Identify the failed check. Fix only a proven "
+                "fork defect. Do not invent edits or chase a passing repeat of an upstream flake. "
+            )
+            extra = controller.approved_validation_retry()
+            if not extra and details["current_checkpoint"]["tree"] in details.get("same_tree_validation_retries", {}):
+                coverage_guidance += "The unchanged-tree retry is spent. Repair a proven fork defect or HOLD.\n"
+            else:
+                coverage_guidance += (
+                    "The operator authorized one extra qualification on this candidate based on new context. "
+                    if extra else "One same-tree retry is available. "
+                )
+                coverage_guidance += (
+                    "For a retry, explain the failure, changed premise and a new successful focused run of "
+                    "the affected lane in the ready_for_acceptance summary. Independent review must assess "
+                    "the evidence. A complete green controller receipt is still required.\n"
+                )
         if controller.review_before_validation:
             coverage_guidance += (
-                "Read readiness_review and latest_validation. Reuse the independent semantic review, "
-                "checking its continued applicability. Focus on the actual receipt, the frozen validation "
-                "guide, changed evidence and explicit closure of verified findings. Reopen source review "
-                "only where new information warrants it. Give the final verdict on the whole candidate.\n"
+                "For a partial slice use continue with concrete remaining_obligations and no blockers. "
+                "Resume from previous_implementation. Finish the whole update and decisive focused checks "
+                "before requesting independent readiness review.\n"
             )
         coverage_guidance += (
-            "Assess the actual native validation evidence and applicable reference receipts. "
-            "Account for every observed failure and material missing or changed coverage. "
-            "Do not infer equivalence from matching names, counts or historically red lanes. "
-            "For a nonzero final PASS, validation_assessment must explain the observed "
-            "failures against applicable executed reference evidence, why frozen policy "
-            "permits them, and why required behavior remains established. "
-            "Report unresolved mandatory evidence instead of PASS. The controller binds the entire review_scope "
-            "from batch-state to this invocation and its manifest; do not copy or shorten it into the JSON result. "
-            "Do not treat isolated green repeats or unchanged file identities alone as permission for new red. "
-            "If history contains an incomplete prior ACCEPT on the same candidate and validation receipt, "
-            "read previous_review and reuse its sufficient semantic work. Correct the result envelope without "
-            "repeating the investigation or the full validation. Preserve actionable findings and unresolved "
-            "required evidence; reread the complete frozen scope, including any decisive-witness requirement. "
-            "Limit findings to fork defects and required evidence gaps that fork engineering can resolve. "
-            "A previously claimed closure is not sufficient if its required witness is missing.\n"
+            "For ready_for_acceptance, address every blocking finding and leave remaining_obligations and "
+            "blockers empty. Controller validation, independent ACCEPT and out-of-scope releases are not "
+            "IMPLEMENT obligations. For hold, give concrete blockers.\n"
         )
+    else:
+        coverage_guidance += (
+            "The controller binds review_scope. Do not copy it into JSON. Resolve verified blocking findings "
+            "explicitly. For a finding requiring only additional evidence, put its local ID in missing_evidence.\n"
+        )
+        if purpose == "readiness":
+            coverage_guidance += (
+                "Review the whole shaped update. The pending full profile is expected. PASS authorizes "
+                "only that run and cannot promote.\n"
+            )
+            if details.get("validation_retry"):
+                coverage_guidance += (
+                    "Check validation_retry against latest_validation, the witness admission_checkpoint "
+                    "and actual output. PASS requires validation_assessment explaining the affected behavior, "
+                    "successful focused check and material reason to repeat. Reject masked failures.\n"
+                )
+        else:
+            coverage_guidance += (
+                "Give a final verdict on the whole candidate. Reuse applicable readiness work and assess "
+                "latest_validation against the frozen guide and applicable references. Account for every "
+                "failure and material coverage change. Names, counts and historical failures alone cannot "
+                "establish equivalence. A nonzero PASS requires validation_assessment explaining each failure "
+                "against executed reference evidence, policy permission and preservation of required behavior. "
+                "Missing mandatory evidence prevents PASS. Limit findings to actionable fork defects or "
+                "required evidence gaps.\n"
+            )
+    last_turn = next((turn for turn in reversed(details["turns"]) if turn["role"] == role), None)
+    if last_turn and last_turn["status"] == "incomplete":
+        previous_report = "previous_implementation" if role == "implement" else "previous_review"
+        coverage_guidance += (
+            f"If only the result envelope failed, inspect {previous_report} and the current checkpoint. "
+            "Reuse sufficient evidence where premises still hold. Correct the envelope and preserve "
+            "unresolved obligations.\n"
+        )
+    field = "findings_addressed" if role == "implement" else "resolved_finding_ids"
     if refs:
-        field = "findings_addressed" if role == "implement" else "resolved_finding_ids"
-        # Longer inventories already live in the locator. Keep the footer bounded.
         choices = f"Current short IDs: {canonical(list(refs))}. " if len(refs) <= 32 else ""
         coverage_guidance += (
-            f"For {field}, copy open_findings[].ref from this batch-state only. "
-            f"{choices}Select each applicable ID once. "
-            "Full open_findings[].id is also valid. Never reuse a previous turn's short IDs. "
-            "New findings and missing_evidence keep review-local IDs.\n"
+            f"For {field}, use open_findings[].ref from this dispatch or the exact full id. "
+            f"{choices}Select each applicable finding once. Never reuse earlier short IDs.\n"
         )
+    else:
+        coverage_guidance += f"No open findings. Use [] for {field}.\n"
     text = (f"{body}\n## Controller invocation\nBatch: {batch['batch_id']}  Role: {role}  Purpose: {purpose}\n"
             f"{candidate_name}\nBatch state: {LOCATOR}\n"
             f"{coverage_guidance}"

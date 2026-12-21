@@ -14,6 +14,37 @@ class InjectedCrash(RuntimeError):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_push_after_terminal_release_preserves_attributed_implementation(self):
+        with DirectedFixture() as f:
+            remote = f.root / "backup.git"
+            f.repository.git("init", "--bare", str(remote))
+            f.repository.git("remote", "add", "origin", str(remote))
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"saved\n"}),
+                                   readiness, review])
+            with patch.object(f.native, "export_session", side_effect=OSError("export interrupted")):
+                code, held = f.command("run")
+            self.assertEqual(code, 3, held)
+            self.assertEqual(held["pending_effect"]["kind"], "prompt")
+            self.assertEqual(held["blocker"]["release"]["work"], "stopped")
+            f.repository.git("push", "origin", held["work_branch"])
+            code, done = f.command("resume")
+            self.assertEqual(code, 0, done.get("blocker"))
+            self.assertEqual(len(f.native.calls), 3)
+            self.assertEqual(f.repository.text("show", "HEAD:feature.txt"), "saved")
+
+    def test_remote_ref_change_by_active_writer_is_still_refused(self):
+        with DirectedFixture(conflict=False) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            def change(state):
+                f.repository.git("update-ref", "refs/remotes/origin/other", f.endpoint)
+                return implement(state)
+            f.native.steps.append(change)
+            code, result = f.command("run")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_GIT_CHANGED"))
+            self.assertEqual(f.destination(), f.f0)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+
     def test_admitted_terminal_turn_can_be_reconciled_after_deadline(self):
         from forksync.directed.state import DirectedStore
         from forksync.store import RepositoryLock

@@ -34,7 +34,8 @@ def main():
             lane.terminate()
             code = lane.wait(timeout=3)
             marker.with_suffix(".exit").write_text(json.dumps([code, time.monotonic()]))
-            return 130
+            if not profile.get("archive_on_stop"):
+                return 130
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
     source = dict(head=head, tree=tree)

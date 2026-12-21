@@ -151,6 +151,7 @@ and follow [stop and check release](#stop-and-check-release).
 | `GIT_ASSIGNMENT_EMPTY` after an evidence-only retry proposal, no pending effect, work stopped | Update ForkSync and resume the same batch without touching the index or inventing an edit. A [known older observation defect](research.md#ac31884-resumed-stat-only-hold-2026-12-19) can be reconciled from the exact completed turn and clean candidate; independent readiness and actual green validation are still required. Other empty assignments retain their normal HOLD behavior. |
 | Pending prompt or recorded stop | Preserve the original session and Git identity. [Reconcile that effect](#stop-and-check-release) before launching more work. Never resend the prompt manually. |
 | Recipe stopped between commands | ForkSync returns the original evidence to IMPLEMENT after verifying cleanup. For an older HOLD, resume the same batch with the checkout, refs and local Git configuration intact. A repaired candidate still needs independent readiness, full validation and final ACCEPT. |
+| Validation timed out | Check the recorded exit, gaps, logs and release. Keep the checkout exclusive while cleanup is unknown. Resume the same batch to check a pending timeout after the writers stop. The run stays charged and incomplete. IMPLEMENT must justify a repair before another full run. If the limit itself is inadequate, the frozen budget still applies. |
 | Interrupted validation | Resume after release to reconcile the original evidence. If the actual child exit was lost, preserve the logs and investigate. A ZIP alone cannot establish that exit. If an interrupted validation retained its nonzero child exit, ordinary resume checks the original groups and isolated temporary work scope for live writers. Stop only confirmed remaining validation processes and retry resume; no host reboot is required when local cleanup is established. A verified reboot is an optional fallback (`--confirm-reboot`), not a prerequisite. Restart the exact independently approved qualification. No new migration or acceptance of incomplete coverage. |
 | `DIRECTED_VALIDATION_DRIFT` | Read the changed component in the blocker: workspace, refs, or local Git configuration. A clean worktree does not establish unchanged refs or configuration. Preserve the journal and checkout; inspect the retained evidence and reverse only independently verified unintended changes. Hashes alone cannot identify or reconstruct the original entries. Do not fetch, push, change tracking configuration, or start replacement work while the effect remains unresolved. |
 | `DIRECTED_DISK_LOW` or `DIRECTED_DISK_UNKNOWN` | Inspect [disk headroom](contracts/cli.md#local-disk-headroom) for both locations. They may share a volume. Free only confirmed unused space or restore access, then retry the blocked command. |
@@ -194,6 +195,12 @@ there does not propagate to that repository's GitHub remote. Check the
 recipient separately before any authorized publication. ForkSync itself
 delivers locally. Setting upstream tracking can change Git refs and local
 configuration, so leave them alone while an effect is unresolved.
+
+If you already pushed after verified writer release, ordinary resume can
+distinguish a change confined to `refs/remotes/` in new observations. Local
+configuration changes (including those made by `push -u`), tags, local
+branches and retained refs remain protected. Older observations contain
+only the full refs digest and still require an exact match.
 
 ### If there is no plan
 

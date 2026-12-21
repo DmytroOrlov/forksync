@@ -23,6 +23,7 @@ from zipfile import BadZipFile, ZipFile
 
 from ..outcomes import ForksyncError
 from ..runtime.native import observe_process, observe_process_family
+from .gitsteps import git_identity, git_matches
 from .progress import recipe_notice
 from .state import digest, hold, identity, protected_bytes, read_evidence, unique_json
 
@@ -147,12 +148,18 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
                 if command.get("source") != receipt.get("source"):
                     gaps.append(f"{lane}: command source differs from the receipt")
                     records_clean = False
+                # The recipe can time out a lane, reap it by signal and finish
+                # the inventory. That exit and explicit cleanup prove release
+                # but can never count as completed validation.
+                timed_out = command.get("timeout") is True
+                if timed_out:
+                    gaps.append(f"{lane}: native command timed out")
                 if (not isinstance(command.get("argv"), list) or not command["argv"]
                         or not all(isinstance(arg, str) for arg in command["argv"])
                         or not isinstance(command.get("cwd"), str) or not command["cwd"].startswith("/")
                         or not isinstance(command.get("environment"), dict)
-                        or type(command.get("exit")) is not int or command["exit"] < 0
-                        or command.get("timeout") or command.get("error")):
+                        or type(command.get("exit")) is not int or (command["exit"] < 0 and not timed_out)
+                        or (command.get("timeout") and not timed_out) or command.get("error")):
                     gaps.append(f"{lane}: command execution is incomplete or malformed")
                     records_clean = False
                 selection = command.get("selection")
@@ -281,7 +288,7 @@ def interrupted_validation_cleanup(intent, receipt):
         return None
 
 
-def reconcile_validation_stop(controller, effect, receipt):
+def reconcile_validation_stop(effect, receipt):
     """Prove cleanup only. The original incomplete run remains ineligible."""
     intent = effect["intent"]
     observation = intent.get("validation_observation") or {}
@@ -289,15 +296,13 @@ def reconcile_validation_stop(controller, effect, receipt):
     groups = observation.get("lane_groups")
     if (receipt["execution_complete"] or not receipt["archive"]
             or type(observation.get("exit_code")) is not int or observation["exit_code"] <= 0
-            or observation.get("error") or observation.get("archive_error")
+            or observation.get("error") not in (None, "validation timed out") or observation.get("archive_error")
             or observation.get("child_gone") is not True or observation.get("workspace_after_clean") is not True
             or observation.get("workspace_after_sha256") != identity(intent["before"])
             or observation.get("git_after") != intent["git_before"]
             or process.get("pid") != process.get("pgid") or not isinstance(groups, list)
             or not all(type(pid) is int and pid > 1 and group_gone(pid) for pid in [process.get("pgid"), *groups])):
         return False
-    if receipt_from_observation(controller, effect) != receipt:
-        hold("DIRECTED_VALIDATION_STALE", "stopped receipt differs from retained execution observation")
     evidence = extract_archive(read_evidence(receipt["archive"]), receipt["candidate_commit"],
                                receipt["candidate_tree"], receipt["recipe_sha256"], exit_code=receipt["exit_code"],
                                launch_trace=read_evidence(receipt["stderr"]))
@@ -348,11 +353,12 @@ def read_emitted_archive(path):
         os.close(directory)
 
 
-def check_validation_identity(workspace_changed, expected_git, actual_git, context):
-    if not workspace_changed and expected_git == actual_git:
+def check_validation_identity(workspace_changed, expected_git, actual_git, context, *, released=False):
+    git_changed = not git_matches(expected_git, actual_git, released=released)
+    if not workspace_changed and not git_changed:
         return
     changed = ["workspace"] if workspace_changed else []
-    if expected_git != actual_git:
+    if git_changed:
         differences = []
         if isinstance(expected_git, dict) and isinstance(actual_git, dict):
             for key, label in (("refs_sha256", "Git refs"), ("local_config_sha256", "local Git configuration")):
@@ -370,7 +376,7 @@ def execute_recipe(controller, effect, interrupted, timeout):
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     before = repository.observe()
     check_validation_identity(before.snapshot() != intent["before"], intent["git_before"],
-                              controller.git_identity(), "Before validation")
+                              git_identity(repository), "Before validation")
     recipe = controller.validation_binding(intent)
     started = time.monotonic()
     code = None
@@ -469,7 +475,7 @@ def execute_recipe(controller, effect, interrupted, timeout):
                        archive=archive, archive_error=archive_error,
                        workspace_before_sha256=identity(before.snapshot()),
                        workspace_after_sha256=identity(after.snapshot()), workspace_after_clean=after.clean,
-                       git_after=controller.git_identity(), created_at=time.time(),
+                       git_after=git_identity(repository), created_at=time.time(),
                        active_seconds=time.monotonic() - started)
     store.amend_intent(effect, dict(effect["intent"], validation_observation=observation))
     return receipt_from_observation(controller, effect)
@@ -483,8 +489,6 @@ def receipt_from_observation(controller, effect):
     if (observation["process"] != intent.get("process")
             or observation["workspace_before_sha256"] != identity(intent["before"])):
         hold("DIRECTED_VALIDATION_STALE", "retained execution observation differs from its invocation")
-    check_validation_identity(identity(controller.repository.observe().snapshot()) != observation["workspace_after_sha256"],
-                              observation["git_after"], controller.git_identity(), "After validation observation")
     # Check all retained evidence before it can be linked to the completed
     # effect. No current path emitted on stdout is opened again on resume.
     read_evidence(observation["stdout"])

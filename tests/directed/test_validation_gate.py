@@ -12,6 +12,125 @@ ASSESSMENT = ("Observed failures match the applicable executed reference evidenc
 
 
 class ValidationGateTests(unittest.TestCase):
+    def test_controller_timeout_reconciles_cleanup_without_restarting_qualification(self):
+        import signal
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from tests.support.directed_fixture import implement
+
+        with DirectedFixture(conflict=False, skip=True) as f, TemporaryDirectory() as private:
+            marker = f.root / "lane"
+            f.config["validation"]["timeout_seconds"] = 1
+            f.config["limits"]["max_validation_runs"] = 2
+            f.write_config()
+            f.write_profile(slow_lane=str(marker), archive_on_stop=True, actual_exit=1,
+                            command_patch=dict(cwd=private + "/repo", environment=dict(HOME=private + "/home"),
+                                               exit=-signal.SIGTERM, log=None),
+                            receipt_patch=dict(status="HOLD", error="", exit=1, pending=["unit"],
+                                               all_selected_commands_green=False))
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(readiness)
+            run = subprocess.run
+
+            def inventory(argv, **kwargs):
+                if argv[0] == "/bin/ps":
+                    return subprocess.CompletedProcess(argv, 0, b"1 1 unrelated\n", b"")
+                if argv[0] == "/usr/sbin/lsof":
+                    return subprocess.CompletedProcess(argv, 0, b"p1\nn/other\n", b"")
+                return run(argv, **kwargs)
+
+            with patch.object(controller, "interrupted_validation_cleanup", return_value=None):
+                code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"))
+            receipt = held["last_validation"]
+            self.assertIn("validation timed out", receipt["gaps"])
+            self.assertEqual(receipt["observed_lane_groups"], [int(marker.read_text())])
+            self.assertFalse(receipt["writers_reconciled"])
+            self.assertFalse(receipt["execution_complete"])
+            self.assertEqual(receipt["exit_code"], 1)
+
+            def unchanged(state):
+                self.assertIn("validation timed out", state["latest_validation"]["gaps"])
+                return implement(state)
+
+            f.native.steps.append(unchanged)
+            with (patch.object(subprocess, "run", side_effect=inventory),
+                  patch.object(controller, "execute_recipe", side_effect=AssertionError("repeated timeout"))):
+                code, stopped = f.command("resume")
+            self.assertEqual((code, stopped["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+            self.assertIsNone(stopped["pending_effect"])
+            self.assertEqual(stopped["blocker"]["release"]["work"], "stopped")
+            self.assertEqual(stopped["consumption"]["validation_runs"], 1)
+            self.assertEqual(stopped["last_validation"], receipt)
+            self.assertEqual(f.destination(), f.f0)
+            with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                effect = journal.effect(receipt["receipt_id"])
+                self.assertTrue(effect["observed"]["writers_reconciled"])
+                self.assertFalse(effect["observed"]["execution_complete"])
+                self.assertEqual(effect["observed"]["receipt"], effect["intent"]["validation_receipt"])
+            f.write_profile()
+            f.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"repair"}),
+                                   readiness, review])
+            code, done = f.command("resume")
+            self.assertEqual(code, 0, done.get("blocker"))
+            self.assertEqual(done["consumption"]["validation_runs"], 2)
+            self.assertNotEqual(done["last_validation"]["candidate_tree"], receipt["candidate_tree"])
+            self.assertEqual([turn["purpose"] for turn in f.batch()["details"]["turns"]],
+                             ["readiness", "implement", "implement", "readiness", "final"])
+
+    def test_native_timeout_with_cleanup_is_incomplete_and_charged(self):
+        from tests.support.directed_fixture import implement
+
+        with DirectedFixture(conflict=False, skip=True) as f:
+            f.config["limits"]["max_validation_runs"] = 1
+            f.write_config()
+            f.write_profile(command_patch=dict(timeout=True, exit=-15, test_ok=False, ok=False),
+                            receipt_patch=dict(exit=1, all_selected_commands_green=False), actual_exit=1)
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(readiness)
+            code, result = f.command("run")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_VALIDATION_INCOMPLETE"))
+            self.assertIsNone(result["pending_effect"])
+            self.assertEqual(result["blocker"]["release"]["work"], "stopped")
+            self.assertEqual(result["operation"], "implement")
+            self.assertFalse(result["last_validation"]["execution_complete"])
+            self.assertIn("timed out", str(result["last_validation"]["gaps"]))
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            f.native.steps.extend([lambda state: implement(state, changes={"feature.txt": b"repair"}), readiness])
+            with patch.object(controller, "execute_recipe", side_effect=AssertionError("budget bypassed")):
+                code, held = f.command("resume")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_BUDGET_EXHAUSTED"))
+            self.assertEqual(held["consumption"]["validation_runs"], 1)
+            self.assertEqual(f.destination(), f.f0)
+
+    def test_linked_lane_timeout_keeps_the_original_incomplete_receipt(self):
+        from tests.support.directed_fixture import implement
+
+        with DirectedFixture(conflict=False, skip=True) as f:
+            f.write_profile(command_patch=dict(timeout=True, exit=-15, test_ok=False, ok=False),
+                            receipt_patch=dict(exit=1, all_selected_commands_green=False), actual_exit=1)
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([readiness, implement])
+            legacy = dict(exit_code=1, execution_complete=False, cleanup_verified=False,
+                          gaps=["unit: command execution is incomplete or malformed"])
+            with patch.object(validation, "extract_archive", return_value=legacy):
+                code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"))
+            receipt = held["last_validation"]
+            with patch.object(controller, "execute_recipe", side_effect=AssertionError("repeated timeout")):
+                code, result = f.command("resume")
+            self.assertEqual((code, result["blocker"]["code"]), (3, "DIRECTED_NO_PROGRESS"))
+            self.assertEqual(result["last_validation"], receipt)
+            self.assertFalse(receipt["writers_reconciled"])
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertIsNone(result["pending_effect"])
+            with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                observed = journal.effect(receipt["receipt_id"])["observed"]
+                self.assertEqual(observed["cleanup_archive"], receipt["archive"])
+                self.assertTrue(observed["writers_reconciled"])
+                self.assertFalse(observed["execution_complete"])
+            self.assertEqual(f.destination(), f.f0)
+
     def test_admission_still_requires_valid_complete_f0(self):
         import json
         from pathlib import Path
@@ -265,6 +384,53 @@ class ValidationGateTests(unittest.TestCase):
                 if prior_ref:
                     self.assertEqual(f.batch()["details"]["validation_ref"], prior_ref[0])
 
+    def test_tracking_change_during_validation_is_not_a_post_release_push(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(readiness)
+            capture = validation.read_emitted_archive
+
+            def change(path):
+                f.repository.git("update-ref", "refs/remotes/origin/other", f.endpoint)
+                return capture(path)
+
+            with patch.object(validation, "read_emitted_archive", side_effect=change):
+                code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_DRIFT"))
+            self.assertFalse(held["last_validation"]["execution_complete"])
+            self.assertEqual(held["pending_effect"]["kind"], "validation")
+            self.assertEqual(f.destination(), f.f0)
+
+    def test_push_after_validation_exit_preserves_proven_result_only(self):
+        with DirectedFixture(conflict=False, skip=True) as f:
+            remote = f.root / "backup.git"
+            f.repository.git("init", "--bare", str(remote))
+            f.repository.git("remote", "add", "origin", str(remote))
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([readiness, review])
+            with patch.object(validation, "receipt_from_observation", side_effect=RuntimeError("crash")):
+                self.assertEqual(f.command("run")[0], 6)
+            with DirectedStore(GitRepository.open(f.repository.path).layout) as journal:
+                pending = journal.pending()
+            f.repository.git("push", "origin", "HEAD:refs/heads/backup")
+            self.assertEqual(f.repository.text("rev-parse", "refs/remotes/origin/backup"),
+                             pending["intent"]["candidate"]["commit"])
+            with patch.object(controller, "execute_recipe", side_effect=AssertionError("duplicate validation")):
+                for change, undo in (
+                    (("update-ref", "refs/tags/extra", f.endpoint), ("update-ref", "-d", "refs/tags/extra")),
+                    (("config", "branch.main.remote", "origin"), ("config", "--unset", "branch.main.remote")),
+                ):
+                    f.repository.git(*change)
+                    code, held = f.command("resume")
+                    self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_DRIFT"))
+                    self.assertEqual(f.destination(), f.f0)
+                    f.repository.git(*undo)
+                code, done = f.command("resume")
+            self.assertEqual(code, 0, done.get("blocker"))
+            self.assertEqual(done["last_validation"]["receipt_id"], pending["effect_id"])
+            self.assertEqual(done["consumption"]["validation_runs"], 1)
+            self.assertEqual(len(f.native.calls), 2)
+
     def test_validation_observation_recovery_holds_for_drift_or_corrupt_evidence(self):
         for problem, blocker in (("workspace", "DIRECTED_VALIDATION_DRIFT"),
                                  ("retained artifact", "DIRECTED_EVIDENCE_CHANGED")):
@@ -504,6 +670,8 @@ class ValidationGateTests(unittest.TestCase):
                 f.native.steps.extend([repair, readiness, review])
                 if problem == "drift":
                     f.repository.git("config", "branch.main.remote", "changed")
+                if problem is None:
+                    f.repository.git("update-ref", "refs/remotes/origin/backup", f.endpoint)
                 if problem == "live":
                     with patch("forksync.directed.validation.group_gone", return_value=False):
                         code, result = f.command("resume")
@@ -533,6 +701,7 @@ class ValidationGateTests(unittest.TestCase):
         for patches in (
             {"receipt_patch": {"pending": ["later"]}},
             {"command_patch": {"cleanup_errors": ["native lane group still active"]}},
+            {"command_patch": {"timeout": True, "exit": -15, "cleanup_errors": ["group still active"]}},
             {"receipt_patch": {"stability_server": {"cleanup_errors": ["server group still active"]}}},
             {"omit_commands": True},
             {"command_patch": {"sha256": "0" * 64}},

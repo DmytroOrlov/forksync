@@ -301,6 +301,8 @@ true"""
                     self.assertIn(phrase, prompt)
                 frozen = fixture.batch()["authority"]["instructions"][turn["role"]]
                 self.assertTrue(prompt.startswith(read_evidence(frozen).decode()))
+                self.assertNotIn("F04", prompt)
+                self.assertIn("Only the controller runs the full profile", prompt)
 
     def test_live_status_is_read_only_and_scoped_to_pending_prompt(self):
         with DirectedFixture() as fixture:

@@ -1462,6 +1462,9 @@ sys.stdin.buffer.read()
 
     def test_valid_f0_zip_recovers_stopped_measurement_without_replay(self):
         with DirectedFixture(conflict=False, skip=True) as f:
+            remote = f.root / "backup.git"
+            f.repository.git("init", "--bare", str(remote))
+            f.repository.git("remote", "add", "origin", str(remote))
             marker = f.root / "lane.pid"
             f.write_profile(slow_lane=str(marker))
             # Use the existing foreground interruption pattern.
@@ -1482,6 +1485,7 @@ sys.stdin.buffer.read()
             self.assertEqual(code, 3, held)
             with store(f) as directed:
                 self.assertTrue(directed.local_get("measurement")["receipt"]["safe_release"])
+            f.repository.git("push", "origin", "main")
             f.write_profile()
             archive = run_recipe_at(f, f.f0)
             archive_path = f.root / "verified-f0.zip"

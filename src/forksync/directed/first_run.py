@@ -22,7 +22,7 @@ from ..runtime.native import observe_process, observe_process_family
 from ..selected_endpoint import verify_endpoint_interval
 from .config import DirectedConfig, _load, tracked_text
 from .disk import describe_disk, require_disk
-from .gitsteps import checked_tip
+from .gitsteps import checked_tip, git_identity, git_matches
 from .progress import recipe_notice
 from .settings import local_settings, propose_opencode
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
@@ -83,12 +83,6 @@ def merge_base_candidates(repository, fork, target):
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base) or repository.object_type(base) != "commit":
             _invalid("DIRECTED_BASE_INVALID", "the common base does not identify an exact commit")
     return bases
-
-
-def _git_identity(repository):
-    refs = repository.run(["for-each-ref", "--format=%(refname) %(objectname) %(symref)"]).stdout
-    config = repository.run(["config", "--local", "--null", "--list"]).stdout
-    return {"refs_sha256": digest(refs), "local_config_sha256": digest(config)}
 
 
 def default_scope(knowledge=None, validation=None):
@@ -453,7 +447,7 @@ def measurement_state(record, repository=None, *, live_lock_owner=None):
                 current = repository.observe()
                 if not current.clean or identity(current.snapshot()) != receipt.get("workspace_after_sha256"):
                     reasons.append("checkout workspace differs from the stopped measurement snapshot")
-                if receipt.get("git_after") != _git_identity(repository):
+                if not git_matches(receipt.get("git_after"), git_identity(repository), released=not reasons):
                     reasons.append("repository refs or local configuration differ from the stopped measurement")
             except (ForksyncError, OSError) as exc:
                 reasons.append(f"workspace identity cannot be verified ({getattr(exc, 'code', type(exc).__name__)})")
@@ -634,7 +628,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
         _invalid("DIRECTED_INPUT_MISSING", f"tracked {RECIPE} could not be prepared from F0: {exc}",
                  "prepare the tracked native recipe at the prepared fork tip")
     before = repository.observe()
-    git_before = _git_identity(repository)
+    git_before = git_identity(repository)
     record = {
         "schema_version": 1,
         "status": "pending",
@@ -717,7 +711,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
         error = str(exc)
     finally:
         after = repository.observe()
-        git_after = _git_identity(repository)
+        git_after = git_identity(repository)
     stdout_data = stdout_path.read_bytes() if stdout_path.exists() else b""
     stderr_data = stderr_path.read_bytes() if stderr_path.exists() else b""
     workspace_preserved = (identity(before.snapshot()) == identity(after.snapshot()) and after.clean)

@@ -5,7 +5,30 @@ from pathlib import Path
 import os
 
 from ..git_engine import decode_path, OperationAuthority
-from .state import hold, identity
+from .state import digest, hold, identity
+
+
+def git_identity(repository):
+    refs = repository.run(["for-each-ref", "--format=%(refname) %(objectname) %(symref)"]).stdout
+    config = repository.run(["config", "--local", "--null", "--list"]).stdout
+    # Both hashes describe the same observation. Keep all local refs, tags,
+    # symbolic targets and ForkSync retention refs in the second digest.
+    local = b"".join(line for line in refs.splitlines(keepends=True) if not line.startswith(b"refs/remotes/"))
+    return dict(refs_sha256=digest(refs), non_remote_refs_sha256=digest(local), local_config_sha256=digest(config))
+
+
+def git_matches(expected, actual, *, released=False):
+    if not isinstance(expected, dict) or not isinstance(actual, dict):
+        return False
+    # Old journals have only the all-refs hash. It must still match exactly.
+    original = {"refs_sha256", "local_config_sha256"}
+    if set(expected) == original:
+        return expected == {k: v for k, v in actual.items() if k != "non_remote_refs_sha256"}
+    if set(actual) != set(expected) or set(expected) != original | {"non_remote_refs_sha256"}:
+        return False
+    return (expected == actual or
+            (released and all(expected[k] and expected[k] == actual[k]
+                              for k in ("non_remote_refs_sha256", "local_config_sha256"))))
 
 
 def ref(branch):
@@ -168,7 +191,7 @@ def git_step(controller, kind):
     if kind == "checkpoint":
         controller.require_quiet()
         delta = details["attributable_delta"]
-        if not pending and delta.get("git_identity") != controller.git_identity():
+        if not pending and not git_matches(delta.get("git_identity"), git_identity(repository), released=True):
             hold("DIRECTED_UNKNOWN_WORK", "Git state changed after terminal checkpoint admission")
         effect = pending or store.begin(batch, kind, {"workspace": delta["workspace"], "old": anchor,
                                                      "source_turn_id": delta["turn_id"], "branch": work})

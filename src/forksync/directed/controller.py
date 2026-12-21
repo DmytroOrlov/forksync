@@ -19,7 +19,8 @@ from ..validation_recipe import prepare_validation, resolve_validation, verify_v
 from . import native
 from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_originals
 from .disk import describe_disk, observe_disk, require_disk
-from .gitsteps import checked_tip, exact_workspace, git_authority, git_step, ref, retirement_position
+from .gitsteps import (checked_tip, exact_workspace, git_authority, git_identity, git_matches, git_step,
+                       ref, retirement_position)
 from .progress import Progress, recipe_notice
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
@@ -903,10 +904,13 @@ class Controller:
         self.charged_at = now
         self.details["charged_at"] = now
 
-    def git_identity(self):
-        refs = self.repository.run(["for-each-ref", "--format=%(refname) %(objectname) %(symref)"]).stdout
-        config = self.repository.run(["config", "--local", "--null", "--list"]).stdout
-        return {"refs_sha256": digest(refs), "local_config_sha256": digest(config)}
+    def prompt_git_matches(self, intent):
+        # A terminal snapshot is recorded only after the native turn is quiet.
+        # Its full identity must match admission before tracking drift is safe.
+        if "terminal_git" in intent and not git_matches(intent["git_before"], intent["terminal_git"]):
+            return False
+        return git_matches(intent["git_before"], git_identity(self.repository),
+                           released="terminal_git" in intent and "terminal_workspace" in intent)
 
     def budget(self, key=None):
         self.charge_time()
@@ -1170,7 +1174,7 @@ class Controller:
                     or prompt.session_id != self.details["sessions"][role] or prompt.session_id not in self.details["session_history"]
                     or prompt.attempt_id != invocation["turn_id"] or prompt.request_hash != digest(read_evidence(invocation["prompt"]))
                     or (ack.get("type"), ack.get("id"), ack.get("sessionID")) != ("user", prompt.prompt_message_id, prompt.session_id)
-                    or self.git_identity() != intent["git_before"]):
+                    or not self.prompt_git_matches(intent)):
                 hold("DIRECTED_RECOVERY_SCOPE", "dispatch or checkout differs from the selected IMPLEMENT")
             check_locator(self.repository, invocation["visible"])
         # Journal proof and the pre-reopen workspace with the launch, before spawning.
@@ -1224,7 +1228,7 @@ class Controller:
             self.details["consumption"]["turns"] += 1
             pending = self.store.begin(self.batch, "prompt", dict(invocation=invocation, prompt=prompt.as_dict(),
                                        anchor_commit=anchor["commit"], before=base.snapshot(),
-                                       git_before=self.git_identity(), sent=False, started_at=start, deadline=deadline))
+                                       git_before=git_identity(self.repository), sent=False, started_at=start, deadline=deadline))
         intent = pending["intent"]
         if (not bounded and intent.get("stop") and "reopen" not in intent
                 and not native.runtime_stopped(self.details["runtime"], self.details["session_history"])):
@@ -1246,7 +1250,7 @@ class Controller:
             # A durably unsent prompt may be held, but never gate observation
             # or reconciliation of a possibly admitted prompt on disk space.
             self.check_disk()
-            if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
+            if self.repository.observe().snapshot() != intent["before"] or not self.prompt_git_matches(intent):
                 hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed before prompt admission")
             deadline = intent["deadline"]
             if self.interrupted() or (deadline is not None and time.time() >= deadline):
@@ -1262,7 +1266,7 @@ class Controller:
             text = read_evidence(invocation["prompt"]).decode()
             if "\0" in text or len(text.encode()) > self.runtime["limits"]["max_prompt_bytes"]:
                 hold("DIRECTED_PROMPT_TOO_LARGE", "the frozen invocation exceeds the prompt bound")
-            if self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]:
+            if self.repository.observe().snapshot() != intent["before"] or not self.prompt_git_matches(intent):
                 hold("DIRECTED_UNKNOWN_WORK", "checkout or Git state changed at writer admission")
             request_seconds = self.runtime["limits"]["request_seconds"]
             if deadline is not None:
@@ -1312,7 +1316,8 @@ class Controller:
         if prior is not None and snapshot != prior:
             hold("DIRECTED_UNKNOWN_WORK", "workspace changed after the terminal turn was observed")
         if prior is None:
-            self.store.amend_intent(pending, dict(pending["intent"], terminal_workspace=snapshot))
+            self.store.amend_intent(pending, dict(pending["intent"], terminal_workspace=snapshot,
+                                                  terminal_git=git_identity(self.repository)))
         try:
             report = self.store.receipt(self.batch["batch_id"], observation.assistant_text.encode(), "md")
             if intent.get("terminal_report", report) != report:
@@ -1354,7 +1359,7 @@ class Controller:
         if intent.get("writer_contract") != "exclusive_checkout":
             hold("DIRECTED_UNKNOWN_WORK", "the pending turn lacks exclusive writer admission")
         workspace = self.repository.inspect_workspace_changes(self.lock, authority)
-        if workspace.snapshot() != intent["terminal_workspace"] or self.git_identity() != intent["git_before"]:
+        if workspace.snapshot() != intent["terminal_workspace"] or not self.prompt_git_matches(intent):
             hold("DIRECTED_UNKNOWN_WORK", "workspace or Git state changed before checkpoint admission")
         for path in workspace.changed_paths:
             if path == b"AGENTS.md" and self.restores_absence(workspace):
@@ -1660,7 +1665,7 @@ class Controller:
             if self.recipe_evolution and self.details.get("final_candidate"):
                 self.shaped_recipe(self.details["final_candidate"])
             check_locator(self.repository, invocation["visible"])
-            if self.git_identity() != intent["git_before"]:
+            if not self.prompt_git_matches(intent):
                 hold("DIRECTED_GIT_CHANGED", "the native turn changed repository refs or local configuration")
             if any(event.status not in {"completed", "error"} for event in observation.tool_events):
                 hold("DIRECTED_WRITER_UNRECONCILED", "the terminal native turn contains unresolved tool work")
@@ -1839,21 +1844,20 @@ class Controller:
                 hold("DIRECTED_VALIDATION_STALE", "receipt differs from the validation intent")
         return recipe
 
-    def recover_interrupted_validation(self, pending, receipt, *, confirm_reboot=False):
+    def recover_stopped_validation(self, pending, receipt, *, confirm_reboot=False):
         """Reconcile stopped writers, never the incomplete qualification."""
         intent = pending["intent"]
         observation = intent.get("validation_observation") or {}
         process = intent.get("process") or {}
-        if (not self.review_before_validation or receipt["execution_complete"]
-                or observation.get("error") != "validation interrupted"
+        timed_out = observation.get("error") == "validation timed out"
+        interrupted = self.review_before_validation and observation.get("error") == "validation interrupted"
+        if (receipt["execution_complete"] or not (timed_out or interrupted)
                 or type(receipt["exit_code"]) is not int or receipt["exit_code"] == 0
                 or process.get("owner_uid") != os.getuid()
                 or not process.get("pid") or process["pid"] <= 1
                 or process["pid"] != process.get("pgid")
                 or not pending["created_at"] <= process["started_at"] <= observation["created_at"]):
-            hold("DIRECTED_RECOVERY_SCOPE", "recovery requires a recorded interrupted validation with an actual nonzero child exit")
-        if receipt_from_observation(self, pending) != receipt:
-            hold("DIRECTED_VALIDATION_STALE", "interrupted receipt differs from retained execution observation")
+            hold("DIRECTED_RECOVERY_SCOPE", "recovery requires a recorded interruption or timeout with a nonzero child exit")
         if confirm_reboot:
             boot = native.mac_boot()
             if boot["boot_time"] <= observation["created_at"] + 2:
@@ -1862,11 +1866,19 @@ class Controller:
         else:
             proof = interrupted_validation_cleanup(intent, receipt)
             if not proof:
-                hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "cannot establish cleanup of the interrupted validation scope")
+                hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "cannot establish cleanup of the stopped validation scope")
             cleanup = dict(interrupted_cleanup=proof)
         self.require_quiet()
         candidate = self.details["final_candidate"]
         workspace = exact_workspace(self.repository, self.details["work_branch"], candidate["commit"], candidate["tree"])
+        observed = dict(receipt=intent["validation_receipt"], exit_code=receipt["exit_code"],
+                        execution_complete=False, writers_reconciled=True, **cleanup)
+        if timed_out:
+            # A timeout consumes the run. Keep its incomplete receipt current so
+            # the ordinary repair gate refuses readiness on the unchanged tree.
+            self.complete(pending, "implement", observed)
+            self.progress("Validation timed out | cleanup verified, returning to IMPLEMENT")
+            return
         review = self.details["turns"][-1]
         if review["turn_id"] != intent["readiness_turn_id"]:
             hold("DIRECTED_REVIEW_STALE", "interrupted validation belongs to another readiness review")
@@ -1889,15 +1901,26 @@ class Controller:
             self.details.update(original)
             raise
         self.details["validation_restart_of"] = pending["effect_id"]
-        self.complete(pending, "validation", dict(receipt=intent["validation_receipt"], exit_code=receipt["exit_code"],
-                      execution_complete=False, writers_reconciled=True, **cleanup))
+        self.complete(pending, "validation", observed)
         self.progress("Interrupted validation cleanup reconciled; restarting the same qualification")
 
     def validation(self, pending, *, confirm_reboot=False):
         resuming = pending is not None
+        recovered_cleanup = False
         if pending:
             if "validation_receipt" in pending["intent"]:
                 receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
+                if "validation_observation" in pending["intent"]:
+                    checked = receipt_from_observation(self, pending)
+                    # Older receipts treated a reaped lane timeout as unknown
+                    # cleanup. Only the cleanup finding and diagnostics can
+                    # improve. All facts and incomplete qualification stay fixed.
+                    recovered_cleanup = (receipt["execution_complete"] is False
+                                         and receipt["writers_reconciled"] is False
+                                         and checked["writers_reconciled"] is True
+                                         and checked == dict(receipt, writers_reconciled=True, gaps=checked["gaps"]))
+                    if not recovered_cleanup and checked != receipt:
+                        hold("DIRECTED_VALIDATION_STALE", "receipt differs from retained execution observation")
             elif "validation_observation" in pending["intent"]:
                 # The controller had observed the actual child exit and
                 # retained the immutable output before the receipt was linked.
@@ -1957,7 +1980,7 @@ class Controller:
             pending = self.store.begin(self.batch, "validation", dict(
                 **approval,
                 **({"candidate_recipe": self.details["candidate_recipe"]} if self.recipe_evolution else {}),
-                candidate=candidate, before=before.snapshot(), git_before=self.git_identity(),
+                candidate=candidate, before=before.snapshot(), git_before=git_identity(self.repository),
                 argv=recipe["argv"], cwd=self.config["checkout"], recipe_sha256=recipe["sha256"], argv_sha256=identity(recipe["argv"]),
             ))
             timeout = self.config["validation"]["timeout_seconds"]
@@ -1977,38 +2000,53 @@ class Controller:
         self.validation_binding(pending["intent"], receipt)
         if receipt["receipt_id"] != pending["effect_id"]:
             hold("DIRECTED_VALIDATION_STALE", "receipt belongs to a different effect")
-        if confirm_reboot or (resuming and not self.interrupted() and self.review_before_validation
-                and (pending["intent"].get("validation_observation") or {}).get("error") == "validation interrupted"):
-            self.recover_interrupted_validation(pending, receipt, confirm_reboot=confirm_reboot)
+        intent = pending["intent"]
+        observation = intent.get("validation_observation") or {}
+        stopped = recovered_cleanup or (not receipt["execution_complete"] and reconcile_validation_stop(pending, receipt))
+        if observation:
+            # Full identity through the write. Only positive cleanup evidence
+            # permits a later change confined to remote-tracking refs.
+            check_validation_identity(not observation["workspace_after_clean"]
+                                      or observation["workspace_after_sha256"] != identity(intent["before"]),
+                                      intent["git_before"], observation["git_after"], "During validation")
+            check_validation_identity(self.repository.observe().snapshot() != intent["before"], observation["git_after"],
+                                      git_identity(self.repository), "After validation observation",
+                                      released=receipt["writers_reconciled"] or stopped)
+        error = observation.get("error")
+        if (confirm_reboot or (error == "validation timed out" and not stopped and not receipt["writers_reconciled"])
+                or (resuming and not self.interrupted() and self.review_before_validation
+                    and error == "validation interrupted")):
+            self.recover_stopped_validation(pending, receipt, confirm_reboot=confirm_reboot)
             return
-        if not receipt["execution_complete"] and reconcile_validation_stop(self, pending, receipt):
+        if stopped:
             observed = dict(receipt=self.details["validation_ref"], exit_code=receipt["exit_code"],
-                            execution_complete=False, cleanup_trace=receipt["stderr"], writers_reconciled=True)
+                            execution_complete=False, writers_reconciled=True)
+            if recovered_cleanup:
+                observed["cleanup_archive"] = receipt["archive"]
+            else:
+                observed["cleanup_trace"] = receipt["stderr"]
             try:
                 self.require_quiet()
             except Hold as exc:
                 if not resuming or exc.code != "DIRECTED_RUNTIME_UNRECONCILED":
                     raise
                 observed["runtime_reboot"] = native.reboot_evidence(self, pending, self.details["runtime"])
-            intent = pending["intent"]
-            check_validation_identity(self.repository.observe().snapshot() != intent["before"], intent["git_before"],
-                                      self.git_identity(), "After incomplete validation")
             # Commit cleanup, any retired runtime generation and the repair
             # handoff together. The original qualification stays incomplete.
             if "runtime_reboot" in observed:
                 self.details.setdefault("runtime_history", []).append(self.details["runtime"])
                 self.details["runtime"] = None
             self.complete(pending, "implement", observed)
-            self.progress("validation stopped between commands, cleanup verified, returning to IMPLEMENT")
+            self.progress("Incomplete validation | cleanup verified, returning to IMPLEMENT")
             return
         if not receipt["writers_reconciled"]:
             hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "validation writer or process exit remains unresolved")
         if not receipt["execution_complete"]:
             self.details["deferred_hold"] = dict(
                 code="DIRECTED_VALIDATION_INCOMPLETE",
-                message="the retained validation receipt has unresolved execution or coverage gaps")
-        next_operation = "accept" if receipt["execution_complete"] else (
-            "implement" if self.review_before_validation else "validation")
+                message="the retained validation receipt has unresolved execution or coverage gaps",
+                next_action="inspect the retained gaps and logs, then resume for repair within the remaining budget")
+        next_operation = "accept" if receipt["execution_complete"] else "implement"
         if receipt["execution_complete"] and receipt["exit_code"] != 0 and self.repair_red_validation():
             self.progress("Final validation red | returning to IMPLEMENT to check the fork delta")
             self.details["final_review"] = None

@@ -38,6 +38,28 @@ materialization/linking crash windows, **not** loss of the original wait
 result before the observation was durable. Such loss remains
 `DIRECTED_VALIDATION_EXIT_LOST`; never infer a wait result from the archive.
 
+### Timeout and release
+
+A native lane can time out and still record a real signal exit, intact log
+and explicit cleanup. Retain the timeout as an execution gap. If the controller
+deadline instead interrupts the recipe mid-record, check the actual nonzero exit,
+the bound private workspace and process groups using the interruption recovery
+checks. Missing proof keeps the effect pending. Commit verified cleanup and the
+handoff to IMPLEMENT together, leaving the incomplete receipt and consumed run
+in place. Only an operator interruption can restart the same approved invocation.
+A timeout requires a repaired candidate, remaining budget, applicable readiness,
+complete validation and independent final ACCEPT.
+
+Record the full and non-remote refs hashes from one Git listing. Compare the
+full identity through the write. A subsequent tracking update can be ignored
+only after positive writer release, with an exact non-remote digest, local
+configuration and workspace. For prompts the quiescent terminal snapshot must
+match the full admission identity. For validation the retained exit and native
+cleanup evidence must establish release. A legacy full hash keeps its original
+meaning. Tests exercise pushes to a disposable local remote across recovery
+and reject changes during writes, changes to tags or configuration, and
+missing release evidence.
+
 ## Before a first batch
 
 The first target run normally reuses exact available evidence or explicitly defers initial F0 measurement in its approved plan. Without exact evidence, `--measure-f0` or a named mandatory repair invokes the approved F0 recipe under the repository lock. Record intent in [local state](../data-model.md#local-state-before-a-batch) before launch. Verify the observed exit, process and observed lane release, workspace, Git identities and native archive. The final candidate still needs its own validation. A released process can leave an unusable ZIP. A complete measurement can have a nonzero exit. Neither condition is a green result. See [recovery and its current limitation](../quickstart.md#pre-batch-measurement-recovery-versus-batch-resume).
