@@ -866,6 +866,8 @@ class Controller:
         self.runtime = self.config["runtime"]
         self.interrupted = interrupted
         self.client = None
+        self.checked_fragments = set()
+        self.interval_ids = {}
         self.progress = Progress(store.root, batch, interrupted)
         pending = self.store.pending()
         self.charged_at = (self.details.get("charged_at", time.time()) if pending else time.time())
@@ -1251,6 +1253,91 @@ class Controller:
         revoke = self.details.get("revocations", {}).get(turn["turn_id"], {})
         return revoke.get("boundary", turn.get("boundary"))
 
+    def known_continuation(self, turn):
+        revoked = self.details.get("revocations", {}).get(turn["turn_id"], {})
+        reference = revoked.get("continuation") or turn.get("continuation")
+        return unique_json(read_evidence(reference)) if reference else []
+
+    def verify_fragment(self, messages, session, *, export_session_id=None, through=None):
+        """Check shared identities even if neither end of an interval is visible.
+
+        Substitute the observed slots in the retained interval and use the same
+        material comparison as full reads. This can only disqualify a decision.
+        No reconstructed interval is ever returned as evidence of completion.
+        """
+        if not messages:
+            return
+        turns = [t for t in self.details["turns"][:through] if t["session_id"] == session and t.get("boundary")]
+        # Distinct attempts can carry byte-identical prompts. Each known
+        # prompt must match its own dispatch, even if its hash is shared.
+        prompts = {t["prompt_message_id"] for t in turns}
+        attempts = {t["attempt_id"] for t in turns}
+        hashes = {t["request_hash"] for t in turns}
+        positions = {}
+        for i, message in enumerate(messages):
+            mid = message.get("id")
+            metadata = message.get("metadata")
+            if mid not in prompts and isinstance(metadata, dict):
+                attempt, request = metadata.get("forksync_attempt_id"), metadata.get("forksync_request_hash")
+                if (isinstance(attempt, str) and attempt in attempts) or (isinstance(request, str) and request in hashes):
+                    hold("AUTH_ATTRIBUTION_AMBIGUOUS", "a recorded dispatch appears under another message ID")
+            positions[mid] = i
+        previous = -1
+        for turn in turns:
+            # Keep just the immutable IDs in memory. A long reused session
+            # need not reload unrelated reports on every bounded poll.
+            ref = turn["observation"]
+            observed = None
+            if ref["sha256"] not in self.interval_ids:
+                observed = unique_json(read_evidence(ref))
+                self.interval_ids[ref["sha256"]] = [
+                    turn["prompt_message_id"], *(m["id"] for m in observed["source"]["messages"]),
+                    observed["idle_message_id"]]
+            tail = self.known_continuation(turn)
+            ids = self.interval_ids[ref["sha256"]] + [m["id"] for m in tail]
+            shared = [positions[mid] for mid in ids if mid in positions]
+            if not shared:
+                continue
+            if (len(positions) != len(messages) or shared != sorted(shared) or shared[0] <= previous
+                    or export_session_id is not None and export_session_id != session):
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "overlapping session history changed identity or order")
+            previous = shared[-1]
+            observed = observed or unique_json(read_evidence(ref))
+            sample = [messages[i] for i in shared]
+            if len(shared) < len(ids):
+                original = unique_json(read_evidence(turn["export"]))["messages"]
+                retained = {m.get("id"): m for m in original + tail}
+                sample = [messages[positions[mid]] if mid in positions else retained[mid] for mid in ids]
+            try:
+                actual = verify_messages(sample, observed, allow_continuation=True)
+            except ForksyncError:
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "partial history contradicts the recorded dispatch")
+            if actual != tail:
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "recorded continuation changed")
+
+    def check_recorded_fragment(self, evidence):
+        if evidence["sha256"] in self.checked_fragments:
+            return
+        try:
+            self.verify_fragment(**unique_json(read_evidence(evidence)))
+        except ForksyncError:
+            self.details["conflicting_history"] = evidence
+            raise
+        self.checked_fragments.add(evidence["sha256"])
+
+    def record_fragment(self, messages, session):
+        """Link a bounded sample before comparing it or fetching more history."""
+        if not messages or not any(t["session_id"] == session and t.get("boundary") for t in self.details["turns"]):
+            return
+        # A later dispatch cannot turn an old sample into evidence about it.
+        raw = self.json_bytes(dict(session=session, messages=messages, through=len(self.details["turns"])))
+        fragments = self.details.setdefault("history_fragments", {})
+        key = digest(raw)
+        if key not in fragments:
+            fragments[key] = self.store.receipt(self.batch["batch_id"], raw)
+            self.store.save(self.batch)
+        self.check_recorded_fragment(fragments[key])
+
     def verify_history(self, messages, session, prompt_id, *, full=True):
         """A later full export must reproduce the dispatch intervals it subsumes."""
         positions = {}
@@ -1268,28 +1355,30 @@ class Controller:
             start = positions.get(turn["prompt_message_id"])
             if start is None and not full:
                 # The bounded API page may end inside the preceding interval.
+                self.record_fragment(messages[:end], session)
                 return False
             if start is None or start >= end:
                 hold("AUTH_ATTRIBUTION_AMBIGUOUS", "recorded dispatch missing or reordered in full export")
             observed = unique_json(read_evidence(turn["observation"]))
             tail = verify_messages(messages[start:end], observed, allow_continuation=True)
-            revoked = self.details.get("revocations", {}).get(turn["turn_id"], {})
-            reference = revoked.get("continuation") or turn.get("continuation")
-            if tail != (unique_json(read_evidence(reference)) if reference else []):
+            if tail != self.known_continuation(turn):
                 hold("AUTH_ATTRIBUTION_AMBIGUOUS", "unaccounted native work between dispatches")
             end = start
         return True
 
-    @staticmethod
-    def overlaps_dispatch(exported, observation):
+    def overlaps_dispatch(self, exported, observation):
         # A match on any specific identity makes the remaining fields assertions
         # to verify. In particular a wrong hash cannot erase a contradictory vote.
         ids = {observation["prompt_message_id"], observation["idle_message_id"], *observation["assistant_message_ids"]}
+        ids.update(m["id"] for m in observation["source"]["messages"] if m.get("id"))
+        prior = {turn["prompt_message_id"] for turn in self.details["turns"]
+                 if turn["session_id"] == observation["session_id"] and turn.get("boundary")}
         for message in exported["messages"]:
+            mid = message.get("id")
             metadata = message.get("metadata")
-            if (message.get("id") in ids or (isinstance(metadata, dict) and (
+            if (mid in ids or (isinstance(metadata, dict) and (
                     metadata.get("forksync_attempt_id") == observation["attempt_id"]
-                    or metadata.get("forksync_request_hash") == observation["request_hash"]))):
+                    or mid not in prior and metadata.get("forksync_request_hash") == observation["request_hash"]))):
                 return True
         return False
 
@@ -1297,7 +1386,8 @@ class Controller:
         exported = unique_json(read_evidence(evidence))
         if self.overlaps_dispatch(exported, observed):
             hold("AUTH_ATTRIBUTION_AMBIGUOUS", "a previously unmatched export identifies this dispatch")
-        return exported
+        self.verify_fragment(exported["messages"], observed["session_id"],
+                             export_session_id=exported.get("info", {}).get("id") or "")
 
     def fresh_decisions(self, *, closing=False):
         """Reconcile the latest dispatch per session, including other roles' tails."""
@@ -1326,8 +1416,8 @@ class Controller:
                 if current or closing:
                     observed = unique_json(read_evidence(turn["observation"]))
                     tail = verify_messages(messages, observed, allow_continuation=True)
-                    reference = (revoked or {}).get("continuation") or turn.get("continuation")
-                    known = unique_json(read_evidence(reference)) if reference else []
+                    complete = self.verify_history(messages, session, turn["prompt_message_id"], full=False)
+                    known = self.known_continuation(turn)
                     if tail[:len(known)] != known:
                         hold("AUTH_ATTRIBUTION_AMBIGUOUS", "recorded continuation changed")
                     if tail != known:
@@ -1335,22 +1425,24 @@ class Controller:
                         settled = dict(continuation=self.store.receipt(self.batch["batch_id"], self.json_bytes(tail)),
                                        boundary=tail[-1]["id"])
                         hold("DIRECTED_DECISION_SUPERSEDED", "session continued after the recorded decision")
-                    complete = self.verify_history(messages, session, turn["prompt_message_id"], full=False)
                     if closing and not complete:
                         # Do not extend paged history limits for long sessions.
                         # The native full export is the independent backstop.
                         exported = export_session(self.client, session)
+                        messages = exported["messages"]
                         if (exported.get("info", {}).get("id") != session
                                 and not self.overlaps_dispatch(exported, observed)):
+                            self.verify_fragment(messages, session, export_session_id=exported.get("info", {}).get("id") or "")
                             raise Hold("received an unrelated session during shutdown",
                                        code="AUTH_CURRENT_TURN_MISSING", stage="runtime")
-                        messages = exported["messages"]
                         self.verify_history(messages, session, turn["prompt_message_id"])
                         if verify_export(exported, observed, allow_continuation=True) != tail:
                             hold("AUTH_ATTRIBUTION_AMBIGUOUS", "native history changed at shutdown")
                     ends[session] = messages[-1]["id"]
-                elif material_tail(messages[positions[0]+1:]):
-                    hold("DIRECTED_DECISION_SUPERSEDED", "another role session continued after its last dispatch")
+                else:
+                    self.record_fragment(messages[:positions[0]+1], session)
+                    if material_tail(messages[positions[0]+1:]):
+                        hold("DIRECTED_DECISION_SUPERSEDED", "another role session continued after its last dispatch")
             except ForksyncError as exc:
                 # Missing transport is retryable. Only contradictory evidence
                 # or observed execution can revoke a recorded decision.
@@ -1596,6 +1688,7 @@ class Controller:
                                              self.runtime, self.interrupted, stop_turn,
                                              read_only=read_only, verify_full_export_afterward=True,
                                              on_source=lambda source, text: self.record_interval(pending, source, text),
+                                             on_history=lambda page: self.record_fragment(page, prompt.session_id),
                                              on_wait=lambda: self.waiting(pending["intent"], client))
         report, observed = self.capture_source(pending, observation)
         self.require_quiet(wait_for_writers=not read_only, writer_deadline=intent["deadline"])
@@ -1621,6 +1714,11 @@ class Controller:
                 unmatched = dict(intent.get("unmatched_exports", {}))
                 unmatched[native_export["sha256"]] = native_export
                 self.store.amend_intent(pending, dict(intent, unmatched_exports=unmatched))
+                try:
+                    self.verify_unmatched(native_export, original)
+                except ForksyncError:
+                    self.store.amend_intent(pending, dict(pending["intent"], conflicting_export=native_export))
+                    raise
                 hold("AUTH_CURRENT_TURN_MISSING", "export does not identify this session and request",
                      "preserve the session and resume to read the original prompt again without replay")
             # Link each new read before checking it. A restart must also check
@@ -1634,9 +1732,7 @@ class Controller:
             try:
                 messages = None
                 for evidence in intent.get("unmatched_exports", {}).values():
-                    unmatched = self.verify_unmatched(evidence, original)
-                    if unmatched.get("info", {}).get("id") == prompt.session_id:
-                        self.verify_history(unmatched["messages"], prompt.session_id, None, full=False)
+                    self.verify_unmatched(evidence, original)
                 tail = []
                 for evidence in reads:
                     prior = exported if evidence == native_export else unique_json(read_evidence(evidence))
@@ -2440,10 +2536,19 @@ class Controller:
                 or validation["intent"].get("validation_receipt") != self.details["validation_ref"]):
             hold("DIRECTED_VALIDATION_STALE", "missing matching completed validation effect")
         self.validation_binding(validation["intent"], receipt)
-        if self.review_before_validation and (
-                not self.details.get("readiness_turn_id")
-                or validation["intent"].get("readiness_turn_id") != self.details["readiness_turn_id"]):
-            hold("DIRECTED_VALIDATION_STALE", "validation belongs to another readiness review")
+        if self.review_before_validation:
+            ready_id = self.details.get("readiness_turn_id")
+            ready = next((t for t in self.details["turns"] if t["turn_id"] == ready_id), None)
+            if (not ready or validation["intent"].get("readiness_turn_id") != ready_id
+                    or ready["purpose"] != "readiness" or (ready.get("result") or {}).get("verdict") != "pass"):
+                hold("DIRECTED_VALIDATION_STALE", "validation belongs to another readiness review")
+            # A prior controller could have spent a run on a split competing
+            # decision. A matching export reproduces those bytes, not permission.
+            if ready.get("decision"):
+                observed = unique_json(read_evidence(ready["observation"]))
+                open_ids = {k for k, item in ready["manifest"]["findings"].items() if item["status"] != "closed"}
+                if native_result(observed, ready, open_ids) != (ready["result"], ready["decision"]):
+                    hold("DIRECTED_REVIEW_STALE", "the retained readiness decision changed")
         if (receipt != self.details["last_validation"]
                 or receipt["workspace_after_sha256"] != identity(workspace.snapshot())
                 or not receipt["writers_reconciled"]):
@@ -2754,6 +2859,10 @@ class Controller:
                 # Reconcile a completed CAS even if its prior premises no longer hold.
                 completed_cas = bool(pending and pending["kind"] == "promotion" and
                                      checked_tip(self.repository, self.config["destination_branch"]) == pending["intent"]["new_value"])
+                # A crash can land after linking a page but before comparing it.
+                if not completed_cas and operation not in {"return_checkout", "done"}:
+                    for evidence in self.details.get("history_fragments", {}).values():
+                        self.check_recorded_fragment(evidence)
                 if not completed_cas and any(stop.get("conflict") for stop in self.details.get("decision_stops", {}).values()):
                     hold("DIRECTED_FINALITY_UNKNOWN", "a recorded session changed across private runtime shutdown")
                 # Preserve specific failures (for example an ACCEPT edit) and

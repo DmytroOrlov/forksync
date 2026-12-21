@@ -1060,6 +1060,7 @@ def observe_turn(
     strict_wait: bool = False,
     verify_full_export_afterward: bool = False,
     on_source=None,
+    on_history=None,
 ) -> TurnObservation:
     """Observe the terminal turn belonging to one already-dispatched prompt.
 
@@ -1101,6 +1102,10 @@ def observe_turn(
         )
         prompt_index = next((i for i, m in enumerate(messages)
                              if m.get("id") == dispatch.prompt_message_id), len(messages))
+        if on_history and prompt_index:
+            # A bounded read can expose the end of an earlier dispatch only
+            # once, even before the current dispatch has an idle.
+            on_history(messages[:prompt_index])
         if read_only or any(m.get("type") == "idle" for m in messages[prompt_index+1:]):
             break
         remaining = deadline - time.monotonic()

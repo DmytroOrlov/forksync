@@ -26,6 +26,32 @@ def reject_first_prompts(fixture, count, *, error_type="provider.no-route", assi
 
 
 class DirectedModelRetry(unittest.TestCase):
+    def test_partial_export_of_a_known_retry_with_identical_prompt_is_read_only_recoverable(self):
+        with DirectedFixture() as f:
+            self.assertEqual(f.command("init")[0], 1)
+            reject_first_prompts(f, 2)
+            f.native.steps.extend([lambda _: None, lambda _: None,
+                                   lambda state: implement(state, changes={"feature.txt": b"resolved\n"}),
+                                   readiness, review])
+            export = f.native.export_session
+
+            def earlier_attempt(session):
+                result = export(session)
+                if len(f.native.calls) == 3:
+                    prior, current = f.native.calls[-2:]
+                    self.assertEqual(prior["text"], current["text"])
+                    self.assertNotEqual(prior["id"], current["id"])
+                    return dict(result, messages=result["messages"][2:4])
+                return result
+
+            with patch.object(Controller, "wait_model_retry"), patch.object(f.native, "export_session", earlier_attempt):
+                code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "AUTH_CURRENT_TURN_MISSING"))
+            self.assertEqual(f.destination(), f.f0)
+            code, done = f.command("resume")
+            self.assertEqual((code, len(f.native.calls)), (0, 5), done.get("blocker"))
+            self.assertEqual(done["consumption"]["validation_runs"], 1)
+
     def test_native_recovered_transport_error_does_not_dispatch_again(self):
         with DirectedFixture() as fixture:
             self.assertEqual(fixture.command("init")[0], 1)

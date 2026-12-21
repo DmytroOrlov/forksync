@@ -423,7 +423,8 @@ def interrupt_prompt(controller, effect, *, reconcile=False):
 
 
 def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None, *,
-                     read_only=False, on_wait=None, verify_full_export_afterward=False, on_source=None):
+                     read_only=False, on_wait=None, verify_full_export_afterward=False, on_source=None,
+                     on_history=None):
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
     message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
@@ -450,7 +451,8 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
         try:
             return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
                                 wait_seconds=chunk, message_bounds=message_bounds, strict_wait=True,
-                                verify_full_export_afterward=verify_full_export_afterward, on_source=on_source)
+                                verify_full_export_afterward=verify_full_export_afterward, on_source=on_source,
+                                on_history=on_history)
         except Hold as exc:
             if exc.code in {"RUNTIME_HTTP_FAILED", "RUNTIME_HTTP_DEADLINE"}:
                 # An admitted turn may survive a short native transport outage.
@@ -482,7 +484,8 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
         return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
                             wait_seconds=min(quiescence_seconds, bounds["request_seconds"]),
                             message_bounds=message_bounds, read_only=True,
-                            verify_full_export_afterward=verify_full_export_afterward, on_source=on_source)
+                            verify_full_export_afterward=verify_full_export_afterward, on_source=on_source,
+                            on_history=on_history)
     except Hold as exc:
         if exc.code not in {"AUTH_CURRENT_TURN_MISSING", "AUTH_TERMINAL_NOT_OBSERVED",
                             "AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:
