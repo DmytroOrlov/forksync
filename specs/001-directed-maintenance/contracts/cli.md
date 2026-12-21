@@ -18,7 +18,7 @@ All directed commands accept `--checkout <path>`. Omitting it selects the curren
 | `init --config PATH [--recover-measurement]` | Verify inputs, freeze authority, create or verify the destination at F0, retain the draft and activate the work branch. Stop before model dispatch. |
 | `run --config PATH` | Run an initialized batch under its frozen configuration. |
 | `status` | Read current activity, state, evidence and next action. A successful read can report a HOLD. |
-| `interrupt` | Signal a verified controller. Wait for [release evidence](#foreground-run-and-resume) in its foreground terminal. |
+| `interrupt` | Request a stop from the verified lock owner. Check [signal delivery and release](#foreground-run-and-resume) separately. |
 | `resume --run-id ID` | Reconcile the current target batch. Ordinary resume can start writable engineering and continue through promotion. |
 | `resume --config PATH [--run-id ID]` | Continue a configured batch using the original configuration and any authorized amendments. |
 | `retire --run-id ID --reason TEXT` | Return from a clean, activated checkpoint to unchanged F0 after verified release. Preserve refs and history. Success is `retired/done` without acceptance. |
@@ -160,6 +160,13 @@ after release. A possible launch without a durable exit remains pending
 with `DIRECTED_VALIDATION_EXIT_LOST`. A reboot cannot substitute for a wait result.
 
 ### Foreground run and resume
+
+`interrupt` reads the lock owner's PID and rechecks the process start time
+and owner UID against the recorded identity before sending SIGUSR1. An
+identity mismatch returns `security_failure` (exit 5) without sending a
+signal. A successful request returns `status=signalled` (exit 0). This
+confirms signal delivery only. Wait for the foreground controller to
+reconcile pending work and report release before using the checkout.
 
 The startup line gives the operation, Ctrl+C and batch. Interactive stderr updates one line, with waiting notices after two seconds without an update. Redirected stderr uses plain phase lines and waiting notices after 15 seconds of silence. A native wait can refresh its message, job and shell sample about every ten seconds. Elapsed seconds use the invocation monotonic clock. The display thread never calls the server or changes the journal. A notice can repeat the last sample. Poll time, historical activity and evidence of fresh output are distinct.
 

@@ -424,25 +424,69 @@ and its journal intact. Start a development branch from the delivered commit
 in the development repository, make and test your changes, and commit the
 updated project knowledge and validation recipe with them.
 
-Create a fresh maintenance clone from that product branch. This example
-assumes the development repository at `~/git/opencode` contains both the
-branch and the desired upstream commit. If the commit is missing, fetch the
-wanted upstream history into the new clone before approving an update.
+Use the previous delivery's `accepted_upstream` (E) as the expected U0
+when the product commits build on that delivery. If you reorganized the
+history, verify the intended common base first. Choose a later upstream
+commit as T. Both IDs may be unambiguous hexadecimal prefixes.
+
+With ForkSync active, run this block in a new terminal. It clones the
+committed branch from `~/git/opencode` and leaves the shell in the new
+clone. Make sure the wanted upstream history is available from that
+repository. Check [notification settings](contracts/cli.md#completion-notifications)
+before starting.
 
 ```sh
 printf 'Committed product branch: ' && read -r branch &&
+printf 'Expected upstream base ID: ' && read -r upstream &&
+printf 'New upstream target ID: ' && read -r target &&
+printf 'Local destination branch: ' && read -r destination &&
+repo="$HOME/git/opencode" &&
+fork=$(git -C "$repo" rev-parse --verify "refs/heads/${branch:?}") &&
 checkout=$(mktemp -d "$HOME/git/forksync-opencode-next.XXXXXX") &&
-git clone --no-hardlinks --branch "${branch:?}" "$HOME/git/opencode" "$checkout" &&
+printf 'Maintenance checkout: %s\n' "$checkout" &&
+git clone --no-hardlinks --branch "$branch" "$repo" "$checkout" &&
 cd "$checkout" &&
-git --no-optional-locks status --short --branch &&
-git rev-parse HEAD
+(
+  set -e
+  resolve_commit_id() {
+    oid=$(git rev-parse --disambiguate="$1") || return 1
+    if [ -z "$oid" ] || [ "$(git cat-file -t "$oid" 2>/dev/null)" != commit ]; then
+      printf 'Expected one local commit for %s. Check the ID and upstream history.\n' "$1" >&2
+      return 1
+    fi
+    printf '%s\n' "$oid"
+  }
+  base=$(resolve_commit_id "${upstream:?}")
+  target=$(resolve_commit_id "${target:?}")
+  git --no-optional-locks status --short --branch
+  if [ "$(git rev-parse HEAD)" != "$fork" ]; then
+    printf 'The product tip changed during cloning. Verify %s before retrying.\n' "$branch" >&2
+    exit 1
+  fi
+  if [ "$target" = "$base" ]; then
+    printf 'Choose a target newer than the expected base.\n' >&2
+    exit 1
+  fi
+  bases=$(git merge-base --all HEAD "$target") || {
+    printf 'Could not find a common base. Check the upstream history.\n' >&2
+    exit 1
+  }
+  if [ "$bases" != "$base" ]; then
+    printf 'Expected only %s. Git found these common bases\n%s\n' "$base" "$bases" >&2
+    exit 1
+  fi
+  forksync directed run --checkout "$checkout" --upstream "$base" \
+    --target "$target" --destination "${destination:?}"
+)
 ```
 
-Use the [first-run command](#operator-quickstart-first-update-from-a-prepared-fork)
-in this clone. Confirm F0 is your product tip, U0 is the actual common base
-and E = T is the wanted upstream commit. Verify the base again if you
-reorganized the fork history. The old receipt cannot qualify a different
-tree. Choose `--measure-f0` if you need a measurement of the new baseline.
+If an ID is missing, fetch the intended upstream history from a trusted
+source and recheck the IDs. If Git reports multiple common bases, inspect
+the history and [select the base explicitly](contracts/cli.md#target-admission).
+Approve only if the plan shows the new checkout, your product tip as F0,
+the expected U0, the wanted E = T and the intended destination. The old
+receipt cannot qualify a different tree. Add `--measure-f0` to the run
+command if you need a measurement of the new baseline.
 
 ## Explicit configuration and diagnostics
 

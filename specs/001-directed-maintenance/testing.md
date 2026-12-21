@@ -37,6 +37,28 @@ package resources and historical runtime pins. Scripted sessions establish
 controller behavior. Native compatibility and real product usefulness need
 separate evidence.
 
+## Related regression tests
+
+Select the suites that cover the behavior you changed. Only the first
+module below runs under discovery rooted at `tests/directed`.
+
+| Module | When to run it |
+|---|---|
+| [Native probe](../../tests/directed/test_native_probe.py) | Profile selection, process ownership or probe cleanup changes. Scripted checks run by default. The live test sends model requests and requires explicit approval and both live probe variables. |
+| [Validation recipe](../../tests/unit/test_validation_recipe.py) | Changes to the shared recipe, frozen inputs, invocation arguments or overrides. |
+| [Session protocol](../../tests/runtime/test_session_protocol.py) | Changes to session identity, prompt attribution or terminal observations. |
+| [Git draft engine](../../tests/git/test_draft_engine.py) | Changes to the net fork delta, conflict stages or draft construction. |
+
+To run all four modules with live requests disabled, use the project environment.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+PYTHONPATH=src:. .venv/bin/python -m unittest -v \
+  tests.directed.test_native_probe tests.unit.test_validation_recipe \
+  tests.runtime.test_session_protocol tests.git.test_draft_engine
+```
+
 ## Synthetic public-path scenarios
 
 The [fixture](../../tests/support/directed_fixture.py) creates a disposable
