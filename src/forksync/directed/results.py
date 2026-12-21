@@ -539,8 +539,9 @@ def build_invocation(controller, role, turn_id, binding):
         coverage_guidance += (
             "findings_addressed contains ONLY exact IDs from open_findings; use [] when there are none. "
             "Do not put descriptions of fixes there. When ready_for_acceptance, remaining_obligations and "
-            "blockers must be []. Controller validation, independent ACCEPT and the separate F04 release "
-            "gate are not outstanding IMPLEMENT work. If the previous implementation was incomplete "
+            "blockers must be []. Controller validation and independent ACCEPT are not outstanding IMPLEMENT "
+            "work. Separate release work outside the approved scope is not an IMPLEMENT obligation. "
+            "If the previous implementation was incomplete "
             "only because of its terminal result envelope, inspect the retained checkpoint and report, "
             "reuse sufficient checks and valid work, and correct the envelope without repeating the task.\n"
         )

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -118,6 +119,33 @@ def _checkout(value):
     return completed.stdout.strip()
 
 
+def _print_hold_diagnostics(payload, checkout):
+    """Present retained observations; never infer that a checkout is released."""
+    def line(message):
+        print(message, file=sys.stderr, flush=True)
+
+    blocker = payload.get("blocker") or {}
+    if blocker.get("code"):
+        line("Blocker: " + json.dumps(blocker["code"]))
+    if release := blocker.get("release"):
+        line("Last recorded release: " + ", ".join(
+            f"{key}={json.dumps(release[key])}" for key in ("work", "runtime", "validation", "reason") if key in release))
+    if receipt := payload.get("last_validation"):
+        line(f"Last validation receipt: exit={receipt.get('exit_code')}, "
+             f"complete={receipt.get('execution_complete')}, "
+             f"writers reconciled in receipt={receipt.get('writers_reconciled', 'unknown')}")
+        for gap in (receipt.get("gaps") or [])[:4]:
+            detail = json.dumps(gap, ensure_ascii=True)
+            line("  - " + (detail if len(detail) <= 800 else detail[:800] + " [truncated]"))
+        for key in ("stderr", "stdout", "archive"):
+            if path := (receipt.get(key) or {}).get("path"):
+                line(f"  {key}: " + json.dumps(path))
+    if path := (payload.get("activity") or {}).get("stderr_path"):
+        line("Pending validation stderr: " + json.dumps(path))
+    if payload.get("batch_id"):
+        line("Read-only status: " + shlex.join(["forksync", "directed", "status", "--checkout", checkout, "--json"]))
+
+
 def _handle(args, interrupted=None, *, emit):
     from ..cli import _error_payload, _state_path, cmd_interrupt, check_legacy_effects
 
@@ -187,6 +215,7 @@ def _handle(args, interrupted=None, *, emit):
         if (not args.json and payload.get("next_action")
                 and payload.get("status") in {"hold", "failed", "security_failure"}):
             try:
+                _print_hold_diagnostics(payload, args.checkout)
                 if reported := payload.get("implementation_hold"):
                     print("IMPLEMENT reported (not independently verified):", file=sys.stderr, flush=True)
                     for blocker in reported["reported_blockers"][:3]:

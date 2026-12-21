@@ -24,7 +24,7 @@ from .progress import Progress, recipe_notice
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
                       parse_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
-from .validation import (applicable_references, execute_recipe, interrupted_validation_cleanup,
+from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
                          receipt_from_observation, reconcile_validation_stop)
 
 
@@ -589,7 +589,7 @@ def _validation_activity(root, batch, pending):
     try:
         if intent.get("streams") == str(stderr.parent) and stderr.resolve() == stderr and stderr.is_file():
             stat = stderr.stat()
-            result.update(stderr_bytes=stat.st_size, stderr_modified_at=stat.st_mtime)
+            result.update(stderr_path=str(stderr), stderr_bytes=stat.st_size, stderr_modified_at=stat.st_mtime)
             if notice := recipe_notice(stderr, stat.st_size):
                 result["last_recipe_notice"] = notice
     except (OSError, RuntimeError):
@@ -1976,8 +1976,8 @@ class Controller:
                     raise
                 observed["runtime_reboot"] = native.reboot_evidence(self, pending, self.details["runtime"])
             intent = pending["intent"]
-            if (self.repository.observe().snapshot() != intent["before"] or self.git_identity() != intent["git_before"]):
-                hold("DIRECTED_VALIDATION_DRIFT", "candidate changed after the incomplete validation")
+            check_validation_identity(self.repository.observe().snapshot() != intent["before"], intent["git_before"],
+                                      self.git_identity(), "After incomplete validation")
             # Commit cleanup, any retired runtime generation and the repair
             # handoff together. The original qualification stays incomplete.
             if "runtime_reboot" in observed:

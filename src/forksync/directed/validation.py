@@ -46,7 +46,7 @@ def _paired_stop(receipt, commands, members, trace):
     error = receipt.get("error")
     if (receipt.get("status") != "HOLD" or receipt.get("interrupted")
             or receipt.get("all_selected_commands_green") or not isinstance(pending, list)
-            or not isinstance(error, str) or not error.strip() or error.splitlines() != [error]):
+            or not isinstance(error, str) or not error.strip()):
         return False
 
     labels = [command["id"] for command in commands] + pending
@@ -71,10 +71,20 @@ def _paired_stop(receipt, commands, members, trace):
         label = command["id"]
         lines.extend([f"[{label}] starting",
                       f"[{label}] exit={command['exit']} test_ok={command['test_ok']} ok={command['ok']}"])
-    # The diagnostic is opaque. Bind it to the same trace without allowing
-    # another launch to hide in a multiline label or error.
-    lines.append("HOLD: " + error)
-    return trace == ("\n".join(lines) + "\n").encode()
+    # Account for lifecycle announcements, without prescribing diagnostic text.
+    # Ambiguous bracket-prefixed lines still fail closed: an extra launch or
+    # exit must never disappear among informational messages. Bind the entire
+    # HOLD diagnostic (including continuation lines) to the retained trace.
+    terminal = ("HOLD: " + error).encode().split(b"\n")
+    is_announcement = lambda line: line.lstrip().startswith((b"[", b"HOLD:"))
+    if any(is_announcement(line) for line in terminal[1:]) or not trace.endswith(b"\n"):
+        return False
+    observed = trace[:-1].split(b"\n")
+    announcements = [line for line in observed if is_announcement(line)]
+    if announcements != [line.encode() for line in lines] + terminal[:1]:
+        return False
+    start = observed.index(terminal[0])
+    return observed[start:start + len(terminal)] == terminal
 
 
 def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, historical=False, launch_trace=None):
@@ -338,6 +348,20 @@ def read_emitted_archive(path):
         os.close(directory)
 
 
+def check_validation_identity(workspace_changed, expected_git, actual_git, context):
+    if not workspace_changed and expected_git == actual_git:
+        return
+    changed = ["workspace"] if workspace_changed else []
+    if expected_git != actual_git:
+        differences = []
+        if isinstance(expected_git, dict) and isinstance(actual_git, dict):
+            for key, label in (("refs_sha256", "Git refs"), ("local_config_sha256", "local Git configuration")):
+                if expected_git.get(key) != actual_git.get(key):
+                    differences.append(f"{label} (expected {expected_git.get(key)}, observed {actual_git.get(key)})")
+        changed.extend(differences or ["Git identity record"])
+    hold("DIRECTED_VALIDATION_DRIFT", f"{context}: changed " + "; ".join(changed))
+
+
 def execute_recipe(controller, effect, interrupted, timeout):
     """The caller persisted the exact invocation and owns the canonical lock."""
     store, batch, repository = controller.store, controller.batch, controller.repository
@@ -345,8 +369,8 @@ def execute_recipe(controller, effect, interrupted, timeout):
     root = store.root / "receipts" / batch["batch_id"] / effect["effect_id"]
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     before = repository.observe()
-    if before.snapshot() != intent["before"] or controller.git_identity() != intent["git_before"]:
-        hold("DIRECTED_VALIDATION_DRIFT", "candidate changed before validation")
+    check_validation_identity(before.snapshot() != intent["before"], intent["git_before"],
+                              controller.git_identity(), "Before validation")
     recipe = controller.validation_binding(intent)
     started = time.monotonic()
     code = None
@@ -459,9 +483,8 @@ def receipt_from_observation(controller, effect):
     if (observation["process"] != intent.get("process")
             or observation["workspace_before_sha256"] != identity(intent["before"])):
         hold("DIRECTED_VALIDATION_STALE", "retained execution observation differs from its invocation")
-    if (identity(controller.repository.observe().snapshot()) != observation["workspace_after_sha256"]
-            or controller.git_identity() != observation["git_after"]):
-        hold("DIRECTED_VALIDATION_DRIFT", "workspace or Git identity changed after validation observation")
+    check_validation_identity(identity(controller.repository.observe().snapshot()) != observation["workspace_after_sha256"],
+                              observation["git_after"], controller.git_identity(), "After validation observation")
     # Check all retained evidence before it can be linked to the completed
     # effect. No current path emitted on stdout is opened again on resume.
     read_evidence(observation["stdout"])

@@ -390,9 +390,9 @@ class ValidationGateTests(unittest.TestCase):
         with DirectedFixture(conflict=False) as f:
             commands = [("git-init", ["git", "init"]), ("git-fetch", ["git", "fetch"]),
                         ("git-checkout", ["git", "checkout"])]
-            error = "Reviewed entrypoint changed: package.json"
-            trace = "".join(f"[{label}] starting\n[{label}] exit=0 test_ok=True ok=True\n"
-                            for label, _ in commands) + "HOLD: " + error
+            error = "Reviewed entrypoint changed: package.json\nReview details retained"
+            trace = "Preparing validation\n" + "".join(f"[{label}] starting\n[{label}] exit=0 test_ok=True ok=True\n"
+                            for label, _ in commands) + "HOLD: " + error + "\nEvidence copy failed: unavailable"
             f.write_profile(setup_commands=commands, trace=trace, actual_exit=1,
                             receipt_patch=dict(status="HOLD", exit=1, error=error,
                                                pending=["unit"], all_selected_commands_green=False))
