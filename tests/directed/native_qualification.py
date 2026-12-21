@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from forksync.directed import native, results
+from forksync.directed import controller, native, results
 from forksync.directed.config import LOCATOR
 from forksync.directed.state import canonical, digest, read_evidence
 from forksync.project_inputs import Limits
@@ -29,7 +29,7 @@ def fenced(value):
 
 
 @contextmanager
-def isolated(f, responder):
+def isolated(f, responder, *, supervised=False):
     runtime = f.config["runtime"]
     for role in ("implement", "accept"):
         runtime[role].update(provider_id="scripted", model_id="script-model", variant="xhigh")
@@ -51,19 +51,35 @@ def isolated(f, responder):
                    OPENCODE_CONFIG_PROJECT_DISABLE="1", OPENCODE_DISABLE_MODELS_FETCH="1",
                    OPENCODE_DISABLE_CLAUDE_CODE="1", OPENCODE_PASSWORD=secrets.token_urlsafe(32))
         print(executable.version, executable.sha256, flush=True)
+        if supervised:
+            # Use the actual controller launch, reattach, OS writer inventory,
+            # shutdown and successor on an isolated database and loopback provider.
+            Path(env["OPENCODE_DB"]).touch()
+            runtime.update(executable=dict(path=str(executable.realpath), version=executable.version,
+                                           sha256=executable.sha256),
+                           config_dir=env["OPENCODE_CONFIG_DIR"], config_files=["opencode.json"],
+                           profile=dict(home=env["HOME"], database=env["OPENCODE_DB"],
+                                        xdg_data_home=env["XDG_DATA_HOME"], xdg_state_home=env["XDG_STATE_HOME"],
+                                        xdg_cache_home=env["XDG_CACHE_HOME"]))
+            try:
+                yield None, provider
+            finally:
+                if batch := f.batch():
+                    details = batch["details"]
+                    if record := details["runtime"]:
+                        native.stop_client(record, native.limits(batch["authority"]["config"]["runtime"]),
+                                           details["session_history"])
+            return
         with NativeProcess.start(executable, environment=env, work_directory=directory,
                                  log_directory=directory / "logs", limits=Limits()) as process:
-            # Fixture supervision still owns a separate disposable writer. Every
-            # session, message, export, permission and job query uses real HTTP.
-            f.native = process.client
-            with patch.object(native, "reattach", return_value=f.native):
-                yield f.native, provider
+            yield process.client, provider
 
 
 class NativeQualification(unittest.TestCase):
     def test_boundary(self):
         value = implement({"open_findings": []})[0]
-        with DirectedFixture(conflict=False) as f, isolated(f, lambda _: ProviderReply(fenced(value))) as (client, api):
+        with (DirectedFixture(conflict=False, real_native=True) as f,
+              isolated(f, lambda _: ProviderReply(fenced(value))) as (client, api)):
             runtime = f.config["runtime"]
             binding = runtime["implement"]
             client.wait_for_model(f.repository.path, provider_id="scripted", model_id="script-model",
@@ -80,13 +96,67 @@ class NativeQualification(unittest.TestCase):
             verify_export(client.export_session(sid), observed)
             native.ensure_quiet(client, [sid], 5)
             self.assertEqual(results.native_result(observed.as_dict(), {"role": "implement"}, set())[0], value)
+            database = f.root / "isolated/test.db"
+            before = native.session_cursors(database, [sid])
+            self.assertEqual(before["sessions"][sid]["last"], observed.idle_message_id)
+            native.create_directed_session(client, "ses_" + uuid4().hex, binding, f.repository.path,
+                                           native.permissions(runtime, "implement", []))
+            self.assertEqual(native.session_cursors(database, [sid]), before)
             self.assertEqual(len(api.requests), 1)
 
+    def test_simulated_export_conflicts(self):
+        """Adapter fault injection only. The real server retains its original PASSes."""
+        for fault in ("hash", "earlier"):
+            with self.subTest(fault=fault), DirectedFixture(conflict=False, real_native=True) as f:
+                checkout = f.repository.path
+
+                def responder(_):
+                    state = json.loads((checkout / LOCATOR).read_text())
+                    if state["role"] == "implement":
+                        return ProviderReply(fenced(implement(state)[0]))
+                    return ProviderReply(fenced(readiness(state) if state["review_purpose"] == "readiness"
+                                                else review(state)))
+
+                with isolated(f, responder, supervised=True) as (_, api):
+                    f.retain_settings()
+                    export = controller.export_session
+
+                    def conflicting_read(client, sid):
+                        data = export(client, sid)
+                        if len(api.requests) != 3:
+                            return data
+                        # Inject a contradictory read at the controller seam.
+                        # Never change native history, the original spool or the provider.
+                        copy = json.loads(canonical(data))
+                        messages = copy["messages"]
+                        if fault == "hash":
+                            user = [m for m in messages if m["type"] == "user"][-1]
+                            user["metadata"]["forksync_request_hash"] = "0" * 64
+                        assistant = [m for m in messages if m["type"] == "assistant"][-1 if fault == "hash" else 0]
+                        part = assistant["content"][-1]
+                        value = json.loads(part["text"].strip().splitlines()[1])
+                        part["text"] = fenced(dict(value, verdict="hold", missing_evidence=["unresolved"]))
+                        return copy
+
+                    with patch.object(controller, "export_session", conflicting_read):
+                        code, held, log = run_cli(["run", "--target", f.endpoint[:10], "--destination",
+                                                   "test-9b31ad", "--yes"], cwd=checkout)
+                    self.assertEqual(code, 3, log)
+                    self.assertEqual(held["blocker"]["code"], "AUTH_ATTRIBUTION_AMBIGUOUS")
+                    self.assertIn("conflicting_export", held["pending_evidence"], log)
+                    code, again, log = run_cli(["resume", "--run-id", held["batch_id"]], cwd=checkout)
+                    self.assertEqual((code, again["pending_effect"]), (3, held["pending_effect"]), log)
+                    self.assertEqual(again["consumption"]["validation_runs"], 1)
+                    self.assertEqual(f.repository.ref_value("refs/heads/test-9b31ad"), f.f0)
+                    self.assertEqual(len(api.requests), 3)
+                    print("simulated", fault, held["blocker"]["code"], again["blocker"]["code"], flush=True)
+
     def exercise(self, case):
-        with DirectedFixture(conflict=False) as f:
+        with DirectedFixture(conflict=False, real_native=True) as f:
             checkout = f.repository.path
             responses = []
             completed = threading.Event()
+            late = threading.Event()
 
             def responder(_):
                 state = json.loads((checkout / LOCATOR).read_text())
@@ -95,13 +165,23 @@ class NativeQualification(unittest.TestCase):
                     if case == "bare-implement":
                         return ProviderReply("Integrated the fork.\n\n" + canonical(value))
                     return ProviderReply(fenced(value))
+                if late.is_set():
+                    return ProviderReply(fenced(review(state, verdict="hold", missing_evidence=["late objection"])))
                 if state["review_purpose"] == "readiness":
                     return ProviderReply(fenced(readiness(state)))
                 decision = review(state)
                 answer = fenced(decision)
                 responses.append(True)
+                if case.startswith("competing") or case == "malformed-hold":
+                    if len(responses) > 1:
+                        return ProviderReply(answer)  # unsupported change of vote
+                    hold = dict(decision, verdict="hold", missing_evidence=["unresolved"])
+                    if case == "malformed-hold":
+                        return ProviderReply(fenced(dict(hold, knowledge_proposals={"seams": ["invalid"]})))
+                    return ProviderReply("Decision: " + json.dumps(hold, indent=2) + "\n\n"
+                                         + (answer if case == "competing-fenced" else canonical(decision)))
                 read = ToolCall("inspect", "read", {"path": "feature.txt"})
-                if case == "bare-implement":
+                if case in ("bare-implement", "late-promotion"):
                     return ProviderReply(answer)
                 if case == "bare-final":
                     return ProviderReply(canonical(decision))
@@ -135,23 +215,40 @@ class NativeQualification(unittest.TestCase):
                     return ProviderReply(fenced(dict(decision, verdict="hold", missing_evidence=["blocked"])))
                 return ProviderReply(answer)
 
-            with isolated(f, responder) as (client, api):
+            with isolated(f, responder, supervised=True) as (client, api):
                 f.retain_settings()
                 observe = native.observe_directed
                 session_ids = []
-                submit = client.prompt
+                submit = native.submit
+                stop = native.stop_client
 
-                def record_session(sid, **kwargs):
-                    session_ids.append(sid)
-                    return submit(sid, **kwargs)
-                client.prompt = record_session
+                def stop_after_wake(record, limits, sessions):
+                    # Admit real work through the native API *after* all controller
+                    # HTTP reads. Even a settled new idle must invalidate the cut.
+                    if not late.is_set() and ((case == "late-validation" and len(session_ids) == 2)
+                                              or (case == "late-promotion" and len(session_ids) == 3)):
+                        late.set()
+                        sid = session_ids[-1]
+                        client.prompt(sid, text="Reconsider the prior decision.", message_id="msg_" + uuid4().hex)
+                        client.wait(sid, deadline_seconds=20)
+                        messages = client.messages(sid)
+                        self.assertEqual(messages[-1]["type"], "idle")
+                        self.assertIn("late objection", messages[-2]["content"][-1]["text"])
+                    stop(record, limits, sessions)
+
+                def record_session(active, prompt, *args):
+                    nonlocal client
+                    client = active
+                    session_ids.append(prompt.session_id)
+                    return submit(active, prompt, *args)
 
                 def delayed(*args, **kwargs):
                     if case == "background-delayed" and len(api.requests) >= 2:
                         self.assertTrue(completed.wait(15))
                     return observe(*args, **kwargs)
 
-                with patch.object(native, "observe_directed", delayed):
+                with (patch.object(native, "observe_directed", delayed), patch.object(native, "submit", record_session),
+                      patch.object(native, "stop_client", stop_after_wake)):
                     code, outcome, log = run_cli(["run", "--target", f.endpoint[:10], "--destination",
                                                   "test-9b31ad", "--yes"], cwd=checkout)
                 actual = f.repository.ref_value("refs/heads/test-9b31ad")
@@ -167,11 +264,32 @@ class NativeQualification(unittest.TestCase):
                 print(case, code, len(api.requests), (outcome.get("blocker") or {}).get("code"), events, flush=True)
                 success = case in ("bare-implement", "bare-final", "diagnostic")
                 self.assertEqual(code, 0 if success else 3, (outcome.get("blocker"), log))
+                if case.startswith("late-"):
+                    self.assertTrue(late.is_set(), log)
+                    self.assertEqual(outcome["blocker"]["code"], "DIRECTED_FINALITY_UNKNOWN", log)
+                    self.assertEqual(actual, f.f0)
+                    self.assertIsNone(outcome["pending_effect"])
+                    self.assertEqual(len(api.requests), len(turns) + 1)
+                    self.assertEqual(outcome["consumption"]["validation_runs"], int(case == "late-promotion"))
+                    code, held, _ = run_cli(["resume", "--run-id", outcome["batch_id"]], cwd=checkout)
+                    self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_FINALITY_UNKNOWN"))
+                    self.assertIsNone(held["pending_effect"])
+                    self.assertEqual(f.repository.ref_value("refs/heads/test-9b31ad"), f.f0)
+                    self.assertEqual(len(api.requests), len(turns) + 1)
+                    return
                 self.assertEqual(len(turns), 3)
                 self.assertEqual(outcome["consumption"]["validation_runs"], 1)
                 self.assertEqual(actual, outcome["final_candidate"]["commit"] if success else f.f0)
                 self.assertEqual(actual, outcome["accepted_fork"])
                 self.assertEqual(outcome["accepted_upstream"], f.endpoint if success else f.u0)
+                if case.startswith("competing") or case == "malformed-hold":
+                    self.assertEqual(outcome["blocker"]["code"], "DIRECTED_RESULT_INCOMPLETE")
+                    code, held, _ = run_cli(["resume", "--run-id", outcome["batch_id"]], cwd=checkout)
+                    self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VETO_OPEN"))
+                    self.assertEqual(f.repository.ref_value("refs/heads/test-9b31ad"), f.f0)
+                    self.assertEqual(held["consumption"]["validation_runs"], 1)
+                    self.assertEqual(len(api.requests), 4)
+                    return
                 if case.startswith("background"):
                     self.assertTrue(completed.is_set())
                     self.assertEqual(events.count("idle"), 3)
@@ -188,6 +306,7 @@ class NativeQualification(unittest.TestCase):
 
     def test_controller(self):
         for case in os.environ.get("FORKSYNC_NATIVE_CASES", "diagnostic tool split length anomalous "
-                                   "disconnect background background-delayed bare-implement bare-final").split():
+                                   "disconnect background background-delayed bare-implement bare-final "
+                                   "competing-fenced competing-bare malformed-hold late-validation late-promotion").split():
             with self.subTest(case=case):
                 self.exercise(case)

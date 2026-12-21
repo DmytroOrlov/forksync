@@ -248,21 +248,29 @@ class NativeProbeTests(unittest.TestCase):
         from tests.support.directed_fixture import DirectedFixture, readiness, review
 
         gate = Controller.evaluate_promotion_gate
-        for stopped in (False, True):
-            with self.subTest(stopped=stopped), DirectedFixture(conflict=False, skip=True, observe_database=True) as fixture:
+        for state in ("active", "verified", "exit-only"):
+            with self.subTest(state=state), DirectedFixture(conflict=False, skip=True, observe_database=True) as fixture:
                 self.assertEqual(fixture.command("init")[0], 1)
                 fixture.native.steps.extend([readiness, review])
                 database = Path(fixture.config["runtime"]["profile"]["database"])
 
                 def evaluate(controller):
-                    if stopped:
+                    if state == "verified":
+                        controller.close_decisions()
+                    elif state == "exit-only":
                         fixture.stop_client(controller.details["runtime"], None, controller.details["session_history"])
-                    with database.open("rb"):
-                        return gate(controller)
+                    return gate(controller)
 
-                with patch.object(Controller, "evaluate_promotion_gate", evaluate):
+                with database.open("rb"), patch.object(Controller, "evaluate_promotion_gate", evaluate):
                     code, accepted = fixture.command("run")
-                self.assertEqual(code, 0, accepted)
+                if state == "exit-only":
+                    self.assertEqual((code, accepted["blocker"]["code"]), (3, "DIRECTED_FINALITY_UNKNOWN"))
+                    self.assertEqual(fixture.command("resume")[0], 3)
+                    self.assertEqual(fixture.destination(), fixture.f0)
+                else:
+                    self.assertEqual(code, 0, accepted)
+                    self.assertEqual(fixture.destination(), accepted["final_candidate"]["commit"])
+                self.assertEqual(len(fixture.native_processes), 2)
                 self.assertEqual(len(fixture.native.calls), 2)
 
     def test_supervisor_launch_reattach_and_shutdown_with_local_process(self):

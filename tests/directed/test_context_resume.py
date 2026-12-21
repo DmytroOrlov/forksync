@@ -1,7 +1,6 @@
 import unittest
 from unittest.mock import patch
 
-from forksync.directed import native
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
 from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
@@ -15,8 +14,14 @@ class ConsumedContextTests(unittest.TestCase):
             note.write_text("Reassess the existing evidence")
             args = ("--engineering-context", str(note))
             fixture.native.steps.extend([implement, readiness, review])
-            with patch.object(native, "stop_client", side_effect=Hold(
-                    "fixture cleanup interruption", code="FIXTURE_STOP", stage="fixture")):
+            run = GitRepository.run
+
+            def stop_before_switch(repo, argv, **kwargs):
+                if argv[:2] == ["switch", "--no-overwrite-ignore"] and argv[-1] == "destination":
+                    raise Hold("fixture checkout interruption", code="FIXTURE_STOP", stage="fixture")
+                return run(repo, argv, **kwargs)
+
+            with patch.object(GitRepository, "run", stop_before_switch):
                 code, held = fixture.command("resume", *args)
             self.assertEqual(code, 3, held)
             self.assertEqual(fixture.batch()["status"], "accepted")

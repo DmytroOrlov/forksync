@@ -1,10 +1,12 @@
 """The batch-owned native runtime and its current-turn protocol."""
 
+from contextlib import closing
 from dataclasses import asdict
 import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -97,6 +99,39 @@ def verify_database_binding(database, pid):
         hold("DIRECTED_DB_OBSERVATION_UNKNOWN", "malformed owned process file records")
     if b"n" + os.fsencode(database) not in fields[1:]:
         hold("DIRECTED_DB_NOT_OWNED", "the owned runtime does not hold the exact selected database")
+
+
+def session_cursors(database, sessions):
+    """OpenCode v2 commits each session event and its projection in one transaction.
+
+    Compare these cursors across the last HTTP observations and verified shutdown.
+    A read transaction gives all owned sessions one snapshot without reserving the
+    user's profile for writing. No provider data or message bodies are read.
+    """
+    path = Path(database)
+    try:
+        stat = path.stat()
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.execute("BEGIN")
+            revisions = {}
+            for session in sessions:
+                row = db.execute("""
+                    SELECT e.seq, (SELECT id FROM session_message
+                        WHERE session_id = s.id ORDER BY seq DESC LIMIT 1)
+                    FROM session_v2 AS s JOIN event_sequence AS e ON e.aggregate_id = s.id
+                    WHERE s.id = ? AND s.time_suspended IS NULL AND s.doorbell = 0 AND s.revert IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id)
+                      AND NOT EXISTS (SELECT 1 FROM job WHERE session_id = s.id AND status = 'running')
+                """, (session,)).fetchone()
+                if not row or type(row[0]) is not int or row[0] < 0:
+                    hold("DIRECTED_FINALITY_UNKNOWN", "owned session lacks a settled native event cursor")
+                revisions[session] = dict(seq=row[0], last=row[1])
+        if path.resolve() != path or not os.path.samestat(stat, path.stat()):
+            hold("DIRECTED_FINALITY_UNKNOWN", "native database changed during observation")
+        return dict(device=stat.st_dev, inode=stat.st_ino, sessions=revisions)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        hold("DIRECTED_FINALITY_UNKNOWN", f"cannot read native session completion ({exc})",
+             "verify the selected OpenCode v2 runtime, database and session history before resuming")
 
 
 def prepare_directed_environment(authority, root):

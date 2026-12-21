@@ -196,15 +196,15 @@ def quiet_telegram():
 class DirectedFixture:
     server_script = "import sys; db=open(sys.argv[1]); print(1,flush=True); sys.stdin.buffer.read()"
 
-    def __init__(self, *, conflict=True, skip=False, agents=True, observe_database=False):
+    def __init__(self, *, conflict=True, skip=False, agents=True, observe_database=False, real_native=False):
         # Unwind even when construction fails before the caller can enter the fixture.
         with ExitStack() as setup:
             setup.enter_context(quiet_telegram())
             self.stack = setup
-            self._prepare(conflict, skip, agents, observe_database)
+            self._prepare(conflict, skip, agents, observe_database, real_native)
             self.stack = setup.pop_all()
 
-    def _prepare(self, conflict, skip, agents, observe_database):
+    def _prepare(self, conflict, skip, agents, observe_database, real_native):
         self.repository = DisposableRepository()
         self.stack.callback(self.repository.close)
         self.u0, self.f0, self.endpoint, self.target = build_directed_repository(
@@ -246,20 +246,28 @@ class DirectedFixture:
         self.write_profile()
         self.frozen_references()
         self.write_config()
+        os.environ["FORKSYNC_STATE"] = str(self.root / "legacy.db")
+        if real_native:
+            return
         self.stack.enter_context(patch.object(native, "launch_profile", return_value=self.config["runtime"]["profile"]))
         self.stack.enter_context(patch.object(native, "verify_listener"))
         self.stack.enter_context(patch.object(native, "start_client", side_effect=self.start_client))
         self.stack.enter_context(patch.object(native, "reattach", return_value=self.native))
         self.stack.enter_context(patch.object(native, "stop_client", side_effect=self.stop_client))
+        self.stack.enter_context(patch.object(native, "session_cursors", side_effect=self.session_cursors))
         if not observe_database:
             self.stack.enter_context(patch.object(native, "verify_database_binding"))
-        os.environ["FORKSYNC_STATE"] = str(self.root / "legacy.db")
 
     def __enter__(self):
         return self
 
     def __exit__(self, *args):
         self.stack.close()
+
+    def session_cursors(self, database, sessions):
+        return dict(sessions={sid: dict(seq=identity(self.native.history[sid]),
+                                        last=self.native.history[sid][-1]["id"] if self.native.history[sid] else None)
+                              for sid in sessions})
 
     def start_client(self, controller, effect, *, recover):
         enclosing = effect["intent"]

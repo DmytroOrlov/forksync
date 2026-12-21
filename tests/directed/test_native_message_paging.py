@@ -205,7 +205,7 @@ class NativeMessagePagingTests(unittest.TestCase):
                   patch.object(fixture.native, "export_session", side_effect=contradictory_export)):
                 code, result = fixture.command("run")
             self.assertEqual(code, 3, result)
-            self.assertEqual(result["blocker"]["code"], "AUTH_CURRENT_TURN_MISSING")
+            self.assertEqual(result["blocker"]["code"], "AUTH_ATTRIBUTION_AMBIGUOUS")
             prompt = fixture.native.calls[0]["id"]
             self.assertTrue(any(call.kwargs.get("through_message_id") == prompt
                                 for call in messages.call_args_list))

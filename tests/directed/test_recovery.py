@@ -253,7 +253,7 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(code, 3, refused)
                     self.assertEqual(store.pending(), pending)
                     self.assertIsNone(store.accepted("fixture"))
-                    self.assertIsNone(next(iter(fixture.native_processes.values())).poll())
+                    self.assertTrue(all(p.poll() == 0 for p in fixture.native_processes.values()))
                 if observed == "third":
                     fixture.repository.git("update-ref", "refs/heads/destination", fixture.target, old)
                 if observed == "new":
@@ -593,7 +593,10 @@ class RecoveryTests(unittest.TestCase):
                                                all_selected_commands_green=False), actual_exit=2,
                             trace="[unit] starting\n[unit] exit=0 test_ok=True ok=True\nHOLD: " + error)
             f.native.steps.extend([implement, readiness])
-            with self.recorded_launch(f), patch.object(controller, "reconcile_validation_stop", return_value=False):
+            # Reproduce the historical journal. Before the stop barrier the
+            # server was still alive during validation and could exit afterward.
+            with (self.recorded_launch(f), patch.object(controller, "reconcile_validation_stop", return_value=False),
+                  patch.object(controller.Controller, "close_decisions", controller.Controller.fresh_decisions)):
                 code, held = f.command("run")
             self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_WRITER_UNKNOWN"))
             old = f.batch()["details"]["runtime"]
@@ -761,6 +764,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(held["pending_effect"]["kind"], "prompt")
             batch = fixture.batch()
             old = batch["details"]["runtime"]
+            readiness_runtime, = batch["details"]["runtime_history"]
             sessions = batch["details"]["session_history"]
             self.assertEqual(Path(old["database"]), database)
             with closing(sqlite3.connect(database)) as connection:
@@ -807,14 +811,15 @@ class RecoveryTests(unittest.TestCase):
                 with patch.object(native, "start_client", side_effect=recover):
                     code, accepted = fixture.command("resume")
             self.assertEqual(code, 0, accepted)
-            self.assertEqual(len(fixture.native_processes), 2)
-            self.assertEqual(fixture.batch()["details"]["runtime"], successor)
+            self.assertEqual(len(fixture.native_processes), 3)
+            self.assertTrue(all(p.poll() == 0 for p in fixture.native_processes.values()))
             self.assertIsNone(accepted["pending_effect"])
             self.assertNotEqual(fixture.destination(), fixture.f0)
             self.assertEqual(len(fixture.native.calls), 2)
             self.assertEqual(reopened.calls, [])
             details = fixture.batch()["details"]
-            self.assertEqual(details["runtime_history"], [old])
+            self.assertEqual(details["runtime_history"], [readiness_runtime, old])
+            self.assertEqual(details["runtime"], successor)
             self.assertEqual(details["runtime"]["database"], str(database))
             self.assertNotEqual(details["runtime"]["pid"], old["pid"])
             with DirectedStore(GitRepository.open(fixture.repository.path).layout) as store:
@@ -936,10 +941,11 @@ class ContinuationTests(unittest.TestCase):
                 self.assertEqual(held["blocker"]["code"], "RUNTIME_RESPONSE_TOO_LARGE")
                 body = server.body
                 with patch.object(f.native, "export_session", side_effect=client.export_session):
-                    wrong = [body.replace(value.encode(), b"wrong") for value in (
-                        f.native.calls[0]["sessionID"], *f.native.calls[0]["metadata"].values())]
-                    for bad, missing in [*((value, 0) for value in wrong), (body, 5), (b'{"data":1,"data":2}', 0),
-                                         (body.replace(f.native.calls[0]["id"].encode(), b"wrong"), 0)]:
+                    # A different dispatch may be reread. Partially matching
+                    # identities are contradictions, covered in DecisionIntegrity.
+                    wrong = json.loads(body)
+                    wrong["data"]["messages"] = [dict(type="user", id="msg_unrelated")]
+                    for bad, missing in [(json.dumps(wrong).encode(), 0), (body, 5), (b'{"data":1,"data":2}', 0)]:
                         server.body, server.missing = bad, missing
                         code, stopped = f.command("resume", *args)
                         self.assertEqual(code, 3, stopped)

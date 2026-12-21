@@ -152,7 +152,10 @@ class DirectedRetirementTests(unittest.TestCase):
             batch = f.batch()
             details = batch["details"]
             runtime = details["runtime"]
-            root = Path(runtime["root"])
+            # The first generation already closed for validation. Retirement
+            # must address the generation which ran the independent review.
+            root = Path(runtime["launch_directory"])
+            self.assertTrue(native.runtime_stopped(details["runtime_history"][0], details["session_history"]))
             process = f.native_processes[runtime["pid"]]
             before = snapshot(f)
             f.native.active = {"other": {"type": "busy"}}
@@ -202,7 +205,8 @@ class DirectedRetirementTests(unittest.TestCase):
             self.assertEqual(after["effects"][-1][1], pending[1])
             self.assertEqual(after["effects"][:-1], before["effects"])
             self.assertEqual(len(f.native.calls), 2)
-            self.assertEqual(len(f.native_processes), 1)
+            self.assertEqual(len(f.native_processes), 2)
+            self.assertTrue(all(child.poll() == 0 for child in f.native_processes.values()))
             self.assertEqual(f.batch()["details"], dict({k: v for k, v in details.items() if k != "blocker"},
                                                        retirement_reason="Replace experiment"))
 

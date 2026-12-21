@@ -240,6 +240,27 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(len(fixture.batch()["details"]["turns"]), 1)
             self.assertEqual(fixture.destination(), fixture.f0)
 
+    def test_shutdown_time_counts_before_validation_admission(self):
+        from forksync.directed.controller import Controller
+
+        with DirectedFixture(conflict=False, skip=True) as fixture:
+            fixture.config["limits"]["max_active_seconds"] = 120
+            fixture.write_config()
+            self.assertEqual(fixture.command("init")[0], 1)
+            fixture.native.steps.append(readiness)
+            close = Controller.close_decisions
+
+            def slow_shutdown(current):
+                close(current)
+                current.charged_at -= 121
+
+            with patch.object(Controller, "close_decisions", slow_shutdown):
+                code, held = fixture.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_BUDGET_EXHAUSTED"))
+            self.assertIsNone(held["pending_effect"])
+            self.assertEqual(held["consumption"]["validation_runs"], 0)
+            self.assertEqual(fixture.destination(), fixture.f0)
+
     def test_no_full_profile_if_readiness_used_the_last_model_turn(self):
         with DirectedFixture(conflict=False, skip=True) as fixture:
             fixture.config["limits"]["max_model_turns"] = 1

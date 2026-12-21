@@ -381,10 +381,9 @@ def execute_recipe(controller, effect, interrupted, timeout):
     intent = effect["intent"]
     root = store.root / "receipts" / batch["batch_id"] / effect["effect_id"]
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
-    before = repository.observe()
-    check_validation_identity(before.snapshot() != intent["before"], intent["git_before"],
-                              git_identity(repository), "Before validation")
-    recipe = controller.validation_binding(intent)
+    before, recipe, remaining = controller.check_validation_launch(effect, launch=True)
+    if remaining is not None:
+        timeout = min(timeout, remaining)
     started = time.monotonic()
     code = None
     error = None
@@ -395,7 +394,6 @@ def execute_recipe(controller, effect, interrupted, timeout):
     notice = None
     try:
         with (root / "stdout").open("xb") as stdout, (root / "stderr").open("xb") as stderr:
-            controller.check_validation_launch(effect)
             child = subprocess.Popen(intent["argv"], cwd=intent["cwd"], stdin=subprocess.DEVNULL,
                                      stdout=stdout, stderr=stderr, start_new_session=True,
                                      pass_fds=(controller.lock._fd,))

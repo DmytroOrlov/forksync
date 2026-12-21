@@ -126,6 +126,7 @@ sys.stdin.buffer.read()
 
             def inventory(pid):
                 if startup_child and not vanished:
+                    f.server_script = DirectedFixture.server_script
                     process = f.native_processes[pid]
                     process.stdin.write(b"x")
                     process.stdin.flush()
@@ -161,7 +162,7 @@ sys.stdin.buffer.read()
                 self.assertIn(f"child PID {pid}", progress)
             self.assertNotIn("HOLD", progress)
             self.assertIn("Accepted | work stopped | private runtime stopped", progress)
-            self.assertEqual((len(f.native_processes), len(f.native.calls)), (1, 3))
+            self.assertEqual((len(f.native_processes), len(f.native.calls)), (2, 3))
             self.assertTrue(all(process.poll() == 0 for process in f.native_processes.values()))
             self.assertEqual(result["consumption"]["validation_runs"], 1)
             self.assertEqual(result["accepted_upstream"], target)
