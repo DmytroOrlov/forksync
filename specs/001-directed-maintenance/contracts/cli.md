@@ -116,6 +116,14 @@ through validation and delivery. `DIRECTED_CORRECTION_EXHAUSTED` blocks
 another unchanged attempt. A previous substantive rejection requires a
 specific evidence-based resolution. See [recovery examples](../quickstart.md#resume-a-held-update).
 
+The private server closes before launching reviewed validation and before
+promotion. A successor for final review uses the same session and profile.
+`DIRECTED_FINALITY_UNKNOWN` means the controller cannot establish a stable
+decision through shutdown. A changed native event cursor is a durable
+conflict. A new read cannot erase it. A contradictory export likewise
+stays linked in `pending_evidence`. A genuinely unrelated export permits
+another read of the original request without a second POST.
+
 ### Foreground run and resume
 
 The startup line gives the operation, Ctrl+C and batch. Interactive stderr updates one line, with waiting notices after two seconds without an update. Redirected stderr uses plain phase lines and waiting notices after 15 seconds of silence. A native wait can refresh its message, job and shell sample about every ten seconds. Elapsed seconds use the invocation monotonic clock. The display thread never calls the server or changes the journal. A notice can repeat the last sample. Poll time, historical activity and evidence of fresh output are distinct.

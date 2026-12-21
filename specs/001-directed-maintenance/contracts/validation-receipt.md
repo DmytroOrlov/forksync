@@ -116,6 +116,19 @@ Verify each reference against actual source, archive digest and its own recorded
 
 A compact `validation_qualification` status view is generated from the retained receipt (candidate/source identities, recipe and frozen guide hashes, exit/completion/writer observations, archive hash). It does not itself qualify execution or replace the raw receipt. Exit 0 still requires independent final acceptance. On the ordinary first or repeat target path, complete nonzero validation returns to IMPLEMENT. Keep the red receipt. For the one possible retry on that tree, require a new successful shell observation. Independent ACCEPT checks whether the affected native command really passed and explains any decision to retry in `validation_assessment`. The controller requires a new readiness PASS before repeating the profile. A second red on that tree needs a material repair or a blocker. Bind the final green receipt to independent final ACCEPT.
 
+When OpenCode reports only a shell status, restrict retry evidence to one
+direct program with literal arguments. Exclude shell negation, pipelines,
+chains, redirections, substitutions and shell wrappers. Keep the actual
+command, working directory, output, shell status and any contrary child
+metadata. A zero shell status cannot establish an unknown child exit,
+the source at execution, or the relevance of the command. Independent
+review must assess the selected observation against the failed lane.
+
+Before creating the child, require [verified shutdown](../data-model.md#closing-the-private-generation)
+of the private generation that supplied readiness. A later authorized
+review resumes its session in a new generation. This does not consume an
+extra model turn or validation allowance.
+
 Under explicit configuration a nonzero exit blocks unless
 the run is complete, writers are reconciled, frozen policy expressly permits the
 observed inherited-failure class, applicable executed reference evidence exists,

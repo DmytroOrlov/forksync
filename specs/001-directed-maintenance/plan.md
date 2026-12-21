@@ -16,6 +16,14 @@ Retain existing v5 instruction bytes and hashes for both roles. The
 controller footer, grammar and review schema are versioned separately.
 Historical trials and their frozen identities remain evidence of those runs.
 
+**Follow-up to 9ac31f2.** Close the batch-owned server at each reviewed
+effect boundary. Keep the existing supervisor, session identities and
+intent journal. Check the per-session OpenCode v2 event cursor and work
+state in read-only snapshots spanning live verification and shutdown.
+Exercise the real supervisor, a post-observation wake, contradictory reads,
+mixed claims and masked retries on disposable repositories. Retain the
+current result schema and fix the whitespace handling within its grammar.
+
 **Current recovery work.** The [assisted ac31884 update](research.md#ac31884-assisted-acceptance-2026-12-20)
 reached final ACCEPT. Subsequent product repair is outside that decision.
 See the [evidence proposal](../../docs/v0.2-experiment/opencode-migration-lessons.md),

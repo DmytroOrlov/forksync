@@ -178,9 +178,14 @@ session, binding, manifest and approved authority. Mark possible submission
 before POST. On lost acknowledgement observe only that attempt. Record
 `initial_source` and `initial_report` before waiting for quiescence. Link
 `terminal_observation` and the aggregate `terminal_report` before export.
-Keep the quiet Git and workspace observations, then link `terminal_export`
-before comparing it. Objects reach protected storage before their SQLite
-references. Conflicting captures stay linked and block substitution.
+Keep the quiet Git and workspace observations. Retain the first correlated
+`terminal_export` and link subsequent distinct `export_reads` in order
+before comparing them. Objects reach protected storage before their SQLite
+references. Recheck every interrupted comparison against the original
+observation. A matching prompt, attempt, request digest, assistant or idle
+ID makes conflicting fields material. Only unrelated reads can be set
+aside. Recheck older journals' `unmatched_exports` before using a later
+read. Conflicting captures stay linked and block substitution.
 
 `opencode-session/1` attributes the exact UTF-8 user text without
 transformation. It records the ordered interval through the correlated idle,
@@ -195,11 +200,44 @@ A background shell must deliver its corresponding completion before the
 decision. The first idle alone does not close an operation. Retain material
 continuation after idle and reject the decision, even if a later unsolicited
 answer is positive. Compare the live tail after export and writer reconciliation,
-before another dispatch and at review and effect admission. Check the gap on
-session reuse in the full export. Current work is bounded by the prompt,
-other sessions by their last observed boundary. A positively terminated
-generation has no live tail. Use retained evidence and verified stop records.
-An old aggregate-only review cannot confer unused permission.
+before another dispatch and at review and effect admission. On session
+reuse, split the full export at the controller's recorded prompts. Replay
+each earlier interval against its own source and known continuation.
+Identical IDs alone cannot establish that the earlier readiness still
+matches. Keep ordinary live reads bounded. If the last page omits an earlier
+interval at shutdown, check the full export. An old aggregate-only review
+cannot confer unused permission.
+
+#### Closing the private generation
+
+1. Journal validation or promotion intent under the repository lock. For
+   an operator stop between review and admission, use the same closure
+   procedure if the unused permission might still be needed.
+2. Read one SQLite snapshot for the owned session IDs in the selected
+   OpenCode v2 database. Require an event sequence, no execution claim,
+   pending wake, revert, inbox work or running job. Record file identity,
+   sequence and last message ID per session. This uses `mode=ro` and reads
+   no provider credentials or message bodies.
+3. Check native quietness, writers, session identities and actual message
+   intervals. Match each live tail to the opening snapshot. Under
+   `decision_stops`, key the review turn and opening sample by the full
+   generation identity. Commit this record before requesting shutdown.
+4. Require the supervisor's matching stop request, clean exit and process
+   group absence. Compare a new snapshot with the recorded opening one.
+   Persist the matching observation or a blocking conflict. A crash can
+   resume this comparison. A stopped generation cannot supply a missing
+   opening sample. Never launch another server solely to verify a stop.
+5. Recheck Git, the frozen invocation and remaining active time before
+   child creation. Shutdown consumes active time and can shorten the
+   validation timeout or prevent launch. Recompute the full promotion gate
+   after closure before issuing CAS. Only a later authorized prompt requires
+   a successor generation on the same database.
+
+This depends on OpenCode committing each event sequence together with its
+session projection, on durable wake and execution claims, and on exclusive
+use of the batch sessions. Other sessions' events are irrelevant. A change
+during closure can conservatively block an effect even when the new event
+was bookkeeping. No shared profile write lock spans a Git or process call.
 
 At promotion, an already observed exact CAS is reconciled first. The old
 tip requires the current gate and a fresh check after intent, immediately

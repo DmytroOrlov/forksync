@@ -279,3 +279,8 @@ Open:
 - [x] T034 Bind the new review contract to an invocation reference, purpose, evidence and explicit outstanding objections.
 - [x] T035 Keep rejection causes and bounded recovery durable, tighten unchanged-tree retry evidence and expose actionable dispositions.
 - [x] T036 Qualify with isolated native experiments and repository regressions. Publish the verified changes. Leave operator migrations open.
+- [x] T037 Reproduce the [9ac31f2 counterexamples](research.md#decision-finality-after-9ac31f2-2026-12-21).
+  Preserve rejected objections and conflicting exports across resume,
+  verify earlier readiness on session reuse, close the private generation
+  before spending a run or advancing a ref, and exercise the real supervisor
+  with isolated profiles. Reject masked retries and preserve finding instructions.

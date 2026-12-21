@@ -150,6 +150,8 @@ and follow [stop and check release](#stop-and-check-release).
 | `DIRECTED_RESULT_INCOMPLETE`, no pending effect and work stopped | Check the rejection and report. Check that the clean work branch is at `current_checkpoint.commit` and the destination matches `destination_expected`. Ordinary resume authorizes one new judgment on the retained work. IMPLEMENT is writable. |
 | `DIRECTED_ACCEPT_HOLD` or `DIRECTED_IMPLEMENT_HOLD` | Check the reported objection. Independent review needs a specific explanation tied to identified evidence to resolve it. A sufficient unchanged validation receipt can be reused. |
 | `DIRECTED_DECISION_SUPERSEDED` | Preserve both answers. Only after a settled continuation, verified release and withdrawal of unused permission can a fresh reviewer address it. Follow the actual next action. |
+| `DIRECTED_FINALITY_UNKNOWN` | Keep the batch sessions exclusive. Check the private shutdown and native session records. A changed event position or missing original observation blocks reuse of the decision. Repeating the vote cannot repair these facts. |
+| `AUTH_ATTRIBUTION_AMBIGUOUS` with `conflicting_export` | Preserve the conflicting read and original observation in `pending_evidence`. A later clean export cannot authorize this attempt. |
 | `DIRECTED_CORRECTION_EXHAUSTED` | Stop repeating the same request. Supply material new engineering evidence with `--engineering-context PATH` if appropriate or retire without acceptance once eligible. |
 | `GIT_ASSIGNMENT_EMPTY` after an evidence-only retry proposal, no pending effect, work stopped | Do not touch the index or invent an edit. The [stale-stat correction](research.md#ac31884-resumed-stat-only-hold-2026-12-19) requires the exact valid decision, verifiable source, focused evidence and clean candidate. A missing original observation cannot be recreated. Independent review and actual green validation are still required. |
 | Pending prompt or recorded stop | Preserve the original session and Git identity. [Reconcile that effect](#stop-and-check-release) before launching more work. Never resend the prompt manually. |
@@ -358,8 +360,10 @@ Retain original native and Git regression controls.
 ### Decision qualification on a disposable checkout
 
 The ordinary discovery gate covers scripted sessions. The extra command
-below exercises the actual selected executable with disposable settings,
-a loopback provider and no real provider credentials. Substitute the
+below exercises the actual selected executable and supervisor with disposable
+settings, a loopback provider and no real provider credentials. It also
+tests two simulated contradictory reads at the controller interface, kept
+separate from the native behavior cases. Substitute the
 absolute path of the approved binary. Keep the two Telegram variables
 unset throughout development.
 
@@ -371,6 +375,13 @@ PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 GIT_OPTIONAL_LOCKS=0 \
 ```
 
 ## B. Native runtime (optional diagnostics, not admission authority)
+
+Leave the batch sessions to ForkSync. The private server will stop before
+reviewed validation, restart for final review with the same sessions, and
+stop again before promotion. Other sessions can continue. The qualified
+OpenCode build exposes v2 session events, execution claims and pending
+wakes in the selected database. Unsupported storage or uncertain shutdown
+prevents dependent work. See the [closure checks](data-model.md#closing-the-private-generation).
 
 Select the independent executable outside the maintained checkout and the existing authorized native profile. `opencode --tls-ca-mode=bundled debug paths` reports the actual native paths; no managed service is required. Pin the executable hash/version and explicit `runtime.profile` paths. Keep the same native data/state/cache roots (including refresh locks), with private instance config and TMPDIR. Other projects can use the same profile. ForkSync verifies its own listener, exact open database, session and job inventory, process family and authenticated idle PTY helper. Do not copy credential stores or configure/login to a managed service.
 

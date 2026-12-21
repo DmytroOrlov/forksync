@@ -16,7 +16,8 @@ describe the evidence available at each observation, including prior HOLDs.
 | [Ten commits to `2a8604c`](#accepted-ten-commit-update-2026-12-18) | Independent acceptance in 47m03s after one green full profile. [An earlier attempt](#ten-commit-trial-outcome-2026-12-18) held on a different fork baseline. |
 | [Earlier runtime and first-use work](#r16-t031-opencode-profile-handoff-2026-12-13) | Assisted delivery, interrupted work and [bounded recovery](#t031-bounded-implement-recovery-2026-12-16). |
 
-[Disposable recovery tests](#directed-recovery-hardening-2026-12-19) and
+[Decision finality after 9ac31f2](#decision-finality-after-9ac31f2-2026-12-21),
+[disposable recovery tests](#directed-recovery-hardening-2026-12-19) and
 [remaining real-platform checks](plan.md#long-running-directed-recovery-slice-2026-12-19)
 are tracked separately.
 
@@ -1369,3 +1370,102 @@ qualification or evidence of 99% autonomous delivery. The next unit of
 measurement is a real approved wanted update, including any assistance
 and subsequent defects. Keep the assisted ac31884 outcome and the later
 reported omissions visible.
+
+## Decision finality after 9ac31f2 (2026-12-21)
+
+The review exposed a flaw in the admission argument. Even checking ACCEPT
+last leaves time for another native event before launch or CAS. An idle
+HTTP reply does not exclude future work. The existing supervisor can end
+the authorized writer, but its clean exit alone says nothing about work
+completed between the final read and that exit.
+
+At OpenCode `a19d5e2c`, the [event transaction](https://github.com/DmytroOrlov/opencode/blob/a19d5e2ca252ca51a1f1afb653d2ed9327329e69/packages/core/src/bus.ts#L403-L471)
+updates the projection and aggregate sequence together. The
+[session drain protocol](https://github.com/DmytroOrlov/opencode/blob/a19d5e2ca252ca51a1f1afb653d2ed9327329e69/packages/core/src/session/doorbell.ts#L9-L28)
+persists pending wakeups and execution claims across restarts. These
+properties support [closing the private generation](data-model.md#closing-the-private-generation).
+Only ForkSync may dispatch to these sessions and write the checkout.
+If another party can independently restart an owned session, the shared
+database and HTTP API cannot enforce this guarantee. Such use needs an
+exclusive session mechanism or an isolated runtime. Unsupported storage
+blocks the operation. Ordinary work in other sessions can continue.
+
+### Counterexamples
+
+The [controller tests](../../tests/directed/test_decision_integrity.py)
+reconstruct the reported cases from their descriptions on disposable Git
+repositories. The prior column records local failures at `9ac31f2`.
+
+| Case | Prior behavior | Corrected behavior |
+|---|---|---|
+| Inline label, indented HOLD, then fenced or bare PASS | Both advanced | Both incomplete. JSON whitespace leaves the objection visible |
+| ACCEPT continues while IMPLEMENT is being checked | Child started or destination advanced | Zero launches at readiness. At final review the single existing run remains and the destination stays at F0 |
+| Same prompt and assistant IDs with a different request hash and HOLD | A clean reread advanced on resume | Conflicting read retained. Resume refuses without a new dispatch |
+| Earlier readiness rewritten inside the final export | Advanced with the original readiness ID | Prior interval differs. Review cannot authorize delivery |
+| Competing claims or HOLD with invalid seams, followed by unexplained PASS | Both advanced on resume | Rejected result stays null. An outstanding objection blocks the second vote |
+| Real `grep` on a missing file followed by shell negation | Exit 2 then shell exit 0 led to two full runs | Negated command ineligible. Only one run |
+| Open finding aliases | Lost role instructions | Both the required fields and the current short IDs appear once |
+
+An additional upgrade test simulated a completed old prompt whose
+contradictory read was still under `unmatched_exports`. Rechecking pending
+prompts alone allowed the old permission to advance the branch. Checking
+completed effects before admission stopped that case as well. A genuinely
+unrelated read can still recover without POST, including when a short
+message page needs a full export. The crash cases cover a linked read
+before comparison and a terminated writer before stop confirmation.
+
+The supplied [exact response](#exact-response) again produced the old
+incomplete classification and the same new paragraph range, digest and
+fields. The disposable replay used synthetic earlier messages, three
+controller turns and one validation. The historical null result and
+checkpoint remain untouched.
+
+### Native evidence and limits
+
+The [isolated procedure](quickstart.md#decision-qualification-on-a-disposable-checkout)
+used OpenCode `0.0.0-dev-202612202307`, SHA-256
+`77af6ff6836135ba090a07c3ebaf36687553dc0c8706baf719ca6b210d8ff5af`.
+The session test checked the native last message and showed that creating
+an unrelated session left its cursor unchanged. All 15 CLI cases used the
+real launch supervisor, listener, database binding, HTTP client, stop and
+successor, a local scripted provider and a fixture validation process.
+
+* The earlier ten native cases retained their outcomes. Diagnostic JSON,
+  bare IMPLEMENT and bare final ACCEPT delivered. The other seven held,
+  including both real background shell wakeups.
+* Two competing forms and malformed negative proposals held. A fresh
+  unexplained PASS on resume hit `DIRECTED_VETO_OPEN` in all three.
+* In two cases the harness submitted an extra authenticated request after
+  the last live checks and waited for an actual HOLD and idle before
+  shutdown. The controller detected changed events at both boundaries.
+  Run and resume returned `DIRECTED_FINALITY_UNKNOWN`, with zero or one
+  prior validations, unchanged destination and no pending effect. The
+  initial harness omitted the run ID on resume. The corrected checks
+  verified the actual batch.
+
+Separately, two adapter fault injections changed a copy of the export
+returned to the controller while the real server retained its original
+history. Both blocked on run and resume with `AUTH_ATTRIBUTION_AMBIGUOUS`.
+The experiment provides no evidence of spontaneous export corruption.
+Stopping and restarting the server adds startup time and a changed cursor
+can conservatively reject bookkeeping. The checks do not measure Ember,
+real project acceptance or the 99% autonomy objective.
+
+### Regression gate
+
+The first pass covered 329 discovered methods in isolated processes.
+Four tests assumed one generation, an exit without a final observation,
+or a legacy validation journal with an active server. Their updated
+fixtures check the exact successor and original stop records, distinguish
+exit alone from verified closure, and reproduce the old journal before
+testing recovery. All four passed on focused reruns. Three additional
+methods exercise incomplete pages, an already completed old vote and
+expiry of the active-time cap during shutdown. The expiry test initially
+observed an extra launch. Charging time again at admission prevented it.
+
+Across the final inventory, 297 directed methods passed, including five
+grammar methods and ten decision integrity methods. Two existing skips
+require an operator profile or violate exclusive checkout ownership.
+All 20 shared session and 13 Git draft methods passed. This counts each
+method once across the gate and targeted runs. Native qualification above
+is separate. No real migration ran.

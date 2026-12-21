@@ -15,7 +15,17 @@ An explanation followed by a blank line and a complete object needs no
 extra turn. Competing or split decisions confer no permission. Preserve
 both native observations and the exact rejected claim through later progress.
 
+Allow a repeated export read only for an unrelated response or a recoverable
+read failure. A partial identity match with conflicting evidence blocks the
+dispatch. A reused session must reproduce its previously verified intervals.
+Before each readiness-authorized launch and destination CAS, establish the
+end of the private generation and unchanged session events across the last
+live observation and shutdown. An ordinary user session in another project
+can continue using the same profile.
+
 Require an independent evidence-linked resolution of each prior objection.
+Competing formal claims and a negative decision with invalid proposals
+remain objections even though the rejected result grants no authority.
 Reconsideration may use applicable existing receipts. Only an observed,
 discriminating focused check and specific independent assessment can support
 the single autonomous retry on an unchanged red tree. Keep operator

@@ -91,6 +91,11 @@ For repeat use in the same repository, select the actual accepted delivery, incl
 - Freeze the regular tracked F0 recipe at the authorized path via `prepare_validation`; environment restrictions remain (no PATH/HOME/PYTHON*/GIT_* override). IMPLEMENT may adapt recipe source under frozen validation authority. At shape prepare and protect candidate metadata `{baseline, recipe, blob, sha256, argv, command}` at the same path. Preserve original metadata and each invocation separately. `verify_validation` checks bytes, not semantic sufficiency. No fallback from invalid explicit path; no mutation of controller copies or silent weakening.
 - Provider authentication belongs to OpenCode. `runtime.profile` selects the already authorized native profile using absolute canonical `home`, `xdg_data_home`, `xdg_cache_home`, `xdg_state_home` and `database`. These are public path identities, not credential data; XDG roots are the parents of the native application directories. Obtain the actual paths with the selected executable's `debug paths` (no server needed). Require existing database and directories outside the maintained checkout; reject changed/resolved path identities and `:memory:`. Do not create a missing database/profile or inspect credential contents. Freeze the exact paths and retain them on restart. Use private per-instance config/TMPDIR and generated HTTP password, not the managed service registration/password. OpenCode may update its own profile; do not hash/copy its database. Reserve only the maintained checkout for the admitted writer. The owned server must hold the selected database. Other holders may continue ordinary work. Verify the owned session, jobs, process family and helper before dependent writes. No managed service or authorization transfer is a prerequisite.
 
+- [Decision closure](../data-model.md#closing-the-private-generation) requires
+  read-only access to the selected OpenCode v2 event and session metadata
+  for owned session IDs. Hold on unsupported storage, missing cursors or
+  database replacement. Never write the native database or inspect unrelated
+  session content.
 - Executable path absolute + outside checkout; `verify_executable` must
   match sha256/version (also re-verified per runtime start).
 - Role bindings use the native OpenCode agent IDs `build` and `plan` for the
