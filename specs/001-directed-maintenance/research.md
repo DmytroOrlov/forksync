@@ -4,6 +4,8 @@ Historical implementation research at `bb9a35a33ad99617adbf589cffd92e6199f0e5aa`
 
 ## Trial index
 
+See the [independent review of 2087cca](#independent-review-of-2087cca-2026-12-21) for open risks after the last qualification.
+
 For current commands, use the [operator guide](quickstart.md). Entries below
 describe the evidence available at each observation, including prior HOLDs.
 
@@ -1469,3 +1471,44 @@ require an operator profile or violate exclusive checkout ownership.
 All 20 shared session and 13 Git draft methods passed. This counts each
 method once across the gate and targeted runs. Native qualification above
 is separate. No real migration ran.
+
+## Independent review of 2087cca (2026-12-21)
+
+**Disposition.** Withhold approval for unattended promotion. A separate, operator-approved local experiment can still measure useful work if its output is independently checked before use. The [experiment proposal](../../docs/v0.2-experiment/coordination.md#proposed-next-update-2026-12-21) records the limits. No live migration was run in this review.
+
+### Where complexity accumulated
+
+Physical lines including comments and blanks, counted at the historical record and after each repair series. Paths below are relative to `src/forksync/directed/`.
+
+| File | 79266f9 | 9ac31f2 | 2087cca |
+| --- | ---: | ---: | ---: |
+| controller.py | 2,460 | 2,752 | 2,891 |
+| results.py | 575 | 844 | 890 |
+| native.py | 1,088 | 1,088 | 1,123 |
+| Total | 4,123 | 4,684 | 4,904 |
+
+These files grew by 781 lines (18.9%) in two rounds of reliability work. At `2087cca`, Python files under `src/forksync` totaled 25,295 lines, including 9,250 in directed maintenance and 1,152 in its first_run.py. Directed tests totaled 10,356 lines separately. The controller file contained 64 method definitions. Size alone cannot diagnose fragility or individual performance.
+
+The controller coordinates model dispatch, interpretation of session history, runtime shutdown, validation, recovery, budgets and Git promotion. One concrete interaction explains the concern. Stopping the private writer addressed late decisions, but added a fallible shutdown step after recording validation intent and before launching the recipe. Recovery can now encounter an unresolved validation during that step.
+
+### Independent results and remaining risks
+
+All 12 prior independent checks passed unchanged, including nine previously failing cases. A disposable replay of the [archived report](#9b31adad-implement-report-hold-2026-12-21) with adapted session metadata reproduced the report bytes and all result fields, including seams. The fixture completed in three turns and one validation. This establishes handling of the original formatting failure. The historical null result remains unchanged.
+
+Of 16 new checks, nine controls passed and seven cases failed across five groups. In five cases both the local destination and accepted fork advanced. Two stopped with no way forward through the tested commands. Priorities describe consequences under the tested conditions. They do not estimate how often Ember or OpenCode produces those conditions.
+
+| Risk | Reproduction and observed result | Evidence and relevance |
+| --- | --- | --- |
+| P0, partial history (2) | At 200 messages a changed readiness assistant blocked promotion. At 201 only its prompt fell outside the page. A clean export replaced the contradictory page and promotion succeeded. In a second case a partial export containing the earlier assistant and idle initially held, then a clean read on resume advanced without another model request. | Injected inconsistent adapter responses with production pagination. No spontaneous corruption observed. Missing context must not erase conflicts between known IDs. |
+| P0, competing decision (1) | One assistant supplied a labelled HOLD followed by a fenced PASS. Splitting the first object just after its opening brace changed HOLD to acceptance with identical newline-joined text. | Synthetic part boundary. Check competing claims across boundaries without assembling a positive result across parts. |
+| P1, rejected objection (1) | Uppercase HOLD with an assessment reporting a failed required negative test and empty missing_evidence was rejected. Resume sent no objection and accepted an unexplained PASS. Lowercase hold kept the veto open. | Plausible model formatting variation, reproduced with scripted text. Preserve the objection while leaving the rejected result null. |
+| P1, prelaunch recovery (2) | Injected controller loss immediately before or after stopping the server, before confirmation. Zero recipe launches, one charged validation, repeated DIRECTED_VALIDATION_EXIT_LOST on resume. Retire required reconciliation. | Simulated interruption. Distinguish proven preparation from possible execution. Never infer a safe retry from a missing PID or exit. |
+| P1, active budget (1) | Simulated 121 seconds elapsing inside the last receipt check under a 120-second cap. The new Git CAS still succeeded. | Simulated clock. The historical run had no active cap. Distinguish issuing a new CAS from reconciling an existing one. |
+
+The earlier late HOLD following PASS was reachable on real OpenCode with a scripted provider. The [native qualification above](#decision-finality-after-9ac31f2-2026-12-21) records the fix. Independent controls with temporary SQLite WAL tables and a simulated runtime blocked changed owned-session sequences even with unchanged last IDs, tolerated unrelated activity and recovered after interruption before promotion.
+
+The independent project run recorded 323 passes, two skips and seven environment failures out of 332 methods. Linux with Python 3.13.5 and macOS compatibility shims lacked the required socket permissions, pip for the wheel test and case-insensitive filesystem behavior. This review did not repeat the 15 native CLI scenarios on the supported host. Keep these results separate from the author's qualification.
+
+### Why reconsider the repair cycle
+
+Successive reviews found interactions outside the previous list even as all previous counterexamples passed. That pattern supports reviewing ownership and the number of recoverable states. It gives no basis for blaming the implementers. Treating every injected fault as an equal blocker for any controlled experiment would keep expanding the controller without measuring whether the product delivers a correct update. Retain the failures as regression evidence and assess their consequences separately from their reachability.

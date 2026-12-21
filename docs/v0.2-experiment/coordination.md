@@ -5,6 +5,8 @@ The product authority remains [v0.2 design](../v0.2-design.md).
 The original coordinator experiment is preserved in design history; it is
 not an active execution requirement.
 
+See the [proposed next update](#proposed-next-update-2026-12-21) for the post-review experiment and decision sequence.
+
 ## 1. Responsibility boundary
 
 The default path uses two fixed instructions: [IMPLEMENT](forksync.implement.md)
@@ -884,3 +886,31 @@ These corrections amend the living design/spec/contracts/plan and open only affe
 ## Independent handoff (2026-12-17)
 
 Use the [operator quickstart](../../specs/001-directed-maintenance/quickstart.md#opencode-ten-commit-trial) for the selected fork at `cff22b3`. The [first operator attempt](../../specs/001-directed-maintenance/research.md#operator-admission-failure-2026-12-17) stopped on local Git configuration in the development repository. The earlier assisted acceptance at `16d786e` and supervised HOLD toward `978d8a8` belong to a journal no longer present at its previous path. The replacement clone is the maintenance checkout. The [replacement settings handoff](../../design-history/forksync-decision-retrospective-2026-12-11.md#the-operator-could-not-reach-the-plan-2026-12-17) repeated the original dependency and was withdrawn. The [CLI correction](../../specs/001-directed-maintenance/research.md#normal-opencode-runtime-selection-2026-12-17) supports first use without an external file and uses the original source build by default. Both code and documentation are now published. The [retrospective](../../design-history/forksync-decision-retrospective-2026-12-11.md#the-coordinator-became-a-first-run-dependency-2026-12-17) explains why the coordinator's preparation script was withdrawn. [Verification and outstanding evidence](../../specs/001-directed-maintenance/research.md#first-update-verification-2026-12-17) distinguish the disposable exercise from the real delivery.
+
+## Proposed next update (2026-12-21)
+
+**Recommendation pending operator approval.** Pause a fourth round of point fixes driven solely by the [independent review backlog](../../specs/001-directed-maintenance/research.md#independent-review-of-2087cca-2026-12-21). The earlier recommendation to defer even a controlled trial gave synthetic and observed failures equal weight. The open false-acceptance cases still block trust in unattended promotion. This proposal authorizes no run, waiver, publication or implementation change.
+
+### 1. Measure one controlled update
+
+Use ForkSync `2087cca` for comparability, the original trusted OpenCode build `0.0.0-dev-202612202307` and `opencode-go/muse-ember-1.1#max` if available. Record any differences. Use a fresh dedicated maintenance clone at F0 `a19d5e2ca252ca51a1f1afb653d2ed9327329e69`, with U0 `ac31884e0c86bb879844f2832257c6fa8d503314` and target `9b31adad77abef9b98e00ac0453dd05cc91c4e41` available locally. Keep exclusive control of that checkout and its batch sessions.
+
+Leave [the original HOLD](../../specs/001-directed-maintenance/research.md#9b31adad-implement-report-hold-2026-12-21), batch `b-4ca084b1910b461089adf8077e13a861`, checkpoint `c5d652cc` and its unapplied proposal intact. Do not resume or reinterpret it for this experiment.
+
+```sh
+forksync directed run --target 9b31adad77 --destination test-9b31ad
+```
+
+Check the displayed baseline, target, local destination and frozen validation policy before approving. The controller can advance the disposable local destination. Keep it unpublished. Preserve the journal, observations, receipts, checkpoints and final status on every outcome. On HOLD record the cause, the suggested next action and any assistance actually needed. On ACCEPT independently check decision consistency and behavioral coverage on the exact delivered candidate before using it. Record review time and any defects. This extra check applies to the experiment only.
+
+### 2. Review the full directed loop
+
+Use the [five design questions](../v0.2-design.md#directed-maintenance-architecture-review) against the new outcome and earlier trials. For every failure distinguish observed operator impact, native reproduction, simulated faults and conditions outside the approved configuration. Include cases where validation or review missed required behavior.
+
+### 3. Decide what to change
+
+Apply the [architecture comparison](../v0.2-design.md#choosing-how-much-of-the-controller-to-keep). Record what can be removed, what must remain protected, and why the selected change addresses the dominant observed obstacle. A failed trial is evidence for this decision too.
+
+### 4. Choose the next priority from product outcomes
+
+Capture the [four measures](../v0.2-design.md#measuring-product-outcomes-on-real-migrations) from the start of the trial. Include prior attempts when evaluating the complete wanted update, keeping per-version results distinguishable. A successful rerun cannot erase earlier intervention. Use total effort, cost, autonomy and verified behavior to select the next change.
