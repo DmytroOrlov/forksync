@@ -60,8 +60,8 @@ For repeat use in the same repository, select the actual accepted delivery, incl
     "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": null, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
   },
   "instructions": {
-    "implement": {"path": "<packaged default>", "sha256": "af3421103382e66838bfe436083c18cc0d41f3ebf5ef5204d42ac0a9ad1fe554"},
-    "accept": {"path": "<packaged default>", "sha256": "fbe182819dbd48864d6ab4690f7d79a0c6cee757dd7dacd1724f4aef8e3431fa"}
+    "implement": {"path": "<packaged default>", "sha256": "87119efcb8dce954dce7f902b6c15cba18d3fe1678ed7772fd3d4924a97978dd"},
+    "accept": {"path": "<packaged default>", "sha256": "f3ac24039162d1c18246262a3787857dc883db42cc1721dc3c1064d180632f60"}
   },
   "skip_implement": false,
   "limits": {"max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null}
@@ -105,8 +105,8 @@ For repeat use in the same repository, select the actual accepted delivery, incl
   different project locator requires an approved matching instruction version,
   not a contradictory second locator in a footer. Do not require this layout
   for every project.
-- New admissions default to IMPLEMENT v4 and ACCEPT v3 above. Explicit
-  version pins may also select the retained IMPLEMENT v3
+- New admissions default to IMPLEMENT v5 and ACCEPT v5 above. Explicit
+  version pins may also select earlier packaged bodies, including IMPLEMENT v3
   (`382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de`)
   or earlier ACCEPT versions, including v2
   (`1a4d24d011b061a46f32d4cf5c2d4533a7f410adf42525fab6c38d0b9cdaf857`)

@@ -37,6 +37,59 @@ ACCEPT = {
 }
 
 
+REVIEW_VERSION = "forksync-accept-result/4"
+REVIEW_FIELDS = ("review_ref purpose verdict findings missing_evidence resolved_finding_ids "
+                 "validation_assessment knowledge_proposals")
+
+
+def objections(turns):
+    """Derive open vetoes from immutable turns. A changed tree does not erase one."""
+    outstanding = {}
+    for number, turn in enumerate(turns, 1):
+        value = turn.get("result") or {}
+        if value.get("verdict") == "hold" or value.get("status") == "hold" or turn.get("continuation"):
+            reasons = (value.get("blockers") or value.get("missing_evidence")
+                       or [value.get("validation_assessment") or "Inspect the superseding native history"])
+            outstanding[f"V{number}"] = dict(turn_id=turn["turn_id"], purpose=turn["purpose"],
+                                             report_sha256=turn["report"]["sha256"], reasons=reasons)
+        if value.get("verdict") == "pass" and turn["status"] == "succeeded":
+            for key in value.get("resolutions", {}):
+                outstanding.pop(key, None)
+    return outstanding
+
+
+def review_ref(manifest):
+    # The full manifest is protected and checked independently. This short
+    # echo discriminates answers, it is not itself a capability.
+    return "R" + identity(manifest)[:12]
+
+
+def check_review_reference(value, invocation):
+    manifest = invocation["manifest"]
+    if (identity(manifest) != invocation["manifest_sha256"] or manifest["dispatch"] != {
+            "turn_id": invocation["turn_id"], "purpose": invocation["purpose"], "scope": invocation["scope"]}
+            or manifest["candidate"] != invocation["candidate"] or value["review_ref"] != review_ref(manifest)):
+        hold("DIRECTED_REVIEW_STALE", "review reference differs from this candidate, evidence or dispatch")
+    if value["verdict"] != "pass":
+        if "resolutions" in value:
+            raise ValueError("only a PASS can resolve prior objections")
+        if value["verdict"] == "hold" and not value["missing_evidence"]:
+            string(value["validation_assessment"])
+        return
+    outstanding = manifest["objections"]
+    resolutions = value.get("resolutions", {})
+    if not isinstance(resolutions, dict) or set(resolutions) != set(outstanding):
+        hold("DIRECTED_VETO_OPEN", "PASS must explicitly resolve each outstanding objection")
+    for item in resolutions.values():
+        try:
+            shape(item, "basis explanation")
+            string(item["explanation"])
+            if item["basis"] not in manifest["evidence_bases"]:
+                raise ValueError("basis absent")
+        except (ValueError, TypeError):
+            hold("DIRECTED_VETO_OPEN", "each objection needs a dispatched evidence basis and explanation")
+
+
 def finding_ids(value, invocation, open_ids):
     """Expand only references from this dispatch. Keep journal identities canonical."""
     supplied = strings(value)
@@ -152,9 +205,15 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                                   else LEGACY_ACCEPT_VERSION)
         if role == "accept" and expected == LEGACY_ACCEPT_VERSION:
             schema = dict(ACCEPT, schema_version=LEGACY_ACCEPT_VERSION, scope="echo entire dispatched scope")
-        shape(value, " ".join(schema))
-        if value["schema_version"] != schema["schema_version"] or expected != schema["schema_version"]:
-            raise ValueError("result schema version differs")
+        modern = role == "accept" and expected == REVIEW_VERSION
+        if modern:
+            if isinstance(value, dict) and {"candidate_tree", "candidate_commit"} & value.keys():
+                hold("DIRECTED_REVIEW_STALE", "use only the current review reference to identify this candidate")
+            shape(value, REVIEW_FIELDS, "resolutions")
+        else:
+            shape(value, " ".join(schema))
+            if value["schema_version"] != schema["schema_version"] or expected != schema["schema_version"]:
+                raise ValueError("result schema version differs")
         try:
             proposals = shape(value["knowledge_proposals"], "", "keepers seams")
             for proposal in proposals.values():
@@ -178,9 +237,12 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                 raise ValueError("implementation did not satisfy readiness requirements")
         else:
             candidate = invocation["candidate"]
-            if value["purpose"] != invocation["purpose"]:
+            if (value["purpose"] != invocation["purpose"] or (modern and
+                    value["purpose"] not in ("readiness", "final", "final_followup"))):
                 hold("DIRECTED_REVIEW_PURPOSE", "review purpose differs from the controller dispatch")
-            if (value["candidate_commit"] != candidate["commit"] or value["candidate_tree"] != candidate["tree"]
+            if modern:
+                check_review_reference(value, invocation)
+            elif (value["candidate_commit"] != candidate["commit"] or value["candidate_tree"] != candidate["tree"]
                     or (expected == LEGACY_ACCEPT_VERSION and value["scope"] != invocation["scope"])):
                 hold("DIRECTED_REVIEW_STALE", "review source or scope differs from the controller dispatch")
             strings(value["missing_evidence"])
@@ -389,6 +451,19 @@ def build_invocation(controller, role, turn_id, binding):
     seams = read_evidence(authority["documents"]["fork-seams.md"]).decode()
     navigation = git_evidence(controller.repository, pins, seams)
     manifest["git_evidence_sha256"] = digest(navigation)
+    manifest["objections"] = objections(details["turns"])
+    if candidate:
+        manifest["dispatch"] = dict(turn_id=turn_id, purpose=purpose, scope=scope)
+        manifest["evidence_bases"] = ["candidate", "authority", "recipe"]
+        if manifest["validation"]:
+            manifest["evidence_bases"].append("validation")
+        if notes:
+            manifest["evidence_bases"].append("engineering_context")
+        if approval:
+            manifest["evidence_bases"].append("inherited_red_review")
+        for prior in details["turns"]:
+            if prior.get("focused_commands"):
+                manifest["evidence_bases"].append("focused-" + prior["turn_id"])
     manifest_hash = identity(manifest)
     directory = controller.repository.checkout / LOCATOR.parent
     visible = details.get("visible", {}).copy()
@@ -459,6 +534,9 @@ def build_invocation(controller, role, turn_id, binding):
                  execution_boundaries="Use the authorized checkout and exact frozen project inputs.",
                  validation_environment=f"Use validation_recipe with focused arguments from {config['checkout']}.",
                  boundaries={"protected_paths": controller.protected_paths, "git_mutations": "forbidden", "live_services": "forbidden"})
+    state["objections"] = manifest["objections"]
+    if candidate:
+        state.update(review_ref=review_ref(manifest), evidence_bases=manifest["evidence_bases"])
     state["allow_inherited_preexisting"] = bool(config["validation"]["policy"]["allow_inherited_preexisting"] or approval)
     if approval:
         state["inherited_red_review"] = dict(approval, comparison=save(
@@ -519,14 +597,14 @@ def build_invocation(controller, role, turn_id, binding):
                                         for key, note in notes.items()]
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
-    result_schema = IMPLEMENT if role == "implement" else ACCEPT
+    result_version = IMPLEMENT["schema_version"] if role == "implement" else REVIEW_VERSION
     if role == "implement":
         example = dict(IMPLEMENT, status="hold", summary="A required check could not run.",
                        blockers=["The required test environment is unavailable."])
         choices = "Choose status ready_for_acceptance, continue or hold."
     else:
-        example = dict(ACCEPT, verdict="hold", purpose=purpose, candidate_commit=candidate["commit"],
-                       candidate_tree=candidate["tree"], findings=[], validation_assessment=None,
+        example = dict(verdict="hold", purpose=purpose, review_ref=state["review_ref"],
+                       findings=[], validation_assessment=None, resolved_finding_ids=[], knowledge_proposals={},
                        missing_evidence=["The required behavioral witness is unavailable."])
         choices = ("Choose verdict pass, findings or hold. For findings use objects with id, requirement, "
                    "owner, evidence, required_outcome, decisive_verification and boolean blocking.")
@@ -619,6 +697,9 @@ def build_invocation(controller, role, turn_id, binding):
         )
     else:
         coverage_guidance += (
+            f"{REVIEW_VERSION}. Echo review_ref {state['review_ref']} and purpose {purpose}. "
+            "For PASS give a specific evidence-based validation_assessment of the decisive behavior and gaps. "
+            "For HOLD state what is missing or explain the blocker in validation_assessment. "
             "The controller binds review_scope. Do not copy it into JSON. Resolve verified blocking findings "
             "explicitly. For a finding requiring only additional evidence, put its local ID in missing_evidence.\n"
         )
@@ -643,6 +724,12 @@ def build_invocation(controller, role, turn_id, binding):
                 "Missing mandatory evidence prevents PASS. Limit findings to actionable fork defects or "
                 "required evidence gaps.\n"
             )
+    if manifest["objections"]:
+        coverage_guidance += (
+            "Prior objections remain open. Inspect their reports and reasons. "
+            "Only independent PASS can resolve them. For PASS include resolutions keyed by every objection ID, "
+            "each with basis (one exact evidence_bases entry) and explanation of how it resolves that objection.\n"
+        )
     last_turn = next((turn for turn in reversed(details["turns"]) if turn["role"] == role), None)
     if last_turn and last_turn["status"] == "incomplete":
         previous_report = "previous_implementation" if role == "implement" else "previous_review"
@@ -670,4 +757,4 @@ def build_invocation(controller, role, turn_id, binding):
     prompt = controller.store.receipt(batch["batch_id"], text.encode(), "md")
     return dict(turn_id=turn_id, role=role, purpose=purpose, scope=scope, candidate=candidate,
                 manifest=manifest, manifest_sha256=manifest_hash, prompt=prompt, visible=visible,
-                representation_version=REPRESENTATION, result_schema_version=result_schema["schema_version"])
+                representation_version=REPRESENTATION, result_schema_version=result_version)

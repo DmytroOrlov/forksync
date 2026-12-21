@@ -20,7 +20,7 @@ reference, rather than duplicating findings in a potentially oversized prompt.
 The controller supplies the authoritative review purpose/scope and exact
 required evidence IDs. ACCEPT must assess the whole dispatched scope, not choose
 or transcribe it into the result. The recorded invocation and frozen authority
-own its identity; the result echoes the exact purpose and candidate.
+own its identity; the reviewer echoes the exact purpose and a short reference to this dispatch.
 ACCEPT reads the native evidence, addresses all observed failures and material
 coverage uncertainties, and explains any policy-permitted inherited red against
 applicable reference evidence. No generated observation/coverage IDs or arrays.
@@ -180,17 +180,37 @@ evidence, unchanged material premises and explicit closure. Changes to
 source or procedure require fresh applicable validation. Hold on unresolved
 environment drift. Approval of new red remains outside both roles.
 
-## ACCEPT result (`forksync-accept-result/3`)
+## ACCEPT result (`forksync-accept-result/4`)
+
 ```json
-{"schema_version": "forksync-accept-result/3", "verdict": "pass|findings|hold",
- "purpose": "readiness|final|final_followup",
- "candidate_commit": "<shaped final>", "candidate_tree": "<tree>",
- "findings": [{"id": "F1", "requirement": "...", "owner": "...",
-    "evidence": "...", "required_outcome": "...", "decisive_verification": "...", "blocking": true}],
- "missing_evidence": ["..."], "resolved_finding_ids": ["<controller-assigned prior finding id>"],
- "validation_assessment": "<explain retry approval or permitted nonzero final PASS, otherwise optional or null>",
- "knowledge_proposals": {"keepers": "...", "seams": "..."}}
+{"review_ref":"R123456abcdef","purpose":"readiness","verdict":"hold",
+ "findings":[],"missing_evidence":["Cleanup after a failed child has no witness."],
+ "resolved_finding_ids":[],"validation_assessment":null,"knowledge_proposals":{}}
 ```
+
+The controller owns the version. Copy the actual `review_ref` and purpose
+from this invocation. The reference is R plus the first 12 hex digits of
+the full manifest digest. That manifest includes a fresh turn ID, purpose,
+scope, exact commit, tree and parent, recipe, evidence, objections and
+authority. Its full identity and applicability are verified separately.
+The short reference cannot grant permission by itself.
+
+Supply all fields shown. Use `pass`, `findings` or `hold`. Every PASS
+requires a specific evidence-linked `validation_assessment`. HOLD needs
+nonempty missing evidence or a substantive explanation in that field.
+Each finding has a local `id`, `requirement`, `owner`, `evidence`,
+`required_outcome`, `decisive_verification` and boolean `blocking`.
+
+A prior substantive HOLD is an outstanding objection. The controller
+includes its ID, source turn, report digest and reasons in `objections`.
+Only an independent PASS can resolve it. Include a `resolutions` object
+keyed by each outstanding ID. Each value cites one dispatched
+`evidence_bases` entry and explains why it resolves that objection.
+For example, `{"V3":{"basis":"validation","explanation":"The retained unit lane records cleanup after child exit in the failure case."}}`.
+A corrected interpretation can cite an existing receipt. Neither a fresh
+dispatch nor a source change erases an unresolved objection. The controller
+checks the reference and the presence of the explanation. ACCEPT judges its merit.
+
 For new batches the controller dispatches two kinds of review to the same
 independent role under the full approved scope.
 
@@ -205,8 +225,7 @@ independent role under the full approved scope.
   failures and material coverage gaps. Only this review can authorize promotion
   subject to the remaining mechanical checks.
 
-The controller verifies the exact schema. The reported commit and tree must
-match the shaped candidate and the purpose must match the dispatch. The
+The controller verifies the exact schema. The reference and purpose must match the dispatch for this exact shaped candidate. The
 recorded scope must equal the approved scope. Both readiness and final
 `pass` require empty blocking findings, empty missing evidence and explicit
 resolution of each open blocking ID on the exact candidate. A missing finding from the response is not closure. Namespace
@@ -229,7 +248,7 @@ Do not dispatch another turn on an unchanged unsuccessful premise. On an
 envelope-only HOLD, reuse sufficient retained review work on the exact same
 candidate and validation; preserve the rejected report and reissue an actual
 independent result, not a fabricated corrected result. New invocations record
-the expected schema version. Retained v2 invocations (without that marker)
+the expected schema version. Retained v3 invocations still require exact candidate commit, tree and purpose. Retained v2 invocations (without that marker)
 still require their original exact scope echo; no history or frozen authority
 is rewritten. Focused native observations remain raw turn evidence. Knowledge proposals after shaping
 remain pending unless applied, reshaped and independently accepted on the exact

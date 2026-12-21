@@ -23,7 +23,7 @@ from .gitsteps import (checked_tip, exact_workspace, git_authority, git_identity
                        ref, retirement_position)
 from .progress import Progress, recipe_notice
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
-                      native_result, publish_inputs)
+                      native_result, objections, publish_inputs, REVIEW_VERSION)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
                          receipt_from_observation, reconcile_validation_stop)
@@ -1841,8 +1841,9 @@ class Controller:
                 elif verdict == "pass" and invocation["purpose"] == "readiness":
                     if not blocking_ids <= set(result["resolved_finding_ids"]):
                         hold("DIRECTED_FINDINGS_OPEN", "readiness review omitted explicit finding closure")
-                    if self.details.get("validation_retry") and not (result["validation_assessment"] or "").strip():
-                        hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING", "explain the affected check before a repeat")
+                    if (invocation.get("result_schema_version") == REVIEW_VERSION or self.details.get("validation_retry")) and not (
+                            result["validation_assessment"] or "").strip():
+                        hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING", "explain the decisive evidence before validation")
                     next_operation = "validation"
                 elif verdict == "pass":
                     self.details["final_review"] = record
@@ -2224,7 +2225,6 @@ class Controller:
         if (review["candidate"] != candidate or review["scope"] !=
                 self.config["validation"]["policy"]["qualification"]["approved_scope"]
                 or result["purpose"] != review["purpose"]
-                or result["candidate_commit"] != candidate["commit"] or result["candidate_tree"] != candidate["tree"]
                 or result["verdict"] != "pass" or result["missing_evidence"]
                 or any(finding["blocking"] for finding in result["findings"])):
             hold("DIRECTED_REVIEW_STALE", "review does not cover the exact candidate and mandatory scope")
@@ -2233,7 +2233,8 @@ class Controller:
         if review["actual_binding"] != native.execution_identity(self.binding("accept")):
             hold("DIRECTED_REVIEW_STALE", "review used a different role binding")
         manifest = review["manifest"]
-        if (identity(manifest) != review["manifest_sha256"] or manifest["candidate"] != candidate
+        if (manifest.get("objections", {}) != objections(self.details["turns"][:-1])
+                or identity(manifest) != review["manifest_sha256"] or manifest["candidate"] != candidate
                 or manifest["checkpoint"] != self.details["current_checkpoint"]
                 or (self.recipe_evolution and manifest.get("candidate_recipe") != self.details.get("candidate_recipe"))
                 or manifest.get("engineering_context", {}) != self.details.get("engineering_context", {})
@@ -2294,6 +2295,9 @@ class Controller:
         if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
             hold("DIRECTED_DESTINATION_MOVED", "the destination CAS expected tip changed")
         receipt = self.verified_validation(workspace)
+        if (receipt["exit_code"] == 0 and review.get("result_schema_version") == REVIEW_VERSION
+                and not (result["validation_assessment"] or "").strip()):
+            hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING", "final PASS requires an evidence-linked assessment")
         if receipt["exit_code"] != 0:
             policy = self.config["validation"]["policy"]
             approval = self.active_inherited_red_review()

@@ -181,3 +181,65 @@ class DecisionSource(unittest.TestCase):
             self.assertEqual([turn["decision"]["representation"] for turn in details["turns"]],
                              ["paragraph", "fenced", "standalone"])
             self.assertIsNone(done["pending_effect"])
+
+    def test_unexplained_vote_cannot_clear_a_hold(self):
+        for ready in (False, True):
+            with self.subTest(ready=ready), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                def veto(state):
+                    return review(state, verdict="hold", missing_evidence=["Need coverage of cleanup"])
+                f.native.steps.extend([veto] if ready else [readiness, veto])
+                code, held = f.command("run")
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_ACCEPT_HOLD"))
+                f.native.steps.extend([readiness, review] if ready else [review])
+                code, still = f.command("resume")
+                self.assertEqual(code, 3, still.get("blocker"))
+                self.assertEqual(f.destination(), f.f0)
+                self.assertEqual(still["consumption"]["validation_runs"], int(not ready))
+                self.assertEqual(still["blocker"]["code"], "DIRECTED_VETO_OPEN")
+
+    def test_reconsideration_binds_original_objection_and_reuses_green(self):
+        for basis in ("validation", "absent"):
+            with self.subTest(basis=basis), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.extend([readiness, lambda s: review(s, verdict="hold", missing_evidence=["cleanup"])])
+                code, held = f.command("run")
+                self.assertEqual(code, 3)
+                original = f.batch()["details"]["turns"][-1]
+
+                def reconsider(state):
+                    key, = state["objections"]
+                    self.assertEqual(state["objections"][key]["turn_id"], original["turn_id"])
+                    self.assertEqual(state["latest_validation"]["receipt_id"], held["last_validation"]["receipt_id"])
+                    return review(state, resolutions={key: dict(basis=basis, explanation=
+                        "The retained unit lane exit record confirms cleanup after the child exited.")})
+
+                f.native.steps.append(reconsider)
+                code, result = f.command("resume")
+                self.assertEqual(code, 0 if basis == "validation" else 3, result.get("blocker"))
+                self.assertEqual(f.batch()["details"]["turns"][-2], original)
+                self.assertEqual(result["consumption"]["validation_runs"], 1)
+                self.assertEqual(len(f.native.calls), 3)
+                self.assertEqual(f.destination() == f.f0, basis == "absent")
+
+    def test_stale_reference_or_missing_basis_never_authorizes(self):
+        for problem in ("reference", "assessment"):
+            with self.subTest(problem=problem), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                def ready(state):
+                    self.ref = state["review_ref"]
+                    return readiness(state)
+                def stale(state):
+                    self.assertNotEqual(state["review_ref"], self.ref)
+                    answer = review(state)
+                    self.assertFalse({"candidate_tree", "candidate_commit", "scope"} & answer.keys())
+                    if problem == "assessment":
+                        return dict(answer, validation_assessment="")
+                    return dict(answer, review_ref=self.ref)
+                f.native.steps.extend([ready, stale])
+                code, held = f.command("run")
+                self.assertEqual(code, 3)
+                self.assertEqual(held["blocker"]["code"], "DIRECTED_REVIEW_STALE" if problem == "reference"
+                                 else "DIRECTED_VALIDATION_ASSESSMENT_MISSING")
+                self.assertEqual(held["consumption"]["validation_runs"], 1)
+                self.assertEqual(f.destination(), f.f0)

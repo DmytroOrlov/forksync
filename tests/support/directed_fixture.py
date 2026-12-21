@@ -162,6 +162,13 @@ def implement(state, *, changes=None, addressed=None, status="ready_for_acceptan
 
 def review(state, **changes):
     candidate = state["final_candidate"]
+    if "review_ref" in state:
+        receipt = state.get("latest_validation")
+        assessment = ("Unit witnesses exercise the integrated fork behavior and cleanup on the candidate."
+                      if not receipt or receipt["exit_code"] == 0 else None)
+        return dict(review_ref=state["review_ref"], purpose=state["review_purpose"], verdict="pass",
+                    findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
+                    validation_assessment=assessment) | changes
     return dict(results.ACCEPT, purpose=state["review_purpose"],
                 verdict="pass", candidate_commit=candidate["commit"], candidate_tree=candidate["tree"],
                 findings=[], validation_assessment=None) | changes
@@ -172,7 +179,8 @@ def readiness(state):
     assert state["review_purpose"] == "readiness"
     retry = state.get("validation_retry")
     return review(state, resolved_finding_ids=[item["id"] for item in state["open_findings"]],
-                  validation_assessment="The focused check exercised the failed lane." if retry else None)
+                  validation_assessment="The focused check exercised the failed lane." if retry else
+                  "The fixture delta and focused witnesses cover the conflict. The full unit profile is due.")
 
 
 @contextmanager

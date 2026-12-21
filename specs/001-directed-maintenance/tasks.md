@@ -276,6 +276,6 @@ Open:
 
 - [x] T032 Exercise false approvals through the CLI. Bind decisions to a verified native source and recheck continuing authority at admission and recovery.
 - [x] T033 Qualify a deterministic versioned representation on that source. Replay the incident diagnostically and retain historical contracts.
-- [ ] T034 Bind the new review contract to an invocation reference, purpose, evidence and explicit outstanding objections.
+- [x] T034 Bind the new review contract to an invocation reference, purpose, evidence and explicit outstanding objections.
 - [ ] T035 Keep rejection causes and bounded recovery durable, tighten unchanged-tree retry evidence and expose actionable dispositions.
 - [ ] T036 Qualify with isolated native experiments and repository regressions. Publish the verified changes. Leave operator migrations open.
