@@ -1572,3 +1572,474 @@ history (168 assistants, 43 text parts and 212 tools in total), a disposable
 edit, scripted reviews and a fixture recipe delivered in three turns and
 one validation. The historical batch remains untouched. Its null result
 and checkpoint carry no new validation or promotion permission.
+
+
+## Independent review of the accepted 9b31adad update (2026-12-21)
+
+**Disposition.** The controlled real experiment proposed in
+[coordination](../../docs/v0.2-experiment/coordination.md#proposed-next-update-2026-12-21)
+has now delivered autonomously on the installed, later ForkSync revision
+`946cf241486dd6f4d305ecc36a41e1547c6bc265`. This is positive product evidence,
+not a general unattended-acceptance qualification. Retain the historical
+counterexamples and the original b-4ca084b1 HOLD. Do not reinterpret its rejected
+decision or change its checkpoint. The accepted update has consequential
+behavioral-evidence and knowledge-publication gaps and a reported push-hook
+failure. No new implementation, waiver, retry or release is authorized by this
+record.
+
+### Exact experiment and evidence
+
+| Item | Observed identity or outcome |
+|---|---|
+| Batch | `b-90346009978c4f468665e876bbb7d922` |
+| ForkSync | `946cf241486dd6f4d305ecc36a41e1547c6bc265`, clean source snapshot matching the collected remote main |
+| U0 | `ac31884e0c86bb879844f2832257c6fa8d503314` |
+| F0 | `a19d5e2ca252ca51a1f1afb653d2ed9327329e69` |
+| E = T | `9b31adad77abef9b98e00ac0453dd05cc91c4e41` |
+| C | [`77c811bea606711c3e7bee712cc48e617cae7b88`](https://github.com/DmytroOrlov/opencode/commit/77c811bea606711c3e7bee712cc48e617cae7b88), sole parent E, tree `14602161fb7630b9fd1dd6c4a69596cd0ed1acf1` |
+| Runtime | OpenCode `0.0.0-dev-202612202307`, executable SHA-256 `77af6ff6836135ba090a07c3ebaf36687553dc0c8706baf719ca6b210d8ff5af` |
+| Roles | `opencode-go/muse-ember-1.1#max`, build and plan, two independent sessions, not diverse models |
+| Source / destination | Source dev retained at F0. New local test-9b31ad advanced to C; return-checkout effect observed that destination. The separately collected checkout was on dev. |
+| Outcome | accepted/done; 19 completed effects; no pending effect, HOLD, resume, or operator intervention within this run after approval |
+| Archive | Operator-supplied `forksync-migration-90346009-20261221T205143Z.zip`; all 366 entries in its SHA-256 manifest verified, 367 archive members, no collection warnings |
+
+The plan deferred the initial full F0 measurement explicitly under FR-011,
+required final exit zero and disallowed inherited-failure permission. Neither
+F0 PASS nor F0 FAIL is established. The operator subsequently published
+[test-9b31ad](https://github.com/DmytroOrlov/opencode/tree/test-9b31ad);
+the remote commit was independently checked against C. The operator's
+transcript records a failed pre-push hook followed by an explicit
+`--no-verify` push. ForkSync only performed authorized local delivery.
+The successful publication is not evidence of successful pre-push checks.
+Preserve the original archive locally; use the operator's `cpf <bundle-path>`
+convention when handing off new bundles. No archive, private session transcript,
+or credential material is published with this historical record.
+
+### Endpoint choice: direct is supported; the alternative comparison is open
+
+There was exactly **one endpoint**, not two: two shaped candidates and multiple
+checkpoints were internal to the same directed batch. The first-use
+`directed run --target` path sets both endpoint and ultimate_target to the
+operator's approved target in
+[first_run.py](https://github.com/DmytroOrlov/forksync/blob/946cf241486dd6f4d305ecc36a41e1547c6bc265/src/forksync/directed/first_run.py#L1023-L1029).
+The endpoint recommender did not participate in this run.
+
+| Net Git facts | Count |
+|---|---:|
+| U0..T upstream commits | 290 |
+| Paths changed by upstream | 1,208 (1,033 in Desktop) |
+| Paths changed by the original fork, U0..F0 | 666 |
+| Paths changed on both sides | 64 |
+| Actual draft conflict paths | 12 |
+| Full profiles executed | 1 |
+
+E=T is the minimum possible number of endpoints and the observed route
+converged: no intermediate accepted baseline was needed. The reviewer supports
+the operator-approved direct choice for this experiment. The outcome also
+supports direct-first economics: a fully accepted intermediate batch would
+normally introduce another engineering/readiness/validation/final-review
+cycle. The final profile here cost 1,297.096 s. This is a measured cost of
+this profile, not a prediction for every intermediate endpoint. Neither the
+globally cheapest route nor the best recommendation was proved; no alternative
+endpoint preview or actual split migration was measured.
+
+[The existing heuristic](https://github.com/DmytroOrlov/forksync/blob/946cf241486dd6f4d305ecc36a41e1547c6bc265/src/forksync/directed/endpoints.py)
+uses first-parent history, net diffs, previews of three-way conflicts,
+removed/moved paths, current owners, exposures changed again or deferred,
+release boundaries, and a split minimizing maximum exposed fork paths and
+repeat exposure. These are useful navigation and rework indicators, not
+semantic cost or risk estimates. A clean merge or non-overlapping path can
+still lose behavior: the native HTTP owner split in this very update is a
+counterexample. There is no basis for a universal commit-count cutoff.
+
+**Follow-up experiment, not a requirement to wait for a longer upstream
+range.** In a separate clean F0 checkout with the complete original history,
+compare the same U0/F0/T now through the existing evidence-only recommendation
+path. Example (from that fresh F0 checkout, not the completed or held checkout):
+
+```sh
+forksync directed recommend --upstream ac31884e0c86bb879844f2832257c6fa8d503314 --target 9b31adad77abef9b98e00ac0453dd05cc91c4e41 --evidence-only --json
+```
+
+Inspect the target and several valid first-parent alternatives (release
+boundary, before an ownership cutover, independent split; use repeatable
+`--candidate` for additional commit IDs). Compare overlap, conflicts,
+changed-again paths, deferred seams and actual old/new code owners. This
+collects local Git evidence without an OpenCode turn or a migration. It
+requires complete history and a matching clean baseline, which the archive's
+four tree snapshots and aggregate patches do not supply. It has not been run
+in this review. Do not retrospectively use the published C as the old F0.
+
+If the previews make an intermediate route plausible, propose a separately
+approved controlled comparison from the same F0 to the same final T with
+equal behavioral obligations, comparable runtime/model/recipe and retained
+work. For a split, count all intermediate batches, profiles, repeated
+adaptation, human time, cost, and final semantic evidence. Accept independent
+endpoints only through ordinary gates; do not loosen a gate to make the
+comparison cheaper. Do not make multiple endpoint experiments mandatory for
+every real update or add an automatic router. The unanswered research
+question is total cost and quality at comparable coverage, not fewer
+conflicting files in each sub-batch.
+
+### Execution order and independent audit of the single full profile
+
+| Operation | Active seconds | Result |
+|---|---:|---|
+| IMPLEMENT 1 | 942.720 | 146 tools; ready_for_acceptance |
+| Shape 1 | — | `dd61e0472498125187e8a4dd6112b70a9129ce18`, tree `29ba7a1983a8fd223c373b4c9557796fdf688e2d` |
+| Readiness 1 | 191.695 | 83 tools; two blocking findings |
+| IMPLEMENT 2 | 434.400 | 11 tools; fixes addressed both findings |
+| Shape 2 | — | C, second shaped candidate; repair diff against shape 1 confined to two files (+5/-22) |
+| Readiness 2 | 20.921 | 5 tools; PASS on C, explicitly readiness only |
+| Full validation | 1297.096 | Exact C; complete exit 0 |
+| Final ACCEPT | 29.975 | 9 tools; PASS on the same C and receipt |
+| Remaining overhead | about 29.304 | Git, runtime/session lifecycle, effects and promotion |
+| Total | **2946.111** | **49 min 6 s**; 5 dispatched model turns, 1 charged full validation |
+
+The first readiness was turn `ecbdb26a4b0e4b1ca21ddb6e74601ac2`.
+The independent reviewer rejected a source-decisive loss of the managed
+native HTTP guards before any full profile was launched. The two
+`n.py --quick` no-command checks on shape 1 and C explicitly reported
+"Preflight only" and "No tests run." They reviewed a 41-lane plan; they
+are neither a first nor a second full profile. Other focused invocations
+performed engineering checks and are not full-profile receipts.
+
+Turn `ba49e9bb54de4f80a6bd626196955873` supplied readiness PASS after the
+repair, on the exact C commit/tree/parent. The validation effect
+`86061f5578624d50a5ee3eca6ce23bd9` binds that readiness ID, C, the approved
+invocation and recipe. At both validation and promotion, before/after
+SQLite device/inode and last-event/sequence observations of each owned
+session were equal across verified private-server shutdown. The server was
+restarted for final assessment without another engineering turn.
+
+| Receipt audit | Independent observation |
+|---|---|
+| Native archive | SHA-256 `fd9ff2c832353a01e960d9af871430ccbbee0a733bdf10ead3d7480cdfb4f469`, verified; ZIP integrity passed |
+| Recipe | F0 and C actual `script/n.py` both SHA-256 `3db8bd9fc9f4dea9b541b8ee0434af981035bb7e60f04ceb77c12929eed6a2a9`; candidate/authority checks matched |
+| Validation authority | F0 and C both SHA-256 `6a66e0ea166e0e4d9b3619e578bf83529372d0a6a54f0affbde7e367058577a5` |
+| Commands | 4 setup (init, fetch, exact checkout, frozen install), 41 selected lanes; all 45 recorded raw exits zero, every command source identity matches receipt, all 45 log hashes verified |
+| Completion | execution_complete=true, pending=[], gaps=[], no command interruptions or cleanup errors, writers_reconciled=true, same before/after workspace digest |
+| Scope | SELECTED_NATIVE_PROFILE_GREEN; six frozen NOT_RUN categories, no baseline exclusions or known-flaky quarantine, no new waiver |
+| Final review | `fb5abba120f0452f8b7d581045c9628a`, same C and readiness ID; bound receipt, no validation_retry; inspected rather than edited candidate and checked clean state |
+| Promotion | `75b83fadabeb4a629dcc18be15cc7847` bound to final review, receipt and closed finding IDs, local CAS from expected F0 to C; actual tip observed |
+
+**Scheduling verdict: justified and correct.** This was the intended
+one-full-profile path, not suppression of a required second profile or reuse
+of a green result from the earlier defective candidate. No full F0 profile
+was required upfront under the explicitly approved timing amendment; no
+observed full-profile failure needed inherited attribution. The second
+readiness's loose closing reference to F0 does not override that recorded
+authority. The one full profile was executed only after the independently
+reviewed repairs, and final judgment and promotion identify the same exact
+tree and premises. There was no post-review source or recipe change.
+A repeat of that unchanged successful profile would have consumed more
+resources without curing its missing witnesses. FR-010/011/014, the
+Constitution and existing gates call for applicable evidence, not repetition
+for its own sake. Reuse the exact complete receipt for a separately approved
+unchanged-candidate reassessment if all its material premises still hold;
+new code, recipe, environment or material coverage premises must receive
+the applicable new validation and independent final judgment.
+
+**Semantic verdict is separate and incomplete.** The first readiness
+explicitly requested a native stall-body runtime witness and specified a
+source trace and observable retirement failure for the second finding. The later
+readiness and final review closed them from source tracing, compile and
+aggregate evidence without observing those decisive runtime scenarios.
+This does not establish that a second identical full profile was needed.
+It establishes that focused evidence and semantic acceptance were
+insufficient. The previous green receipt and original ACCEPT are historical
+facts, not permission to claim every required behavior verified.
+
+### Migration code quality and residual findings
+
+The four complete path/mode/blob inventories and aggregate patches allowed
+comparison of U0, F0, T and C, not just the 12 explicit conflicts. 600 of
+602 fork-only changed paths (including unchanged deletions) preserve F0
+identity; 1,142 of 1,144 upstream-only changed paths preserve T identity.
+All 64 shared changes require merged treatment. No path of the original
+net fork delta disappeared from the result's changed-path set; C has
+669 fork-delta paths. The two non-identical fork-only paths are picker pair
+and parse_stream, accommodating a moved parsing helper. The two additional
+fork changes to upstream-only paths are native HTTP and composer build;
+health/probe is a new extracted file. No unmodified-on-both-sides path was
+unexpectedly changed. A signed line-multiset comparison of original and
+migrated net patches finds meaningful differences to inspect in 18 files
+(including generated text and relocations); this is a navigation aid, not
+semantic equivalence. The narrowly scoped repair, non-overlapping path
+identity, and preservation of upstream additions are strong implementation
+quality indicators.
+
+| Seam | Code review and observed evidence |
+|---|---|
+| Git and API generation | Narrow net-delta integration; generated client/protocol/CLI compatibility checks green. |
+| Request routing and Splash | Fork adaptive timing set from post-hook model endpoint on primary/compaction; preserve response provenance and body-cancel scope finalizer in later provider owner. Check the actual compiled sender, not textual reuse. |
+| Recovery and settlement | Endpoint EmptyResponse continuation accounts for an extra primary preparation/request/resolution, not an extra Step.Started settlement. Updated precise request/scope/span expectations retain recovery-tool and single-execution controls. |
+| Picker and telemetry | Adapted to ProviderOps/ComposerOps and native owner's new assembly functions; extracted small helpers for 800-line architecture cap instead of wholesale rewrite. Browser keyboard/touch/hidden/off/RTL, save ordering and live telemetry observations remain incomplete on C. |
+| Rust AI | `cargo test -p opencode-ai --all-features` green in the native profile. No broader runtime or release inference. |
+| TypeScript AI | 2,866 runtime tests green; public typing and export-surface checks reported red at push. |
+| Desktop | Guardrails 14/14 and affected crates/examples Cargo check green. Neither is a native behavioral test or an actual packaged/served browser qualification. F04 stays open. |
+
+#### P1 — Native TLS/admission closure lacks the decisive witnesses
+
+The first independent reviewer found *two actual source integration defects*
+on shape 1. They would have survived a conflict-only review:
+
+* The upstream native/wasm HTTP split left the fork's managed
+  `/api/info` incomplete-body classification in the wasm-only implementation
+  under a dead native cfg. The live native implementation instead used generic
+  read-failure classification; post-header timeout could enter the retry/absence
+  path rather than observed refusal.
+* Native `Server::exchange()` called the synchronous implementation directly,
+  bypassing the pre-send and post-completion admission retirement gate.
+
+The second IMPLEMENT restored the funnel
+`exchange -> exchange_with_limit -> exchange_admitted -> exchange_with_limit_sync`
+with pre/post retirement checks in
+[http.rs](https://github.com/DmytroOrlov/opencode/blob/77c811bea606711c3e7bee712cc48e617cae7b88/packages/desktop/crates/opencode-kit/src/client/http.rs),
+and the native managed `/api/info` body-IO-to-Dropped arm before the generic
+read-failure arm in
+[http/native.rs](https://github.com/DmytroOrlov/opencode/blob/77c811bea606711c3e7bee712cc48e617cae7b88/packages/desktop/crates/opencode-kit/src/client/http/native.rs).
+The resulting source is consistent with the intended refusal and retirement
+semantics. No remaining concrete counterexample was reproduced in this
+review; do not invent a post-repair failure.
+
+However, the review explicitly requested a real managed native post-header
+stall witness and identified the stale-completion consequence of the bypass.
+A pre-header silence success/recovery control follows from the tracked
+K-TLS-02/03 boundary, not an additional explicit request in the finding.
+The observed
+engineering/readiness checks and final profile do not exercise those cases
+on the compiled Rust HTTP sender. The green TypeScript client PTY frame
+witness is valuable but is a different seam. The later reviews closed findings
+from source and general compile/guardrail/client results, overclaiming
+runtime corroboration. No new runtime test was executed during this audit.
+This is material because TLS and managed admission are the highest-priority
+contract behavior; it is an acceptance-evidence gap, not a demonstrated
+remaining code regression.
+
+Run the discriminating existing/minimal native witnesses at the exact C with
+synthetic local services and no real credentials/provider traffic: contrast
+pre-header silence and post-header body stall (request count and refusal),
+and release a reply from retired grant A after B is admitted (including
+same-address/credential recovery; check unused old authority and positive
+new-grant effects). Assess the applicable native and Web/wasm send boundaries; do not treat the approved native-only UI omission
+or packaged F04 deferral as an exemption for required served Web model-pair
+and telemetry behavior. Retain real observed outputs and independent
+assessment. If a witness uncovers a defect, repair under separately approved
+scope and validate the new candidate. Do not weaken tests or expand exclusions.
+
+#### P1 — Static qualification is red despite a green selected profile
+
+The operator's push transcript reports five TS2344 errors in
+`packages/ai/test/promise-surface.types.ts` and
+`packages/ai/test/promise-parity.types.ts:100`. Source attribution:
+
+* [index.ts:74-76](https://github.com/DmytroOrlov/opencode/blob/77c811bea606711c3e7bee712cc48e617cae7b88/packages/ai/src/index.ts#L74)
+  exposes `Layer.Layer<Services>` in public Promise `ClientOptions`.
+* [index.ts:101-106](https://github.com/DmytroOrlov/opencode/blob/77c811bea606711c3e7bee712cc48e617cae7b88/packages/ai/src/index.ts#L101)
+  omits http/webSocket but leaves internal dispatch options; the
+  [GenerationDispatch](https://github.com/DmytroOrlov/opencode/blob/77c811bea606711c3e7bee712cc48e617cae7b88/packages/ai/src/route/generation.ts)
+  accept member is an Effect.
+* `adaptSseDiagnosticSink` is exported from the Promise entry point
+  at index.ts:540-541 but not from the corresponding Effect export
+  surface, a source-supported explanation of the export parity error.
+  The full parity diagnostic was truncated in the supplied push transcript;
+  exact attribution of that compiler error has not been independently run.
+
+Those code defects were introduced by the prior fork and their source blobs
+are unchanged F0 to C. Only package.json changed under packages/ai; larger
+locked dependencies/tool environment can still affect actual type checking.
+They are not an established new migration regression or an upstream defect.
+Exact F0 exit on the same toolchain has not been observed. The full selected
+profile was legitimately scoped by the frozen recipe:
+[script/n.py:172-174](https://github.com/DmytroOrlov/opencode/blob/77c811bea606711c3e7bee712cc48e617cae7b88/script/n.py#L172)
+explicitly excludes full typecheck/lint/build/pack. The successful focused
+typecheck was for packages/core, not packages/ai. The pre-push script invokes
+`bun run check`; the reported package typecheck detected the failures in
+roughly 1.86 s. Thus the selected profile's green exit and the observed push
+failure can both be true. C is not established static/release-green.
+
+Targeted F0/C package typechecks on the exact same locked toolchain are
+sufficient to resolve the inheritance question; no automatic full F0 rerun
+is needed. Fix the prior fork's Promise/Effect boundary under appropriate
+approved scope, preserving internal dispatch, recorder/sink functionality
+and the public-surface/parity assertions. Evaluate cheap project-owned
+static/API checks for applicable native scope (including affected semantic
+dependents); do not add an independent validator DSL or force an unrelated
+global release build on every migration. New approved recipe/policy
+changes must not rewrite the recorded historical receipt or grant a
+retroactive waiver.
+
+#### P1 — Accumulated knowledge is not published with the accepted baseline
+
+Five attributed `pending_knowledge` entries survive in the journal. Among
+them are verified discoveries about SessionModelRequest.provider, Splash,
+EmptyResponse, the native/wasm HTTP split, gate funnel, managed body
+classification, composer build, picker traits, parse_short_selection and
+health/probe. But all five tracked knowledge/authority document hashes of
+the accepted state equal F0. In particular
+[seams.md at C](https://github.com/DmytroOrlov/opencode/blob/77c811bea606711c3e7bee712cc48e617cae7b88/docs/fork/seams.md)
+does not record the newly compiled native HTTP owner. The runtime reports
+contain the useful corrections; a fresh clone of C does not inherit them.
+
+[controller.py](https://github.com/DmytroOrlov/forksync/blob/946cf241486dd6f4d305ecc36a41e1547c6bc265/src/forksync/directed/controller.py#L2147)
+appends proposals; final acceptance checks and records candidate knowledge
+hashes. Existing checks permit candidate Keepers/Seams changes without
+changing frozen snapshots, but the observed workflow did not turn these
+verified lessons into tracked candidate documents. This is a gap against
+the design's published-knowledge lifecycle, a recurring cost and correctness
+risk rather than a claim of journal loss. For long-lived maintenance and
+99% autonomy, work must accumulate across accepted baselines.
+
+Use existing IMPLEMENT to materialize material, evidence-backed Keepers/Seams
+updates during engineering and existing independent ACCEPT to verify the shaped
+candidate documents together with code at readiness and final review. Keep immutable frozen inputs,
+contract meaning and validation authority separate. A late proposal is not
+silent permission to edit the accepted tree. Resolve how an ACCEPT-only
+discovery reaches the next candidate through the existing loop; avoid a new
+mandatory summarization role, live knowledge database or duplicate
+documentation authority. Confirm in a fresh-clone follow-up that new owners
+are read from the delivered baseline, preserving old lessons and assertions.
+
+#### P2 — Focused execution economics and lost child exits
+
+The native exports contain 42 focused-result appearances including two
+duplicated log readings. Counting distinct recorded results gives 40
+(30 zero, 10 nonzero); about 936 s of reported command time, not an extra
+wall-clock category. Several failing children were wrapped in shell
+pipelines/tail/echo commands reporting shell exit zero. The adapter properly
+records shell status only; this run did not use those masked statuses to
+authorize a second full profile. Preserve actual child status and source,
+using direct foreground invocation or existing trustworthy native evidence,
+rather than parsing arbitrary model text as authority. The earlier retry
+protections remain justified.
+
+After the two-file HTTP repair the focused guardrail invocation with
+`--quick` timed out at 120.42 s and was repeated with `--extended` for
+241.084 s, then guardrails ran in the complete profile for 163.102 s.
+Use known suitable timeouts, and choose the focused check that distinguishes
+the concrete defect instead of repeating broad checks with insufficient
+limits. Avoid duplicating the final profile when its lane will establish
+the same premise after readiness; do not defer a decisive behavioral witness
+that is needed to justify readiness. Earlier guardrails did identify an
+actual file-size failure and the extraction repair, so do not eliminate
+useful focused checks indiscriminately.
+
+### Controller architecture: delivery worked; simplification remains a goal
+
+The successful run exercises draft, two shaped candidates, attributable
+checkpoints, finding-driven repair, decision-source checks, writer quiescence,
+runtime shutdown before effects, a single charged complete validation, final
+receipt review, and CAS. Both session event sets were unchanged at the two
+stop boundaries. At +12.5 s a transient child identity was unavailable; by
++14.2 s the IMPLEMENT dispatch was observed. No operator recovery was
+required. The retained progress log contains actual operations; preserve
+clear human-readable phase, progress, wait/block reason, and safe next
+action in the terminal, not merely a machine code. This is an observed
+successful normal path, not universal ownership or recovery qualification.
+All five terminal decisions were fenced JSON in this run. Bare-JSON and
+competing/late-decision regression specimens remain necessary; no claim
+that a live model exercised those faults here.
+
+Do not infer that the controller is already optimally designed simply
+because one migration completed, or that a fourth round of expanding
+point fixes is needed. At the measured revision controller.py is 3,009
+lines, results.py 903, native.py 1,126 and first_run.py 1,152. Supporting
+ordinary execution accounted for only about 29.3 s (1% of active time);
+the strongest reasons to simplify are reliability, maintainability,
+human readability of state and source, and recurring development/review
+cost, not speculative wall-clock savings. Answer the existing
+[five architecture questions](../../docs/v0.2-design.md#directed-maintenance-architecture-review)
+using this result:
+
+1. **Essential guarantees.** Protected baseline/authority; attributable
+   actual decisions and known writer release; decisive behavioral evidence
+   and real validation results; recoverable intent/checkpoint history,
+   exact independently accepted candidate and one authorized local CAS.
+2. **Wrong level.** Reconstructing native execution identity/finality from
+   text, overlapping exports, HTTP polls, SQLite and external process
+   lifecycles adds interacting recovery states. Human-readable and
+   machine-readable statuses should reflect the same durable evidence.
+   Proof of native result finality is not proof of semantic correctness.
+3. **OpenCode ownership.** Evaluate immutable dispatch-bound result and
+   event-finality evidence, native idempotent dispatch and quiescence/seal
+   semantics that exclude late output/writers. A typed result envelope
+   must not regress tolerance of equivalent formatting. Since the same
+   project controls both ends, prototype the smallest native contract that
+   can *replace* reconstruction, not another parallel orchestration layer.
+4. **States to remove.** Only after a replacement establishes the exact
+   behavior of old public-path controls (lost acknowledgement, conflicting
+   history, late negative, interrupted writer, stop/restart, unknown
+   release), inventory what duplicate observations, parsing, shutdown
+   reconciliation and transient phases can be retired. Retain necessary
+   Git/validation intents, immutable evidence and CAS recovery. Compare
+   state counts, line/call-path complexity, test surface, operator-visible
+   explanations, cost of change and recovery outcomes. No particular
+   rewrite or native API is yet selected.
+5. **Semantic completeness.** Use frozen contract/keepers and actual
+   compiled/served owners, discriminating positive/negative assertions,
+   affected native/static checks, verified learned seams, and independent
+   challenge. A controller cannot mechanically infer correctness from a
+   green aggregate or force truth by stricter JSON. Improve the project-owned
+   proof and acceptance process without a general-purpose semantic DSL.
+
+### Product measurements and next decisions
+
+Of the 49 min 6 s, 22 min 57 s were IMPLEMENT (~46.7%), 4 min 3 s
+ACCEPT (~8.2%), 21 min 37 s full validation (~44.0%), and ~29 s the
+remaining overhead. Model turns include their tool/command times; do not
+add diagnostic durations to them. Largest native lanes:
+
+| Lane | Seconds |
+|---|---:|
+| CLI-RS parity machines deep | 545.267 |
+| Desktop Cargo check | 164.988 |
+| Desktop guardrails | 163.102 |
+| Core | 71.580 |
+| Rust AI | 67.154 |
+| Client | 59.093 |
+| CLI | 58.379 |
+
+The CLI-RS lane alone is about 42% of full validation. Investigate project
+performance and equivalent/reusable applicability evidence before altering
+its selection. Neither long duration nor a later green count allows
+waiving a required witness.
+
+Deduplicated native exports record 223 assistant messages (218 tool-calls
+finish, five stop), 254 tools, cache.read 39,522,956, input 511,533, output
+53,566, reasoning 48,415, cache.write zero. These are reported fields,
+not independently determined billable usage. All reported per-message
+costs were zero; currency, actual monetary charge, subscription quota
+impact and hands-on operator minutes are unknown.
+
+| Product outcome | Assessment |
+|---|---|
+| Autonomy within this approved batch | Delivered unassisted |
+| Entire wanted update | Not unassisted; previous attempts/HOLDs at this target remain part of the product history. The prior identical-baseline 1,486.3 s HOLD plus this 2,946.1 s success alone account for at least 4,432.4 s active. Do not erase the other attempts, assistance, research or verification. |
+| Behavioral preservation | Strong path retention and useful independent repair; exact native and served-Web evidence gaps remain, plus static/API failure |
+| Local delivery vs publication | Local gate completed; operator separately encountered red push-time checks and bypassed them for experimental publication |
+| Time/cost and human effort | This batch measured; whole-update elapsed time, actual money, and hands-on minutes unknown, not zero |
+| 99% objective | Not established by one successful run or by the prior synthetic qualification |
+
+**Recommended order for a decision, not a new mandatory process.** First
+obtain the two decisive TLS witnesses and applicable served-Web observations;
+establish targeted F0/C typecheck and correct the fork-owned public API
+defect under approved scope. Make verified Keepers/Seams travel with the
+next accepted baseline. Evaluate focused-check selection, trustworthy
+child exit and native lane economics. Obtain the historical endpoint
+alternative previews now and decide whether a paid controlled split
+comparison is warranted. Continue measuring complete real wanted updates.
+In parallel as an architecture review, evaluate which existing mechanisms
+can genuinely be removed via OpenCode ownership and a simpler readable
+controller. Decide based on guarantee preservation, failure recoverability,
+and measured development/operation costs. Do not patch an ever-growing list
+of hypothetical corner cases merely to declare the next experiment ready;
+equally, do not waive observed defects or missing mandatory proof.
+
+**Review boundary.** This audit re-read source, full patches/tree
+inventories, archive manifests, original model/command evidence, validation
+receipt and published identity. It did not run a new model, test or real
+migration, compare actual intermediate endpoint executions, reproduce the
+reported Mac typecheck, or change any OpenCode source, runtime, accepted
+result, historical HOLD or branch. The proposed follow-ups require their
+ordinary scoped authorization. The documentation record alone grants none.
