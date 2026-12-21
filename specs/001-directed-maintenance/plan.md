@@ -17,6 +17,8 @@ demonstrated one unassisted batch after earlier attempts. The review
 documents behavioral gaps, a reported static check failure and knowledge
 proposals absent from the delivered tree. T031, SC-005 and SC-006 remain open.
 
+See the [post-migration roadmap](../../docs/directed-roadmap.md) for the proposed work and its exit tests. [Part 1](../../docs/directed-roadmap.md#1-improve-migration-quality) addresses Git evidence, tracked knowledge and finding closure within the existing directed loop.
+
 ## Technical Context
 
 - **Language/Version**: Python ≥3.15 (`pyproject.toml` requires-python; recorded development environment 3.15.2). Standard library only (`dependencies = []`); no new dependencies.
