@@ -51,6 +51,15 @@ class ResultGrammar(unittest.TestCase):
         self.assertEqual(results.parse_result(negative, self.current, set())["status"], "hold")
         self.assertEqual(results.parse_result(fenced(negative), self.current, set())["status"], "hold")
 
+    def test_competing_decision_is_independent_of_json_whitespace(self):
+        negative = dict(self.value, status="hold", blockers=["blocked"])
+        for space in ("", " ", "\r\n", "\n\n\t "):
+            for first, last in ((self.value, negative), (negative, self.value)):
+                prefix = "Decision: {" + space + canonical(first)[1:].replace('":', '"' + space + ':')
+                for suffix in (canonical(last), fenced(canonical(last))):
+                    with self.subTest(space=space, status=first["status"]), self.assertRaises(Hold):
+                        results.parse_result(prefix + "\n\n" + suffix, self.current, set())
+
     def test_malformed_incomplete_or_ambiguous(self):
         body = self.body
         for report in ("", "comment", "answer " + body, "answer\n" + body, body + " prose",

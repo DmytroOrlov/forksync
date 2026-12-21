@@ -74,6 +74,10 @@ class FindingsLoopTests(unittest.TestCase):
             self.assertTrue(all(f["closed_by_accept_turn_id"] == details["turns"][-1]["turn_id"]
                                 for f in details["findings"].values()))
             for turn in details["turns"][4:]:
+                prompt = read_evidence(turn["prompt"]).decode()
+                self.assertIn("Choose status ready_for_acceptance" if turn["role"] == "implement"
+                              else "owner, evidence, required_outcome, decisive_verification and boolean blocking", prompt)
+                self.assertEqual(prompt.count("Current short IDs"), 1)
                 refs = turn["manifest"]["finding_refs"]
                 self.assertEqual(set(refs.values()), set(prior["findings"]))
                 field = "findings_addressed" if turn["role"] == "implement" else "resolved_finding_ids"

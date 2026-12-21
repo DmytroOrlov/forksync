@@ -37,6 +37,9 @@ lowercase `json`, one standalone object, or explanatory prose, a blank
 line and the complete object. LF and CRLF, JSON whitespace, nested values,
 ordinary explanatory braces and blank lines inside JSON are supported.
 A fence starts on its own line. The first formal opening owns the remainder.
+A JSON object after an inline label still counts as a competing opening.
+Whitespace between its opening brace and the first key can include line
+breaks. Moving a key to another line cannot hide an earlier decision.
 A competing object, incomplete fence or trailing prose prevents a decision.
 Earlier text parts of that assistant cannot supply or compete with the
 decision. Diagnostic JSON in an earlier tool step is outside this grammar.
@@ -204,6 +207,10 @@ Each finding has a local `id`, `requirement`, `owner`, `evidence`,
 
 A prior substantive HOLD is an outstanding objection. The controller
 includes its ID, source turn, report digest and reasons in `objections`.
+When an otherwise identifiable negative claim fails schema validation,
+retain its objection while keeping the result null and ignoring proposals.
+An ambiguous formal answer requires independent resolution of the whole
+report. The controller never selects a winner from competing claims.
 Only an independent PASS can resolve it. Include a `resolutions` object
 keyed by each outstanding ID. Each value cites one dispatched
 `evidence_bases` entry and explains why it resolves that objection.

@@ -43,6 +43,30 @@ REVIEW_FIELDS = ("review_ref purpose verdict findings missing_evidence resolved_
                  "validation_assessment knowledge_proposals")
 
 
+def rejected_objection(turn):
+    """Negative evidence only. Never repair a rejected result or import its proposals."""
+    if turn.get("result") is not None or not turn.get("boundary"):
+        return
+    observation = unique_json(read_evidence(turn["observation"]))
+    source = observation.get("source") or {}
+    parts = source.get("terminal_parts", [])
+    formal = [part["text"] for part in parts if FORMAL.search(part["text"])]
+    if not formal:
+        return
+    try:
+        # If there isn't exactly one intelligible claim, require independent
+        # resolution of the entire report. Do not select among competing claims.
+        text, = formal
+        _, start, end = result_region(text, REPRESENTATION)
+        claim = unique_json(text[start:end])
+        reasons = claim.get("missing_evidence") or claim.get("blockers")
+        if (claim.get("verdict") in ("hold", "findings") or claim.get("status") == "hold"
+                or reasons or claim.get("findings")):
+            return strings(reasons) if reasons else ["Inspect the objection in the rejected result"]
+    except (ValueError, RecursionError):
+        return ["Resolve the ambiguous or incomplete formal decision in this report"]
+
+
 def objections(turns, details):
     """Derive open vetoes from immutable turns. A changed tree does not erase one."""
     outstanding = {}
@@ -50,8 +74,9 @@ def objections(turns, details):
         value = turn.get("result") or {}
         continuation = (details.get("revocations", {}).get(turn["turn_id"], {}).get("continuation")
                         or turn.get("continuation"))
-        if value.get("verdict") == "hold" or value.get("status") == "hold" or continuation:
-            reasons = (value.get("blockers") or value.get("missing_evidence")
+        rejected = rejected_objection(turn)
+        if value.get("verdict") == "hold" or value.get("status") == "hold" or continuation or rejected:
+            reasons = (rejected or value.get("blockers") or value.get("missing_evidence")
                        or [value.get("validation_assessment") or "Inspect the superseding native history"])
             outstanding[f"V{number}"] = dict(turn_id=turn["turn_id"], purpose=turn["purpose"],
                                              report_sha256=turn["report"]["sha256"], reasons=reasons,
@@ -118,7 +143,7 @@ JSON_SPACE = " \t\r\n"
 # offsets until something parses. An ordinary inline brace isn't an opening.
 FORMAL = re.compile(
     r"""(?m)^[ \t]*(?:\x60{3}|~{3}|\{(?=[ \t]*(?:["'}]|[\w$-]+[ \t]*:|\r?$))|\[(?=[ \t]*(?:\{|\r?$)))"""
-    r"""|\{[ \t]*"[^"\r\n]*"[ \t]*:"""
+    r"""|\{(?=[ \t\r\n]*")"""
 )
 FENCE = re.compile(r"(?m)^[ \t]*\x60{3}(?:json)?[ \t]*\r?\n")
 CLOSE = re.compile(r"(?m)^[ \t]*\x60{3}[ \t]*\r?$")
@@ -431,6 +456,26 @@ CLOCK = re.compile(r"\b(?:\d{4}-\d\d-\d\d[T ]?)?\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|
                    r'|"(?:seconds|timestamp|elapsed)"\s*:\s*\d+(?:\.\d+)?')
 
 
+def direct_command(command):
+    """Accept only a literal program and arguments when all we have is a shell status."""
+    if not re.fullmatch(r"""[a-zA-Z0-9_./,:@%+= '"\t-]+""", command):
+        return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if not words or not re.fullmatch(r"[a-zA-Z0-9_./+-]+", words[0]):
+        return False
+    # Shell syntax, interpreters of shell strings and status wrappers cannot
+    # attest a child. A direct tool's relevance still needs independent review.
+    program = Path(words[0]).name
+    return program not in {
+        ".", "if", "while", "until", "for", "case", "do", "done", "then", "else", "elif", "fi", "esac",
+        "function", "select", "time", "coproc", "command", "builtin", "eval", "exec", "source", "return",
+        "exit", "set", "trap", "alias", "env", "sh", "bash", "dash", "ksh", "zsh", "fish", "csh", "tcsh",
+    }
+
+
 def new_observations(turn, previous, *, successful_shell=False):
     """Return dispatch-local references to changed observed facts on this tree."""
     def facts(record):
@@ -448,7 +493,7 @@ def new_observations(turn, previous, *, successful_shell=False):
                         or item["exit_code"] != 0 or item.get("incomplete") or item.get("reported_child_exit_code")
                         or not isinstance(command, str) or not command.strip()
                         or (child is not None and (type(child) is not int or child != 0))
-                        or (child is None and re.search(r"[|;\n`]|(?<!>)&|\$\(", command))):
+                        or (child is None and not direct_command(command))):
                     continue
             fact = {k: v for k, v in item.items() if k not in {"call_id", "assistant_message_id"}}
             if isinstance(fact.get("output"), str):
@@ -762,7 +807,8 @@ def build_invocation(controller, role, turn_id, binding):
                 coverage_guidance += (
                     "For a retry, explain the failure, changed premise and a new successful focused run of "
                     "the affected lane in the ready_for_acceptance summary. Run the approved command directly "
-                    "in the affected working directory on the prepared candidate, without a pipeline or trailing command. Independent review must assess "
+                    "in the affected working directory on the prepared candidate. Use literal arguments "
+                    "without shell negation, redirection, pipelines or command chains. Independent review must assess "
                     "the evidence. A complete green controller receipt is still required.\n"
                 )
         if controller.review_before_validation:
@@ -824,10 +870,10 @@ def build_invocation(controller, role, turn_id, binding):
         )
     field = "findings_addressed" if role == "implement" else "resolved_finding_ids"
     if refs:
-        choices = f"Current short IDs: {canonical(list(refs))}. " if len(refs) <= 32 else ""
+        aliases = f"Current short IDs: {canonical(list(refs))}. " if len(refs) <= 32 else ""
         coverage_guidance += (
             f"For {field}, use open_findings[].ref from this dispatch or the exact full id. "
-            f"{choices}Select each applicable finding once. Never reuse earlier short IDs.\n"
+            f"{aliases}Select each applicable finding once. Never reuse earlier short IDs.\n"
         )
     else:
         coverage_guidance += f"No open findings. Use [] for {field}.\n"
