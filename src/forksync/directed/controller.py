@@ -1861,6 +1861,8 @@ class Controller:
             next_operation = "checkpoint"
         self.complete(effect, next_operation, {"turn_id": turn_id, "observation": observed, "report": report,
                                                "export": native_export})
+        if decision and decision["representation"] != "fenced":
+            self.progress(f"{role.upper()} normalized {decision['representation']} JSON | {turn_id}", permanent=True)
 
     def unchanged_findings(self, blocking_ids):
         """Keep verified repairs open for final closure without asking for the same edit twice."""

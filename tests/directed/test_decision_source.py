@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from forksync.directed import controller
 from forksync.directed.state import canonical
-from tests.support.directed_fixture import DirectedFixture, readiness, review
+from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
 
 
 def text(value):
@@ -157,3 +157,27 @@ class DecisionSource(unittest.TestCase):
                 self.assertEqual(held["consumption"]["validation_runs"], 0)
                 self.assertEqual(len(f.native.calls), 1)
                 self.assertEqual(f.destination(), f.f0)
+
+    def test_mixed_decisions_do_not_promote(self):
+        self.exercise("mixed")
+
+    def test_equivalent_representations_cost_only_the_three_required_turns(self):
+        with DirectedFixture() as f:
+            self.assertEqual(f.command("init")[0], 1)
+
+            def resolution(state):
+                value = implement(state)[0]
+                value["knowledge_proposals"] = {"seams": "The endpoint owns admission."}
+                return "Resolved the conflict. {notes}\n\n" + canonical(value), {"feature.txt": b"resolved"}
+
+            f.native.steps.extend([resolution, readiness, lambda s: canonical(review(s))])
+            code, done = f.command("run")
+            self.assertEqual(code, 0, done["blocker"])
+            self.assertEqual(done["consumption"]["validation_runs"], 1)
+            self.assertEqual(len(f.native.calls), 3)
+            self.assertEqual(f.repository.text("show", f.destination() + ":feature.txt"), "resolved")
+            details = f.batch()["details"]
+            self.assertEqual(len(details["pending_knowledge"]), 1)
+            self.assertEqual([turn["decision"]["representation"] for turn in details["turns"]],
+                             ["paragraph", "fenced", "standalone"])
+            self.assertIsNone(done["pending_effect"])

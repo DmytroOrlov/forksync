@@ -1,5 +1,6 @@
 """Controller invocation, agent-visible inputs and current-turn result envelopes."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -51,6 +52,52 @@ def finding_ids(value, invocation, open_ids):
     return strings([refs.get(name, name) for name in supplied])
 
 
+REPRESENTATION = "forksync-text/2"
+JSON_SPACE = " \t\r\n"
+# The first formal opening owns the rest of the response. Never try successive
+# offsets until something parses. An ordinary inline brace isn't an opening.
+FORMAL = re.compile(r"""(?m)^[ \t]*(?:\x60{3}|~{3}|\{(?=[ \t]*(?:["'}]|\r?$))|\[(?=[ \t]*(?:\{|\r?$)))|\{[ \t]*"[^"\r\n]*"[ \t]*:""")
+FENCE = re.compile(r"(?m)^[ \t]*\x60{3}(?:json)?[ \t]*\r?\n")
+CLOSE = re.compile(r"(?m)^[ \t]*\x60{3}[ \t]*\r?$")
+
+
+def result_region(text, version):
+    if version is None:
+        # The exact historical contract. Diagnostic replay grants no authority.
+        fences = re.finditer(r"(?ms)^\x60\x60\x60(json)?[ \t]*\n(.*?)^\x60\x60\x60[ \t]*(?=\n|$)", text)
+        matches = [match for match in fences if match[1] or match[2].lstrip().startswith("{")]
+        if len(matches) != 1 or text[matches[0].end():].strip():
+            raise ValueError("one terminal fenced JSON result is required")
+        return "fenced", *matches[0].span(2)
+    if version != REPRESENTATION:
+        raise ValueError("unsupported representation version")
+    if len(text.encode()) > 4 * 1024 * 1024:
+        raise ValueError("decision part exceeds 4 MiB")
+    marker = FORMAL.search(text)
+    if not marker:
+        raise ValueError("no complete terminal JSON object or JSON fence")
+    start = marker.start()
+    if opening := FENCE.match(text, start):
+        closing = CLOSE.search(text, opening.end())
+        if not closing or text[closing.end():].strip(JSON_SPACE):
+            raise ValueError("missing closing fence, competing result or trailing text")
+        form, start, end = "fenced", opening.end(), closing.start()
+    else:
+        prefix = text[:start]
+        form, end = "standalone", len(text)
+        if prefix.strip(JSON_SPACE):
+            if not re.search(r"\n[ \t]*\r?\n\Z", prefix):
+                raise ValueError("bare result after prose needs a blank line")
+            form = "paragraph"
+    while start < end and text[start] in JSON_SPACE:
+        start += 1
+    while end > start and text[end - 1] in JSON_SPACE:
+        end -= 1
+    if text[start:start+1] != "{":
+        raise ValueError("decision must be one complete JSON object")
+    return form, start, end
+
+
 def native_result(observed, invocation, open_ids, *, blocking_ids=None):
     """The diagnostic report is never decision input, even during recovery."""
     source = observed.get("source") or {}
@@ -67,21 +114,36 @@ def native_result(observed, invocation, open_ids, *, blocking_ids=None):
     parts = source["terminal_parts"]
     if not parts:
         hold("DIRECTED_RESULT_INCOMPLETE", "terminal assistant has no decision text after its last tool")
-    if any("```" in part["text"] for part in parts[:-1]):
+    if any(FORMAL.search(part["text"]) for part in parts[:-1]):
         hold("DIRECTED_RESULT_INCOMPLETE", "decision spans or competes with another text part")
     part = parts[-1]
-    result = parse_result(part["text"], invocation, open_ids, blocking_ids=blocking_ids)
-    return result, dict(adapter=source["adapter"], assistant_id=source["assistant_id"],
+    if "representation_version" not in invocation:
+        # A still-pending historical fence cannot overrule a competing claim.
+        try:
+            if result_region(part["text"], REPRESENTATION)[0] != "fenced":
+                raise ValueError("the historical contract requires a JSON fence")
+        except ValueError as exc:
+            hold("DIRECTED_RESULT_INCOMPLETE", str(exc))
+    proof = {}
+    result = parse_result(part["text"], invocation, open_ids, blocking_ids=blocking_ids, proof=proof)
+    return result, dict(proof, adapter=source["adapter"], assistant_id=source["assistant_id"],
                         idle_id=source["idle_id"], part=part["index"], result_sha256=identity(result))
 
 
-def parse_result(text, invocation, open_ids, *, blocking_ids=None):
+def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
     try:
-        fences = re.finditer(r"(?ms)^\x60\x60\x60(json)?[ \t]*\n(.*?)^\x60\x60\x60[ \t]*(?=\n|$)", text)
-        matches = [match for match in fences if match[1] or match[2].lstrip().startswith("{")]
-        if len(matches) != 1 or text[matches[0].end():].strip():
-            raise ValueError("one terminal fenced JSON result is required")
-        value = unique_json(matches[0][2])
+        version = invocation.get("representation_version")
+        form, start, end = result_region(text, version)
+        fragment = text[start:end]
+        value = unique_json(fragment)
+        if version:
+            # Reject lone surrogate escapes even though json.loads permits them.
+            json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+        if proof is not None:
+            offset = len(text[:start].encode())
+            raw = fragment.encode()
+            proof.update(grammar=version or "legacy-fenced", representation=form,
+                         start_byte=offset, end_byte=offset + len(raw), fragment_sha256=digest(raw))
         role = invocation["role"]
         schema = IMPLEMENT if role == "implement" else ACCEPT
         # An invocation recorded before v3 has the original v2 contract. Its
@@ -146,7 +208,7 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None):
             if value["verdict"] == "pass" and (blocking or value["missing_evidence"]):
                 raise ValueError("PASS has missing material evidence or blocking findings")
         return value
-    except (ValueError, TypeError, KeyError) as exc:
+    except (ValueError, TypeError, KeyError, RecursionError) as exc:
         hold("DIRECTED_RESULT_INCOMPLETE", str(exc))
 
 
@@ -458,7 +520,17 @@ def build_invocation(controller, role, turn_id, binding):
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     result_schema = IMPLEMENT if role == "implement" else ACCEPT
-    schema = canonical(result_schema)
+    if role == "implement":
+        example = dict(IMPLEMENT, status="hold", summary="A required check could not run.",
+                       blockers=["The required test environment is unavailable."])
+        choices = "Choose status ready_for_acceptance, continue or hold."
+    else:
+        example = dict(ACCEPT, verdict="hold", purpose=purpose, candidate_commit=candidate["commit"],
+                       candidate_tree=candidate["tree"], findings=[], validation_assessment=None,
+                       missing_evidence=["The required behavioral witness is unavailable."])
+        choices = ("Choose verdict pass, findings or hold. For findings use objects with id, requirement, "
+                   "owner, evidence, required_outcome, decisive_verification and boolean blocking.")
+    schema = canonical(example)
     coverage_guidance = (
         "Migrate only the fork delta onto E. Use git_evidence as an optional guide to moved behavior and new "
         "consumers. Check exceptions against frozen authority. New wording alone cannot date a constraint. "
@@ -592,8 +664,10 @@ def build_invocation(controller, role, turn_id, binding):
             f"{candidate_name}\nBatch state: {LOCATOR}\n"
             f"{coverage_guidance}"
             f"{PROPOSAL_RULE}\n"
-            f"Respond normally, then end with exactly one fenced JSON object\n{schema}\nNo text after it.\n")
+            f"{choices} End with one JSON object in one text part. Use a JSON fence, the object alone,"
+            f" or a blank line between prose and the object. No following text. Example of a blocked result"
+            f" ({REPRESENTATION}), replace with your actual decision.\n\x60\x60\x60json\n{schema}\n\x60\x60\x60\n")
     prompt = controller.store.receipt(batch["batch_id"], text.encode(), "md")
     return dict(turn_id=turn_id, role=role, purpose=purpose, scope=scope, candidate=candidate,
                 manifest=manifest, manifest_sha256=manifest_hash, prompt=prompt, visible=visible,
-                result_schema_version=result_schema["schema_version"])
+                representation_version=REPRESENTATION, result_schema_version=result_schema["schema_version"])

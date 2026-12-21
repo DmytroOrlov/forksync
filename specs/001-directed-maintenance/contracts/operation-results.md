@@ -9,8 +9,7 @@ Current checkpoint: <commit> (tree <tree>)        [implement]
 Final candidate: <commit> (tree <tree>, parent <E>) [accept]
 Batch state: <actual instruction-pair locator> (contains verbatim outstanding findings and evidence references)
 <guidance for the dispatched purpose, available evidence and frozen policy>
-Respond normally, then end with exactly one fenced JSON object
-<<<IMPLEMENT_RESULT_SCHEMA or ACCEPT_RESULT_SCHEMA>>>. No text after it.
+<allowed decisions and concrete fenced example under forksync-text/2>
 ```
 The body bytes are the frozen versions from the configuration contract. The invocation
 footer, result schema and locator together form a new effective prompt version;
@@ -28,6 +27,27 @@ applicable reference evidence. No generated observation/coverage IDs or arrays.
 Keep full evidence in protected referenced files, not embedded inventories.
 The revised footer/result envelope has its own effective prompt identity;
 the historical instruction bodies remain unchanged and do not prove its reliability.
+
+## Representation and origin
+
+New dispatches record `representation_version=forksync-text/2`. Only the
+[verified native decision part](../data-model.md#decision-origin-and-admission-t032)
+is eligible. Use a single terminal triple-backtick fence with optional
+lowercase `json`, one standalone object, or explanatory prose, a blank
+line and the complete object. LF and CRLF, JSON whitespace, nested values,
+ordinary explanatory braces and blank lines inside JSON are supported.
+A fence starts on its own line. The first formal opening owns the remainder.
+A competing object, incomplete fence or trailing prose prevents a decision.
+Earlier text parts of that assistant cannot supply or compete with the
+decision. Diagnostic JSON in an earlier tool step is outside this grammar.
+
+Decode once with unique keys, valid Unicode and finite JSON values, up to
+4 MiB in the selected part. Apply identical field checks to every spelling,
+including negative results. Keep the exact original bytes, zero-based
+half-open UTF-8 byte interval within the part, fragment digest, form and
+canonical result digest. Local normalization consumes no turn. A missing
+version denotes the historical fence contract. Replaying a historical report
+with a different version is diagnostic only and never grants authority.
 
 ## Batch-state (at the instruction-pair locator, generated `batch-state.json`)
 ```json
@@ -130,9 +150,9 @@ A fresh turn assigns new references.
 
 ## IMPLEMENT result (`forksync-implement-result/1`)
 ```json
-{"schema_version": "forksync-implement-result/1", "status": "ready_for_acceptance|continue|hold",
- "summary": "non-empty", "remaining_obligations": ["..."], "findings_addressed": ["<finding_id>"],
- "blockers": ["..."], "knowledge_proposals": {"keepers": "...", "seams": "..."}}
+{"schema_version": "forksync-implement-result/1", "status": "ready_for_acceptance",
+ "summary": "Resolved the integration conflict and checked admission.", "remaining_obligations": [], "findings_addressed": [],
+ "blockers": [], "knowledge_proposals": {"seams": "The endpoint owns admission."}}
 ```
 Controller checks: schema exact, status enum, non-empty summary;
 `hold` requires reasons; `findings_addressed` entries must reference open
