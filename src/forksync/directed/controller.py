@@ -29,7 +29,7 @@ from .results import (build_invocation, check_locator, check_retry, focused_comm
                       native_result, objections, publish_inputs, REVIEW_VERSION)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
-                         receipt_from_observation, reconcile_validation_stop)
+                         preparing_validation, receipt_from_observation, reconcile_validation_stop)
 
 
 INIT_OPERATIONS = {"destination_init", "draft", "activate"}
@@ -422,7 +422,7 @@ def drive_batch(checkout, config_path, *, run_id=None, replace_model=(), enginee
             hold("DIRECTED_RETIRE_PENDING", "retirement is pending", RETIRE_RETRY)
         if confirm_reboot and recover_prompt is None and (
                 run_id != batch["batch_id"] or not pending or pending["kind"] != "validation"
-                or batch["next_operation"] != "validation" or engineering_context is not None
+                or preparing_validation(pending) or batch["next_operation"] != "validation" or engineering_context is not None
                 or replace_model or retry_validation):
             hold("DIRECTED_RECOVERY_SCOPE", "confirm reboot only for a selected prompt or the exact pending validation")
         selected = None
@@ -600,6 +600,9 @@ def _prompt_activity(batch, intent, client=None, *, include_inventory=False):
 def _validation_activity(root, batch, pending):
     """Read only the recorded process and bounded native recipe announcements."""
     intent = pending["intent"]
+    if preparing_validation(pending):
+        return dict(source="native validation", event="preparing, recipe not launched", polled_at=time.time(),
+                    process_observation="not launched")
     result = dict(source="native validation", event="outcome unknown", polled_at=time.time(),
                   process_observation="unknown")
     process = intent.get("process")
@@ -670,6 +673,14 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                                       if key in {"initial_source", "initial_report", "terminal_observation",
                                                  "terminal_export", "conflicting_observation", "conflicting_export",
                                                  "conflicting_messages", "continuation"}}
+    if fragment := details.get("conflicting_history"):
+        result.setdefault("pending_evidence", {})["conflicting_history"] = fragment
+    if pending and pending["kind"] == "validation":
+        preparing = preparing_validation(pending)
+        result["pending_effect"].update(phase=pending["intent"].get("phase", "legacy"), launch_possible=not preparing)
+        if preparing:
+            result["next_action"] = ("Keep the checkout exclusive. Resume to verify shutdown and repeat admission "
+                                     "before spending a validation run.")
     if result["rejections"] and result["blocker"]:
         reason = result["rejections"][-1]
         if reason["code"] == result["blocker"]["code"]:
@@ -830,7 +841,7 @@ def _read_status(checkout, repository):
                 next_step = "repository lock held; do not start another controller"
             elif result["blocker"]:
                 next_step = f"{result['detail']} → {next_step}"
-            elif pending:
+            elif pending and not preparing_validation(pending):
                 next_step = "observe or reconcile the pending effect before resuming"
             event = activity.get("unavailable_reason", activity["event"])
             if pending:
@@ -1493,12 +1504,12 @@ class Controller:
             proof["after"] = after
             self.store.save(self.batch)
 
-    def retire_superseded_review(self, blocker):
-        """Only a settled append can go back to review. A stop conflict stays blocking."""
+    def retire_unused_permission(self, blocker):
+        """Only a settled append can go back to review. Never strand an unused CAS on expiry."""
         turn = self.details["turns"][-1]
         revoke = self.details.get("revocations", {}).get(turn["turn_id"])
-        conflict = blocker["code"] == "DIRECTED_FINALITY_UNKNOWN"
-        if not conflict and (not revoke or not revoke.get("continuation") or revoke.get("retired")):
+        reassess = blocker["code"] == "DIRECTED_DECISION_SUPERSEDED"
+        if reassess and (not revoke or not revoke.get("continuation") or revoke.get("retired")):
             return
         if turn["role"] != "accept" or self.batch["next_operation"] not in {"accept", "validation", "promotion"}:
             return
@@ -1512,7 +1523,7 @@ class Controller:
                     or intent["gate"]["review"] != turn["turn_id"]
                     or checked_tip(self.repository, self.config["destination_branch"]) != intent["expected_old"]):
                 return
-        if not conflict:
+        if reassess:
             reason = rejection(turn, blocker)
             self.details.setdefault("rejections", {})[turn["turn_id"]] = reason
             self.details["final_review"] = None
@@ -2351,33 +2362,28 @@ class Controller:
         self.complete(pending, "validation", observed)
         self.progress("Interrupted validation cleanup reconciled; restarting the same qualification")
 
-    def check_validation_launch(self, pending, *, launch=False):
-        try:
-            if launch and self.review_before_validation:
-                self.close_decisions()
-            else:
-                self.fresh_decisions()
-            if not launch:
-                self.check_stop()
-                return
-            intent = pending["intent"]
-            before = self.repository.observe()
-            check_validation_identity(before.snapshot() != intent["before"], intent["git_before"],
-                                      git_identity(self.repository), "Before validation")
-            recipe = self.validation_binding(intent)
-            self.check_stop()
-            # Closing the generation also consumes the active-time allowance.
-            return before, recipe, self.budget()
-        except ForksyncError:
-            # Synchronously before Popen. A crash without this proof remains
-            # an unresolved validation with no authoritative exit.
-            self.details["consumption"]["validation_runs"] -= 1
-            self.store.complete(self.batch, pending, {"launched": False}, abandoned=True)
-            raise
+    def check_validation_launch(self, pending):
+        if self.review_before_validation:
+            self.close_decisions()
+        else:
+            self.fresh_decisions()
+        intent = pending["intent"]
+        before = self.repository.observe()
+        check_validation_identity(before.snapshot() != intent["before"], intent["git_before"],
+                                  git_identity(self.repository), "Before validation")
+        return before, self.validation_binding(intent)
 
     def validation(self, pending, *, confirm_reboot=False):
         resuming = pending is not None
         recovered_cleanup = False
+        if preparing_validation(pending):
+            # Reconcile the original generation, including a lost stop reply.
+            # Leave any pre-created streams intact. A fresh effect ID gets its
+            # own directory after the ordinary approval and budget gates.
+            self.check_validation_launch(pending)
+            self.charge_time()
+            self.store.complete(self.batch, pending, {"launched": False}, abandoned=True)
+            return
         if pending:
             if "validation_receipt" in pending["intent"]:
                 receipt = unique_json(read_evidence(pending["intent"]["validation_receipt"]))
@@ -2403,8 +2409,8 @@ class Controller:
                     "candidate_tree": candidate["tree"], "exit_code": None, "execution_complete": False,
                     "gaps": ["the original child exit has no durable observation"],
                 }
-                hold("DIRECTED_VALIDATION_EXIT_LOST", "a validation effect has no durable child exit",
-                     "reconcile the retained validation process and original result")
+                hold("DIRECTED_VALIDATION_EXIT_LOST", "the recipe may have launched without a durable child exit",
+                     "keep the checkout exclusive and inspect the original process and logs. A missing exit cannot be replayed")
         else:
             if self.interrupted():
                 hold("DIRECTED_INTERRUPTED", "controller interrupted before validation launch")
@@ -2447,16 +2453,14 @@ class Controller:
             self.budget("validation_runs")
             self.check_stop()
             self.check_disk()
-            self.details["consumption"]["validation_runs"] += 1
-            self.details.pop("validation_restart_of", None)
             pending = self.store.begin(self.batch, "validation", dict(
-                **approval,
+                phase="preparing", **approval,
                 **({"candidate_recipe": self.details["candidate_recipe"]} if self.recipe_evolution else {}),
                 candidate=candidate, before=before.snapshot(), git_before=git_identity(self.repository),
                 argv=recipe["argv"], cwd=self.config["checkout"], recipe_sha256=recipe["sha256"], argv_sha256=identity(recipe["argv"]),
             ))
             timeout = self.config["validation"]["timeout_seconds"]
-            self.check_validation_launch(pending)
+            self.check_stop()
             receipt = execute_recipe(self, pending, self.interrupted, timeout)
         if "validation_receipt" not in pending["intent"]:
             evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(receipt))
@@ -2732,6 +2736,7 @@ class Controller:
         if self.evaluate_promotion_gate() != gate:
             hold("DIRECTED_GATE_CHANGED", "promotion premises changed during private runtime shutdown")
         self.check_stop()
+        self.budget()
         if not self.repository.update_ref_cas(self.lock, intent["destination_ref"], candidate["commit"], old).updated:
             hold("DIRECTED_DESTINATION_MOVED", "destination compare-and-swap failed")
         self.finish_promotion(pending, checked_tip(self.repository, branch))
@@ -2941,6 +2946,9 @@ class Controller:
         except (ForksyncError, OSError, ValueError, SyntaxError) as exc:
             blocker = (exc.as_dict() if isinstance(exc, ForksyncError)
                        else {"code": "DIRECTED_IO_ERROR", "message": str(exc)})
+            pending = self.store.pending()
+            if preparing_validation(pending) and pending["batch_id"] == self.batch["batch_id"]:
+                self.store.complete(self.batch, pending, {"launched": False}, abandoned=True)
             if blocker.get("next_action") in (None, "reconcile the recorded evidence before resuming"):
                 if blocker["code"] == "DIRECTED_FINALITY_UNKNOWN":
                     blocker["next_action"] = ("Keep the batch sessions exclusive. Inspect their native events and "
@@ -2952,9 +2960,10 @@ class Controller:
                 else:
                     blocker.setdefault("next_action", "reconcile the recorded blocker before resuming")
             if blocker["code"] == "DIRECTED_DECISION_SUPERSEDED" or (
+                    blocker["code"] == "DIRECTED_BUDGET_EXHAUSTED" and pending and pending["kind"] == "promotion") or (
                     blocker["code"] == "DIRECTED_FINALITY_UNKNOWN"
                     and any(stop.get("conflict") for stop in self.details.get("decision_stops", {}).values())):
-                self.retire_superseded_review(blocker)
+                self.retire_unused_permission(blocker)
             if self.batch["status"] != "accepted":
                 self.batch["status"] = "hold"
             recovering_stop = blocker["code"] == "DIRECTED_STOP_PENDING"

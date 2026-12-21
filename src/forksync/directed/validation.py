@@ -375,16 +375,22 @@ def check_validation_identity(workspace_changed, expected_git, actual_git, conte
     hold("DIRECTED_VALIDATION_DRIFT", f"{context}: changed " + "; ".join(changed))
 
 
+def preparing_validation(effect):
+    """Only an explicit pre-launch record proves the recipe could not have run."""
+    if not effect or effect["kind"] != "validation":
+        return False
+    intent = effect["intent"]
+    return (intent.get("phase") == "preparing" and not
+            {"process", "streams", "validation_observation", "validation_receipt"}.intersection(intent))
+
+
 def execute_recipe(controller, effect, interrupted, timeout):
     """The caller persisted the exact invocation and owns the canonical lock."""
     store, batch, repository = controller.store, controller.batch, controller.repository
     intent = effect["intent"]
     root = store.root / "receipts" / batch["batch_id"] / effect["effect_id"]
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
-    before, recipe, remaining = controller.check_validation_launch(effect, launch=True)
-    if remaining is not None:
-        timeout = min(timeout, remaining)
-    started = time.monotonic()
+    before, recipe = controller.check_validation_launch(effect)
     code = None
     error = None
     child_gone = False
@@ -394,6 +400,12 @@ def execute_recipe(controller, effect, interrupted, timeout):
     notice = None
     try:
         with (root / "stdout").open("xb") as stdout, (root / "stderr").open("xb") as stderr:
+            controller.check_stop()
+            remaining = controller.budget("validation_runs")
+            if remaining is not None:
+                timeout = min(timeout, remaining)
+            store.authorize_validation_launch(batch, effect)
+            started = time.monotonic()
             child = subprocess.Popen(intent["argv"], cwd=intent["cwd"], stdin=subprocess.DEVNULL,
                                      stdout=stdout, stderr=stderr, start_new_session=True,
                                      pass_fds=(controller.lock._fd,))
@@ -454,6 +466,8 @@ def execute_recipe(controller, effect, interrupted, timeout):
             if lane_groups is None or not all(group_gone(pid) for pid in lane_groups):
                 child_gone = False
     except (OSError, subprocess.TimeoutExpired) as exc:
+        if preparing_validation(effect):
+            raise
         error = str(exc)
     finally:
         after = repository.observe()

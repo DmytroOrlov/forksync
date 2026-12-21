@@ -12,6 +12,86 @@ ASSESSMENT = ("Observed failures match the applicable executed reference evidenc
 
 
 class ValidationGateTests(unittest.TestCase):
+    def test_preparation_loss_rechecks_shutdown_and_admits_exactly_one_child(self):
+        from forksync.directed import native
+
+        for when in ("before stop", "after stop", "streams", "changed"):
+            with self.subTest(when=when), DirectedFixture(conflict=False, skip=True) as f:
+                f.config["limits"]["max_validation_runs"] = 1
+                f.write_config()
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.extend([readiness, review])
+                stop = native.stop_client
+                authorize = DirectedStore.authorize_validation_launch
+
+                def lose_stop(record, limits, sessions):
+                    if when != "before stop":
+                        stop(record, limits, sessions)
+                    if when != "streams":
+                        raise RuntimeError("controller lost during stop")
+
+                def lose_streams(*args):
+                    raise RuntimeError("lost after creating exclusive streams")
+
+                with (patch.object(native, "stop_client", lose_stop),
+                      patch.object(DirectedStore, "authorize_validation_launch", lose_streams)):
+                    self.assertEqual(f.command("run")[0], 6)
+                code, status = f.command("status")
+                self.assertEqual((code, status["consumption"]["validation_runs"]), (0, 0))
+                pending = status["pending_effect"]
+                self.assertEqual((pending["phase"], pending["launch_possible"]), ("preparing", False))
+                self.assertIn("Resume", status["next_action"])
+                self.assertEqual(f.destination(), f.f0)
+                if when == "changed":
+                    f.native.history[f.native.calls[-1]["sessionID"]][-2]["content"] = []
+                with patch.object(DirectedStore, "authorize_validation_launch", autospec=True,
+                                  side_effect=authorize) as starts:
+                    code, outcome = f.command("resume")
+                with DirectedStore(GitRepository.open(f.repository.path).layout) as store:
+                    old = store.effect(pending["effect_id"])
+                    self.assertEqual(old["status"], "abandoned_not_dispatched")
+                    self.assertEqual(old["observed"], {"launched": False})
+                    if when == "streams":
+                        path = store.root / "receipts" / status["batch_id"] / pending["effect_id"]
+                        self.assertEqual((path / "stdout").read_bytes(), b"")
+                self.assertIsNone(outcome["pending_effect"])
+                if when == "changed":
+                    self.assertEqual((code, outcome["blocker"]["code"]), (3, "DIRECTED_FINALITY_UNKNOWN"))
+                    self.assertEqual((starts.call_count, len(f.native.calls), f.destination()), (0, 1, f.f0))
+                    self.assertEqual(f.command("retire", "--run-id", status["batch_id"], "--reason",
+                                               "conflicting shutdown evidence")[0], 0)
+                else:
+                    self.assertEqual((code, len(f.native.calls)), (0, 2), outcome.get("blocker"))
+                    self.assertEqual((starts.call_count, outcome["consumption"]["validation_runs"]), (1, 1))
+                    self.assertNotEqual(outcome["last_validation"]["receipt_id"], pending["effect_id"])
+
+    def test_loss_after_launch_transition_and_legacy_unknown_never_replay(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.append(readiness)
+                authorize = DirectedStore.authorize_validation_launch
+
+                def crash(store, batch, effect):
+                    authorize(store, batch, effect)
+                    if legacy:
+                        intent = dict(effect["intent"])
+                        del intent["phase"]
+                        store.amend_intent(effect, intent)
+                    raise RuntimeError("no durable evidence on the far side of the launch boundary")
+
+                with patch.object(DirectedStore, "authorize_validation_launch", crash):
+                    self.assertEqual(f.command("run")[0], 6)
+                pending = f.command("status")[1]["pending_effect"]
+                self.assertTrue(pending["launch_possible"])
+                self.assertEqual(pending["phase"], "legacy" if legacy else "launch_possible")
+                with patch.object(controller, "execute_recipe", side_effect=AssertionError("replayed")):
+                    code, held = f.command("resume")
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VALIDATION_EXIT_LOST"))
+                self.assertEqual(held["pending_effect"], pending)
+                self.assertEqual(held["consumption"]["validation_runs"], 1)
+                self.assertEqual((len(f.native.calls), f.destination()), (1, f.f0))
+
     def test_controller_timeout_reconciles_cleanup_without_restarting_qualification(self):
         import signal
         import subprocess
