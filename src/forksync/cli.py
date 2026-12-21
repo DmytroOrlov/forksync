@@ -57,7 +57,7 @@ def _emit(payload: dict[str, Any], *, as_json: bool) -> int:
     if as_json:
         print(json.dumps(payload, sort_keys=True, default=str))
     else:
-        print(f"ForkSync: {payload.get('status')} — {payload.get('detail', '')}")
+        print(f"ForkSync: {payload.get('status')} — {directed_cli.terminal_text(payload.get('detail', ''))}")
     return int(payload.get("exit_code", EXIT_FATAL))
 
 

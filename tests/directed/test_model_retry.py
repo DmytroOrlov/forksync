@@ -148,7 +148,10 @@ class DirectedModelRetry(unittest.TestCase):
             self.assertEqual(fixture.destination(), fixture.f0)
             self.assertEqual(result["consumption"]["validation_runs"], 0)
             fixture.native.steps.extend([readiness, review])
-            code, resumed = fixture.command("resume")
+            code, exhausted = fixture.command("resume")
+            self.assertEqual((code, exhausted["blocker"]["code"]), (3, "DIRECTED_MODEL_UNAVAILABLE"))
+            self.assertEqual(len(fixture.native.calls), 3)
+            code, resumed = fixture.command("resume", "--replace-model", "accept=fixture/available#max")
             self.assertEqual(code, 0, resumed)
 
     def test_other_errors_partial_assistant_and_interrupt_do_not_retry(self):

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from forksync.directed import native
+from forksync.directed.state import digest
 from forksync.outcomes import Hold, ProtocolViolation, SecurityViolation
 from forksync.runtime.native import MESSAGE_PAGE_SIZE, NativeHTTPClient
 from forksync.runtime.session import PromptDispatch, Quiescence, SessionIdentity, verify_export
@@ -84,8 +85,9 @@ class NativeMessagePagingTests(unittest.TestCase):
 
     def admitted_turn(self, server, *, preceding=(), assistants=1):
         session_id = "ses_test"
-        user = dict(id="msg_current", type="user", sessionID=session_id,
-                    metadata=dict(forksync_attempt_id="current", forksync_request_hash="hash"))
+        request_hash = digest(b"current prompt")
+        user = dict(id="msg_current", type="user", sessionID=session_id, text="current prompt",
+                    metadata=dict(forksync_attempt_id="current", forksync_request_hash=request_hash))
         replies = [
             dict(id=f"msg_reply_{index}", type="assistant", agent=self.binding["agent"],
                  model=native.model(self.binding), time={"completed": 1}, finish="stop",
@@ -94,7 +96,7 @@ class NativeMessagePagingTests(unittest.TestCase):
         ]
         turn = [user, *replies, dict(id="msg_idle", type="idle", outcome="succeeded")]
         session = SessionIdentity(session_id, self.binding["agent"], native.model(self.binding), "/", ())
-        dispatch = PromptDispatch(session_id, user["id"], "current", "hash",
+        dispatch = PromptDispatch(session_id, user["id"], "current", request_hash,
                                   session, Quiescence((), 0, 0), user)
         server.sessions[session_id] = {"id": session_id}
         server.messages[session_id] = [*preceding, *turn]
@@ -154,7 +156,7 @@ class NativeMessagePagingTests(unittest.TestCase):
             with self.assertRaises(SecurityViolation) as error:
                 self.observe(client, dispatch)
             self.assertEqual(error.exception.code, "AUTH_CURRENT_TURN_MISSING")
-            turn[0]["metadata"]["forksync_request_hash"] = "hash"
+            turn[0]["metadata"]["forksync_request_hash"] = dispatch.request_hash
             server.messages[dispatch.session_id].insert(-1, dict(id="msg_other", type="user"))
             with self.assertRaises(Hold) as error:
                 self.observe(client, dispatch)

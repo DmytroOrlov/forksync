@@ -541,6 +541,30 @@ def material_tail(messages):
             if not (message.get("type") == "compaction" and message.get("status") == "completed")]
 
 
+def check_continuation(tail, observed):
+    """Only settled additional output under the same identity can go to re-review.
+
+    Additional users, tool work or an open interval require separate writer
+    reconciliation. No answer in the tail has a fresh dispatch of its own.
+    """
+    seen = {*observed["assistant_message_ids"], observed["prompt_message_id"], observed["idle_message_id"]}
+    for message in tail:
+        mid = message.get("id")
+        kind = message.get("type")
+        if (not isinstance(mid, str) or not mid or mid in seen
+                or message.get("sessionID") not in (None, observed["session_id"])
+                or kind not in {"synthetic", "assistant", "idle"}):
+            raise Hold("unattributed session activity after idle", code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
+        seen.add(mid)
+        if kind == "assistant":
+            if (_identity_from_assistant(message) != observed["identity"] or _tool_events(message)
+                    or not (message.get("time") or {}).get("completed")
+                    or any(p.get("type") not in {"text", "reasoning"} for p in message["content"])):
+                raise Hold("unreconciled assistant work after idle", code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
+    if tail[-1].get("type") != "idle":
+        raise Hold("native continuation has no terminal idle", code="DIRECTED_WRITER_UNRECONCILED", stage="session")
+
+
 def _decision_source(messages, start, end, session_id):
     """Preserve native boundaries independently of the human-readable LF report.
 
@@ -567,13 +591,15 @@ def _decision_source(messages, start, end, session_id):
         if kind != "assistant":
             row["digest"] = _fingerprint({k: message.get(k) for k in ("text", "summary", "status", "metadata")})
             if kind == "synthetic":
-                meta = message.get("metadata") or {}
+                meta = message.get("metadata")
+                meta = meta if isinstance(meta, dict) else {}
                 if meta.get("source") == "shell" and meta.get("state") in ("completed", "error", "cancelled"):
                     pending_shells.discard(meta.get("shellID"))
             if kind != "compaction" or message.get("status") != "completed":
                 result["terminal_parts"] = []
                 result.pop("assistant_id", None)
             continue
+        result.pop("last_tool", None)
         row.update(finish=message["finish"], error=message.get("error"), parts=[])
         result.update(assistant_id=mid, terminal_parts=[], finish=row["finish"], error=row["error"])
         for index, part in enumerate(message["content"]):
@@ -585,12 +611,15 @@ def _decision_source(messages, start, end, session_id):
             row["parts"].append(item)
             if tag == "tool":
                 state = part["state"]
-                meta = state.get("metadata") or {}
+                meta = state.get("metadata")
+                meta = meta if isinstance(meta, dict) else {}
                 item.update(name=part["name"], status=state["status"], state_sha256=_fingerprint(state))
-                if meta.get("status") == "running" or (state.get("input") or {}).get("background") is True:
+                if meta.get("status") == "running" or (isinstance(state.get("input"), dict)
+                                                       and state["input"].get("background") is True):
                     pending_shells.add(meta.get("shellID") or ("unidentified", mid, index))
-                # Text before a subsequent tool cannot decide the outcome.
-                result["terminal_parts"] = []
+                # Earlier text cannot decide the outcome. Keep it to detect
+                # competing formal decisions inside this same assistant.
+                result["last_tool"] = index
             else:
                 value = part.get("text")
                 item["sha256"] = _fingerprint(value)
@@ -1030,6 +1059,7 @@ def observe_turn(
     read_only: bool = False,
     strict_wait: bool = False,
     verify_full_export_afterward: bool = False,
+    on_source=None,
 ) -> TurnObservation:
     """Observe the terminal turn belonging to one already-dispatched prompt.
 
@@ -1069,14 +1099,9 @@ def observe_turn(
             through_message_id=dispatch.prompt_message_id if verify_full_export_afterward else None,
             **(message_bounds or {}),
         )
-        if read_only or any(
-            message.get("type") == "idle"
-            and any(
-                earlier.get("id") == dispatch.prompt_message_id
-                for earlier in messages[:index]
-            )
-            for index, message in enumerate(messages)
-        ):
+        prompt_index = next((i for i, m in enumerate(messages)
+                             if m.get("id") == dispatch.prompt_message_id), len(messages))
+        if read_only or any(m.get("type") == "idle" for m in messages[prompt_index+1:]):
             break
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1104,6 +1129,10 @@ def observe_turn(
         request_hash=dispatch.request_hash,
         expected_identity=expected_identity, source=source,
     )
+    if on_source:
+        # A later quiescence wait can time out, wake the session or be
+        # interrupted. Preserve the observed interval before that wait.
+        on_source(source, assistant_text)
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise Hold(
@@ -1351,6 +1380,9 @@ def verify_messages(messages, observed, *, allow_continuation=False):
         messages, session_id=observed["session_id"], prompt_message_id=observed["prompt_message_id"],
         attempt_id=observed["attempt_id"], request_hash=observed["request_hash"],
         expected_identity=observed["identity"], source=source)
+    if source.get("conflict") or source["prompt_sha256"] != observed["request_hash"]:
+        raise Hold(source.get("conflict") or "observed prompt differs from submitted text",
+                   code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
     expected = dict(observed.get("source") or {})
     tail = source.pop("continuation", [])
     original = expected.pop("continuation", [])

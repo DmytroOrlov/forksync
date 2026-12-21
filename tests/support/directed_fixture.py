@@ -178,7 +178,8 @@ def readiness(state):
     """Approve a complete candidate for one controller run in the scripted session."""
     assert state["review_purpose"] == "readiness"
     retry = state.get("validation_retry")
-    return review(state, resolved_finding_ids=[item["id"] for item in state["open_findings"]],
+    check = {"retry_check": next(iter(retry["checks"]))} if retry and retry.get("checks") else {}
+    return review(state, **check, resolved_finding_ids=[item["id"] for item in state["open_findings"]],
                   validation_assessment="The focused check exercised the failed lane." if retry else
                   "The fixture delta and focused witnesses cover the conflict. The full unit profile is due.")
 

@@ -13,6 +13,7 @@ from ..outcomes import ForksyncError
 from .config import DirectedConfig
 from .controller import _interrupt_event, _lock, drive_batch, init_batch, retire_batch, status
 from .native import probe_runtime
+from .progress import terminal_text
 from .telegram import notify_completion
 from .state import DirectedStore, hold, state_directory
 
@@ -122,11 +123,28 @@ def _checkout(value):
 def _print_hold_diagnostics(payload, checkout):
     """Present retained observations; never infer that a checkout is released."""
     def line(message):
-        print(message, file=sys.stderr, flush=True)
+        print(terminal_text(message), file=sys.stderr, flush=True)
 
     blocker = payload.get("blocker") or {}
     if blocker.get("code"):
         line("Blocker: " + json.dumps(blocker["code"]))
+    if payload.get("batch_id") and payload.get("consumption"):
+        checkpoint = (payload.get("current_checkpoint") or {}).get("commit")
+        line(f"Checkpoint {checkpoint} | destination {json.dumps(payload['destination_branch'])} "
+             f"at {payload['destination_tip']} | shaped={bool(payload.get('final_candidate'))} | "
+             f"validations={payload['consumption']['validation_runs']} | ACCEPT turns={payload['review_turns']} | "
+             f"pending={json.dumps(payload.get('pending_effect'))}")
+        if payload.get("rejections"):
+            reason = payload["rejections"][-1]
+            line(f"Last rejected {reason['role'].upper()} {reason['purpose']} ({reason['seconds']:.1f}s) "
+                 f"{reason['code']} | {json.dumps(reason['message'])} | {reason['eligibility']}")
+            line(f"  Checkpoint {reason['checkpoint']} | new changes retained={reason['retained_change']}")
+            for name in ("report", "observation", "export"):
+                line(f"  {name}: " + json.dumps(reason[name]["path"]))
+            if reason.get("reported_objections") and reason["role"] == "accept":
+                line("  ACCEPT reported " + json.dumps(reason["reported_objections"])[:800])
+        for name, ref in payload.get("pending_evidence", {}).items():
+            line(f"  {name}: " + json.dumps(ref["path"]))
     if release := blocker.get("release"):
         line("Last recorded release: " + ", ".join(
             f"{key}={json.dumps(release[key])}" for key in ("work", "runtime", "validation", "reason") if key in release))
@@ -227,9 +245,13 @@ def _handle(args, interrupted=None, *, emit):
                         print("  More reported blockers in the retained report.", file=sys.stderr, flush=True)
                     print("IMPLEMENT report: " + json.dumps(reported["report"]["path"]),
                           file=sys.stderr, flush=True)
-                print(f"Next: {payload['next_action']}", file=sys.stderr, flush=True)
+                print(f"Next: {terminal_text(payload['next_action'])}", file=sys.stderr, flush=True)
             except (OSError, ValueError):
                 pass
+        if name == "status" and not args.json and not payload.get("blocker") and payload.get("rejections"):
+            reason = payload["rejections"][0]
+            print(terminal_text(f"First rejection {reason['code']} | {reason['message']} | "
+                                f"report {reason['report']['path']} | full history in status --json"), file=sys.stderr)
         return emit(dict(payload, command=command, exit_code=code))
     except ForksyncError as exc:
         payload = _error_payload(command, exc)
@@ -237,7 +259,7 @@ def _handle(args, interrupted=None, *, emit):
             payload.update(blocker=exc.as_dict(), next_action=exc.next_action)
         if exc.next_action:
             try:
-                print(f"Next: {exc.next_action}", file=sys.stderr, flush=True)
+                print(f"Next: {terminal_text(exc.next_action)}", file=sys.stderr, flush=True)
             except (OSError, ValueError):
                 pass
         return emit(payload)

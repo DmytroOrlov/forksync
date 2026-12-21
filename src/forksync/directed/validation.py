@@ -395,10 +395,7 @@ def execute_recipe(controller, effect, interrupted, timeout):
     notice = None
     try:
         with (root / "stdout").open("xb") as stdout, (root / "stderr").open("xb") as stderr:
-            if interrupted():
-                batch["details"]["consumption"]["validation_runs"] -= 1
-                store.complete(batch, effect, {"launched": False}, abandoned=True)
-                controller.check_stop()
+            controller.check_validation_launch(effect)
             child = subprocess.Popen(intent["argv"], cwd=intent["cwd"], stdin=subprocess.DEVNULL,
                                      stdout=stdout, stderr=stderr, start_new_session=True,
                                      pass_fds=(controller.lock._fd,))

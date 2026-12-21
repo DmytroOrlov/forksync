@@ -37,6 +37,8 @@ def change(messages, case, objection):
         wake(messages, answer)
     elif case == "mixed":
         final["content"] = [text(objection + "\n\n" + answer)]
+    elif case == "competing":
+        final["content"][:0] = [text(objection), read]
     elif case == "multipart":
         final["content"].insert(0, text("Commentary {example}"))
     else:
@@ -115,7 +117,32 @@ class DecisionSource(unittest.TestCase):
             if success:
                 self.assertIsNone(result["pending_effect"])
             else:
-                self.assertTrue(result["blocker"]["code"])
+                self.assertEqual(result["current_checkpoint"]["tree"], result["final_candidate"]["tree"])
+                self.assertEqual(result["consumption"]["turns"], count)
+                self.assertEqual(result["consumption"]["validation_runs"], int(not ready))
+                if case in {"relocated", "tool-state", "prompt"}:
+                    self.assertEqual(result["blocker"]["code"], "AUTH_ATTRIBUTION_AMBIGUOUS")
+                    self.assertEqual(result["pending_effect"]["kind"], "prompt")
+                    self.assertIn("conflicting_export", result["pending_evidence"])
+                    code, still = f.command("resume")
+                    self.assertEqual((code, still["pending_effect"]), (3, result["pending_effect"]))
+                    self.assertEqual(len(native.calls), count)
+                    self.assertEqual(f.destination(), f.f0)
+                else:
+                    if case in {"wake", "reverse", "after-export", "after-intent"}:
+                        expected = "DIRECTED_DECISION_SUPERSEDED"
+                    elif case in {"length", "tool-calls", "unknown", "content-filter", "", "interrupted"}:
+                        expected = "DIRECTED_SOURCE_INELIGIBLE"
+                    else:
+                        expected = "DIRECTED_RESULT_INCOMPLETE"
+                    self.assertIsNone(result["pending_effect"])
+                    self.assertEqual(result["blocker"]["code"], expected)
+                    self.assertEqual(result["rejections"][-1]["code"], expected)
+
+    def test_ineligible_readiness_never_launches_validation(self):
+        for case in ("transport", "tool", "split", "parts", "length", "competing", "prompt", "tool-state", "relocated"):
+            with self.subTest(case=case):
+                self.exercise(case, ready=True)
 
     def test_ineligible_source_never_promotes(self):
         for case in ("transport", "tool", "split", "length-split", "parts", "length", "tool-calls",
@@ -135,7 +162,7 @@ class DecisionSource(unittest.TestCase):
                 self.exercise(case, success=True)
 
     def test_same_aggregate_cannot_replace_initial_source_after_crash(self):
-        for boundary in ("terminal_observation", "terminal_export"):
+        for boundary in ("initial_source", "terminal_observation", "terminal_export"):
             with self.subTest(boundary=boundary), DirectedFixture(conflict=False, skip=True) as f:
                 self.assertEqual(f.command("init")[0], 1)
                 f.native.steps.extend([readiness, review])
@@ -243,3 +270,69 @@ class DecisionSource(unittest.TestCase):
                                  else "DIRECTED_VALIDATION_ASSESSMENT_MISSING")
                 self.assertEqual(held["consumption"]["validation_runs"], 1)
                 self.assertEqual(f.destination(), f.f0)
+
+    def test_fresh_independent_judgment_sees_superseding_hold_after_intent(self):
+        for ready in (True, False):
+            with self.subTest(ready=ready), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.extend([readiness] if ready else [readiness, review])
+                begin = controller.DirectedStore.begin
+
+                def late(store, batch, kind, intent):
+                    effect = begin(store, batch, kind, intent)
+                    if kind == ("validation" if ready else "promotion"):
+                        messages = f.native.history[f.native.calls[-1]["sessionID"]]
+                        wake(messages, "Prior calculation wrong. HOLD pending cleanup evidence.")
+                    return effect
+
+                with patch.object(controller.DirectedStore, "begin", late):
+                    code, held = f.command("run")
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_DECISION_SUPERSEDED"))
+                self.assertEqual(held["consumption"]["validation_runs"], int(not ready))
+                self.assertEqual(f.destination(), f.f0)
+                self.assertIsNone(held["pending_effect"])
+
+                def reconsider(state):
+                    from pathlib import Path
+                    import json
+                    entry = json.loads(Path(state["history"]).read_text())[-1]
+                    self.assertIn("HOLD pending cleanup evidence", Path(entry["continuation"]).read_text())
+                    key, = state["objections"]
+                    return review(state, resolutions={key: dict(basis="candidate" if ready else "validation",
+                        explanation="Checked teardown against the unit test and the tracked cleanup path.")})
+
+                f.native.steps.extend([reconsider, review] if ready else [reconsider])
+                code, done = f.command("resume")
+                self.assertEqual(code, 0, done["blocker"])
+                self.assertEqual(done["consumption"]["validation_runs"], 1)
+                self.assertEqual(len(f.native.calls), 3)
+                self.assertNotEqual(f.destination(), f.f0)
+
+    def test_activity_during_validation_preflight_prevents_child_launch(self):
+        import subprocess
+        with DirectedFixture(conflict=False, skip=True) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.append(readiness)
+            execute = controller.execute_recipe
+            popen = subprocess.Popen
+            launches = []
+
+            def preflight(ctrl, effect, interrupted, timeout):
+                wake(f.native.history[f.native.calls[-1]["sessionID"]], "New unresolved evidence")
+
+                def detect(argv, *args, **kwargs):
+                    if argv == effect["intent"]["argv"]:
+                        launches.append(argv)
+                    return popen(argv, *args, **kwargs)
+
+                with patch.object(subprocess, "Popen", detect):
+                    return execute(ctrl, effect, interrupted, timeout)
+
+            with patch.object(controller, "execute_recipe", preflight):
+                code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_DECISION_SUPERSEDED"))
+            self.assertEqual(launches, [])
+            self.assertEqual(held["consumption"]["validation_runs"], 0)
+            self.assertEqual(held["accepted_fork"], f.f0)
+            self.assertIsNone(held["pending_effect"])
+            self.assertEqual(f.destination(), f.f0)

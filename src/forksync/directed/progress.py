@@ -15,6 +15,11 @@ _RECIPE_NOTICE = re.compile(
 )
 
 
+def terminal_text(value):
+    """Keep terminal and progress records on one line, including untrusted explanations."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(value))
+
+
 def recipe_notice(path, size):
     """Latest complete recognized recipe announcement in a bounded stderr tail."""
     try:
@@ -87,7 +92,7 @@ class Progress:
 
     def write(self, message, *, permanent=False):
         self.last_notice = time.monotonic()
-        line = f"+{self.last_notice - self.started:.1f}s {message}"
+        line = f"+{self.last_notice - self.started:.1f}s {terminal_text(message)}"
         stamped = f"{time.time():.3f} {line}\n"
         try:
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW

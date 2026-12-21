@@ -55,7 +55,7 @@ class ResultGrammar(unittest.TestCase):
         body = self.body
         for report in ("", "comment", "answer " + body, "answer\n" + body, body + " prose",
                        fenced(body) + "\nNext", body[:-1], "```json\n" + body,
-                       '{"x":\n\n' + body, '[\n\n' + body, "```json\n\n" + body,
+                       '{status: "hold"}\n\n' + body, '{"x":\n\n' + body, '[\n\n' + body, "```json\n\n" + body,
                        body.replace('"Owner moved."', 'null, "seams": "text"'),
                        body.replace('"Owner moved."', "NaN"), body.replace('"Owner moved."', "Infinity"),
                        body.replace('"Owner moved."', '"\\ud800"'), body.replace('"blockers"', 'blockers'),

@@ -101,11 +101,22 @@ class NativeQualification(unittest.TestCase):
                 answer = fenced(decision)
                 responses.append(True)
                 read = ToolCall("inspect", "read", {"path": "feature.txt"})
+                if case == "bare-implement":
+                    return ProviderReply(answer)
                 if case == "bare-final":
                     return ProviderReply(canonical(decision))
                 if len(responses) == 1:
                     if case == "disconnect":
-                        return ProviderReply(answer, disconnect=True)
+                        def wait_until_visible():
+                            # Don't race stream startup. Disconnect after OpenCode
+                            # has actually observed the complete, still provisional text.
+                            until = time.monotonic() + 5
+                            while time.monotonic() < until:
+                                live = client.messages(session_ids[-1], latest_page=True)
+                                if any(part.get("text") == answer for part in live[-1].get("content", [])):
+                                    return
+                                time.sleep(0.05)
+                        return ProviderReply(answer, disconnect=True, after_delta=wait_until_visible)
                     if case == "anomalous":
                         return ProviderReply(answer, finish="tool_calls")
                     if case == "length":
@@ -127,6 +138,13 @@ class NativeQualification(unittest.TestCase):
             with isolated(f, responder) as (client, api):
                 f.retain_settings()
                 observe = native.observe_directed
+                session_ids = []
+                submit = client.prompt
+
+                def record_session(sid, **kwargs):
+                    session_ids.append(sid)
+                    return submit(sid, **kwargs)
+                client.prompt = record_session
 
                 def delayed(*args, **kwargs):
                     if case == "background-delayed" and len(api.requests) >= 2:

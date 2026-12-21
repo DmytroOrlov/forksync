@@ -46,6 +46,7 @@ class ProviderReply:
     tool_calls: tuple[ToolCall, ...] = ()
     finish: str = "stop"
     disconnect: bool = False
+    after_delta: Callable[[], None] | None = None
 
 
 def text_reply(value: str) -> ProviderReply:
@@ -145,6 +146,9 @@ class ScriptedProvider:
                     self.send_header("Connection", "close")
                     self.end_headers()
                     self.wfile.write(body)
+                    self.wfile.flush()
+                    if reply.after_delta:
+                        reply.after_delta()
                     self.close_connection = True
                     return
                 if reply.tool_calls:
