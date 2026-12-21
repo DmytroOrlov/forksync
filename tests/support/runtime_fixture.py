@@ -44,6 +44,8 @@ class ToolCall:
 class ProviderReply:
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
+    finish: str = "stop"
+    disconnect: bool = False
 
 
 def text_reply(value: str) -> ProviderReply:
@@ -133,6 +135,18 @@ class ScriptedProvider:
                     ).encode()
 
                 chunks: list[bytes] = [chunk({"role": "assistant", "content": ""})]
+                if reply.text:
+                    chunks.append(chunk({"content": reply.text}))
+                if reply.disconnect:
+                    body = b"".join(chunks)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(body) + 4096))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    self.close_connection = True
+                    return
                 if reply.tool_calls:
                     for index, call in enumerate(reply.tool_calls):
                         chunks.append(
@@ -171,9 +185,7 @@ class ScriptedProvider:
                         )
                     chunks.append(chunk({}, "tool_calls"))
                 else:
-                    if reply.text:
-                        chunks.append(chunk({"content": reply.text}))
-                    chunks.append(chunk({}, "stop"))
+                    chunks.append(chunk({}, reply.finish))
                 chunks.append(
                     (
                         "data: "

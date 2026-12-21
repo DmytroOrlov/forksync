@@ -259,7 +259,7 @@ true"""
                     return
                 observe(fixture, "shell", {"command": command, "workdir": state_dir}, run.stdout, exit=run.returncode)
                 session = fixture.native.calls[0]["sessionID"]
-                fixture.native.history[session][-2]["content"].append(dict(
+                fixture.native.history[session][-2]["content"].insert(0, dict(
                     type="tool", id="unrelated", name="private", state=dict(status="completed", output="PRIVATE")))
 
             def inspect(state):

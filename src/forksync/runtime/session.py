@@ -8,6 +8,7 @@ satisfy a later assignment.
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import time
 import uuid
@@ -422,6 +423,7 @@ class TurnObservation:
     admission: dict[str, Any]
     quiescence: Quiescence
     terminal_error_type: str | None = None
+    source: dict[str, Any] | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -439,6 +441,7 @@ class TurnObservation:
             "identity": dict(self.identity),
             "tool_events": [event.as_dict() for event in self.tool_events],
             "assistant_text": self.assistant_text,
+            "source": self.source,
             "admission": self.admission,
             "quiescence": self.quiescence.as_dict(),
             **({"terminal_error_type": self.terminal_error_type} if self.terminal_error_type else {}),
@@ -528,6 +531,82 @@ def _tool_events(assistant: Mapping[str, Any]) -> tuple[ToolEvent, ...]:
     return tuple(events)
 
 
+def _fingerprint(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def material_tail(messages):
+    """Completed compaction is bookkeeping. A synthetic notification can wake a session."""
+    return [message for message in messages
+            if not (message.get("type") == "compaction" and message.get("status") == "completed")]
+
+
+def _decision_source(messages, start, end, session_id):
+    """Preserve native boundaries independently of the human-readable LF report.
+
+    Only the final assistant can speak for this dispatch. Keep its actual text
+    parts for strict extraction. Earlier steps need only a reproducible projection
+    into the raw export. Ignore timing, token accounting and provider internals.
+    """
+    user, idle = messages[start], messages[end]
+    prompt = user.get("text")
+    result = dict(adapter="opencode-session/1", messages=[], terminal_parts=[],
+                  prompt_sha256=sha256(prompt.encode()).hexdigest() if isinstance(prompt, str) else None,
+                  idle_error=idle.get("error"), idle_id=idle["id"], idle_outcome=idle["outcome"])
+    pending_shells = set()
+    seen = {user["id"], idle["id"]}
+    for message in messages[start + 1:end]:
+        kind = message.get("type")
+        mid = message.get("id")
+        if mid in seen or message.get("sessionID") not in (None, session_id):
+            result["conflict"] = "ambiguous native message identity"
+        if mid:
+            seen.add(mid)
+        row = dict(type=kind, id=mid)
+        result["messages"].append(row)
+        if kind != "assistant":
+            row["digest"] = _fingerprint({k: message.get(k) for k in ("text", "summary", "status", "metadata")})
+            if kind == "synthetic":
+                meta = message.get("metadata") or {}
+                if meta.get("source") == "shell" and meta.get("state") in ("completed", "error", "cancelled"):
+                    pending_shells.discard(meta.get("shellID"))
+            if kind != "compaction" or message.get("status") != "completed":
+                result["terminal_parts"] = []
+                result.pop("assistant_id", None)
+            continue
+        row.update(finish=message["finish"], error=message.get("error"), parts=[])
+        result.update(assistant_id=mid, terminal_parts=[], finish=row["finish"], error=row["error"])
+        for index, part in enumerate(message["content"]):
+            tag = part.get("type") if isinstance(part, dict) else None
+            if tag not in ("text", "reasoning", "tool"):
+                result["conflict"] = "unknown assistant content"
+                continue
+            item = dict(type=tag, id=part.get("id"))
+            row["parts"].append(item)
+            if tag == "tool":
+                state = part["state"]
+                meta = state.get("metadata") or {}
+                item.update(name=part["name"], status=state["status"], state_sha256=_fingerprint(state))
+                if meta.get("status") == "running" or (state.get("input") or {}).get("background") is True:
+                    pending_shells.add(meta.get("shellID") or ("unidentified", mid, index))
+                # Text before a subsequent tool cannot decide the outcome.
+                result["terminal_parts"] = []
+            else:
+                value = part.get("text")
+                item["sha256"] = _fingerprint(value)
+                if tag == "text":
+                    if not isinstance(value, str):
+                        result["conflict"] = "malformed assistant text"
+                    elif value.strip():
+                        result["terminal_parts"].append(dict(index=index, text=value))
+    if (idle.get("sessionID") not in (None, session_id) or user["id"] == idle["id"]
+            or any(user.get(key) for key in ("files", "agents", "skills"))):
+        result["conflict"] = "unexpected prompt inputs or idle identity"
+    if pending_shells:
+        result["unsettled_background"] = True
+    return result
+
+
 def _terminal_turn(
     messages: list[dict[str, Any]],
     *,
@@ -536,6 +615,7 @@ def _terminal_turn(
     attempt_id: str,
     request_hash: str,
     expected_identity: Mapping[str, str],
+    source=None,
 ) -> tuple[str, str, tuple[str, ...], dict[str, str], tuple[ToolEvent, ...], str, str | None]:
     current_index: int | None = None
     current: dict[str, Any] | None = None
@@ -677,6 +757,11 @@ def _terminal_turn(
             code="AUTH_EXECUTION_IDENTITY_MISMATCH",
             stage="session",
         )
+    if source is not None:
+        source.update(_decision_source(messages, current_index, idle_index, session_id))
+        tail = material_tail(messages[idle_index + 1:])
+        if tail:
+            source["continuation"] = tail
     # Native retries may leave failed assistant attempts in a successful turn.
     # Keep them in the export; only a terminal failure or a conflicting final
     # assistant error prevents successful turn classification.
@@ -1002,6 +1087,7 @@ def observe_turn(
             )
         time.sleep(min(0.2, remaining))
     assert messages is not None
+    source = {}
     (
         outcome,
         idle_id,
@@ -1016,7 +1102,7 @@ def observe_turn(
         prompt_message_id=dispatch.prompt_message_id,
         attempt_id=dispatch.attempt_id,
         request_hash=dispatch.request_hash,
-        expected_identity=expected_identity,
+        expected_identity=expected_identity, source=source,
     )
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -1043,7 +1129,7 @@ def observe_turn(
         assistant_text=assistant_text,
         admission=dispatch.as_dict(),
         quiescence=quiescence,
-        terminal_error_type=terminal_error_type,
+        terminal_error_type=terminal_error_type, source=source,
     )
 
 
@@ -1258,18 +1344,33 @@ def interrupt_and_reconcile(
     )
 
 
-def verify_export(exported, observation):
-    """Correlate the original export with the independently observed terminal turn."""
-    if exported.get("info", {}).get("id") != observation.session_id:
+def verify_messages(messages, observed, *, allow_continuation=False):
+    """Reproduce the observed interval, including content ownership and tool state."""
+    source = {}
+    outcome, idle, assistants, identity, tools, report, error_type = _terminal_turn(
+        messages, session_id=observed["session_id"], prompt_message_id=observed["prompt_message_id"],
+        attempt_id=observed["attempt_id"], request_hash=observed["request_hash"],
+        expected_identity=observed["identity"], source=source)
+    expected = dict(observed.get("source") or {})
+    tail = source.pop("continuation", [])
+    original = expected.pop("continuation", [])
+    if (tail != original and (not allow_continuation or tail[:len(original)] != original)):
+        raise Hold("native history continued after idle", code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
+    if (outcome, idle, list(assistants), identity, [t.as_dict() for t in tools], report, error_type, source) != (
+            observed["outcome"], observed["idle_message_id"], observed["assistant_message_ids"],
+            observed["identity"], observed["tool_events"], observed["assistant_text"],
+            observed.get("terminal_error_type"), expected):
+        raise Hold("native history differs from the original execution or continued after idle",
+                   code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
+    return tail
+
+
+def verify_export(exported, observation, *, allow_continuation=False):
+    """Correlate the full export with the independent message observation."""
+    observed = observation.as_dict() if isinstance(observation, TurnObservation) else observation
+    if exported.get("info", {}).get("id") != observed["session_id"]:
         raise Hold("export session differs", code="AUTH_CURRENT_TURN_MISSING", stage="session")
-    outcome, idle, assistants, identity, _, report, error_type = _terminal_turn(
-        exported["messages"], session_id=observation.session_id,
-        prompt_message_id=observation.prompt_message_id, attempt_id=observation.attempt_id,
-        request_hash=observation.request_hash, expected_identity=observation.identity)
-    if (outcome, idle, assistants, identity, report, error_type) != (
-            observation.outcome, observation.idle_message_id, observation.assistant_message_ids,
-            observation.identity, observation.assistant_text, observation.terminal_error_type):
-        raise Hold("export differs from terminal turn", code="AUTH_ATTRIBUTION_AMBIGUOUS", stage="session")
+    return verify_messages(exported["messages"], observed, allow_continuation=allow_continuation)
 
 
 def export_session(client: NativeHTTPClient, session_id: str) -> dict[str, Any]:

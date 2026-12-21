@@ -135,7 +135,8 @@ class DirectedEndToEnd(unittest.TestCase):
                     content = messages[1]["content"]
                     if not any(part.get("id") == "focused" for part in content):
                         for identifier in ("focused", "status-only"):
-                            content.append(dict(type="tool", id=identifier, name="shell", state=dict(
+                            content.insert(0, dict(type="tool", id=identifier, name="shell", state=dict(
+                                metadata={"exit": 7} if identifier == "focused" else {},
                                 status="completed", input={"command": "fixture-test " + identifier},
                             )))
                 return messages
@@ -149,8 +150,7 @@ class DirectedEndToEnd(unittest.TestCase):
                     assistant = messages[1]
                     focused = next(part for part in assistant["content"] if part.get("id") == "focused")
                     part = dict(focused, state=dict(focused["state"], metadata={"exit": 7}))
-                    result["messages"] = [messages[0], dict(assistant, content=[part] + assistant["content"]),
-                                          messages[2], dict(assistant, id="stale-assistant", content=[part])]
+                    result["messages"] = [dict(assistant, id="stale-assistant", content=[part]), *messages]
                 return result
 
             with (patch.object(fixture.native, "messages", side_effect=add_shell_events),

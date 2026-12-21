@@ -115,7 +115,7 @@ class ScriptedNative:
     def prompt(self, session_id, *, text, message_id, metadata, delivery, resume, **kwargs):
         assert delivery == "steer" and resume is True
         assert metadata["forksync_request_hash"] == digest(text.encode())
-        user = dict(type="user", id=message_id, sessionID=session_id, metadata=metadata)
+        user = dict(type="user", id=message_id, sessionID=session_id, metadata=metadata, text=text)
         self.calls.append(user)
         state = json.loads((self.repository.path / LOCATOR).read_text())
         step = self.steps.pop(0)

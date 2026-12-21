@@ -271,3 +271,11 @@ Open:
 - [ ] Exercise [phase 4 on macOS](plan.md#long-running-directed-recovery-slice-2026-12-19), including controller loss before durable wait evidence, reboot and ambiguous runtime teardown.
 - [ ] Measure full export growth, disk headroom and cache reuse on macOS. Establish ownership and lifetime before cleanup or changes to the build profile.
 - [ ] Complete phase 5 on a substantial wanted update. Record actual validation, independent final ACCEPT, destination, elapsed time and operator interventions.
+
+### Directed decision integrity (owner assignment, December 21)
+
+- [x] T032 Exercise false approvals through the CLI. Bind decisions to a verified native source and recheck continuing authority at admission and recovery.
+- [ ] T033 Qualify a deterministic versioned representation on that source. Replay the incident diagnostically and retain historical contracts.
+- [ ] T034 Bind the new review contract to an invocation reference, purpose, evidence and explicit outstanding objections.
+- [ ] T035 Keep rejection causes and bounded recovery durable, tighten unchanged-tree retry evidence and expose actionable dispositions.
+- [ ] T036 Qualify with isolated native experiments and repository regressions. Publish the verified changes. Leave operator migrations open.

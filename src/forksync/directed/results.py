@@ -51,6 +51,30 @@ def finding_ids(value, invocation, open_ids):
     return strings([refs.get(name, name) for name in supplied])
 
 
+def native_result(observed, invocation, open_ids, *, blocking_ids=None):
+    """The diagnostic report is never decision input, even during recovery."""
+    source = observed.get("source") or {}
+    if source.get("adapter") != "opencode-session/1":
+        hold("DIRECTED_SOURCE_MISSING", "the original observation lacks assistant and text-part boundaries")
+    if source.get("conflict") or source["prompt_sha256"] != observed["request_hash"]:
+        hold("AUTH_ATTRIBUTION_AMBIGUOUS", source.get("conflict") or "observed prompt differs from submitted text")
+    if source.get("continuation") or source.get("unsettled_background"):
+        hold("DIRECTED_DECISION_SUPERSEDED", "native work continued or a background result was not seen before decision")
+    if (observed["outcome"] != "succeeded" or source.get("finish") != "stop"
+            or source.get("error") is not None or source["idle_error"] is not None
+            or not source.get("assistant_id") or source["assistant_id"] != observed["assistant_message_ids"][-1]):
+        hold("DIRECTED_SOURCE_INELIGIBLE", "a successful final stop without conflicting work or error is required")
+    parts = source["terminal_parts"]
+    if not parts:
+        hold("DIRECTED_RESULT_INCOMPLETE", "terminal assistant has no decision text after its last tool")
+    if any("```" in part["text"] for part in parts[:-1]):
+        hold("DIRECTED_RESULT_INCOMPLETE", "decision spans or competes with another text part")
+    part = parts[-1]
+    result = parse_result(part["text"], invocation, open_ids, blocking_ids=blocking_ids)
+    return result, dict(adapter=source["adapter"], assistant_id=source["assistant_id"],
+                        idle_id=source["idle_id"], part=part["index"], result_sha256=identity(result))
+
+
 def parse_result(text, invocation, open_ids, *, blocking_ids=None):
     try:
         fences = re.finditer(r"(?ms)^\x60\x60\x60(json)?[ \t]*\n(.*?)^\x60\x60\x60[ \t]*(?=\n|$)", text)

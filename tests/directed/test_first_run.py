@@ -502,7 +502,7 @@ sys.stdin.buffer.read()
                     stat = path.stat()
                     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
                     sid = f.native.calls[-1]["sessionID"]
-                    f.native.history[sid][-2]["content"].append(dict(
+                    f.native.history[sid][-2]["content"].insert(0, dict(
                         type="tool", id="focused-check", name="shell", state=dict(
                             status="completed", input={"command": "fixture-test failed-lane"},
                             metadata={"exit": 0}, output="affected lane passed")))
@@ -600,7 +600,7 @@ sys.stdin.buffer.read()
                         if f.native.sessions[sid]["agent"] != "build":
                             return
                         message = f.native.history[sid][-2]
-                        message["content"].append(dict(type="tool", id=f"focused-{len(seen_candidates)}", name="shell",
+                        message["content"].insert(0, dict(type="tool", id=f"focused-{len(seen_candidates)}", name="shell",
                             state=dict(status="completed", input={"command": "fixture-test failed-lane"},
                                        metadata={"exit": 0}, output=f"affected lane passed {len(seen_candidates)}")))
 
@@ -655,7 +655,7 @@ sys.stdin.buffer.read()
                     if len(f.native.calls) not in (3, 6, 8):
                         return
                     sid = f.native.calls[-1]["sessionID"]
-                    f.native.history[sid][-2]["content"].append(dict(
+                    f.native.history[sid][-2]["content"].insert(0, dict(
                         type="tool", id=f"focused-{len(f.native.calls)}", name="shell",
                         state=dict(status="completed", input={"command": "fixture-test failed-lane"},
                                    metadata={"exit": 0}, output=f"affected lane passed {len(f.native.calls)}")))

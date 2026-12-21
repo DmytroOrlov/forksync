@@ -170,3 +170,38 @@ promotion-critical refs are re-hashed at the gate (mismatch = HOLD).
    loops, and authorized model replacement (FR-016).
 5. `accepted_state` changes only via a completed promotion effect whose
    observed ref equals its intent.
+
+### Decision origin and admission (T032)
+
+The immutable prompt intent identifies the submitted bytes, attempt, role,
+session, binding, manifest and approved authority. Mark possible submission
+before POST. On lost acknowledgement observe only that attempt. Persist
+`terminal_observation` and the aggregate `terminal_report` before export.
+Keep the quiet Git and workspace observations, then link `terminal_export`
+before comparing it. Objects reach protected storage before their SQLite
+references. Conflicting captures stay linked and block substitution.
+
+`opencode-session/1` attributes the exact UTF-8 user text without
+transformation. It records the ordered interval through the correlated idle,
+assistant identities, completion, errors and part boundaries, content and
+tool-state digests and actual terminal text parts. The LF report is diagnostic.
+The last assistant must stop successfully. Its last substantive text part
+after all tools must supply the complete decision. No other step can fill
+in missing text. A completed compaction can follow. Earlier retries, tools,
+synthetic continuations and compactions can precede a complete terminal answer.
+
+A background shell must deliver its corresponding completion before the
+decision. The first idle alone does not close an operation. Retain material
+continuation after idle and reject the decision, even if a later unsolicited
+answer is positive. Compare the live tail after export and writer reconciliation,
+before another dispatch and at review and effect admission. Check the gap on
+session reuse in the full export. Current work is bounded by the prompt,
+other sessions by their last observed boundary. A positively terminated
+generation has no live tail. Use retained evidence and verified stop records.
+An old aggregate-only review cannot confer unused permission.
+
+At promotion, an already observed exact CAS is reconciled first. The old
+tip requires the current gate and a fresh check after intent, immediately
+before mutation. Any third tip blocks. Validation has its own intent and
+exit protocol. Only a synchronous prelaunch rejection can abandon a new
+validation as unlaunched. A lost exit never qualifies for replay.

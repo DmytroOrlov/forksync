@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..git_engine import GitRepository
 from ..outcomes import ForksyncError, Hold
 from ..runtime.native import ProcessIdentityUnavailable, observe_process
-from ..runtime.session import export_session, observe_quiescence, prepare_prompt_intent, verify_export
+from ..runtime.session import export_session, observe_quiescence, prepare_prompt_intent, verify_export, verify_messages, material_tail
 from ..selected_endpoint import verify_endpoint_interval
 from ..store import RepositoryLock
 from ..validation_recipe import prepare_validation, resolve_validation, verify_validation
@@ -23,7 +23,7 @@ from .gitsteps import (checked_tip, exact_workspace, git_authority, git_identity
                        ref, retirement_position)
 from .progress import Progress, recipe_notice
 from .results import (build_invocation, check_locator, focused_command_outcomes, new_observations,
-                      parse_result, publish_inputs)
+                      native_result, publish_inputs)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
                          receipt_from_observation, reconcile_validation_stop)
@@ -1199,6 +1199,79 @@ class Controller:
             client = self.reopen_runtime(pending, prior, reboot=reboot)
         return client, reboot
 
+    def current_messages(self, observed, *, through=None):
+        limits = self.runtime["limits"]
+        return self.client.messages(observed["session_id"], through_message_id=through or observed["prompt_message_id"],
+                                    max_pages=limits["max_message_pages"], max_entries=limits["max_message_entries"],
+                                    deadline_seconds=limits["request_seconds"])
+
+    def previous_boundary(self, prompt, messages):
+        """Close the gap between the last check and POST on a reused session."""
+        previous = next((t for t in reversed(self.details["turns"]) if t["session_id"] == prompt.session_id), None)
+        if previous and (boundary := previous.get("boundary")):
+            ids = [m.get("id") for m in messages]
+            if (ids.count(boundary) != 1 or ids.count(prompt.prompt_message_id) != 1
+                    or ids.index(boundary) >= ids.index(prompt.prompt_message_id)
+                    or material_tail(messages[ids.index(boundary)+1:ids.index(prompt.prompt_message_id)])):
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "unaccounted native work before this dispatch")
+
+    def fresh_decisions(self):
+        """Reconcile the latest dispatch per session, including other roles' tails."""
+        self.require_quiet()
+        seen = set()
+        for turn in reversed(self.details["turns"]):
+            session = turn["session_id"]
+            if session in seen or not turn.get("boundary"):
+                continue
+            seen.add(session)
+            if turn["turn_id"] in self.details.get("revocations", {}):
+                hold("DIRECTED_DECISION_SUPERSEDED", "a previous native observation contradicted this decision")
+            if self.client is None:
+                continue  # connect() verified recorded shutdown and process group
+            current = turn is self.details["turns"][-1]
+            boundary = turn["boundary"]
+            messages = self.current_messages(turn, through=None if current else boundary)
+            try:
+                positions = [i for i, message in enumerate(messages) if message.get("id") == boundary]
+                if len(positions) != 1 or material_tail(messages[positions[0]+1:]):
+                    hold("DIRECTED_DECISION_SUPERSEDED", "session continued after the recorded decision")
+                if current:
+                    observed = unique_json(read_evidence(turn["observation"]))
+                    tail = verify_messages(messages, observed, allow_continuation=True)
+                    if tail != (unique_json(read_evidence(turn["continuation"])) if turn.get("continuation") else []):
+                        hold("AUTH_ATTRIBUTION_AMBIGUOUS", "recorded continuation changed")
+            except ForksyncError as exc:
+                evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(messages))
+                self.details.setdefault("revocations", {})[turn["turn_id"]] = dict(exc.as_dict(), evidence=evidence)
+                self.store.save(self.batch)
+                raise
+
+    def capture_source(self, effect, observation):
+        """Link the initial source before any export or wait that could replace it."""
+        batch_id = self.batch["batch_id"]
+        intent = effect["intent"]
+        data = observation.as_dict()
+        observed = self.store.receipt(batch_id, self.json_bytes(data))
+        report = self.store.receipt(batch_id, observation.assistant_text.encode(), "md")
+        if "terminal_observation" in intent:
+            prior = unique_json(read_evidence(intent["terminal_observation"]))
+            original_tail = prior["source"].pop("continuation", [])
+            current = dict(data["source"])
+            tail = current.pop("continuation", [])
+            if (any(prior.get(k) != data.get(k) for k in prior.keys() | data.keys()
+                    if k not in ("quiescence", "admission", "source"))
+                    or prior["source"] != current or tail[:len(original_tail)] != original_tail):
+                self.store.amend_intent(effect, dict(intent, conflicting_observation=observed))
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", "execution source changed after its initial observation")
+            observed = intent["terminal_observation"]
+        elif "terminal_report" in intent:
+            hold("DIRECTED_SOURCE_MISSING", "historical capture retained only the aggregate, without independent boundaries")
+        else:
+            self.store.amend_intent(effect, dict(intent, terminal_report=report, terminal_observation=observed))
+        if effect["intent"].get("conflicting_observation") or effect["intent"].get("conflicting_export"):
+            hold("AUTH_ATTRIBUTION_AMBIGUOUS", "conflicting native evidence requires reconciliation")
+        return report, observed
+
     def prompt(self, role, pending, *, bounded=False, confirm_reboot=False):
         native.require_probe_cleanup(self.repository.layout)
         native.verify_profile(self.config)
@@ -1247,6 +1320,11 @@ class Controller:
             hold("DIRECTED_PROMPT_ROLE_CHANGED", "the pending prompt belongs to a different role")
         prompt = prepare_prompt_intent(**intent["prompt"])
         binding = invocation["manifest"]["binding"]
+        if (prompt.session_id != self.details["sessions"].get(role) or prompt.attempt_id != invocation["turn_id"]
+                or prompt.request_hash != digest(read_evidence(invocation["prompt"]))
+                or binding != self.binding(role) or identity(invocation["manifest"]) != invocation["manifest_sha256"]
+                or invocation["manifest"]["authority_sha256"] != self.batch["authority_sha256"]):
+            hold("AUTH_ATTRIBUTION_AMBIGUOUS", "prompt does not match the authorized invocation")
         client, reboot = self.prompt_client(pending, prompt, role, bounded, confirm_reboot)
         intent = pending["intent"]
         rules = native.permissions(self.runtime, role, self.protected_paths)
@@ -1265,7 +1343,7 @@ class Controller:
             publish_inputs(self.repository, self.details["visible"], invocation["visible"])
             self.details["visible"] = invocation["visible"]
             self.store.save(self.batch)
-            self.require_quiet()
+            self.fresh_decisions()
             quiet = observe_quiescence(client, prompt.session_id,
                                        deadline_seconds=self.runtime["limits"]["quiescence_seconds"])
             text = read_evidence(invocation["prompt"]).decode()
@@ -1310,6 +1388,7 @@ class Controller:
                                              self.runtime, self.interrupted, stop_turn,
                                              read_only=read_only, verify_full_export_afterward=True,
                                              on_wait=lambda: self.waiting(pending["intent"], client))
+        report, observed = self.capture_source(pending, observation)
         self.require_quiet(wait_for_writers=not read_only, writer_deadline=intent["deadline"])
         snapshot = self.repository.observe().snapshot()
         if reboot and identity(snapshot) != reboot["workspace_sha256"]:
@@ -1324,17 +1403,36 @@ class Controller:
             self.store.amend_intent(pending, dict(pending["intent"], terminal_workspace=snapshot,
                                                   terminal_git=git_identity(self.repository)))
         try:
-            report = self.store.receipt(self.batch["batch_id"], observation.assistant_text.encode(), "md")
-            if intent.get("terminal_report", report) != report:
-                hold("DIRECTED_UNKNOWN_REPORT", "terminal report changed on recovery")
-            if "terminal_report" not in intent:
-                self.store.amend_intent(pending, dict(pending["intent"], terminal_report=report))
             self.progress(f"{role.upper()} terminal {observation.outcome}, exporting session")
             exported = export_session(client, prompt.session_id)
-            verify_export(exported, observation)
-            self.progress("export matches observed turn")
             native_export = self.store.receipt(self.batch["batch_id"], self.json_bytes(exported))
-            observed = self.store.receipt(self.batch["batch_id"], self.json_bytes(observation.as_dict()))
+            intent = pending["intent"]
+            if "terminal_export" not in intent:
+                self.store.amend_intent(pending, dict(intent, terminal_export=native_export))
+            try:
+                self.previous_boundary(prompt, exported["messages"])
+                tail = verify_export(exported, observation, allow_continuation=True)
+                if "terminal_export" in intent:
+                    prior = unique_json(read_evidence(intent["terminal_export"]))
+                    first = verify_export(prior, unique_json(read_evidence(observed)), allow_continuation=True)
+                    if tail[:len(first)] != first:
+                        hold("AUTH_ATTRIBUTION_AMBIGUOUS", "original export continuation changed")
+                self.require_quiet()
+                messages = self.current_messages(observation.as_dict())
+                current = verify_messages(messages, observation.as_dict(), allow_continuation=True)
+                if current[:len(tail)] != tail:
+                    hold("AUTH_ATTRIBUTION_AMBIGUOUS", "native continuation disappeared after export")
+                if current:
+                    if current[-1].get("type") != "idle" or not current[-1].get("id"):
+                        hold("DIRECTED_WRITER_UNRECONCILED", "native continuation has no terminal idle")
+                    continuation = self.store.receipt(self.batch["batch_id"], self.json_bytes(current))
+                    self.store.amend_intent(pending, dict(pending["intent"], continuation=continuation, boundary=current[-1]["id"]))
+            except ForksyncError as exc:
+                if exc.code in {"AUTH_ATTRIBUTION_AMBIGUOUS", "AUTH_CURRENT_TURN_MISSING",
+                                "AUTH_EXECUTION_IDENTITY_MISMATCH", "AUTH_TERMINAL_NOT_OBSERVED"}:
+                    self.store.amend_intent(pending, dict(pending["intent"], conflicting_export=native_export))
+                raise
+            self.progress("export matches observed turn")
         except (OSError, ValueError, MemoryError, RecursionError) as exc:
             hold("DIRECTED_TURN_EVIDENCE_MISSING", f"native evidence capture failed ({type(exc).__name__})")
         commands = focused_command_outcomes(exported, observation, self.runtime["shell_action"])
@@ -1481,8 +1579,10 @@ class Controller:
             hold("DIRECTED_UNKNOWN_WORK", "focused evidence differs from the completed turn")
         open_ids = {key for key, item in self.details["findings"].items() if item["status"] != "closed"}
         blocking_ids = {key for key in open_ids if self.details["findings"][key]["payload"]["blocking"]}
-        if parse_result(observation["assistant_text"], intent["invocation"], open_ids,
-                        blocking_ids=blocking_ids) != result:
+        verify_export(unique_json(read_evidence(turn["export"])), observation)
+        self.fresh_decisions()
+        if native_result(observation, intent["invocation"], open_ids, blocking_ids=blocking_ids) != (
+                result, turn.get("decision")):
             hold("DIRECTED_UNKNOWN_WORK", "completed implementation result differs")
         self.unchanged_findings(blocking_ids)
 
@@ -1637,11 +1737,18 @@ class Controller:
         if workspace.snapshot() != intent["terminal_workspace"]:
             hold("DIRECTED_UNKNOWN_WORK", "workspace changed after terminal observation")
         blocker = None
-        result = None
+        result = decision = None
         open_ids = {key for key, item in self.details["findings"].items() if item["status"] != "closed"}
         blocking_ids = {key for key in open_ids if self.details["findings"][key]["payload"]["blocking"]}
         try:
             check_locator(self.repository, invocation["visible"])
+            if intent.get("interrupted") or self.interrupted():
+                hold("DIRECTED_INTERRUPTED", "operator interrupted the recorded native turn")
+            if intent.get("continuation"):
+                hold("DIRECTED_DECISION_SUPERSEDED", "material native history followed the first idle")
+            source = observation.source
+            if source.get("conflict") or source["prompt_sha256"] != observation.request_hash:
+                hold("AUTH_ATTRIBUTION_AMBIGUOUS", source.get("conflict") or "observed prompt differs from submitted text")
             if not observation.succeeded:
                 reason = "native turn did not complete successfully"
                 if observation.terminal_error_type == "provider.no-route":
@@ -1651,12 +1758,13 @@ class Controller:
                     binding = invocation["manifest"]["binding"]
                     reason = f"provider.transport: model {binding['provider_id']}/{binding['model_id']} transport failed"
                 hold("DIRECTED_TURN_INCOMPLETE", reason)
-            result = parse_result(observation.assistant_text, invocation, open_ids, blocking_ids=blocking_ids)
+            result, decision = native_result(observation.as_dict(), invocation, open_ids, blocking_ids=blocking_ids)
         except ForksyncError as exc:
             blocker = exc.as_dict()
         record = dict(invocation, batch_id=self.batch["batch_id"], effect_id=effect["effect_id"],
                       **intent["prompt"], status="incomplete" if blocker else "succeeded",
-                      result=result, report=report, export=native_export, observation=observed,
+                      result=result, decision=decision, report=report, export=native_export, observation=observed,
+                      continuation=intent.get("continuation"), boundary=intent.get("boundary", observation.idle_message_id),
                       focused_commands=focused,
                       actual_binding=observation.identity, tool_event_count=len(observation.tool_events),
                       started_at=intent["started_at"], finished_at=time.time(),
@@ -1741,11 +1849,6 @@ class Controller:
                     next_operation = "promotion"
                 else:
                     hold("DIRECTED_ACCEPT_HOLD", "ACCEPT recorded unresolved evidence or behavior")
-            if intent.get("interrupted"):
-                if role == "accept":
-                    self.details["final_review"] = None
-                    next_operation = "accept"
-                hold("DIRECTED_INTERRUPTED", "operator interrupted the recorded native turn")
         except ForksyncError as exc:
             blocker = exc.as_dict()
             record["status"] = "incomplete"
@@ -1989,6 +2092,15 @@ class Controller:
             timeout = self.config["validation"]["timeout_seconds"]
             if remaining is not None:
                 timeout = min(timeout, remaining)
+            try:
+                self.fresh_decisions()
+                self.check_stop()
+            except ForksyncError:
+                # Still synchronously before launch. A crash without this proof
+                # remains an unresolved validation with no authoritative exit.
+                self.details["consumption"]["validation_runs"] -= 1
+                self.store.complete(self.batch, pending, {"launched": False}, abandoned=True)
+                raise
             receipt = execute_recipe(self, pending, self.interrupted, timeout)
         if "validation_receipt" not in pending["intent"]:
             evidence = self.store.receipt(self.batch["batch_id"], self.json_bytes(receipt))
@@ -2090,6 +2202,8 @@ class Controller:
         purposes = {"readiness"} if readiness else {"final", "final_followup"}
         if not review or review["role"] != "accept" or review["purpose"] not in purposes:
             hold("DIRECTED_REVIEW_PURPOSE", "a current independent ACCEPT is required for this operation")
+        if not review.get("decision"):
+            hold("DIRECTED_SOURCE_MISSING", "historical review cannot prove terminal decision boundaries")
         if (review["status"] != "succeeded" or review != self.details["turns"][-1]
                 or review["session_id"] != self.details["sessions"].get("accept")
                 or any(turn["session_id"] == review["session_id"] and turn["role"] == "implement"
@@ -2100,7 +2214,9 @@ class Controller:
                 or effect["batch_id"] != self.batch["batch_id"] or effect["intent"]["prompt"] != {
                     key: review[key] for key in ("session_id", "prompt_message_id", "attempt_id", "request_hash")}
                 or any(review[key] != value for key, value in effect["intent"]["invocation"].items())
-                or effect["observed"]["observation"] != review["observation"]):
+                or effect["intent"].get("interrupted") or effect["intent"].get("continuation")
+                or effect["intent"].get("terminal_observation") != review["observation"]
+                or any(effect["observed"][key] != review[key] for key in ("observation", "report", "export"))):
             hold("DIRECTED_REVIEW_STALE", "review cannot be correlated with its completed dispatched effect")
         result = review["result"]
         if (review["candidate"] != candidate or review["scope"] !=
@@ -2110,6 +2226,8 @@ class Controller:
                 or result["verdict"] != "pass" or result["missing_evidence"]
                 or any(finding["blocking"] for finding in result["findings"])):
             hold("DIRECTED_REVIEW_STALE", "review does not cover the exact candidate and mandatory scope")
+        if review["boundary"] != review["decision"]["idle_id"]:
+            hold("DIRECTED_REVIEW_STALE", "review no longer identifies its terminal idle")
         if review["actual_binding"] != native.execution_identity(self.binding("accept")):
             hold("DIRECTED_REVIEW_STALE", "review used a different role binding")
         manifest = review["manifest"]
@@ -2131,15 +2249,16 @@ class Controller:
             read_evidence(approval["comparison"])
         for note in manifest.get("engineering_context", {}).values():
             read_evidence(note["receipt"])
-        for key in ("prompt", "report", "export", "observation"):
-            read_evidence(review[key])
+        read_evidence(review["prompt"])
         observed = unique_json(read_evidence(review["observation"]))
         if (observed["outcome"] != "succeeded" or not observed["assistant_message_ids"]
                 or observed["identity"] != review["actual_binding"]
                 or any(observed[key] != review[key] for key in ("session_id", "prompt_message_id", "attempt_id", "request_hash"))
                 or review["prompt"]["sha256"] != review["request_hash"]):
             hold("DIRECTED_REVIEW_STALE", "native observation does not identify the dispatched review turn")
-        if parse_result(observed["assistant_text"], review, set(self.details["findings"])) != result:
+        verify_export(unique_json(read_evidence(review["export"])), observed)
+        if (observed["assistant_text"].encode() != read_evidence(review["report"])
+                or native_result(observed, review, set(self.details["findings"])) != (result, review.get("decision"))):
             hold("DIRECTED_REVIEW_STALE", "native result differs from the recorded verdict")
         if candidate["parent"] != self.config["endpoint"]:
             hold("DIRECTED_PARENT_MISMATCH", "final candidate must have the exact endpoint as sole parent")
@@ -2155,6 +2274,7 @@ class Controller:
                     if item["status"] != "closed" and item["payload"]["blocking"]}
         if not blocking <= set(result["resolved_finding_ids"]):
             hold("DIRECTED_FINDINGS_OPEN", "the independent review omitted explicit finding closure")
+        self.fresh_decisions()
         return knowledge
 
     def evaluate_promotion_gate(self):
@@ -2225,6 +2345,7 @@ class Controller:
         if pending and pending["intent"] != intent:
             hold("DIRECTED_GATE_CHANGED", "current promotion gate no longer matches the original CAS intent")
         pending = pending or self.store.begin(self.batch, "promotion", intent)
+        self.fresh_decisions()
         self.check_stop()
         if not self.repository.update_ref_cas(self.lock, intent["destination_ref"], candidate["commit"], old).updated:
             hold("DIRECTED_DESTINATION_MOVED", "destination compare-and-swap failed")
@@ -2381,6 +2502,12 @@ class Controller:
                 if pending is None and operation in {"shape", "validation", "accept", "promotion"} and self.context_pending():
                     self.batch["next_operation"] = operation = "implement"
                     self.details["final_review"] = None
+                    self.store.save(self.batch)
+                if (not pending and (operation == "promotion" or (operation == "validation" and self.review_before_validation))
+                        and self.details["turns"] and not self.details["turns"][-1].get("decision")):
+                    # An unused aggregate-only verdict has no recoverable authorization.
+                    self.details["final_review"] = None
+                    self.batch["next_operation"] = operation = "accept"
                     self.store.save(self.batch)
                 if replacements and pending is None:
                     self.replace_models(replacements)
