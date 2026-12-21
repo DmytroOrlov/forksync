@@ -18,6 +18,41 @@ def fenced(value):
 
 
 class DecisionIntegrity(unittest.TestCase):
+    def test_split_competition_and_misspelled_hold_survive_another_vote(self):
+        reason = "A required negative test failed. Do not promote."
+        for case in ("split", "HOLD", " Hold "):
+            with self.subTest(case=case), DirectedFixture(conflict=False, skip=True) as f:
+                self.assertEqual(f.command("init")[0], 1)
+
+                def answer(state):
+                    if case == "split":
+                        return review(state)
+                    return review(state, verdict=case, validation_assessment=reason,
+                                  knowledge_proposals={"seams": "Discard me"})
+
+                def split():
+                    if case == "split" and len(f.native.calls) == 2:
+                        parts = f.native.history[f.native.calls[-1]["sessionID"]][-2]["content"]
+                        claim = json.loads(parts[-1]["text"].splitlines()[1])
+                        veto = canonical(dict(claim, verdict="hold", missing_evidence=[reason]))
+                        parts[:0] = [text("Decision: {"), text(veto[1:])]
+
+                f.native.after_post = split
+                f.native.steps.extend([readiness, answer, review])
+                code, held = f.command("run")
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_RESULT_INCOMPLETE"))
+                code, again = f.command("resume")
+                self.assertEqual((code, again["blocker"]["code"]), (3, "DIRECTED_VETO_OPEN"))
+                self.assertEqual((f.destination(), again["accepted_fork"]), (f.f0, f.f0))
+                details = f.batch()["details"]
+                turn, next_vote = details["turns"][1:]
+                self.assertIsNone(turn["result"])
+                self.assertFalse(details["pending_knowledge"])
+                objection = next_vote["manifest"]["objections"]["V2"]
+                self.assertEqual(objection["report_sha256"], turn["report"]["sha256"])
+                if case != "split":
+                    self.assertEqual(objection["reasons"], [reason])
+
     def test_inline_multiline_objection_blocks_fenced_and_bare_pass(self):
         for wrap in (fenced, canonical):
             with self.subTest(wrap=wrap.__name__), DirectedFixture(conflict=False, skip=True) as f:

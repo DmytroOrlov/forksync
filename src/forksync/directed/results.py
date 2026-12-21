@@ -50,19 +50,24 @@ def rejected_objection(turn):
     observation = unique_json(read_evidence(turn["observation"]))
     source = observation.get("source") or {}
     parts = source.get("terminal_parts", [])
-    formal = [part["text"] for part in parts if FORMAL.search(part["text"])]
-    if not formal:
+    if not parts:
         return
     try:
-        # If there isn't exactly one intelligible claim, require independent
-        # resolution of the entire report. Do not select among competing claims.
-        text, = formal
+        text = decision_text(parts)
+        if not FORMAL.search(text):
+            return
         _, start, end = result_region(text, REPRESENTATION)
         claim = unique_json(text[start:end])
         reasons = claim.get("missing_evidence") or claim.get("blockers")
-        if (claim.get("verdict") in ("hold", "findings") or claim.get("status") == "hold"
-                or reasons or claim.get("findings")):
-            return strings(reasons) if reasons else ["Inspect the objection in the rejected result"]
+        # Tolerate spelling differences only when preserving a veto. The
+        # original result remains null and grants no authority or proposals.
+        if reasons:
+            return strings(reasons)
+        if (str(claim.get("verdict")).strip().casefold() in ("hold", "findings")
+                or str(claim.get("status")).strip().casefold() == "hold" or claim.get("findings")):
+            if claim.get("validation_assessment"):
+                return [string(claim["validation_assessment"])]
+            return ["Inspect the objection in the rejected result"]
     except (ValueError, RecursionError):
         return ["Resolve the ambiguous or incomplete formal decision in this report"]
 
@@ -149,6 +154,17 @@ FENCE = re.compile(r"(?m)^[ \t]*\x60{3}(?:json)?[ \t]*\r?\n")
 CLOSE = re.compile(r"(?m)^[ \t]*\x60{3}[ \t]*\r?$")
 
 
+def decision_text(parts):
+    """Look across boundaries only to reject competition. Never join a decision."""
+    last = parts[-1]["text"]
+    if len(parts) > 1:
+        text = "\n".join(part["text"] for part in parts)
+        first = FORMAL.search(text)
+        if first and first.start() < len(text) - len(last):
+            raise ValueError("decision spans or competes with another text part")
+    return last
+
+
 def result_region(text, version):
     if version is None:
         # The exact historical contract. Diagnostic replay grants no authority.
@@ -202,20 +218,17 @@ def native_result(observed, invocation, open_ids, *, blocking_ids=None):
     parts = source["terminal_parts"]
     if not parts or parts[-1]["index"] < source.get("last_tool", -1):
         hold("DIRECTED_RESULT_INCOMPLETE", "terminal assistant has no decision text after its last tool")
-    if any(FORMAL.search(part["text"]) for part in parts[:-1]):
-        hold("DIRECTED_RESULT_INCOMPLETE", "decision spans or competes with another text part")
-    part = parts[-1]
-    if "representation_version" not in invocation:
+    try:
+        text = decision_text(parts)
         # A still-pending historical fence cannot overrule a competing claim.
-        try:
-            if result_region(part["text"], REPRESENTATION)[0] != "fenced":
-                raise ValueError("the historical contract requires a JSON fence")
-        except ValueError as exc:
-            hold("DIRECTED_RESULT_INCOMPLETE", str(exc))
+        if "representation_version" not in invocation and result_region(text, REPRESENTATION)[0] != "fenced":
+            raise ValueError("the historical contract requires a JSON fence")
+    except ValueError as exc:
+        hold("DIRECTED_RESULT_INCOMPLETE", str(exc))
     proof = {}
-    result = parse_result(part["text"], invocation, open_ids, blocking_ids=blocking_ids, proof=proof)
+    result = parse_result(text, invocation, open_ids, blocking_ids=blocking_ids, proof=proof)
     return result, dict(proof, adapter=source["adapter"], assistant_id=source["assistant_id"],
-                        idle_id=source["idle_id"], part=part["index"], result_sha256=identity(result))
+                        idle_id=source["idle_id"], part=parts[-1]["index"], result_sha256=identity(result))
 
 
 def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):

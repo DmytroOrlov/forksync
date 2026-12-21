@@ -60,6 +60,18 @@ class ResultGrammar(unittest.TestCase):
                     with self.subTest(space=space, status=first["status"]), self.assertRaises(Hold):
                         results.parse_result(prefix + "\n\n" + suffix, self.current, set())
 
+    def test_part_boundaries_only_disqualify_never_assemble_a_decision(self):
+        body = canonical(dict(self.value, status="hold", blockers=["blocked"]))
+        for space in ("", " ", "\r\n\t "):
+            prefix = "Decision: {" + space + body[1:]
+            for cut in range(1, len(prefix)):
+                parts = [{"text": piece} for piece in (prefix[:cut], prefix[cut:], fenced(self.body))]
+                with self.subTest(cut=cut, space=space), self.assertRaises(ValueError):
+                    results.decision_text(parts)
+        with self.assertRaises(ValueError):
+            results.decision_text([{"text": "Decision: {"}, {"text": body[1:] + "\n\n" + self.body}])
+        self.assertEqual(results.decision_text([{"text": "Note {example}"}, {"text": self.body}]), self.body)
+
     def test_malformed_incomplete_or_ambiguous(self):
         body = self.body
         for report in ("", "comment", "answer " + body, "answer\n" + body, body + " prose",
