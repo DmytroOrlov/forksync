@@ -14,7 +14,7 @@ All directed commands accept `--checkout <path>`. Omitting it selects the curren
 | Command | Effect |
 |---|---|
 | `recommend --target COMMIT [--upstream COMMIT] [--candidate COMMIT]... [--evidence-only] [--yes]` | Preview merges and optionally request one [advisory plan](#endpoint-advice). |
-| `run --target COMMIT` | [Approve and run](#target-admission) a first or repeat update. Initialize the batch and continue through local delivery or HOLD. |
+| `run --target COMMIT [--series OID,... or single]` | [Approve and run](#target-admission) a first or repeat update. Initialize the batch and continue through local delivery or HOLD. |
 | `init --config PATH [--recover-measurement]` | Verify inputs, freeze authority, create or verify the destination at F0, retain the draft and activate the work branch. Stop before model dispatch. |
 | `run --config PATH` | Run an initialized batch under its frozen configuration. |
 | `status` | Read current activity, state, evidence and next action. A successful read can report a HOLD. |
@@ -28,7 +28,7 @@ Prefix each row with `forksync directed`. Every command also accepts
 `--json` for structured output. Run `forksync directed COMMAND --help`
 for the complete syntax and aliases.
 
-**Target runs** accept `--destination BRANCH`, `--upstream COMMIT`,
+**Target runs** accept `--series OID,...`, `--destination BRANCH`, `--upstream COMMIT`,
 `--scope TEXT`, `--mandatory-repair TEXT`, `--engineering-context PATH`
 and `--yes`. First-use baseline options are `--measure-f0`,
 `--f0-evidence ZIP` and `--recover-measurement`. The configuration path
@@ -59,6 +59,8 @@ Exit 0 with `evidence` returns the comparison alone. Exit 0 with `recommended` a
 
 ### Target admission
 
+`--series` takes one comma-separated list of distinct full local single-parent commit IDs, oldest first. The plan displays the exact ordered IDs. First use defaults to one net commit. Repeat defaults to the previous delivered series when present. Use `--series single` to choose one net commit or one ID to retain a particular message and author. The explicit config equivalent is `reference_series`. Resume cannot change the approved order or membership.
+
 `--checkout` selects the Git repository that ForkSync can change. In the first-update path, the [Git admission check](../quickstart.md#if-there-is-no-plan) runs before settings selection. A repository-local `core.hooksPath` causes `GIT_UNSUPPORTED_CONFIG` even with a clean index. Select a suitable ordinary checkout and keep the developer's hooks. The `no directed batch` status includes both the target command and the explicit init flow. A first target run initializes itself.
 
 **Interactive first use.** Without retained settings, the [terminal flow](../quickstart.md#first-use-without-a-settings-file) offers a trusted executable and model. Discovery proposes an existing native build in an absolute local origin checkout using the OpenCode build layout for the host architecture, then falls back to the resolved executable on PATH. Exclude the maintained checkout. The historical experiment binary is no longer a built-in candidate. The operator selects the executable before its version check and confirms the full plan before retention or execution of the update. An absent profile or invalid selection stops admission. Neither redirected input nor `--yes` authorizes executable discovery or selection. Without approved settings, these paths return `DIRECTED_SETTINGS_REQUIRED` before probing a binary.
@@ -68,7 +70,7 @@ At any unanswered admission prompt (base, executable, model or first/repeat plan
 Both target paths use the ordinary initialization checks, one lock through activation and execution, and the same promotion gate. Both use `E = T`, include any mandatory repair in scope and require complete green validation and independent ACCEPT by default. Only a [separate authorization](#engineering-evidence-and-progress) permits review of an exact held red result on this path. Completed red routes to IMPLEMENT to check the fork delta. On the same tree the controller may repeat once after new successful focused evidence and an independent readiness decision about its relevance. Neither model role runs the complete profile.
 
 - **First update.** With no batch and no accepted state, propose the clean branch tip as F0, a verified merge base as U0 and a separate local destination, default `forksync/maintenance`. Resolve multiple bases explicitly. Obtain [settings](config.md#who-supplies-each-input) and show the plan. Require confirmation or `--yes` before measurement or model work. Retain confirmed settings and bind the approved runtime file hashes to the bytes frozen for dispatch. Refuse drift before batch creation. Reuse complete exact baseline evidence. If absent, the approved plan explicitly defers initial F0 measurement, freezes `f0_qualification.status=unmeasured` (no exit or reference receipt), and requires complete green final validation and independent ACCEPT. `--measure-f0` or a named mandatory repair requests measurement if evidence is missing. Started incomplete measurements retain the existing recovery gate. A complete nonzero result requires an explicitly named mandatory repair. Freeze the internal configuration with `internal_config=true`.
-- **Repeat.** Use `accepted_state.batch_id`, including after retirement of a later experiment. Verify the delivered commit, tree, parent, complete accepted validation (green or independently assessed permitted inherited red), cleanup, recipe and archive. Freeze the accepted reference again and record `repeat_from`. Retain the established destination and pair. Reject a different `--destination`, a different `--upstream` or any `--f0-evidence` or `--measure-f0`. Reuse authorized effective bindings. Do not inherit prior scope, exceptions, skip, sessions or notes. Explicit nonempty `--scope` preserves noninteractive repeat authorization. Otherwise obtain confirmation or `--yes`.
+- **Repeat.** Use `accepted_state.batch_id`, including after retirement of a later experiment. Verify the delivered chain above E, tip, tree, immediate parent, complete accepted validation (green or independently assessed permitted inherited red), cleanup, recipe and archive. Freeze the accepted reference again and record `repeat_from`. Retain the established destination and pair. Reject a different `--destination`, a different `--upstream` or any `--f0-evidence` or `--measure-f0`. Reuse authorized effective bindings. Do not inherit prior scope, exceptions, skip, sessions or notes. Explicit nonempty `--scope` preserves noninteractive repeat authorization. Otherwise obtain confirmation or `--yes`.
 
 ### Measurement before a batch
 
@@ -245,6 +247,7 @@ For an active batch `status` reports `partial` with `batch_status=active`.
 | `batch_id`, `status`, `operation`, `role`, `activity`, `owner` | The current batch, recorded next step and available activity or lock observations. |
 | `accepted_upstream`, `accepted_fork`, `endpoint`, `ultimate_target` | The accepted pair, or starting pair before first delivery, and this batch's E and T. |
 | `destination_branch`, `destination_tip`, `destination_expected`, `work_branch` | Observed destination and expected prior tip for compare-and-swap (CAS). |
+| `reference_series`, `series_issue` | When selected, the frozen IDs and any unresolved ownership problem. `final_candidate.series` gives the resulting chain. |
 | `current_checkpoint`, `checkpoint_count`, `final_candidate`, `open_findings` | Retained progress and shaped commit, tree and parent when available. |
 | `pending_effect`, `blocker`, `next_action` | Pending kind and effect ID, last recorded problem and proposed next action. Validation adds `phase` and `launch_possible`. |
 | `last_validation`, `validation_qualification` | When available, inspect `exit_code`, `execution_complete`, `writers_reconciled` and exact candidate identity. Raw file references live under `last_validation.archive`, `stdout` and `stderr`. |

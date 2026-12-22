@@ -11,6 +11,7 @@ from ..outcomes import ForksyncError
 from ..project_inputs import Limits
 from ..validation_recipe import prepare_validation, verify_validation
 from ..runtime.native import verify_executable
+from .series import select_series, validate_series, verify_delivery
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 
 LEGACY_INSTRUCTIONS = {
@@ -156,7 +157,7 @@ class DirectedConfig:
             hold("DIRECTED_CONFIG_INVALID", str(exc), "supply the exact qualified directed configuration")
 
     @classmethod
-    def repeat(cls, repository, store, accepted, latest, target, scope):
+    def repeat(cls, repository, store, accepted, latest, target, scope, series=None):
         """Build a new qualification from the accepted run, even after a retired experiment."""
         if not scope or not scope.strip():
             hold("DIRECTED_SCOPE_REQUIRED", "supply --scope for the new target")
@@ -170,9 +171,11 @@ class DirectedConfig:
             config = unique_json(canonical(auth["config"]))
             upstream, fork = accepted["accepted_upstream"], accepted["accepted_fork"]
             tree = repository.tree_of(string(fork, OID))
+            candidate = details["final_candidate"]
+            verify_delivery(repository, config, candidate)
             if (config["endpoint"] != upstream or config["project_id"] != prior["project_id"]
                     or config["destination_branch"] != latest["authority"]["config"]["destination_branch"]
-                    or details["final_candidate"] != dict(commit=fork, tree=tree, parent=upstream)):
+                    or (candidate["commit"], candidate["tree"]) != (fork, tree)):
                 raise ValueError("accepted pair differs from the recorded delivery")
             receipt_ref = details["validation_ref"]
             directory = store.root / "receipts" / source
@@ -182,8 +185,9 @@ class DirectedConfig:
             effect = store.effect(receipt["receipt_id"])
             if (not effect or effect["batch_id"] != source or effect["kind"] != "validation"
                     or effect["status"] != "completed" or effect["intent"]["validation_receipt"] != details["validation_ref"]
+                    or effect["intent"]["candidate"] != candidate
                     or receipt != details["last_validation"] or receipt["batch_id"] != source
-                    or (receipt["candidate_commit"], receipt["candidate_tree"], receipt["parent"]) != (fork, tree, upstream)
+                    or (receipt["candidate_commit"], receipt["candidate_tree"], receipt["parent"]) != (fork, tree, candidate["parent"])
                     or receipt["execution_complete"] is not True or receipt["writers_reconciled"] is not True
                     or receipt["gaps"] or type(receipt["exit_code"]) is not int):
                 raise ValueError("repeat use requires complete accepted evidence for this fork")
@@ -212,6 +216,11 @@ class DirectedConfig:
             qualification = dict(pair, reference_receipt_ids=[reference["id"]], approved_scope=scope)
             config["validation"]["policy"] = dict(reference_receipts=[reference], qualification=qualification,
                                                     allow_inherited_preexisting=False)
+            selection = select_series(repository, series, candidate.get("series"))
+            if selection:
+                config["reference_series"] = selection
+            else:
+                config.pop("reference_series", None)
             config.update(pair, ultimate_target=target, work_branch=None, skip_implement=False)
             # The new command selects the current packaged instructions. Never inherit a prior exception or note.
             config.pop("instructions", None)
@@ -230,7 +239,9 @@ def _load(data, repository, accepted, frozen, *, retained=None, allow_deferred=F
     checkout = repository.checkout
     data = shape(data,
                  "schema_version project_id checkout endpoint destination_branch knowledge validation runtime",
-                 "limits accepted_upstream accepted_fork ultimate_target work_branch instructions skip_implement")
+                 "limits accepted_upstream accepted_fork ultimate_target work_branch instructions skip_implement reference_series")
+    if "reference_series" in data:
+        validate_series(repository, data["reference_series"])
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:
         raise ValueError("unsupported directed configuration version")
     string(data["project_id"], r"[A-Za-z0-9][A-Za-z0-9_.-]*")

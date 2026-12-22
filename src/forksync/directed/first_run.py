@@ -226,6 +226,7 @@ def confirm_plan(plan, *, approve, interrupted):
         f"  Source branch: {plan.get('source_branch', '(recorded accepted fork)')} (kept intact)",
         f"  Baseline: U0={plan['baseline']['U0']} F0={plan['baseline']['F0']}",
         f"  Endpoint/Target: E={plan['endpoint']} T={plan['ultimate_target']}",
+        f"  Delivery in order: {plan.get('reference_series') or 'one net commit'}",
         f"  Local destination: {plan['destination_branch']}",
         f"  Roles: implement={plan['roles']['implement']} accept={plan['roles']['accept']}",
         f"  Limits: {plan['limits']}",
@@ -826,7 +827,7 @@ def _execute_measurement(store, lock, repository, fork, tree, environment, timeo
 
 
 def prepare_first_run(repository, store, lock, *, target, scope=None,
-                      destination=None, upstream=None, mandatory_repair=None, approve=False,
+                      destination=None, upstream=None, series=None, mandatory_repair=None, approve=False,
                       evidence=None, recover_measurement=False, measure_f0=False, interrupted=lambda: False):
     """Discover inputs, obtain approval, recover/retain evidence and build validated config."""
     if store.batch() is not None:
@@ -838,6 +839,8 @@ def prepare_first_run(repository, store, lock, *, target, scope=None,
     if not observation.clean or observation.head is None:
         _invalid("DIRECTED_START_DIRTY", "the prepared fork checkout must be clean at its branch tip",
                  "commit or preserve your changes before starting the first update")
+    from .series import select_series
+    selection = select_series(repository, series)
     source_branch, fork = observation.branch, observation.head
     tree = observation.tree
     target = resolve_target_commit(repository, target)
@@ -1021,6 +1024,7 @@ def prepare_first_run(repository, store, lock, *, target, scope=None,
             "verified cleanup, followed by independent final ACCEPT. Preserve every other validation obligation."
         )
     plan = {
+        "reference_series": selection,
         "kind": "first_update",
         "repository": str(repository.checkout),
         "source_branch": source_branch,
@@ -1143,6 +1147,8 @@ def prepare_first_run(repository, store, lock, *, target, scope=None,
         "limits": settings["settings"]["limits"],
         "skip_implement": False,
     }
+    if selection:
+        config["reference_series"] = selection
     try:
         data = _load(config, repository, None, None, retained=reference, allow_deferred=defer_f0)
     except ForksyncError as exc:

@@ -45,6 +45,8 @@ def register(subparsers):
             source.add_argument("--target", metavar="COMMIT",
                                 help="local commit ID. On first use select OpenCode interactively without a config file")
             parser.add_argument("--engineering-context", metavar="PATH")
+            parser.add_argument("--series", metavar="OID,...|single",
+                                help="ordered full reference commit IDs, or single for one net commit")
             parser.add_argument("--scope", help="authorize this update under the full fork contract, local delivery only")
             parser.add_argument("--destination", metavar="BRANCH", help="separate local destination branch")
             parser.add_argument("--upstream", metavar="COMMIT", help="explicit common base when the merge base is ambiguous")
@@ -196,12 +198,12 @@ def _handle(args, interrupted=None, *, emit):
         elif name == "run" and args.target is not None:
             payload = init_batch(args.checkout, None, target=args.target, scope=args.scope,
                                  engineering_context=args.engineering_context, interrupted=interrupted,
-                                 destination=args.destination,
+                                 destination=args.destination, series=args.series,
                                  upstream=args.upstream, mandatory_repair=args.mandatory_repair,
                                  evidence=args.f0_evidence, approve=args.approve, measure_f0=args.measure_f0,
                                  recover_measurement=args.recover_measurement)
         elif name == "run" and (args.scope is not None or args.engineering_context is not None
-                                or args.destination is not None
+                                or args.destination is not None or args.series is not None
                                 or args.upstream is not None or args.mandatory_repair is not None
                                 or args.f0_evidence is not None or args.recover_measurement or args.measure_f0):
             hold("DIRECTED_CONFIG_INVALID", "scope and other target options require --target")

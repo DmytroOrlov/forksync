@@ -4,10 +4,10 @@
 
 ## Current status
 
-The [product review](../../design-history/product-architecture-review-2026-12-22.md) recommends one change across ordinary execution and recovery. Both outcomes below remain open.
+The [product review](../../design-history/product-architecture-review-2026-12-22.md) recommends one change across ordinary execution and recovery. The live series trial needs separate operator authorization.
 
 - [ ] [Prompt admission](../../docs/directed-roadmap.md#correct-writer-admission-first). Verify safe continuation and preserved work across roles, interruptions and recovery with unchanged OpenCode.
-- [ ] [Functional history](../../docs/directed-roadmap.md#3a-reconstruct-functional-commits). Deliver the selected series and verify that the next update uses the correct upstream and tip. FR-013 still covers single-commit delivery.
+- [x] [Functional history](../../docs/directed-roadmap.md#3a-reconstruct-functional-commits). Deliver the selected series and verify that the next update uses the correct upstream and tip. See [series tests](testing.md#functional-series) for the disposable evidence and limits.
 
 ### Migration quality and evidence
 

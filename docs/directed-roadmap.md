@@ -4,13 +4,13 @@
 
 **Goal.** Deliver the update the operator requested without human coordination after approval. Preserve required fork behavior, legitimate upstream changes and the selected Git history. Measure the entire update, including failed attempts and later repairs.
 
-**Status on 22 December 2026.** The supported workflow targets a prepared OpenCode fork on macOS. [FR-013](../specs/001-directed-maintenance/spec.md#functional-requirements) delivers one local commit above the endpoint. Prompt admission, automatic series delivery and support for a conventional second fork remain unqualified. This plan changes no running batch, implementation, contract or approval.
+**Status on 22 December 2026.** The supported workflow targets a prepared OpenCode fork on macOS. [FR-013](../specs/001-directed-maintenance/spec.md#functional-requirements) now supports [selected series delivery](../specs/001-directed-maintenance/quickstart.md#select-the-delivery-history) and the original single-commit default. Disposable tests exercise the history mechanism. A controlled real series migration and broader portability remain unqualified. No existing batch changes.
 
 | Priority | Observable result |
 |---|---|
 | [Current assignment](#correct-writer-admission-first) | The approved update handles ordinary activity and recoverable interruptions without operator coordination. Every model request has one defensible permission to proceed. |
 | [Next real observation](#preserve-progress-and-start-a-fresh-trial) | The operator can repeat the stopped experiment from a fresh clone and compare the outcome with the original attempt. |
-| [Next product milestone, 3A](#3a-reconstruct-functional-commits) | The selected series is delivered intact and the next update starts from the right upstream and fork tips. Manual history reconstruction disappears. |
+| [Series delivery, 3A](#3a-reconstruct-functional-commits) | The selected series is delivered intact and the next update starts from the right upstream and fork tips. Manual history reconstruction disappears. |
 | [Portability evidence](#support-another-fork) | A conventional second fork can use its own native procedure and chosen history without adopting OpenCode's project layout. |
 
 The [previous roadmap](https://github.com/DmytroOrlov/forksync/blob/ad71d49395db43d1ee993e248583a009bb4a015f/docs/directed-roadmap.md) and [experiment record](v0.2-experiment/9b31adad-evidence.md) preserve the earlier alternatives and measurements. Section numbers below keep the original work references stable.
@@ -50,13 +50,13 @@ The [simplification candidates](../design-history/product-architecture-review-20
 
 ### 3A. Reconstruct functional commits
 
-**Proposed for any fork.** This requires a coordinated revision of FR-013, the accepted pair, recovery and verification. Freeze the operator-selected reference series at approval. Its order, responsibilities, complete message bytes, author identities, dates and time zones govern delivery. Development commits and operational checkpoints do not determine the output count.
+**Implemented for the existing integration boundaries.** See the [disposable checks](../specs/001-directed-maintenance/testing.md#functional-series). Freeze the operator-selected reference series at approval. Its order, responsibilities, complete message bytes, author identities, dates and time zones govern delivery. Development commits and operational checkpoints do not determine the output count.
 
 Adapt the net delta directly to the endpoint. Reconstruct the series from the completed tree. Use Git evidence for clear ownership. IMPLEMENT resolves mixed hunks and new owners. Fold later fixes, tests and documentation into the responsible commits. Independent ACCEPT checks the assignments. The [629 sole-owner paths out of 671](v0.2-experiment/9b31adad-evidence.md#product-history-and-operator-evidence) are one historical observation.
 
 **Acceptance test.** Verify count, order, responsibilities, parent chain from E, original metadata and full message bytes including blank lines, trailers and final newlines. Require final tree equality including modes and binaries. Shape before readiness, validation and final ACCEPT. Promote the exact verified tip by local compare-and-swap. Interrupt and recover without losing the selected history.
 
-**Prove the next update too.** [Promotion today](https://github.com/DmytroOrlov/forksync/blob/ad71d49395db43d1ee993e248583a009bb4a015f/src/forksync/directed/controller.py#L2754-L2766) records the candidate's parent as upstream. [Repeat maintenance](https://github.com/DmytroOrlov/forksync/blob/ad71d49395db43d1ee993e248583a009bb4a015f/src/forksync/directed/config.py#L170-L176) checks the same relationship. In a five-commit series that parent is fork commit four. Record the verified pair **(selected endpoint E, delivered series tip)**. Start the next update from that pair. Verify the one-commit case and a different series length on another fork. A post-acceptance history rewrite leaves the delivered identity unqualified.
+**Prove the next update too.** [Earlier promotion](https://github.com/DmytroOrlov/forksync/blob/ad71d49395db43d1ee993e248583a009bb4a015f/src/forksync/directed/controller.py#L2754-L2766) recorded the candidate's parent as upstream. [Earlier repeat maintenance](https://github.com/DmytroOrlov/forksync/blob/ad71d49395db43d1ee993e248583a009bb4a015f/src/forksync/directed/config.py#L170-L176) checked the same relationship. In a five-commit series that parent is fork commit four. Record the verified pair **(selected endpoint E, delivered series tip)**. Start the next update from that pair. Verify the one-commit case and a different series length on another fork. A post-acceptance history rewrite leaves the delivered identity unqualified.
 
 #### Current OpenCode series
 
@@ -100,7 +100,7 @@ Use the project's [positive and negative controls](v0.2-experiment/9b31adad-evid
 
 ### Support another fork
 
-The [review identified project assumptions](../design-history/product-architecture-review-2026-12-22.md#support-for-other-projects) in documentation paths, the required Spec Kit file, the ignored input location, Python launcher and archive format. Demonstrate portability with a conventional fork using its own approved command and behavioral authority. Retain execution identity, actual exit, cleanup, evidence and independent assessment. The current fixture reproduces OpenCode conventions and cannot demonstrate portability. No fourth OpenCode feature is planned.
+The [review identified project assumptions](../design-history/product-architecture-review-2026-12-22.md#support-for-other-projects) in documentation paths, the required Spec Kit file, the ignored input location, Python launcher and archive format. Demonstrate portability with a conventional fork using its own approved command and behavioral authority. Retain execution identity, actual exit, cleanup, evidence and independent assessment. The [price library test](../tests/directed/test_series.py) runs Python assertions through the existing recipe and archive boundary. It retains the required instruction locator and constitution. Broader portability still needs real use. No fourth OpenCode feature is planned.
 
 ## Compare endpoints on the same history
 

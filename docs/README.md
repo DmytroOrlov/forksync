@@ -2,13 +2,14 @@
 
 [Project overview](../README.md) · [Operator quickstart](../specs/001-directed-maintenance/quickstart.md) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
 
-Start with [the roadmap](directed-roadmap.md) for the current assignment and the next product milestone. The [independent product review](../design-history/product-architecture-review-2026-12-22.md) explains why safe prompt recovery comes first and why delivery of the selected Git history remains open.
+Start with [the roadmap](directed-roadmap.md) for the current assignment and the next product milestone. The [independent product review](../design-history/product-architecture-review-2026-12-22.md) explains why safe prompt recovery comes first and why preserving the selected Git history matters.
 
 ## Operate a maintenance clone
 
 | Task | Where to start |
 |---|---|
 | Prepare an OpenCode fork | [Installation and first run](../specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork) · [Required files and settings](../specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input) |
+| Choose a delivery history | [Single commit or selected series](../specs/001-directed-maintenance/quickstart.md#select-the-delivery-history) · [Ownership and review](../specs/001-directed-maintenance/contracts/operation-results.md#functional-series) |
 | Choose an upstream commit | [Compare endpoints](../specs/001-directed-maintenance/quickstart.md#try-endpoint-advice) · [What the comparison measures](endpoint-selection/README.md#what-the-command-measures) |
 | Decide whether to measure the starting fork | [Baseline options](../specs/001-directed-maintenance/quickstart.md#baseline-evidence) · [Full validation and retries](../specs/001-directed-maintenance/quickstart.md#when-to-expect-the-full-run) |
 | Audit the evidence for a repaired finding | [Runtime observations](../specs/001-directed-maintenance/quickstart.md#what-closes-a-runtime-finding) · [Citation rules](../specs/001-directed-maintenance/contracts/operation-results.md#runtime-citations-with-accept-v8) |

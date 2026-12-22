@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 
 from ..git_engine import decode_path, OperationAuthority
+from .series import reconstruct, verify_delivery
 from .state import digest, hold, identity
 
 
@@ -104,6 +105,8 @@ def git_step(controller, kind):
         if commit.tree != draft.result_tree or commit.parents != (config["endpoint"],):
             hold("DIRECTED_DRAFT_CHANGED", "draft commit differs from recorded source")
         retained = repository.retain_draft_objects(lock, authority, draft, commit.commit)
+        for index, oid in enumerate(config.get("reference_series", ())):
+            retained += (repository.retain_candidate(lock, authority, f"source-{index}", oid),)
         provisional = repository.retain_provisional(lock, authority, commit.commit, sequence=0)
         draft_ref = store.receipt(batch["batch_id"], controller.json_bytes(evidence))
         details["draft"] = dict(commit=commit.commit, tree=commit.tree, clean=draft.clean,
@@ -152,20 +155,48 @@ def git_step(controller, kind):
     authority = git_authority(controller, work, anchor["commit"])
     if kind == "shape":
         controller.require_quiet()
-        effect = pending or store.begin(batch, kind, {"old": anchor, "branch": work, "parent": config["endpoint"]})
+        expected = dict(old=anchor, branch=work, parent=config["endpoint"])
+        if config.get("reference_series"):
+            turn = details["turns"][-1] if details["turns"] else None
+            expected["owners"] = turn["result"].get("owners", {}) if turn else {}
+        effect = pending or store.begin(batch, kind, expected)
         intent = effect["intent"]
-        if "new" not in intent:
+        if any(intent.get(key) != value for key, value in expected.items()):
+            hold("DIRECTED_CHECKPOINT_CHANGED", "shape intent no longer matches the migrated checkpoint")
+        if "new" in intent:
+            new = intent["new"]
+        elif "owners" in expected:
+            repository.verify_admission(lock, authority, require_clean=True)
+            exact_workspace(repository, work, anchor["commit"], anchor["tree"])
+            try:
+                new = reconstruct(repository, lock, config, anchor["tree"], intent["owners"], effect["created_at"])
+            except ValueError as exc:
+                # No ref has moved. The next ordinary IMPLEMENT owns the correction.
+                issue = dict(tree=anchor["tree"], reason=str(exc))
+                repeated = details.get("series_issue") == issue
+                details["series_issue"] = issue
+                controller.complete(effect, "implement", issue)
+                if repeated:
+                    hold("DIRECTED_NO_PROGRESS", "repeated unresolved series ownership: " + str(exc))
+                return
+        else:
             commit = repository.create_provisional_commit(lock, authority, anchor["tree"])
-            intent = dict(intent, new={"commit": commit.commit, "tree": commit.tree, "parent": config["endpoint"]})
+            new = dict(commit=commit.commit, tree=commit.tree, parent=config["endpoint"])
+        if new["tree"] != anchor["tree"]:
+            hold("DIRECTED_SERIES_TREE", "shape would change the migrated checkpoint tree")
+        verify_delivery(repository, config, new)
+        if "new" not in intent:
+            intent = dict(intent, new=new)
             store.amend_intent(effect, intent)
-        new = intent["new"]
-        controller.check_commit(new)
+        controller.check_stop()
         if controller.recipe_evolution:
             if "candidate_recipe" not in intent:
                 # Pin the protected copy before retaining or adopting the candidate.
                 intent = dict(intent, candidate_recipe=controller.shaped_recipe(new, prepare=True))
                 store.amend_intent(effect, intent)
             controller.shaped_recipe(new, reference=intent["candidate_recipe"])
+        knowledge = controller.candidate_knowledge(new["commit"])
+        controller.check_stop()
         kept = repository.retain_candidate(lock, authority, effect["effect_id"], new["commit"])
         observed_tip = checked_tip(repository, work)
         if observed_tip != new["commit"]:
@@ -175,9 +206,12 @@ def git_step(controller, kind):
         exact_workspace(repository, work, new["commit"], new["tree"])
         if controller.recipe_evolution:
             details["candidate_recipe"] = intent["candidate_recipe"]
+        if "owners" in intent:
+            details.pop("series_issue", None)
+            details["series_owners"] = intent["owners"]
         details["final_candidate"] = new
         details["current_checkpoint"] = new
-        details["candidate_knowledge"] = controller.candidate_knowledge(new["commit"])
+        details["candidate_knowledge"] = knowledge
         details["last_validation"] = None
         details["validation_ref"] = None
         details["final_review"] = None

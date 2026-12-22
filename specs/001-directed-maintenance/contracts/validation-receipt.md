@@ -6,6 +6,8 @@
 
 Freeze the validation authority, authorized recipe path, environment and original F0 recipe. At shaping use `prepare_validation` and `verify_validation` to pin the exact candidate recipe and retain both sets of metadata. IMPLEMENT may adapt the tracked recipe within that authority. Preserve the protected controller copies.
 
+A selected series must be complete before readiness. Record its tip, exact tree and immediate parent for validation. The first commit’s parent identifies the selected endpoint. Changing an intermediate commit changes the tip and requires a fresh readiness decision, full execution and final ACCEPT even if the tree is unchanged.
+
 For new batches, independent ACCEPT first reviews the whole shaped update and the exact recipe against the frozen guide. Route actionable findings to IMPLEMENT. Only readiness PASS permits a full candidate run, including for a clean mechanical draft. The controller alone runs the full profile. Verify the exact clean candidate and protected state before and after execution. Retain the actual child exit, streams, raw native archive and identities. On final review, ACCEPT checks that receipt and reassesses affected conclusions. Reuse an applicable receipt when only a result envelope or supporting evidence needs correction.
 
 Use existing native operational records to bind completion and cleanup to the

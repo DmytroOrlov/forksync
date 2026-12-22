@@ -11,7 +11,7 @@ The diagram shows the two possible identity lines. Each dispatch uses one.
 ## Controller invocation
 Batch: <batch_id>  Role: implement|accept  Purpose: implement|readiness|final|final_followup
 Current checkpoint: <commit> (tree <tree>)        [implement]
-Final candidate: <commit> (tree <tree>, parent <E>) [accept]
+Final candidate: <commit> (tree <tree>, parent <immediate parent>) [accept]
 Batch state: <actual instruction-pair locator> (contains verbatim outstanding findings and evidence references)
 <guidance for the dispatched purpose, available evidence and frozen policy>
 <allowed decisions and concrete fenced example under forksync-text/2>
@@ -78,10 +78,10 @@ to the role. `review_purpose` is null on IMPLEMENT. Only ACCEPT receives
   "allow_inherited_preexisting": false,
   "remaining_obligations": [],
   "validation_retry": null,
-  "readiness_review": {"turn_id": "...", "role": "accept", "purpose": "readiness", "status": "succeeded", "request_hash": "...", "report": "<path>", "candidate": {"commit": "...", "tree": "...", "parent": "<E>"}},
+  "readiness_review": {"turn_id": "...", "role": "accept", "purpose": "readiness", "status": "succeeded", "request_hash": "...", "report": "<path>", "candidate": {"commit": "...", "tree": "...", "parent": "<immediate parent>"}},
   "draft": {"commit": "...", "tree": "...", "clean": true, "conflicted_paths": [], "evidence_ref": "<absolute draft evidence path>"},
   "current_checkpoint": "<commit>", "current_tree": "<tree>",
-  "final_candidate": {"commit": "...", "tree": "...", "parent": "<E>"} ,
+  "final_candidate": {"commit": "...", "tree": "...", "parent": "<immediate parent>"} ,
   "authority": {
     "fork-contract.md": "<absolute protected input path>",
     "fork-keepers.md": "<absolute protected input path>",
@@ -144,6 +144,16 @@ The only allowed keys are `keepers` and `seams`. Each present value is one
 non-blank string without NUL. Combine related notes in that string. Lists and
 nested objects fail the result check. A proposal alone cannot amend frozen
 knowledge or satisfy an outstanding obligation.
+
+### Functional series
+
+For a selected series, the invocation binds `reference_series` in delivery order. IMPLEMENT sees unresolved paths in `needs_owners` with 1-based reference slots as hints, any `series_issue` and `previous_owners`. On `ready_for_acceptance` it may supply an `owners` object keyed by repository-relative path. Supply all necessary overrides for the resulting E-to-checkpoint delta, including new files.
+
+- An integer assigns the entire path to one slot. Omit automatic sole owners and mixed paths whose reference transitions match exactly, unless overriding them.
+- `[1,2]` assigns two zero-context Git diff hunks to separate slots. Within a hunk use a nested list for each deleted then added line, e.g. `[[1,1,2]]` for one deletion and two additions. Regular text only. Assign binary changes as whole files.
+- `"reference"` explicitly keeps earlier mixed-path versions where the reference starts at the same mode and blob as E and transitions connect. The last reference owner takes the migrated version.
+
+Unassigned or invalid changes and empty slots return to IMPLEMENT before readiness. Repeating the same unresolved issue on the same tree holds. ACCEPT inspects each delivered diff in `final_candidate.series` against its reference and reports misplaced changes through ordinary findings. A correction that changes only ownership still requires fresh readiness, validation and final review on the new tip.
 
 ### Git navigation and candidate knowledge
 

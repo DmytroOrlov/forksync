@@ -47,6 +47,32 @@ package resources and historical runtime pins. Scripted sessions establish
 controller behavior. Native compatibility and real product usefulness need
 separate evidence.
 
+## Functional series
+
+Run the public CLI scenarios with disposable Git, SQLite, scripted native
+sessions and real validation subprocesses. For the two OpenCode object
+cases, point `FORKSYNC_SERIES_OBJECTS` at a local Git object directory
+containing both five-commit histories and `77c811bea6`. The disposable
+repository reads it as an alternate. No product checkout or execution is
+needed. Without it those two cases skip.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+FORKSYNC_SERIES_OBJECTS="$HOME/git/opencode/.git/objects" PYTHONPATH=src:. \
+  .venv/bin/python -m unittest -v tests.directed.test_series
+```
+
+Check raw author headers and full message bytes independently with
+`git cat-file`. Compare each parent and the checkpoint, validation, review
+and delivered tree and tip. Exercise interrupted object creation, lost
+destination CAS acknowledgement, wrong raw metadata, wrong ancestry,
+wrong tree, stale review, same-tree ownership repair and repeat delivery.
+The unrelated Python price library runs its own assertions via the configured
+recipe and archive boundary. The five-commit CLI case uses real reference
+objects against a small synthetic migration. Offline specimens check the
+full historical trees, including the earlier one-commit migration. These
+checks do not qualify live model judgment or product behavior.
+
 ## Related regression tests
 
 Select the suites that cover the behavior you changed. Only the first
@@ -80,7 +106,7 @@ shape or per-test inventory.
 
 | # | Scenario | Decisive assertion |
 |---|---|---|
-| A1 | Happy path, conflicted draft | destination CAS F0→final, parent==E, tree==tested==reviewed; `accepted_state` updated; next init defaults to the new pair |
+| A1 | Happy path, conflicted draft | destination CAS F0→final, first parent==E, tree==tested==reviewed; `accepted_state` updated; next init defaults to the new pair |
 | A2 | Mechanical-only (`skip_implement:true`, clean draft) | readiness review precedes full validation and final ACCEPT. FINDINGS still dispatches IMPLEMENT |
 | A3 | Intermediate-purpose PASS | zero ref movement; gate blocker names purpose |
 | A4 | Stale PASS after repair | old verdict cannot promote new commit |

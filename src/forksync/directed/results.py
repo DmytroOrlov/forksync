@@ -10,6 +10,7 @@ from uuid import uuid4
 from .config import LOCATOR, V6_INSTRUCTIONS, V7_INSTRUCTIONS, V8_INSTRUCTIONS, shape, string, strings
 from .git_evidence import git_evidence
 from .recovery import next_recovery, rejection_history
+from .series import ownership
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json
 from .validation import applicable_references, validation_log
 
@@ -530,7 +531,12 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
             manifest = invocation.get("manifest", {})
             requests = {field: manifest[field + "_requests"] for field in ("observation", "operation")
                         if role == "implement" and manifest.get(field + "_requests")}
-            shape(value, " ".join(schema), " ".join(field + "s" for field in requests))
+            optional = [field + "s" for field in requests]
+            if role == "implement" and manifest.get("reference_series"):
+                optional.append("owners")
+            shape(value, " ".join(schema), " ".join(optional))
+            if "owners" in value and (value["status"] != "ready_for_acceptance" or not isinstance(value["owners"], dict)):
+                raise ValueError("owners requires a ready_for_acceptance path map")
             if value["schema_version"] != schema["schema_version"] or expected != schema["schema_version"]:
                 raise ValueError("result schema version differs")
         try:
@@ -884,6 +890,8 @@ def build_invocation(controller, role, turn_id, binding):
                 "findings": {key: item.copy() for key, item in details["findings"].items()},
                 "knowledge": details.get("candidate_knowledge"), "binding": binding,
                 "review_followup": details.get("review_followup")}
+    if series := config.get("reference_series"):
+        manifest["reference_series"] = series
     if candidate and controller.review_before_validation:
         manifest["readiness_turn_id"] = details.get("readiness_turn_id")
         manifest["validation_retry"] = details.get("validation_retry")
@@ -1099,6 +1107,12 @@ def build_invocation(controller, role, turn_id, binding):
     if notes:
         state["engineering_context"] = [save(f"context-{key}.md", read_evidence(note["receipt"]))
                                         for key, note in notes.items()]
+    if series:
+        state.update(reference_series=series, previous_owners=details.get("series_owners", {}))
+        if not candidate:
+            state["series_issue"] = details.get("series_issue")
+            state["needs_owners"] = {path: hints for path, _, _, automatic, hints in
+                                     ownership(controller.repository, config, state["current_tree"]) if not automatic}
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     if role == "implement":
@@ -1124,6 +1138,29 @@ def build_invocation(controller, role, turn_id, binding):
         "actual exits. A shell exit covers only the surrounding invocation. Never mutate maintained refs "
         "or config. Finish with a result even when blocked.\n"
     )
+    if series:
+        coverage_guidance += (
+            "Inspect reference_series in order (1-based), using git show for each responsibility. "
+            "Keep fixes, tests and docs with their responsible feature. "
+        )
+        if candidate:
+            coverage_guidance += (
+                "Independently compare each final_candidate.series commit to its reference and E. "
+                "Check mixed changes, new files, scope and omissions. Return findings for wrong ownership.\n"
+            )
+        else:
+            coverage_guidance += (
+                "At ready_for_acceptance include owners for the entire resulting delta from E. "
+                "Omit automatic paths unless overriding: sole reference owner or exact mixed blob sequence. "
+                "Resolve needs_owners (values are hints), new files and series_issue. Recheck previous_owners. "
+                'Example: "owners":{"new.txt":2,"mixed.py":[1,2],"adjacent.py":[[1,2]]}. '
+                "Use one slot per path or a list per git diff --no-renames --no-color --no-ext-diff "
+                "--no-textconv -U0 E hunk in file order. A nested list assigns each deleted then added "
+                'line in one hunk. "reference" keeps earlier reference versions on a mixed path with '
+                'matching base and gives the migrated version to its last reference owner. '
+                "Assign binaries as whole files. Explain decisions in summary. "
+                "Never edit Git history or the index.\n"
+            )
     if "f0_qualification" in authority:
         coverage_guidance += (
             "F0 is unmeasured. The operator deferred only the initial full measurement. Unknown or red F0 "

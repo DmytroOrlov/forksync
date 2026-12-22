@@ -69,7 +69,7 @@ scenario vocabulary.
 - **Target Platform**: macOS operator workstation (native macOS OpenCode profile per coordination record); ordinary single checkout, no linked worktrees (`inspect_repository_layout` rejects them).
 - **Project Type**: CLI (`forksync` console entry → additive `directed` subcommands).
 - **Constraints**: One repository lock, ≤1 pending effect; intent before every protected external effect; recovery and normal paths share the promotion gate; preserve real validation exits; no OS-containment claims; no remote publication.
-- **Scale/Scope**: One repo, one batch, one checkout, one endpoint-parent final commit per wanted update, multiple engineering slices as needed. Deferred: moving upstream base in an active batch, automatic routing/endpoint selection, multi-batch autonomy, dashboards, extra reviewers.
+- **Scale/Scope**: One repo, one batch, one checkout, one selected history per wanted update, multiple engineering slices as needed. Deferred: moving upstream base in an active batch, automatic routing/endpoint selection, multi-batch autonomy, dashboards, extra reviewers.
 
 ## Constitution Check
 
@@ -81,7 +81,7 @@ scenario vocabulary.
 | II. Authoritative Owners and Protected Inputs | Operator freezes scope, baseline, target/endpoint, runtime/models, optional caps and policy. Controller owns identity/state/ref CAS; IMPLEMENT owns engineering; ACCEPT owns semantic assessment. Protect `.git/**`, operational inputs, governing Contract/validation authority and applicable frozen root AGENTS.md/Constitution and exact original recipe copies/metadata. Candidate recipe source may evolve within authority; prepare/pin its exact final invocation separately. No unapproved policy reduction. |
 | III. Durable, Attributable Effects | Actual `RepositoryLock` class + `GitRepository._require_lock` concrete-type/identity check; intent-before-effect with observed reconciliation for prompt/checkpoint/shape/validation/promotion/draft/destination effects; lost ack ≠ dispatched-and-lost vs absent ambiguity handled per-kind; interrupt ack never treated as quiescence (`observe_quiescence` required). |
 | IV. Evidence Before Acceptance | Frozen native invocation, exact source and raw evidence, actual exits, positive completion/cleanup. Independent ACCEPT judges all observed failures and material gaps; nonzero PASS requires frozen permission and a bound explicit explanation. No machine-completeness claim. |
-| V. Exact Final Result and Safe Continuation | Promotion = CAS `destination: F0 → final` only after the single gate, with exact before/after identities persisted; one endpoint-parent final commit; accepted pair + knowledge hashes reconciled only on completed effect; cumulative consumption across retries/resets/model replacement; local-only advancement. |
+| V. Exact Final Result and Safe Continuation | Promotion = CAS `destination: F0 → final` only after the single gate, with exact before/after identities persisted; a verified chain rooted at E; accepted pair + knowledge hashes reconciled only on completed effect; cumulative consumption across retries/resets/model replacement; local-only advancement. |
 
 Development gates: tests exercise the actual public directed path incl.
 negative/restart cases; decisive pre-existing assertions retained for reused
@@ -119,6 +119,7 @@ The [directed package](../../src/forksync/directed/) implements the workflow.
 | `git_evidence.py` | Prepare the source and path comparisons provided to engineering and review. |
 | `state.py` | Persist batch and effect records, local settings, evidence references and accepted state. |
 | `controller.py` | Initialize, drive and recover batches, check promotion, reconcile destination changes, retire and report status. |
+| `series.py` | Validate the reference selection, determine ownership, reconstruct commits and verify the delivered chain at each gate. |
 | `gitsteps.py` | Prepare the draft, activate the work branch, checkpoint changes, shape the candidate and return the checkout. |
 | `native.py`, `pty_writer.py` | Start and supervise the private OpenCode server, verify the selected database, session state, process family, PTY helper and shutdown. |
 | `results.py`, `recovery.py` | Build invocations, verify [operation results](contracts/operation-results.md), retain rejection history and determine bounded recovery options. |
@@ -170,8 +171,12 @@ For `run --target`, hold the repository lock from admission through execution. B
    Whole-update readiness goes to shaping; justified continuation (including new attributable evidence) stays in IMPLEMENT without full validation; HOLD
    preserves the checkpoint. Skip the first IMPLEMENT only for an explicitly
    requested clean draft, never after FINDINGS.
-4. Shape one endpoint-parent commit with the adaptation tree and approved
-   knowledge updates. Record exact identities before adopting; retain history.
+4. Shape the approved history from the adaptation tree, including knowledge
+   updates. Use the ordered reference IDs frozen at admission. Partition the
+   E-to-checkpoint delta using exact mode and object transitions. Return gaps
+   to IMPLEMENT. Build in a private index under the shape intent. Verify the
+   full chain, raw metadata and tree before adopting the journaled tip.
+   See [write ordering](data-model.md#invariants).
 5. Pin the candidate recipe and retain original F0 metadata. Dispatch
    independent ACCEPT for `readiness`. Verify the fork delta, witnesses,
    changed procedures and exclusions under frozen authority. Route findings

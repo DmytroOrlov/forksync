@@ -20,6 +20,7 @@ import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -577,6 +578,7 @@ def _invoke(
     max_stdout_bytes: int = MAX_GIT_STDOUT_BYTES,
     input_bytes: bytes | None = None,
     scratch_objects: Path | None = None,
+    index_file: Path | None = None,
 ) -> GitResult:
     if not isinstance(arguments, (list, tuple)) or not arguments:
         _git_security("Git invocation requires explicit non-empty argv", "GIT_ARGUMENT_INVALID")
@@ -594,6 +596,8 @@ def _invoke(
         *argv,
     ]
     environment = _controller_environment(layout)
+    if index_file is not None:
+        environment["GIT_INDEX_FILE"] = str(index_file)
     if scratch_objects is not None:
         environment["GIT_OBJECT_DIRECTORY"] = str(scratch_objects)
     try:
@@ -737,7 +741,25 @@ class GitRepository:
     def commit_details(self, commit: str) -> CommitObservation:
         exact = self.resolve_commit(commit)
         payload = self.run(["cat-file", "commit", exact]).stdout
-        header, separator, _message = payload.partition(b"\n\n")
+        return self._parse_commit(exact, payload)[0]
+
+    def commit_objects(self, commits: Sequence[str]):
+        """Read exact commit objects together, delimiting arbitrary messages by byte length."""
+        ids = [_require_oid(oid, label="commit").encode() for oid in commits]
+        raw = _invoke(self.layout, ["cat-file", "--batch"], input_bytes=b"\n".join(ids) + b"\n")
+        stream = BytesIO(raw.stdout)
+        for oid in ids:
+            fields = stream.readline().split()
+            if len(fields) != 3 or fields[:2] != [oid, b"commit"]:
+                _git_hold(f"missing or invalid commit {oid.decode()}", "GIT_COMMIT_EVIDENCE_INVALID")
+            payload = stream.read(int(fields[2]))
+            if stream.read(1) != b"\n":
+                _git_hold("incomplete Git commit object", "GIT_COMMIT_EVIDENCE_INVALID")
+            yield self._parse_commit(oid.decode(), payload)
+
+    @staticmethod
+    def _parse_commit(exact: str, payload: bytes) -> tuple[CommitObservation, bytes, bytes]:
+        header, separator, message = payload.partition(b"\n\n")
         if not separator:
             _git_hold("Git commit object is malformed", "GIT_COMMIT_EVIDENCE_INVALID")
         tree: str | None = None
@@ -755,7 +777,7 @@ class GitRepository:
             parents=tuple(
                 _require_oid(parent, label="parent commit") for parent in parents
             ),
-        )
+        ), header, message
 
     def object_type(self, object_id: str) -> str:
         exact = _require_oid(object_id, label="object")
@@ -1172,6 +1194,25 @@ class GitRepository:
                 _git_hold(f"unsupported conflict stage mode: {stage.mode}", "GIT_OBJECT_TYPE_UNSUPPORTED")
             if self.object_type(stage.object_id) != expected_type:
                 _git_hold(f"conflict stage object type does not match mode {stage.mode}", "GIT_OBJECT_TYPE_UNSUPPORTED")
+
+    def write_object(self, lock, kind: str, data: bytes) -> str:
+        self._require_lock(lock)
+        result = _invoke(self.layout, ["hash-object", "-w", "-t", kind, "--stdin"], input_bytes=data)
+        return _require_oid(result.stdout.strip().decode("ascii"), label=kind)
+
+    def series_trees(self, lock, endpoint, changes):
+        """Apply exact mode/object entries in a disposable index. Never stage the checkout."""
+        self._require_lock(lock)
+        with tempfile.TemporaryDirectory(dir=self.layout.common_dir / CONTROLLER_DIRECTORY / "tmp") as tmp:
+            index = Path(tmp) / "index"
+            _invoke(self.layout, ["read-tree", endpoint], index_file=index)
+            for entries in changes:
+                # Remove before adding so file/directory replacements work in either direction.
+                data = b"".join(mode + b" " + oid + b"\t" + path + b"\0"
+                                for path, (mode, oid) in sorted(entries.items(), key=lambda item: item[1][0]))
+                _invoke(self.layout, ["update-index", "-z", "--index-info"], input_bytes=data, index_file=index)
+                tree = _invoke(self.layout, ["write-tree"], index_file=index).stdout.strip()
+                yield _require_oid(tree.decode("ascii"), label="series tree")
 
     def create_provisional_commit(
         self, lock: Any, authority: OperationAuthority, result_tree: str

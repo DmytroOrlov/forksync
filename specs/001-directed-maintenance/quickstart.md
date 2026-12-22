@@ -109,6 +109,50 @@ if interrupted. The [status fields](contracts/cli.md#status-payload-minimum-keys
 summarize the baseline and candidate qualifications. Keep the original
 receipts in the journal.
 
+### Select the delivery history
+
+On a first update the default is one net commit. To select a series, add
+`--series` with the full local reference IDs separated by commas in the
+desired order. Each must have one parent. A single ID preserves that
+commit’s message and author. Use the top-level `reference_series` array
+with [explicit configuration](contracts/config.md#schema).
+
+For the next controlled OpenCode trial use a fresh, exclusive, prepared
+clone with this ForkSync build in a separate environment. Verify that the
+active fork tip, base and wanted endpoint still match the approved trial.
+These commands assume the [December series](../../docs/directed-roadmap.md#current-opencode-series)
+and proposed endpoint. A release tag can refer to a different commit.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+f0=6bf8b54212e22a5f171e639f1db08a9dec768323
+u0=9b31adad77abef9b98e00ac0453dd05cc91c4e41
+target=$(git rev-parse --verify 'e143468798^{commit}') &&
+test "$(git rev-parse HEAD)" = "$f0" &&
+test "$(git rev-parse HEAD~5)" = "$u0" &&
+test "$(git merge-base --all HEAD "$target")" = "$u0" &&
+git log --reverse --format=fuller "$u0..$f0" &&
+series=$(git rev-list --reverse "$u0..$f0" | paste -sd, -) &&
+test "$(git rev-list --count "$u0..$f0")" = 5 &&
+forksync directed run --target "$target" --upstream "$u0" \
+  --destination forksync/series-trial --series "$series"
+```
+
+Check the five IDs in order, endpoint, destination, selected executable,
+model, behavioral scope and validation terms before approving. Include
+observer work with the appropriate responsibilities. Keep the final revert
+limited to its original purpose. The five-object selection is specific to
+this fork. Do not select operational checkpoints or use a prior PASS as
+proof of behavior.
+
+ForkSync first migrates the net fork delta. It then uses Git path ownership
+and exact mixed-file transitions, requesting [IMPLEMENT decisions](contracts/operation-results.md#functional-series)
+for gaps. Repeated unresolved ownership or an empty slot can hold the
+update. Inspect `series_issue` and the retained reports. Resume under the
+original approval. Keep the work branch and controller refs intact.
+Independent ACCEPT reviews the reconstructed commits. Any change to the
+delivered history requires fresh qualification, even on an identical tree.
+
 ### When to expect the full run
 
 1. IMPLEMENT continues while engineering work remains. It can checkpoint a useful slice or retain new evidence. No independent review or full profile is due for that slice.
@@ -407,8 +451,12 @@ git show -s --format='%H %T %P' HEAD
 For a completed update, expect `status=accepted`, `operation=done`,
 no blocker or pending effect and a clean checkout on the destination.
 Match HEAD and its tree to `final_candidate` and `validation_qualification`.
-Read the `%H %T %P` output as commit, tree and parent IDs. The only parent
-must be E. Verify `destination_tip` and `accepted_fork` both match HEAD and
+Read the `%H %T %P` output as commit, tree and parent IDs. The first
+delivered commit’s only parent must be E. For a series, compare
+`git log --reverse --format='%H %T %P %s' "$target..HEAD"` (using E as
+`target`) to `final_candidate.series`. Every successor must have just the
+previous commit as parent. The validation parent is HEAD’s immediate
+parent. Verify `destination_tip` and `accepted_fork` both match HEAD and
 `accepted_upstream` matches E. On first delivery the separate source branch stays at F0. A repeat advances the established destination from the previous accepted tip.
 
 Check complete execution, reconciled writers and the actual exit. The
@@ -453,6 +501,9 @@ forksync directed run --target "${target:?}"
 ```
 
 ForkSync selects the accepted batch even if a later experiment was retired.
+The recorded endpoint becomes U0 and the delivered tip becomes F0. The
+previous delivered commits become the next reference series automatically.
+To change that choice, supply a new list or `--series single` for one net commit.
 It reuses the accepted receipt with its real exit and assessment, effective
 model bindings, profile, configuration and limits. It reads the tracked
 knowledge and recipe at the delivered tip. A previously authorized nonzero

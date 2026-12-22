@@ -105,7 +105,7 @@ The following summaries describe the facts bound by each operation. Some identit
 - `checkpoint` binds the prior checkpoint, observed workspace, source turn and work branch.
   Persist exact written tree/commit and expected/intended refs before a
   dependent ref mutation. A dirty workspace is not itself attribution proof.
-- `shape` binds the old checkpoint, branch and parent E. Record the created commit and exact old and new work refs before adoption. For new batches persist the content-addressed `candidate_recipe` metadata reference before adoption. Keep the protected copy under the batch inputs by shaped commit.
+- `shape` binds the old checkpoint, branch and series base E. A disposable index starts at E. The intent creation time fixes the committer timestamp. A retry before recording the new tip can recreate identical unreachable objects without changing the checkout. Persist the complete candidate and explicit ownership choices before retention or work-ref CAS. Recovery verifies the same candidate against the checkpoint tree and frozen series, accepts only the old or intended work tip, and checks the exact clean workspace. For new batches persist the content-addressed `candidate_recipe` metadata reference before adoption. Keep the protected copy under the batch inputs by shaped commit.
 - `validation`: intent `{phase, candidate, recipe_sha256, argv_sha256, candidate_recipe, readiness_turn_id (new batches)}`;
   observed = receipt file refs + real exit.
 - `promotion`: intent `{destination_ref, expected_old=F0, new_value=final_commit, gate_sha256, final_tree}`.
@@ -144,7 +144,7 @@ receipt to a promotion verdict. Resume keeps the order frozen at admission.
 `kind=implement` entry identifies the source turn. Entries retain
 `checkpoint_id`, `batch_id`, `seq`, `commit`, `tree`, `parent` and `retained_ref`.
 Shaping updates `current_checkpoint` and `final_candidate` separately.
-The delivered history contains a single commit with E as its only parent.
+An optional `config.reference_series` pins the ordered Git objects. The draft step retains them under controller refs. For that selection `final_candidate.series` lists delivered IDs oldest first. The first has only E as parent and each later commit only its predecessor. The candidate and validation receipt always name the tip’s actual immediate parent. Without a series the one delivered commit has only E as parent.
 
 ### Validation receipt
 

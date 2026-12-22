@@ -21,6 +21,8 @@ For repeat use in the same repository, select the actual accepted delivery, incl
 
 ## Schema
 
+Optional top-level `reference_series` is a nonempty JSON array of distinct full local single-parent commit IDs in delivery order. Their objects bind responsibilities, author headers and full messages. They may come from an earlier equivalent history. The approved U0/F0 still defines the migration delta. Omit the field for one net commit. Resume requires the original selection. See [target admission](cli.md#target-admission).
+
 This example is a template for `init --config`. Replace placeholders,
 absolute paths, hashes and model bindings with verified values. The
 `qualification` block repeats the exact previous pair and chosen endpoint.

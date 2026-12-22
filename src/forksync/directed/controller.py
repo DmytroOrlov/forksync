@@ -27,6 +27,7 @@ from .recovery import (MODEL_RETRY_DELAYS, MODEL_UNAVAILABLE, next_recovery, pri
                        rejection_history, resume_action)
 from .results import (build_invocation, check_locator, check_retry, focused_command_outcomes, new_observations,
                       native_result, objections, publish_inputs, REVIEW_VERSIONS)
+from .series import verify_delivery
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
                          preparing_validation, receipt_from_observation, reconcile_validation_stop)
@@ -63,7 +64,7 @@ def _lock(checkout):
 
 
 def _config_for_init(path, repository, store, *, target=None, scope=None, approve=False,
-                     destination=None, upstream=None,
+                     destination=None, upstream=None, series=None,
                      mandatory_repair=None, evidence=None, interrupted):
     latest = store.batch()
     if latest and (latest["status"] not in {"accepted", "retired"} or latest["next_operation"] != "done"):
@@ -103,7 +104,7 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
             accepted_config.get("knowledge"), accepted_config.get("validation"))
         if mandatory_repair and str(mandatory_repair).strip():
             effective_scope = _mandatory_repair_text(effective_scope, mandatory_repair)
-        config = DirectedConfig.repeat(repository, store, accepted, latest, full_target, effective_scope)
+        config = DirectedConfig.repeat(repository, store, accepted, latest, full_target, effective_scope, series)
         observation = repository.observe()
         if observation.branch is None or not observation.clean:
             hold("DIRECTED_START_DIRTY",
@@ -152,6 +153,7 @@ def _config_for_init(path, repository, store, *, target=None, scope=None, approv
                      or latest["details"].get("last_validation") or {})
         plan = {
             "kind": "repeat_update",
+            "reference_series": config.data.get("reference_series"),
             "repository": str(repository.checkout),
             "source_branch": "(recorded accepted fork)",
             "baseline": {"U0": config.data["accepted_upstream"], "F0": config.data["accepted_fork"]},
@@ -223,7 +225,7 @@ def _read_context(engineering_context):
 
 def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=None,
                engineering_context=None, interrupted=None,
-               destination=None, upstream=None, mandatory_repair=None, evidence=None,
+               destination=None, upstream=None, series=None, mandatory_repair=None, evidence=None,
                approve=False, recover_measurement=False, measure_f0=False):
     signals = _interrupt_event() if interrupted is None else nullcontext(interrupted)
     with signals as interrupted, _lock(checkout) as lock:
@@ -242,7 +244,7 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                 from .first_run import prepare_first_run
                 config = prepare_first_run(
                     repository, store, lock, target=target, scope=scope,
-                    destination=destination, upstream=upstream,
+                    destination=destination, upstream=upstream, series=series,
                     mandatory_repair=mandatory_repair, approve=approve, evidence=evidence,
                     recover_measurement=recover_measurement, measure_f0=measure_f0,
                     interrupted=interrupted)
@@ -254,7 +256,7 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                 require_measurement_clear_for_mutation(store, repository, recover=recover_measurement)
                 config, previous = _config_for_init(
                     config_path, repository, store, target=target, scope=scope, approve=approve,
-                    destination=destination, upstream=upstream,
+                    destination=destination, upstream=upstream, series=series,
                     mandatory_repair=mandatory_repair, evidence=evidence, interrupted=interrupted)
             values = config.data
             fork, upstream = values["accepted_fork"], values["accepted_upstream"]
@@ -660,6 +662,8 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                 last_validation=validation, consumption=details["consumption"],
                 blocker=details.get("blocker"), next_action=(details.get("blocker") or {}).get("next_action", operation),
                 detail=(details.get("blocker") or {}).get("message", operation), owner=owner)
+    if config.get("reference_series"):
+        result.update(reference_series=config["reference_series"], series_issue=details.get("series_issue"))
     result.update(rejections=list(rejection_history(details)), stops=details.get("stops", []),
                   continuation_requests=details.get("continuation_requests", 0),
                   runtime_sha256=config["runtime"]["executable"]["sha256"],
@@ -2021,7 +2025,7 @@ class Controller:
         if (intent["before"] != snapshot
                 or intent["terminal_workspace"] != dict(snapshot, worktree_matches_index=False)):
             return
-        self.check_commit(candidate)
+        verify_delivery(self.repository, self.config, candidate)
         check_locator(self.repository, turn["visible"])
         for key in ("prompt", "report", "export", "observation", "focused_commands"):
             read_evidence(turn[key])
@@ -2265,7 +2269,8 @@ class Controller:
             if role == "implement":
                 if result["status"] == "ready_for_acceptance":
                     candidate = self.details.get("final_candidate")
-                    if not preserve_delta and candidate and anchor["tree"] == candidate["tree"]:
+                    reassign = ("owners" in result and result["owners"] != self.details.get("series_owners", {}))
+                    if not preserve_delta and not reassign and candidate and anchor["tree"] == candidate["tree"]:
                         if anchor != candidate:
                             hold("DIRECTED_NO_PROGRESS", "repair returned to the rejected tree")
                         if self.details.get("last_validation") and not self.details["last_validation"]["execution_complete"]:
@@ -2380,9 +2385,7 @@ class Controller:
         original = self.authority["recipe"]
         if not self.recipe_evolution:
             return original
-        if candidate["parent"] != self.config["endpoint"]:
-            hold("DIRECTED_PARENT_MISMATCH", "candidate must have the exact endpoint as parent")
-        self.check_commit(candidate)
+        verify_delivery(self.repository, self.config, candidate)
         commit = candidate["commit"]
         batch_id = self.batch["batch_id"]
         directory = self.store.root / "inputs" / batch_id / commit
@@ -2762,9 +2765,7 @@ class Controller:
         if (observed["assistant_text"].encode() != read_evidence(review["report"])
                 or native_result(observed, review, set(self.details["findings"])) != (result, review.get("decision"))):
             hold("DIRECTED_REVIEW_STALE", "native result differs from the recorded verdict")
-        if candidate["parent"] != self.config["endpoint"]:
-            hold("DIRECTED_PARENT_MISMATCH", "final candidate must have the exact endpoint as sole parent")
-        self.check_commit(candidate)
+        verify_delivery(self.repository, self.config, candidate)
         knowledge = self.candidate_knowledge(candidate["commit"])
         if knowledge != manifest["knowledge"]:
             hold("DIRECTED_KNOWLEDGE_STALE", "final knowledge did not receive exact-tree review")
@@ -2873,8 +2874,8 @@ class Controller:
                 or intent["gate_sha256"] != identity(gate) or intent["destination_ref"] != ref(self.config["destination_branch"])
                 or intent["expected_old"] != self.details["destination_expected"]):
             hold("DIRECTED_PROMOTION_UNRESOLVED", "observed destination does not identify the recorded CAS")
-        self.check_commit(candidate)
-        accepted = dict(project_id=self.batch["project_id"], accepted_upstream=candidate["parent"], accepted_fork=tip,
+        verify_delivery(self.repository, self.config, candidate)
+        accepted = dict(project_id=self.batch["project_id"], accepted_upstream=self.config["endpoint"], accepted_fork=tip,
                         batch_id=self.batch["batch_id"], knowledge=gate["knowledge"], updated_at=time.time())
         for key in gate["closed"]:
             self.details["findings"][key].update(status="closed", closed_by_accept_turn_id=gate["review"])
