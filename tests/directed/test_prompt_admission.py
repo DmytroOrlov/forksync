@@ -242,3 +242,59 @@ class PromptAdmission(unittest.TestCase):
             self.assertEqual(f.destination(), f.f0)
             self.accepted(f, *f.command("resume"))
             self.assertEqual(requested, [f.native.calls[0]["id"]])
+
+    def test_terminal_wait_does_not_forget_a_peer_job(self):
+        with DirectedFixture(conflict=False) as f:
+            self.start(f)
+            samples = []
+            allowances = []
+
+            def active(**kwargs):
+                if f.native.calls and not samples:
+                    samples.append("together")
+                    return {**PEER, f.native.calls[0]["sessionID"]: {"type": "running"}}
+                return {}
+
+            def jobs(sid, **kwargs):
+                if sid in PEER:
+                    allowances.append(kwargs["deadline_seconds"])
+                    return [{"status": "running"}]
+                return []
+
+            with patch.object(f.native, "active_sessions", active), patch.object(f.native, "running_jobs", jobs):
+                code, held = f.command("run")
+            self.assertEqual(code, 3)
+            # A peer must not renew the owned turn’s wait window. The
+            # subsequent release inventory has its own allowance.
+            self.assertLess(min(allowances), 0.6)
+            self.assertEqual(held["blocker"]["release"]["work"], "still running")
+            self.assertEqual(held["consumption"]["validation_runs"], 0)
+            self.assertEqual(len(f.native.calls), 1)
+            self.assertTrue(pending(f)["sent"])
+            self.assertEqual(f.destination(), f.f0)
+            self.assertNotIn("ses_other", f.batch()["details"]["session_history"])
+            self.assertEqual(f.native.interrupts, 0)
+            self.accepted(f, *f.command("resume"))
+
+    def test_an_idle_first_session_may_already_contain_unowned_work(self):
+        with DirectedFixture(conflict=False) as f:
+            self.start(f)
+
+            def active(**kwargs):
+                intent = pending(f)
+                if intent and not intent["sent"]:
+                    sid = intent["prompt"]["session_id"]
+                    if not f.native.history[sid]:
+                        f.native.history[sid].append(dict(id="msg_other", type="user", text="other work"))
+                        return {sid: {"type": "running"}}
+                return {}
+
+            with patch.object(f.native, "active_sessions", active):
+                for command in ("run", "resume"):
+                    code, held = f.command(command)
+                    self.assertEqual(code, 3)
+                    self.assertEqual(held["blocker"]["code"], "AUTH_ATTRIBUTION_AMBIGUOUS")
+                    self.assertFalse(pending(f)["sent"])
+                    self.assertFalse(f.native.calls)
+                    self.assertEqual(held["consumption"]["turns"], 1)
+                    self.assertEqual(f.destination(), f.f0)

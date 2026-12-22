@@ -50,7 +50,7 @@ The controller reads these fields from the decoded `details_json`.
 | `initial_branch`, `initial_destination`, `destination_expected`, `work_branch` | Starting branch, original destination tip if present, F0 expected for promotion and engineering branch |
 | `draft`, `current_checkpoint`, `final_candidate` | Initial integration, current recoverable work and exact shaped candidate when available |
 | `runtime`, `sessions`, `session_history` | Private generation, verified launch evidence and distinct role sessions |
-| `admission_activity` (optional) | Private map of sessions observed active before dispatch. First sighting includes time, operation and pending effect ID when available. It confers no session ownership. |
+| `admission_activity` (optional) | Private map of sessions observed active during admission, terminal observation or release. First sighting includes time, operation and pending effect ID when available. It confers no session ownership. |
 | `turns`, `checkpoints`, `findings`, `pending_knowledge` | Attributed decisions, retained commits, review issues and proposals |
 | `last_validation`, `validation_ref`, `final_review` | Applicable execution evidence and review when available |
 | `consumption`, `amendments`, `blocker` | Cumulative turns, validation runs and active seconds, authorized changes and current HOLD |
@@ -77,6 +77,10 @@ The following summaries describe the facts bound by each operation. Some identit
   Persist `sent=false` with the reservation. Before sending, record activity
   from the private service before an internal wait can hide a peer. Check
   observed sessions and their descendant jobs again even after restart.
+  Retain peers first seen while settling the response before another read
+  can hide them. A peer gets no cancellation authority or open-ended wait.
+  Before the first POST to a role session require empty message history.
+  On reuse check the recorded dispatch boundaries.
   Repeat the read-only checks within one wait window bounded by quiescence,
   active time and the applicable turn deadline. Recheck prior decisions,
   session binding, workspace and Git identity. Record the affirmative

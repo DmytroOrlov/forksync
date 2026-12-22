@@ -1042,6 +1042,18 @@ class Controller:
                 return
         children.append(child)
 
+    def remember_activity(self, sessions):
+        # Activity can first appear while settling a sent turn. Persist it
+        # before another read can go idle. Only session_history grants ownership.
+        activity = self.details.setdefault("admission_activity", {})
+        new = set(sessions).difference(activity)
+        if new:
+            pending = self.store.pending()
+            for sid in new:
+                activity[sid] = dict(at=time.time(), operation=self.batch["next_operation"],
+                                     effect_id=pending["effect_id"] if pending else None)
+            self.store.save(self.batch)
+
     def require_quiet(self, *, wait_for_writers=False, writer_deadline=None, releasing=False, wait_for_stop=False,
                       until=None):
         native.verify_profile(self.config)
@@ -1108,25 +1120,28 @@ class Controller:
                         delay = min(delay, remaining - 0.025)
                     self.progress(exc.message, periodic=waiting_for_children, permanent=not waiting_for_children)
                     waiting_for_children = True
-                except native.ObservedWriter:
-                    if wait_for_stop:
-                        # A cancellation acknowledgement is not an exit. Keep
-                        # the lock while draining the same owned work, even
-                        # after Ctrl+C, within one bounded stop inventory.
+                except native.ObservedWriter as exc:
+                    peer = False
+                    if isinstance(exc, native.ActiveSessions):
+                        self.remember_activity(exc.sessions)
+                        peer = any(sid not in self.details["session_history"] for sid in exc.sessions)
+                    if not wait_for_stop and (not wait_for_writers or releasing or self.interrupted()
+                                              or writer_wait_remaining() <= 0):
+                        raise
+                    # A stop acknowledgement cannot clear a job. A peer cannot
+                    # claim the admitted turn's unbounded owned-work allowance.
+                    if wait_for_stop or peer:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0.05:
                             raise
                         delay = min(0.5, remaining - 0.025)
-                        self.progress("Stopping | waiting for owned jobs to exit", periodic=True)
+                        self.progress("Stopping | waiting for owned jobs to exit" if wait_for_stop else
+                                      "Waiting for private session activity to clear", periodic=True)
                     else:
-                        if not wait_for_writers or releasing or self.interrupted() or writer_wait_remaining() <= 0:
-                            raise
-                        # A fresh positive observation starts a new bounded
-                        # inventory, not a new prompt or resource budget.
                         fresh_inventory = True
                         self.progress("Waiting for owned writers | native activity observed", periodic=True)
                         delay = 0.5
-                if fresh_inventory:
+                if wait_for_writers:
                     delay = min(delay, max(0, writer_wait_remaining()))
                 time.sleep(delay)
                 if fresh_inventory:
@@ -1593,9 +1608,12 @@ class Controller:
             hold("DIRECTED_REVIEW_STALE", "missing the original completed prompt effect")
         return effect
 
-    @staticmethod
-    def verify_admission(effect, observed):
-        native.require_admission(effect["intent"].get("admission"))
+    def verify_admission(self, effect, observed):
+        value = effect["intent"].get("admission")
+        active = value.get("active_sessions") if isinstance(value, dict) else None
+        if active and isinstance(active, list):
+            self.remember_activity(sid for sid in active if isinstance(sid, str))
+        native.require_admission(value)
         dispatch = unique_json(read_evidence(observed)).get("admission")
         native.require_admission(dispatch.get("admission_quiescence") if isinstance(dispatch, dict) else None)
 
@@ -1646,18 +1664,18 @@ class Controller:
                 rules = native.permissions(self.runtime, intent["invocation"]["role"], self.protected_paths)
                 session = native.verify_session(self.client, session_id, binding, self.repository.checkout, rules,
                                                 deadline_seconds=self.read_seconds(until))
+                # Reused sessions were checked against their recorded boundaries
+                # above. The only valid history before our first POST is empty.
+                if (not any(turn["session_id"] == session_id for turn in self.details["turns"])
+                        and self.client.messages(session_id, latest_page=True, deadline_seconds=self.read_seconds(until))):
+                    hold("AUTH_ATTRIBUTION_AMBIGUOUS", "unexpected messages before the first prompt in the role session")
                 quiet = observe_quiescence(self.client, session_id, deadline_seconds=until - time.monotonic(),
                                           on_active=native.block_active)
                 native.require_admission(quiet.as_dict())
                 self.read_seconds(until)
                 return session, quiet
             except native.ActiveSessions as exc:
-                activity = self.details.setdefault("admission_activity", {})
-                if any(peer not in activity for peer in exc.sessions):
-                    for peer in exc.sessions:
-                        activity.setdefault(peer, dict(at=time.time(), operation=self.batch["next_operation"],
-                                                       effect_id=pending["effect_id"] if pending else None))
-                    self.store.save(self.batch)
+                self.remember_activity(exc.sessions)
                 left = until - time.monotonic()
                 if left <= 0.025 or self.interrupted():
                     raise
@@ -1790,6 +1808,7 @@ class Controller:
         observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
                                              self.runtime, self.interrupted, stop_turn,
                                              read_only=read_only, verify_full_export_afterward=True,
+                                             on_active=self.remember_activity,
                                              on_source=lambda source, text: self.record_interval(pending, source, text),
                                              on_history=lambda page: self.record_fragment(page, prompt.session_id),
                                              on_wait=lambda: self.waiting(pending["intent"], client))
@@ -2682,9 +2701,8 @@ class Controller:
                 or any(turn["session_id"] == review["session_id"] and turn["role"] == "implement"
                        for turn in self.details["turns"])):
             hold("DIRECTED_REVIEW_INDEPENDENCE", "review is not the exact latest independent ACCEPT turn")
-        effect = self.store.effect(review["effect_id"])
-        if (effect is None or effect["kind"] != "prompt" or effect["status"] != "completed"
-                or effect["batch_id"] != self.batch["batch_id"] or effect["intent"]["prompt"] != {
+        effect = self.completed_prompt(review)
+        if (effect["intent"]["prompt"] != {
                     key: review[key] for key in ("session_id", "prompt_message_id", "attempt_id", "request_hash")}
                 or any(review[key] != value for key, value in effect["intent"]["invocation"].items())
                 or effect["intent"].get("interrupted") or effect["intent"].get("continuation")
@@ -2923,6 +2941,8 @@ class Controller:
             outcome["work"] = "stopped"
         except (ForksyncError, OSError, KeyError, TypeError, ValueError) as exc:
             outcome["reason"] = getattr(exc, "code", type(exc).__name__)
+            if isinstance(exc, native.ActiveSessions):
+                self.remember_activity(exc.sessions)
             if isinstance(exc, native.ObservedWriter):
                 outcome.update(work="still running", runtime="active")
             elif outcome["reason"] == "AUTH_QUIESCENCE_TIMEOUT" and self.client:
@@ -3059,6 +3079,8 @@ class Controller:
                     self.details["blocker"] = None
                     self.store.save(self.batch)
         except (ForksyncError, OSError, ValueError, SyntaxError) as exc:
+            if isinstance(exc, native.ActiveSessions):
+                self.remember_activity(exc.sessions)
             blocker = (exc.as_dict() if isinstance(exc, ForksyncError)
                        else {"code": "DIRECTED_IO_ERROR", "message": str(exc)})
             pending = self.store.pending()

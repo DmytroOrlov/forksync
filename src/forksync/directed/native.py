@@ -228,12 +228,17 @@ def require_admission(value):
 
 def ensure_quiet(client, sessions, seconds, *, peers=(), admitting=False):
     deadline = time.monotonic() + seconds
+
+    def check_active(ids):
+        # Never let a wait for the target session discard a simultaneous peer.
+        if admitting or any(sid != session for sid in ids):
+            raise ActiveSessions(ids)
+
     for session in set(sessions):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before session observation")
-        state = observe_quiescence(client, session, deadline_seconds=remaining,
-                                   on_active=block_active if admitting else None)
+        observe_quiescence(client, session, deadline_seconds=remaining, on_active=check_active)
         remaining = min(client.deadline_seconds, deadline - time.monotonic())
         if remaining <= 0:
             hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before the running jobs query")
@@ -241,8 +246,6 @@ def ensure_quiet(client, sessions, seconds, *, peers=(), admitting=False):
             if admitting:
                 raise ActiveSessions([session])
             raise ObservedWriter("the owned session or a descendant has running jobs")
-        if state.active_sessions:
-            raise ActiveSessions(state.active_sessions)
     # Observed peers are never added to the owned sessions or interrupted.
     # Disappearing from /active alone cannot exclude surviving background jobs.
     for peer in set(peers).difference(sessions):
@@ -458,7 +461,7 @@ def interrupt_prompt(controller, effect, *, reconcile=False):
 
 def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, on_interrupt=None, *,
                      read_only=False, on_wait=None, verify_full_export_afterward=False, on_source=None,
-                     on_history=None):
+                     on_history=None, on_active=None):
     bounds = runtime["limits"]
     quiescence_seconds = bounds["quiescence_seconds"]
     message_bounds = {"max_pages": bounds["max_message_pages"], "max_entries": bounds["max_message_entries"]}
@@ -486,7 +489,7 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
             return observe_turn(client, dispatch=dispatch, expected_identity=execution_identity(binding),
                                 wait_seconds=chunk, message_bounds=message_bounds, strict_wait=True,
                                 verify_full_export_afterward=verify_full_export_afterward, on_source=on_source,
-                                on_history=on_history)
+                                on_history=on_history, on_active=on_active)
         except Hold as exc:
             if exc.code in {"RUNTIME_HTTP_FAILED", "RUNTIME_HTTP_DEADLINE"}:
                 # An admitted turn may survive a short native transport outage.
@@ -519,7 +522,7 @@ def observe_directed(client, dispatch, binding, deadline, runtime, interrupted, 
                             wait_seconds=min(quiescence_seconds, bounds["request_seconds"]),
                             message_bounds=message_bounds, read_only=True,
                             verify_full_export_afterward=verify_full_export_afterward, on_source=on_source,
-                            on_history=on_history)
+                            on_history=on_history, on_active=on_active)
     except Hold as exc:
         if exc.code not in {"AUTH_CURRENT_TURN_MISSING", "AUTH_TERMINAL_NOT_OBSERVED",
                             "AUTH_TERMINAL_TIMEOUT", "AUTH_QUIESCENCE_TIMEOUT"}:

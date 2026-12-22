@@ -1064,6 +1064,7 @@ def observe_turn(
     verify_full_export_afterward: bool = False,
     on_source=None,
     on_history=None,
+    on_active=None,
 ) -> TurnObservation:
     """Observe the terminal turn belonging to one already-dispatched prompt.
 
@@ -1152,6 +1153,7 @@ def observe_turn(
         client,
         dispatch.session_id,
         deadline_seconds=remaining,
+        on_active=on_active,
     )
     return TurnObservation(
         session_id=dispatch.session_id,

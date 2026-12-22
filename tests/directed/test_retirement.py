@@ -164,6 +164,16 @@ class DirectedRetirementTests(unittest.TestCase):
             pending = snapshot(f)["effects"][-1]
             self.assertEqual(pending[3:5], ("retire", "pending"))
             f.native.active = {}
+            # Preserve the new observation without changing the prior history
+            # or treating the peer as a batch session on retirement retries.
+            activity = f.batch()["details"]["admission_activity"]
+            self.assertEqual(set(activity), {"other"})
+            self.assertEqual(activity["other"]["effect_id"], pending[1])
+            self.assertEqual(activity["other"]["operation"], batch["next_operation"])
+            with patch.object(f.native, "running_jobs", lambda sid, **kw: [{}] if sid == "other" else []):
+                self.assertEqual(retire(f, batch)[0], 3)
+                self.assertFalse((root / "stop.json").exists())
+                self.assertEqual(snapshot(f)["effects"][-1], pending)
             self.assertEqual(f.command("init")[0], 3)
             self.assertEqual(retire(f, batch, "different")[0], 3)
             with patch("forksync.directed.controller.DirectedConfig.load") as load:
@@ -208,7 +218,7 @@ class DirectedRetirementTests(unittest.TestCase):
             self.assertEqual(len(f.native_processes), 2)
             self.assertTrue(all(child.poll() == 0 for child in f.native_processes.values()))
             self.assertEqual(f.batch()["details"], dict({k: v for k, v in details.items() if k != "blocker"},
-                                                       retirement_reason="Replace experiment"))
+                                                       admission_activity=activity, retirement_reason="Replace experiment"))
 
     def test_terminal_replay_and_pair_binding_before_successor(self):
         with DirectedFixture() as f:

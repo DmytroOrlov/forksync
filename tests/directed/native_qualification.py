@@ -76,6 +76,70 @@ def isolated(f, responder, *, supervised=False):
 
 
 class NativeQualification(unittest.TestCase):
+    def test_activity_at_each_final_inventory(self):
+        """Schedule real peer prompts on the private service. Never replace an inventory."""
+        from tests.directed.test_prompt_admission import pending
+
+        with DirectedFixture(conflict=False, real_native=True) as f:
+            waiting = threading.Event()
+            release = threading.Event()
+            other = f.root / "other"
+            other.mkdir()
+            reservations = {}
+            posts = []
+            observe = controller.observe_quiescence
+            submit = native.submit
+
+            def responder(request):
+                if "peer-work-marker" in json.dumps(request):
+                    waiting.set()
+                    release.wait(10)
+                    return ProviderReply("Done")
+                state = json.loads((f.repository.path / LOCATOR).read_text())
+                if state["role"] == "implement":
+                    return ProviderReply(fenced(implement(state)[0]))
+                return ProviderReply(fenced(readiness(state) if state["review_purpose"] == "readiness"
+                                            else review(state)))
+
+            def final_read(client, sid, **kwargs):
+                intent = pending(f)
+                self.assertFalse(intent["sent"])
+                mid = intent["prompt"]["prompt_message_id"]
+                if mid in reservations:
+                    return observe(client, sid, **kwargs)
+                peer = "ses_" + uuid4().hex
+                reservations[mid] = peer
+                runtime = f.config["runtime"]
+                native.create_directed_session(client, peer, runtime["implement"], other,
+                                               native.permissions(runtime, "implement", []))
+                waiting.clear()
+                release.clear()
+                try:
+                    client.prompt(peer, text="peer-work-marker", message_id="msg_" + uuid4().hex)
+                    self.assertTrue(waiting.wait(5))
+                    return observe(client, sid, **kwargs)
+                finally:
+                    release.set()
+
+            def send(client, prompt, *args):
+                self.assertTrue(pending(f)["sent"])
+                posts.append(prompt.prompt_message_id)
+                return submit(client, prompt, *args)
+
+            with isolated(f, responder, supervised=True) as (_, api):
+                f.write_config()
+                self.assertEqual(f.command("init")[0], 1)
+                with patch.object(controller, "observe_quiescence", final_read), patch.object(native, "submit", send):
+                    code, result = f.command("run")
+                self.assertEqual(code, 0, result.get("blocker"))
+                details = f.batch()["details"]
+                self.assertEqual(posts, list(reservations))
+                self.assertEqual((len(posts), len(api.requests)), (3, 6))
+                self.assertTrue(set(reservations.values()) <= details["admission_activity"].keys())
+                self.assertTrue(set(reservations.values()).isdisjoint(details["session_history"]))
+                self.assertEqual(result["consumption"]["validation_runs"], 1)
+                self.assertEqual(f.destination(), result["last_validation"]["candidate_commit"])
+
     def test_runtime_operation(self):
         """Actual shell tool, identical output from two commands, bounded correction."""
         from tests.directed.test_findings_loop import FINDING
@@ -362,6 +426,13 @@ class NativeQualification(unittest.TestCase):
                     self.assertEqual(events[-2][0], "tool-calls")
                 if case == "length":
                     self.assertIn("synthetic", events)
+                if case in ("tool", "disconnect") and "synthetic" in events:
+                    # Native empty-response recovery can continue twice inside
+                    # the same POST. Require evidence for both extra requests.
+                    self.assertEqual(events[-6:], [("stop", None, []), "synthetic"] * 2 + [("stop", None, []), "idle"])
+                    self.assertEqual(events.count("user"), 2)  # readiness and final in ACCEPT
+                    self.assertEqual(len(api.requests), 6)
+                    return
                 self.assertEqual(len(api.requests), 5 if case.startswith("background") else
                                  3 if shutdown_loss or case in ("bare-final", "bare-implement", "anomalous") else 4)
 
