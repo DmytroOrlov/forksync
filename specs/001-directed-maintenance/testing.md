@@ -96,6 +96,74 @@ shape or per-test inventory.
 
 **Local verification against d9833bf plus Part 1.** Python 3.15.3 discovery ran 314 directed cases in isolated groups of up to four, with nine processes. The first pass had 307 passes, two documented skips and five failures. Two red-assessment corrections exposed a missing `findings` key in report-only follow-up. Preserve linked evidence across correction and handle absent finding IDs. Three timing-sensitive cases passed serially without changed deadlines (F0 recovery, terminal idle stop and readiness transport retry). The serial check passed all eight cases including both corrected assessments, both additional witness cases and the original repair control. Combined coverage was 314 passes and two skips across 316 distinct directed cases. The three shared modules outside directed discovery passed 36/36.
 
+### Runtime citation regression
+
+The [CLI regression](../../tests/directed/test_review_evidence.py) starts
+each case with `DirectedFixture(conflict=False, skip=True)`. The first
+review raises the same runtime finding, IMPLEMENT repairs `feature.txt`,
+readiness claims closure and final review confirms it if reached.
+The command results are scripted. The controller, validation child,
+journal, Git repository and destination check are real.
+
+The original five cases ran before the production edits on
+`76e6f0f9ce4d065b2152d60fa4da8b6dc3811c9b`. Numbers count candidate
+validations. Every HOLD below is exit 3 with `DIRECTED_VETO_OPEN` and
+the destination still at F0. ACCEPT is exit 0 with the destination
+advanced to the validated commit.
+
+| Readiness and final evidence | Baseline v6 | New v7 |
+|---|---|---|
+| Current, no command | HOLD 0 | HOLD 0 |
+| Current, failed probe | HOLD 0 | HOLD 0 |
+| Current, successful compile reporting `Build complete` | ACCEPT 1 | HOLD 0 |
+| Current, successful probe reporting both controls, expected output unspecified | ACCEPT 1 | HOLD 0 |
+| Scheduled unit coverage, then `validation` and “The unit lane passed.” without the observation | ACCEPT 1 | HOLD 1 |
+| Same successful probe, expected result supplied by the addressing IMPLEMENT turn | — | ACCEPT 1 |
+
+Baseline F0 was `16d962a282ad`. The promoted tips in rows 3–5 were
+`ca3c5312d90f`, `4b7b4ba62fed` and `3c619ba595bb`. The two successful
+commands in rows 3 and 4 have identical mechanical qualifications.
+ForkSync cannot infer the distinguishing effects from the original prose.
+Row 6 supplies the missing expectation without another turn. A closing
+reviewer quoting the build message on its own still gets HOLD.
+
+Also exercise original controls that cannot be replaced during repair,
+one missing control, an observed child failure under shell success,
+interruption, a different working directory, an editing turn, evidence
+for an earlier candidate, and missing evidence across successive handoffs.
+Check the exact unit log, a different command ID, a negative test status
+under exit zero, combined lane and focused results, unchanged receipt
+reuse, fresh validation after an edit, lost acknowledgement and replay
+with altered evidence before an unperformed CAS. Source findings
+retain a candidate-only route. The
+[producer limitations](research.md#runtime-observation-ownership-2026-12-22)
+apply to these results.
+
+**Implementation cost against `76e6f0f9`.** Counting physical lines in
+`src/forksync/directed/*.py`, including comments and blanks, gives
+9,595 → 9,775. Function definitions, including nested functions, went
+from 335 to 339. The increase is in result processing (+159 lines),
+native log access (+16) and version selection (+5). The controller
+remains at 3,019 lines. Combined instruction bytes went from 15,418
+to 17,262. The existing dispatch and decision carry additional evidence
+fields. There is no new database table, controller state, effect or
+mandatory model turn.
+
+**Local verification on macOS, Python 3.15.3.** Ran the full directed
+discovery in groups with isolated test processes, up to nine workers
+for the 308 cases outside the review evidence module. That group had
+304 passes, two skips and two init failures during instruction updates.
+The recipe-source and promotion-reconciliation failures passed serially
+with the final instruction bytes. A separate pair of review regressions
+exposed stale handoff selection during development. Both passed after
+scoping the evidence by finding, candidate and receipt. Including the
+19 review evidence cases, combined coverage was **325 passes and two
+skips across 327 distinct tests**. The live native probe was disabled.
+The historical indistinguishable concurrent-writer case remains skipped
+under exclusive checkout ownership. The three shared modules above
+passed 36/36, validation archive checks 10/10 and journal recovery 1/1.
+No live provider, project migration or OpenCode modification was involved.
+
 ### Scenario addendum
 
 For A1, A11 and A12, a second disposable batch starts from the

@@ -26,7 +26,7 @@ from .progress import Progress, recipe_notice
 from .recovery import (MODEL_RETRY_DELAYS, MODEL_UNAVAILABLE, next_recovery, prior_rejection, rejection,
                        rejection_history, resume_action)
 from .results import (build_invocation, check_locator, check_retry, focused_command_outcomes, new_observations,
-                      native_result, objections, publish_inputs, REVIEW_VERSION)
+                      native_result, objections, publish_inputs, REVIEW_VERSIONS)
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
                          preparing_validation, receipt_from_observation, reconcile_validation_stop)
@@ -2188,7 +2188,7 @@ class Controller:
                 elif verdict == "pass" and invocation["purpose"] == "readiness":
                     if not blocking_ids <= set(result["resolved_finding_ids"]):
                         hold("DIRECTED_FINDINGS_OPEN", "readiness review omitted explicit finding closure")
-                    if (invocation.get("result_schema_version") == REVIEW_VERSION or self.details.get("validation_retry")) and not (
+                    if (invocation.get("result_schema_version") in REVIEW_VERSIONS or self.details.get("validation_retry")) and not (
                             result["validation_assessment"] or "").strip():
                         hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING", "explain the decisive evidence before validation")
                     check_retry(result, self.details.get("validation_retry"))
@@ -2681,7 +2681,7 @@ class Controller:
         if checked_tip(self.repository, self.config["destination_branch"]) != self.details["destination_expected"]:
             hold("DIRECTED_DESTINATION_MOVED", "the destination CAS expected tip changed")
         receipt = self.verified_validation(workspace)
-        if (receipt["exit_code"] == 0 and review.get("result_schema_version") == REVIEW_VERSION
+        if (receipt["exit_code"] == 0 and review.get("result_schema_version") in REVIEW_VERSIONS
                 and not (result["validation_assessment"] or "").strip()):
             hold("DIRECTED_VALIDATION_ASSESSMENT_MISSING", "final PASS requires an evidence-linked assessment")
         if receipt["exit_code"] != 0:

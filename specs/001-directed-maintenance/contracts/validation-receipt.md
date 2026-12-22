@@ -28,6 +28,27 @@ writers are positively reconciled. A conclusively stopped incomplete run may
 close the effect but cannot authorize promotion. Preserve lost exits, timeout,
 interrupt and failed runs; no retry that replaces the original evidence.
 
+### Runtime evidence for a blocking finding
+
+The full receipt qualifies the exact invocation. For [ACCEPT v7](operation-results.md#runtime-citations-with-accept-v7)
+a claim about a particular runtime observation needs its own citation.
+With expected result lines frozen before review, the reviewer can cite
+one or more named commands in that receipt. ForkSync opens the protected archive
+by digest, looks up the exact command ID and checks exit zero, positive
+`ok` and `test_ok`, no interruption and exact line membership in its
+verified log. The ordinary receipt checks already establish the command's
+source, timeout, log hash and cleanup. A lane can supply part of the proof
+when focused checks supply the other required observations. Whole receipt
+success, a reference ZIP or a different command's log cannot fill a gap.
+
+No test grammar, coverage inference or new native report is involved.
+Only the project can establish that a line comes from an executed
+assertion on the intended product path. If no stable result was known at
+origin, IMPLEMENT can identify it when addressing the finding or run the
+focused checks and supply the actual lines in the evidence-only loop.
+Keep the receipt on unchanged premises and recheck it before reuse.
+This does not change red policy or authorize another launch.
+
 ### Launch and write order
 
 Before creating the child, require [verified shutdown](../data-model.md#closing-the-private-generation)

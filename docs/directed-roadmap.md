@@ -115,7 +115,19 @@ The [navigation fixture](../tests/directed/test_git_evidence.py) builds real Git
 
 Omissions are relative to the union of changed and mapped paths. Directory rows are separate. Original omissions here are computed from unique files, since the old sections counted duplicates. The first 32 KiB now includes the native child even at E = C for that path, moved checks and guidance. Search stays unchanged. File hints cannot prove compiled ownership. The historical 58,120 bytes and the earlier 54 KB estimate above remain separate observations.
 
-[Default v6 roles](../specs/001-directed-maintenance/contracts/operation-results.md#evidence-linked-pass-with-accept-v6) use the existing review loop and resolutions. IMPLEMENT edits tracked candidate knowledge. ACCEPT checks dispositions, original findings and actual evidence. Only the reviewed tree travels through local delivery. [Scripted controller cases](../tests/directed/test_review_evidence.py) exercise fresh clone inheritance, late edits, unchanged follow-up and evidence limits. No new role, mandatory turn or full run.
+The [Part 1 v6 roles](../specs/001-directed-maintenance/contracts/operation-results.md#evidence-linked-pass-with-accept-v6) used the existing review loop and resolutions. IMPLEMENT edits tracked candidate knowledge. ACCEPT checks dispositions, original findings and actual evidence. Only the reviewed tree travels through local delivery. [Scripted controller cases](../tests/directed/test_review_evidence.py) exercise fresh clone inheritance, late edits, unchanged follow-up and evidence limits.
+
+### Runtime evidence follow-up
+
+On `76e6f0f9` both a successful unrelated build and a green profile without
+the requested observation advanced the fixture destination. [ACCEPT v7](../specs/001-directed-maintenance/contracts/operation-results.md#runtime-citations-with-accept-v7)
+requires specific observed output. The original reviewer can pin controls.
+When the finding lacks them, IMPLEMENT can propose them before independent
+review. Scheduling leaves the question open. A
+reviewer can obtain missing observations in the same turn or use the
+existing evidence-only loop. No extra role, mandatory turn or full run.
+See the [before and after cases](../specs/001-directed-maintenance/testing.md#runtime-citation-regression)
+and the [producer boundary](../specs/001-directed-maintenance/research.md#runtime-observation-ownership-2026-12-22).
 
 **Next wanted update.** Measure first-read coverage, owner discovery before repair, formatting corrections, missed controls, evidence quality and operator effort. Audit the accepted knowledge in a fresh clone. Mechanical identity checks cannot establish model judgment or exercise the real native and Web scenarios in Part 2.
 

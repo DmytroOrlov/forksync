@@ -188,6 +188,33 @@ all historical results and reopen affected review when material premises change.
 
 With ACCEPT v6 the invocation manifest derives `resolution_bases`, `proposal_digests`, `changed_knowledge` and `witnesses` from the shaped tree and existing history. The protected proposal index links exact text to each source turn and document. A successful review retains its explanations in the original result. Reconstruct the questions from that dispatch, including its short references. No mutable disposition table or new effect. Evidence-only requests for existing findings use canonical IDs in the parsed result. Reopening one on the same tree supersedes its earlier clearance for follow-up.
 
+[ACCEPT v7](contracts/operation-results.md#runtime-citations-with-accept-v7)
+keeps that layout. The original finding payload owns `runtime` and optional
+`observations`. For runtime findings without pins the IMPLEMENT manifest
+lists eligible IDs in `observation_requests`. Only the result linked by
+`addressed_by_turn_id` can supply the alternative targets. Derive the
+runtime entry in `resolution_bases` from these records at dispatch. The
+closing reviewer cannot supply or revise the target lines. The dispatch
+binds the checkout, allowed sources, exact earlier W links and the
+applicable validation receipt. A source trace has
+only the candidate basis. A scheduled answer cannot carry forward as
+verified. Later explicit missing-evidence decisions reopen a readiness
+answer even if a subsequent handoff concerns another ID. Use the latest
+linked evidence for each reopened ID on this candidate and receipt. A
+request made before validation cannot exclude the new receipt.
+
+The current review's focused evidence only exists after execution. Retain
+the correlated export and focused receipt before linking the decision.
+For a current citation, the decision records `focused_sha256` and zero-based
+`command_indices` by canonical finding ID in cited line order. W citations
+already have immutable indices and digests. A lane citation selects a
+specific command in the receipt's existing archive. Reproduce the decision
+from the retained native part and evidence on the normal gate and on
+recovery. The existing receipt
+check replays readiness as well. A prompt with a rejected result confers
+no clearance. Only reconciliation of the destination CAS marks a finding
+closed.
+
 ### Accepted state (`accepted_state`, at most one row per repository)
 Keyed by `project_id`. The `value_json` object records `project_id`,
 `accepted_upstream=E`, `accepted_fork=final_commit`, `batch_id`,

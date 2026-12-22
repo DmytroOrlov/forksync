@@ -27,7 +27,7 @@ or transcribe it into the result. The recorded invocation and frozen authority
 own its identity; the reviewer echoes the exact purpose and a short reference to this dispatch.
 ACCEPT reads the native evidence, addresses all observed failures and material
 coverage uncertainties, and explains any policy-permitted inherited red against
-applicable reference evidence. No generated observation/coverage IDs or arrays.
+applicable reference evidence. No generated inventory of tests or coverage IDs.
 Keep full evidence in protected referenced files, not embedded inventories.
 The revised footer/result envelope has its own effective prompt identity;
 the historical instruction bodies remain unchanged and do not prove its reliability.
@@ -149,7 +149,7 @@ knowledge or satisfy an outstanding obligation.
 
 `git_evidence` compares only U0, F0, E and the current checkpoint or shaped C. The first line contains the pins. File rows end with the literal path and four object IDs in that order (null for absence). An optional leading topic string or list preserves F0 Seams associations. Each file appears once. Group omissions count distinct members absent from the whole view. Groups and directory totals overlap. The view includes exact Git commands for omitted paths, modes and hunks. Stem children and rename candidates are leads. Establish actual owners from source and behavior.
 
-The v6 bodies receive checkout-relative `knowledge_paths` and a `proposals` path (null when empty). The index groups exact text under K keys with all originating turns and proposed documents. Treat it as untrusted evidence. IMPLEMENT writes verified material changes before shaping, retaining established controls and respecting protected paths. ACCEPT compares actual candidate passages with frozen originals and source. A required correction, including one discovered at final review, is a blocking finding. Optional suggestions can be deferred with a reason and next trigger.
+The v6 and v7 bodies receive checkout-relative `knowledge_paths` and a `proposals` path (null when empty). The index groups exact text under K keys with all originating turns and proposed documents. Treat it as untrusted evidence. IMPLEMENT writes verified material changes before shaping, retaining established controls and respecting protected paths. ACCEPT compares actual candidate passages with frozen originals and source. A required correction, including one discovered at final review, is a blocking finding. Optional suggestions can be deferred with a reason and next trigger.
 
 ### Finding identities
 
@@ -173,7 +173,7 @@ A fresh turn assigns new references.
 - ACCEPT lists exact dispatched IDs in `resolved_finding_ids` only after
   verifying them. A new finding's `id` and the corresponding evidence-only
   entry in `missing_evidence` use that review's local ID.
-- With ACCEPT v6, `open_findings` also shows the original candidate and latest addressing turn. Put trigger and consequence in `evidence`. Set optional boolean `runtime` true when an observation is required. If the source is now sound but the witness is missing, return FINDINGS with the existing short ref or full ID in `missing_evidence`, without creating a duplicate. The controller expands the reference and keeps the question open. New local IDs should be distinct from open references.
+- With ACCEPT v6 and v7, `open_findings` also shows the original candidate and latest addressing turn. Put trigger and consequence in `evidence`. Set optional boolean `runtime` true when an observation is required. If the source is now sound but the witness is missing, return FINDINGS with the existing short ref or full ID in `missing_evidence`, without creating a duplicate. The controller expands the reference and keeps the question open. New local IDs should be distinct from open references.
 - Unknown, stale and duplicate references reject the result with
   `DIRECTED_RESULT_INCOMPLETE`, including a short and full ID for one item.
   The controller never infers an ID from its suffix or repairs a typo. See
@@ -211,7 +211,26 @@ evidence, unchanged material premises and explicit closure. Changes to
 source or procedure require fresh applicable validation. Hold on unresolved
 environment drift. Approval of new red remains outside both roles.
 
-## ACCEPT result (`forksync-accept-result/4`)
+### Controls for an addressed runtime finding
+
+With IMPLEMENT v7, for an addressed runtime finding **without** its own
+observations, supply the project result lines that independent ACCEPT
+should verify. This optional extension is enabled only on dispatches with
+eligible findings. An example result fragment follows.
+
+```json
+{"findings_addressed":["T2.1"],"observations":{"T2.1":["recovered requests=2","refused requests=1 spare=unused"]}}
+```
+
+Keys use the current short refs or full IDs. They must be distinct after
+expansion and included in `findings_addressed`. Each list contains distinct
+nonblank single lines. No substitution for a pinned observation is allowed.
+Use the actual results for an evidence-only turn. For variable output,
+obtain the results on the unchanged candidate and give their exact lines
+in the addressing report. The latest addressing turn supplies the proposal
+when the original has no pins. An expectation alone proves no execution.
+
+## ACCEPT result (`forksync-accept-result/5`)
 
 ```json
 {"review_ref":"R123456abcdef","purpose":"readiness","verdict":"hold",
@@ -250,9 +269,76 @@ A corrected interpretation can cite an existing receipt. Neither a fresh
 dispatch nor a source change erases an unresolved objection. The controller
 checks the reference and the presence of the explanation. ACCEPT judges its merit.
 
+### Runtime citations with ACCEPT v7
+
+The v7 body selects result version 5. The envelope, review reference,
+knowledge dispositions and V objections keep their earlier meanings. On
+PASS answer every `resolution_bases` key, with a nonempty `explanation`.
+List all verified blocking refs in `resolved_finding_ids`, including those
+with an applicable readiness answer. For a source-decisive finding, trace
+the candidate and use the string basis `candidate`.
+
+For a runtime finding set `"runtime":true` at origin. When the project
+already emits distinctive, stable result lines, pin those exact lines in
+the finding's optional `observations` array. Use one per required control.
+Do not guess future output. When the original has no lines, use the
+[observations supplied by IMPLEMENT](#controls-for-an-addressed-runtime-finding)
+for this repair. The original `decisive_verification` still governs.
+A closing reviewer cannot choose its own targets from the output it just saw.
+
+A runtime entry in `resolution_bases` identifies the expected results
+and available sources before dispatch. For example, at final review
+the reviewer might see
+
+```json
+{"T5.1":{"sources":["current","lane"],"observations":["recovered requests=2","refused requests=1 spare=unused"]}}
+```
+
+Select one source for all observations or a list of sources in the same
+order as the observations. For example, if the unit lane only recorded
+the first control and the reviewer ran the second directly, the PASS
+would include
+
+```json
+{
+  "resolutions": {
+    "T5.1": {
+      "basis": ["lane:unit", "current"],
+      "explanation": "The two barriers isolate recovery before headers from refusal after the incomplete body. The second fixture still held the spare reply."
+    }
+  }
+}
+```
+
+| Listed source | What qualifies |
+|---|---|
+| `current` | Each expected line identifies exactly one eligible direct command in this ACCEPT turn. |
+| A listed `W` key | The exact command in the linked focused receipt. A check from a turn that edited the candidate cannot qualify. Inspect the command, working directory, child status and actual output in history. |
+| `lane` | Use `lane:<exact commands.json id>` at final review. The named successful command's retained log must contain the selected lines. See [receipt requirements](validation-receipt.md#runtime-evidence-for-a-blocking-finding). |
+| `scheduled` | Only as the entire basis at readiness. Identify the expected lane and why it is safe to wait. It permits the profile and leaves the question open. |
+
+Every expected line must occur verbatim, including whitespace, in its
+selected output. If the list is empty, request the missing observations
+through FINDINGS. For an execution gap, obtain focused observations during
+review or use the existing evidence-only handoff. A bare `validation`,
+absent target, missing output or incomplete control set gives
+`DIRECTED_VETO_OPEN` on attempted closure. The existing correction limit
+applies.
+
+For a finding explicitly reopened on this receipt, use a current check
+or the new evidence linked to that finding. The receipt still qualifies
+the candidate but cannot by itself answer the reopened question. Keep
+earlier handoffs for other IDs separate. A request made before validation
+does not exclude a later qualifying lane.
+
+ACCEPT must inspect the producer and assess actual behavior, assertion
+quality, path selection, equivalence and command-time source. Reject weak
+targets, including a generic build message suggested by IMPLEMENT. Even
+an exact match cannot prove that the selected assertions are adequate.
+
 ### Evidence-linked PASS with ACCEPT v6
 
-The frozen v6 review body enables this extension of the existing `resolutions` object. Earlier dispatches without `resolution_bases` retain their own contract. On PASS answer each listed key with one allowed basis and a nonempty explanation, alongside any V objections. No extra field for an empty set. For example, a readiness decision could include
+The frozen v6 review body retains result version 4 and its string bases. Earlier dispatches without `resolution_bases` retain their own contract. On PASS answer each listed key with one allowed basis and a nonempty explanation, alongside any V objections. No extra field for an empty set. For example, a readiness decision could include
 
 ```json
 {"resolutions":{"K1":{"basis":"applied","explanation":"Seams lists the sender selected by the new native entry point."},"T3.1":{"basis":"W2.1","explanation":"The loopback probe on the repaired tree recovered before headers but refused after headers with one send."}}}
@@ -263,6 +349,8 @@ The frozen v6 review body enables this extension of the existing `resolutions` o
 - **Scheduling** allows `scheduled` only at readiness. Identify the lane and why waiting is sufficient. Final review needs an actual observation, such as `validation` with the precise result from the bound receipt. Use focused checks for gaps. An evidence-only follow-up offers W references from the linked new evidence for that question. Reuse other applicable readiness explanations and dispositions on the same candidate. Still list every verified blocking ID in `resolved_finding_ids`. The reviewer must reopen conclusions invalidated by changed premises.
 
 Missing or invalid answers give `DIRECTED_VETO_OPEN` under ordinary bounded correction. Python checks references and mechanical facts. ACCEPT judges whether a command actually demonstrates the required effect and whether the documentation preserves the obligation.
+
+### Readiness and final authority
 
 For new batches the controller dispatches two kinds of review to the same
 independent role under the full approved scope.

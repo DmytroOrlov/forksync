@@ -134,6 +134,29 @@ If you set a model turn limit, leave one turn after readiness for the final verd
 
 This order applies to new batches. Resume preserves the order frozen at admission. Ordinary target runs require green. Explicit configurations retain their [separate inherited-red rules](contracts/validation-receipt.md). See the [trial outcome](research.md#ten-commit-trial-outcome-2026-12-18) and the [earlier retry audit](research.md#full-profile-readiness-audit-2026-12-18).
 
+### What closes a runtime finding
+
+New batches use [ACCEPT v7](contracts/operation-results.md#runtime-citations-with-accept-v7).
+The reviewer marks execution-dependent findings and can pin stable lines
+that the project emits on success. If those lines are unknown at first,
+IMPLEMENT can identify them during repair. A pending lane can justify waiting for
+the profile. Final review must still cite the observed controls. For a
+recovery rule, check what happened on both sides of the failure boundary.
+A green build or lane alone leaves the question open.
+
+The reviewer can run focused checks directly. For missing evidence alone
+the reviewer can also return the original finding to IMPLEMENT for checks
+on the unchanged candidate. Both paths reuse an applicable complete
+receipt. A check from a turn that edited source is useful for engineering.
+The reviewer needs an observation on the shaped candidate to close the
+runtime question. Source-decisive findings can still close from source.
+
+When auditing a delivery, compare the original question and any pinned
+lines with the cited commands and actual output. Check that the selected
+results are meaningful, especially if IMPLEMENT proposed them. Inspect
+what emitted the lines, the assertions and the product path.
+Earlier pinned instruction versions retain their original contracts.
+
 ### Choosing the first independent update
 
 Start with the target you want. Inspect the diff, affected fork behavior,
@@ -266,6 +289,7 @@ and follow [stop and check release](#stop-and-check-release).
 | Pending prompt or recorded stop | Preserve the original session and Git identity. [Reconcile that effect](#stop-and-check-release) before launching more work. Never resend the prompt manually. |
 | `DIRECTED_RESULT_INCOMPLETE`, no pending effect and work stopped | Check the rejection and report. Check that the clean work branch is at `current_checkpoint.commit` and the destination matches `destination_expected`. Ordinary resume authorizes one new judgment on the retained work. IMPLEMENT is writable. |
 | `DIRECTED_ACCEPT_HOLD` or `DIRECTED_IMPLEMENT_HOLD` | Check the reported objection. Independent review needs a specific explanation tied to identified evidence to resolve it. A sufficient unchanged validation receipt can be reused. |
+| `DIRECTED_VETO_OPEN` | Check the named resolution and the [runtime evidence](#what-closes-a-runtime-finding). Once writers are released, ordinary resume allows a bounded independent correction. The reviewer can obtain missing observations in that turn. A new full run cannot repair a missing citation. |
 | `DIRECTED_DECISION_SUPERSEDED` | Preserve both answers. Only after a settled continuation, verified release and withdrawal of unused permission can a fresh reviewer address it. Follow the actual next action. |
 | `DIRECTED_FINALITY_UNKNOWN` | Keep the batch sessions exclusive. Check the private shutdown and native session records. A changed event position or missing original observation blocks reuse of the decision. Repeating the vote cannot repair these facts. |
 | `AUTH_ATTRIBUTION_AMBIGUOUS` with `conflicting_export` or `conflicting_history` | Preserve the original observation and the linked conflicting read in `pending_evidence`. A later clean export cannot authorize this attempt, even if the earlier page omitted the prompt. |
@@ -382,7 +406,7 @@ not establish delivery.
 
 Compare the delivered Keepers and Seams with F0 and the actual owners in HEAD. The default paths are `docs/fork/keepers.md` and `docs/fork/seams.md`. A fresh clone inherits those files. Proposals and rejected evidence stay in the original private journal. Avoid hand-editing the work branch.
 
-For a review HOLD inspect the cited [resolution keys](contracts/operation-results.md#evidence-linked-pass-with-accept-v6) and retained reports. Verify that a requested runtime effect was actually observed. A scheduled check is still pending until demonstrated. An unchanged candidate can reuse a sufficient receipt for evidence-only follow-up. A required documentation edit follows ordinary repair and validation. Keep later observations separate from the accepted verdict.
+For a review HOLD inspect the [resolution keys](contracts/operation-results.md#runtime-citations-with-accept-v7) and retained reports. A required documentation edit follows ordinary repair and validation. Keep later observations separate from the accepted verdict.
 
 ### Check where a branch goes
 

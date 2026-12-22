@@ -7,6 +7,8 @@
 - [x] Part 1A. Prioritize changed owners, extraction leads, candidate additions and assertions within one bounded path view.
 - [x] Part 1B. Publish verified candidate knowledge via IMPLEMENT and independent ACCEPT. Exercise late repair and fresh-clone inheritance.
 - [x] Part 1C. Preserve original evidence questions and verify references through readiness and final review. See [tests](testing.md#roadmap-part-1) and [fixture measurements](../../docs/directed-roadmap.md#part-1-implementation-and-measurements). Real-model usefulness remains open.
+- [x] Reproduce the five runtime cases on `76e6f0f9`. Bind runtime answers to actual observations, retain source proof and reuse sufficient validation. Exercise [recovery and compatibility](testing.md#runtime-citation-regression) on disposable repositories.
+- [ ] On a separately authorized project update, check which [stable project results](research.md#runtime-observation-ownership-2026-12-22) are available to pin and measure how well reviewers choose them. No migration or native recipe change is part of this controller correction.
 
 T031 and [SC-005 and SC-006](spec.md#measurable-outcomes) remain open.
 The [accepted `9b31adad` batch](research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21)

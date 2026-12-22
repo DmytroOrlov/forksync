@@ -143,6 +143,13 @@ through validation and delivery. `DIRECTED_CORRECTION_EXHAUSTED` blocks
 another unchanged attempt. A previous substantive rejection requires a
 specific evidence-based resolution. See [recovery examples](../quickstart.md#resume-a-held-update).
 
+For `DIRECTED_VETO_OPEN` inspect the resolution key and original report.
+With [ACCEPT v7](operation-results.md#runtime-citations-with-accept-v7),
+an invalid runtime citation keeps the blocking finding open. At readiness
+it spends no validation. At final it preserves the completed receipt for
+ordinary correction. No new CLI flag or permission to repeat a full run
+is involved.
+
 The private server closes before launching reviewed validation and before
 promotion. A successor for final review uses the same session and profile.
 `DIRECTED_FINALITY_UNKNOWN` means the controller cannot establish a stable

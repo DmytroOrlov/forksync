@@ -7,11 +7,11 @@ import re
 import shlex
 from uuid import uuid4
 
-from .config import LOCATOR, V6_INSTRUCTIONS, shape, string, strings
+from .config import LOCATOR, V6_INSTRUCTIONS, V7_INSTRUCTIONS, shape, string, strings
 from .git_evidence import git_evidence
 from .recovery import next_recovery, rejection_history
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json
-from .validation import applicable_references
+from .validation import applicable_references, validation_log
 
 # The empty object in the result example cannot show which proposal keys are valid.
 PROPOSAL_RULE = (
@@ -39,6 +39,8 @@ ACCEPT = {
 
 
 REVIEW_VERSION = "forksync-accept-result/4"
+OBSERVED_REVIEW = "forksync-accept-result/5"
+REVIEW_VERSIONS = (REVIEW_VERSION, OBSERVED_REVIEW)
 REVIEW_FIELDS = ("review_ref purpose verdict findings missing_evidence resolved_finding_ids "
                  "validation_assessment knowledge_proposals")
 
@@ -115,7 +117,7 @@ def dispositions(changed):
     return ["covered", "rejected", "deferred"] + (["applied"] if changed else [])
 
 
-def review_questions(details, manifest, groups):
+def review_questions(details, manifest, groups, version):
     """Derive PASS requirements from this dispatch, never a second mutable task list."""
     candidate = manifest["candidate"]
     ready = next((t for t in details["turns"] if t["turn_id"] == manifest.get("readiness_turn_id")
@@ -124,10 +126,21 @@ def review_questions(details, manifest, groups):
     manifest["proposal_digests"] = {k: identity(g["text"]) for k, g in groups.items()}
     reviewed = set()
     verified = set()
+    observed = version == OBSERVED_REVIEW
     followup = manifest.get("review_followup") or {}
-    # A correction of a rejected final report can share this slot with
-    # the evidence handoff. A report defect alone reopens no witnesses.
-    followup_ids = followup.get("findings", ())
+    if observed:
+        # A later handoff can concern a different finding. Keep each one's
+        # last linked evidence, scoped to this candidate and receipt. A
+        # pre-validation request cannot disqualify a newly completed lane.
+        eligible = {t["turn_id"] for t in details["turns"] if t["manifest"]["checkpoint"] == candidate
+                    and t["manifest"]["validation"] == manifest["validation"]}
+        handoffs = {}
+        for dispatch in [t["manifest"] for t in details["turns"]] + [manifest]:
+            link = dispatch.get("review_followup") or {}
+            if eligible.intersection(link.get("evidence", ())):
+                handoffs.update(dict.fromkeys(link["findings"], link["evidence"]))
+    else:
+        handoffs = dict.fromkeys(followup.get("findings", ()), followup.get("evidence"))
     if ready:
         reviewed.update(ready["manifest"]["proposal_digests"].values())
         reviewed.update(identity(text) for text in ready["result"]["knowledge_proposals"].values())
@@ -136,43 +149,126 @@ def review_questions(details, manifest, groups):
             if answer and answer["basis"] != "scheduled":
                 verified.add(key)
         prior = ready["manifest"].get("review_followup") or {}
-        if followup.get("evidence") != prior.get("evidence"):
-            verified.difference_update(followup_ids)
+        if observed or followup.get("evidence") != prior.get("evidence"):
+            verified.difference_update(handoffs)
+        if observed and ready["manifest"].get("engineering_context") != manifest.get("engineering_context"):
+            verified.clear()
     for key in groups:
         if manifest["proposal_digests"][key] in reviewed:
             continue
         questions[key] = dispositions(manifest["changed_knowledge"])
 
-    witnesses = {}
-    pending = {ref: manifest["findings"][key]["payload"] for ref, key in manifest.get("finding_refs", {}).items()
-               if key not in verified and manifest["findings"][key]["payload"]["blocking"]}
-    if pending:
-        endings = {c["source_turn_id"]: c for c in details["checkpoints"] if c.get("source_turn_id")}
-        for i, turn in enumerate(details["turns"], 1):
-            end = endings.get(turn["turn_id"], turn["manifest"]["checkpoint"])
-            # An engineering turn may start before the edit. Link the
-            # checkpoint it produced, never claim a command-time snapshot.
-            if (turn["status"] != "succeeded" or end["tree"] != candidate["tree"]
-                    or (turn["candidate"] and turn["candidate"] != candidate)):
+    pending = {}
+    for ref, key in manifest.get("finding_refs", {}).items():
+        item = manifest["findings"][key]["payload"]
+        if key in verified or not item["blocking"]:
+            continue
+        if observed and not item.get("runtime"):
+            questions[ref] = ["candidate"]
+        else:
+            pending[ref] = item
+
+    witnesses = manifest["witnesses"] = {}
+    if not pending:
+        return
+    endings = {c["source_turn_id"]: c for c in details["checkpoints"] if c.get("source_turn_id")}
+    for i, turn in enumerate(details["turns"], 1):
+        admission = turn["manifest"]["checkpoint"]
+        end = endings.get(turn["turn_id"], admission)
+        if turn["status"] != "succeeded" or not turn.get("focused_commands"):
+            continue
+        if observed:
+            # An editing turn cannot establish whether the check preceded
+            # the repair. Reuse only unchanged turns on these exact premises.
+            if (admission != candidate or end != candidate or turn["turn_id"] in details.get("revocations", {})
+                    or turn["manifest"]["validation"] != manifest["validation"]
+                    or turn["manifest"].get("engineering_context") != manifest.get("engineering_context")):
                 continue
-            for check in new_observations(turn, [], successful_shell=True).values():
-                witnesses[f"W{i}.{check['index'] + 1}"] = dict(
-                    turn_id=turn["turn_id"], terminal_commit=end["commit"], terminal_tree=end["tree"], **check,
-                    receipt_sha256=turn["focused_commands"]["sha256"])
-        for ref, item in pending.items():
-            bases = ["current", "scheduled" if manifest["dispatch"]["purpose"] == "readiness" else "validation"]
-            if not item.get("runtime"):
-                bases.append("candidate")
-            if manifest["finding_refs"][ref] in followup_ids:
-                # Do not offer the same evidence that left this question open.
-                bases.extend(w for w, link in witnesses.items() if link["turn_id"] in followup["evidence"])
-            else:
-                bases.extend(witnesses)
+        elif end["tree"] != candidate["tree"] or (turn["candidate"] and turn["candidate"] != candidate):
+            continue  # v6 allowed the checkpoint produced by an editing turn
+        for check in new_observations(turn, [], successful_shell=True, checkout=manifest.get("checkout")).values():
+            witnesses[f"W{i}.{check['index'] + 1}"] = dict(
+                turn_id=turn["turn_id"], terminal_commit=end["commit"], terminal_tree=end["tree"], **check,
+                receipt_sha256=turn["focused_commands"]["sha256"])
+    addressing = {turn["turn_id"]: turn["result"] for turn in details["turns"] if turn["role"] == "implement"}
+    for ref, item in pending.items():
+        key = manifest["finding_refs"][ref]
+        bases = ["current"]
+        reopened = key in handoffs
+        if manifest["dispatch"]["purpose"] == "readiness":
+            bases.append("scheduled")
+        elif not observed:
+            bases.append("validation")
+        elif not reopened:
+            bases.append("lane")
+        if not item.get("runtime"):
+            bases.append("candidate")
+        # Do not offer the same evidence that left this question open.
+        bases.extend(w for w, link in witnesses.items() if not reopened or link["turn_id"] in handoffs[key])
+        if observed:
+            # The closing reviewer cannot invent its own target after seeing
+            # a green command. Original controls always take precedence.
+            repair = addressing.get(manifest["findings"][key]["addressed_by_turn_id"]) or {}
+            expected = item.get("observations") or repair.get("observations", {}).get(key, [])
+            if not expected:
+                bases = [b for b in bases if b == "scheduled"]
+            questions[ref] = dict(sources=bases, observations=expected)
+        else:
             questions[ref] = bases
-    manifest["witnesses"] = witnesses
 
 
-def check_review_reference(value, invocation):
+def observation_lines(value):
+    lines = strings(value)
+    if not lines or any("\r" in line or "\n" in line for line in lines):
+        raise ValueError("expected complete, nonempty output lines")
+    return lines
+
+
+def check_observations(invocation, ref, question, basis, proof):
+    """Resolve literal observations against actual execution, never the explanation."""
+    manifest = invocation["manifest"]
+    bases = question["sources"]
+    expected = question["observations"]
+    if not expected:
+        raise ValueError("request the missing controls from IMPLEMENT with missing_evidence")
+    # One source can cover the whole question. For mixed evidence select
+    # one source per expected line, in the order frozen before dispatch.
+    selected = basis if isinstance(basis, list) else [basis] * len(expected)
+    if len(selected) != len(expected):
+        raise ValueError("cite one source per original observation")
+    citations = {}
+    for source, line in zip(selected, expected):
+        citations.setdefault(string(source), []).append(line)
+    for source, lines in citations.items():
+        if source == "current" and source in bases:
+            # The current turn has no receipt at dispatch. Resolve each line
+            # to exactly one command now and reproduce that binding on replay.
+            matches = {line.encode(): [] for line in lines}
+            for index, _, command in focused_facts(invocation, successful_shell=True, checkout=manifest["checkout"]):
+                for line in matches.keys() & command["output"].encode().splitlines():
+                    matches[line].append(index)
+            if any(len(indices) != 1 for indices in matches.values()):
+                raise ValueError("each current line must identify one successful direct check on this candidate")
+            if proof is not None:
+                proof["focused_sha256"] = invocation["focused_commands"]["sha256"]
+                key = manifest["finding_refs"][ref]
+                proof.setdefault("command_indices", {})[key] = [indices[0] for indices in matches.values()]
+            continue
+        if source in bases and source in manifest["witnesses"]:
+            link = manifest["witnesses"][source]
+            receipt = invocation["visible"][f"focused-{link['turn_id']}.json"]
+            if receipt["sha256"] != link["receipt_sha256"]:
+                hold("DIRECTED_EVIDENCE_STALE", "focused citation differs from the dispatch")
+            output = unique_json(read_evidence(receipt))["commands"][link["index"]]["output"].encode()
+        elif "lane" in bases and source.startswith("lane:"):
+            output = validation_log(manifest["validation"], string(source[5:]))
+        else:
+            raise ValueError("unavailable observation source")
+        if not {line.encode() for line in lines}.issubset(output.splitlines()):
+            raise ValueError("cited lines are absent from this command")
+
+
+def check_review_reference(value, invocation, proof):
     manifest = invocation["manifest"]
     if (identity(manifest) != invocation["manifest_sha256"] or manifest["dispatch"] != {
             "turn_id": invocation["turn_id"], "purpose": invocation["purpose"], "scope": invocation["scope"]}
@@ -197,10 +293,15 @@ def check_review_reference(value, invocation):
         try:
             shape(item, "basis explanation")
             string(item["explanation"])
-            if item["basis"] not in outstanding[key]:
+            basis = item["basis"]
+            question = outstanding[key]
+            if isinstance(question, dict):
+                if basis != "scheduled" or basis not in question["sources"]:
+                    check_observations(invocation, key, question, basis, proof)
+            elif basis not in question:
                 raise ValueError("basis absent")
-        except (ValueError, TypeError):
-            hold("DIRECTED_VETO_OPEN", f"{key} needs an allowed basis and explanation")
+        except (ValueError, TypeError) as exc:
+            hold("DIRECTED_VETO_OPEN", f"{key} needs an allowed basis and explanation ({exc})")
 
 
 def finding_ids(value, invocation, open_ids):
@@ -302,11 +403,13 @@ def native_result(observed, invocation, open_ids, *, blocking_ids=None, focused=
     except ValueError as exc:
         hold("DIRECTED_RESULT_INCOMPLETE", str(exc))
     proof = {}
+    if focused:
+        invocation = dict(invocation, focused_commands=focused, prompt_message_id=observed["prompt_message_id"])
     result = parse_result(text, invocation, open_ids, blocking_ids=blocking_ids, proof=proof)
-    if any(item["basis"] == "current" for item in result.get("resolutions", {}).values()):
-        turn = dict(invocation, focused_commands=focused) if focused else invocation
-        if not new_observations(turn, [], successful_shell=True):
-            hold("DIRECTED_VETO_OPEN", "current requires a completed direct check in this review")
+    if (invocation.get("result_schema_version") == REVIEW_VERSION
+            and any(item["basis"] == "current" for item in result.get("resolutions", {}).values())
+            and not new_observations(invocation, [], successful_shell=True)):
+        hold("DIRECTED_VETO_OPEN", "current requires a completed direct check in this review")
     return result, dict(proof, adapter=source["adapter"], assistant_id=source["assistant_id"],
                         idle_id=source["idle_id"], part=parts[-1]["index"], result_sha256=identity(result))
 
@@ -334,7 +437,7 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                                   else LEGACY_ACCEPT_VERSION)
         if role == "accept" and expected == LEGACY_ACCEPT_VERSION:
             schema = dict(ACCEPT, schema_version=LEGACY_ACCEPT_VERSION, scope="echo entire dispatched scope")
-        modern = role == "accept" and expected == REVIEW_VERSION
+        modern = role == "accept" and expected in REVIEW_VERSIONS
         if modern:
             if isinstance(value, dict) and {"candidate_tree", "candidate_commit"} & value.keys():
                 hold("DIRECTED_REVIEW_STALE", "use only the current review reference to identify this candidate")
@@ -343,7 +446,8 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                                                and invocation["manifest"].get("validation_retry")):
                 raise ValueError("retry_check only applies to a readiness PASS on a red receipt")
         else:
-            shape(value, " ".join(schema))
+            requests = invocation.get("manifest", {}).get("observation_requests") if role == "implement" else None
+            shape(value, " ".join(schema), "observations" if requests else "")
             if value["schema_version"] != schema["schema_version"] or expected != schema["schema_version"]:
                 raise ValueError("result schema version differs")
         try:
@@ -364,6 +468,15 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
             addressed = set(value["findings_addressed"])
             if not addressed <= open_ids:
                 raise ValueError("implementation cites unknown findings")
+            if "observations" in value:
+                field = "observations"
+                supplied = value[field]
+                if not isinstance(supplied, dict):
+                    raise ValueError("expected observation lines keyed by requested finding")
+                keys = finding_ids(list(supplied), invocation, open_ids)
+                if not set(keys) <= addressed.intersection(requests):
+                    raise ValueError("only addressed findings without original observations can receive controls")
+                value[field] = {key: observation_lines(lines) for key, lines in zip(keys, supplied.values())}
             if value["status"] == "hold" and value["blockers"]:
                 return value
             if value["status"] == "continue":
@@ -377,7 +490,7 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                     value["purpose"] not in ("readiness", "final", "final_followup"))):
                 hold("DIRECTED_REVIEW_PURPOSE", "review purpose differs from the controller dispatch")
             if modern:
-                check_review_reference(value, invocation)
+                check_review_reference(value, invocation, proof)
             elif (value["candidate_commit"] != candidate["commit"] or value["candidate_tree"] != candidate["tree"]
                     or (expected == LEGACY_ACCEPT_VERSION and value["scope"] != invocation["scope"])):
                 hold("DIRECTED_REVIEW_STALE", "review source or scope differs from the controller dispatch")
@@ -396,11 +509,17 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
             blocking = False
             for index, finding in enumerate(value["findings"]):
                 field = f"findings[{index}]"
-                shape(finding, "id requirement owner evidence required_outcome decisive_verification blocking",
-                      "runtime" if extended else "")
+                optional = "runtime" if extended else ""
+                if expected == OBSERVED_REVIEW:
+                    optional = "runtime observations"
+                shape(finding, "id requirement owner evidence required_outcome decisive_verification blocking", optional)
                 if type(finding.get("runtime", False)) is not bool:
                     raise ValueError("runtime must be boolean")
-                for key in sorted(finding.keys() - {"blocking", "runtime"}):
+                if "observations" in finding:
+                    if not finding.get("runtime"):
+                        raise ValueError("only runtime findings can pin observations")
+                    observation_lines(finding["observations"])
+                for key in sorted(finding.keys() - {"blocking", "runtime", "observations"}):
                     field = f"findings[{index}].{key}"
                     string(finding[key])
                 if finding["id"] in ids or type(finding["blocking"]) is not bool:
@@ -550,8 +669,10 @@ def focused_command_outcomes(export, observation, shell_action):
                 # zero or arbitrary output to an observed child exit.
                 if type(metadata.get("child_exit_code")) is int:
                     item["reported_child_exit_code"] = metadata["child_exit_code"]
-                if (event.status != "completed" or metadata.get("status") in {"running", "error", "cancelled"}
-                        or metadata.get("timeout") or metadata.get("killed")):
+                elif metadata.get("child_exit_code") is not None:
+                    item["incomplete"] = True
+                if (event.status != "completed" or metadata.get("status") in {"running", "error", "cancelled", "interrupted"}
+                        or metadata.get("timeout") or metadata.get("killed") or metadata.get("interrupted")):
                     item["incomplete"] = True
             commands.append(item)
     return commands
@@ -584,34 +705,47 @@ def direct_command(command):
     }
 
 
-def new_observations(turn, previous, *, successful_shell=False):
+def focused_facts(record, *, successful_shell, checkout=None):
+    """Keep the original output separate from the clock-insensitive progress key."""
+    if not record.get("focused_commands"):
+        return
+    evidence = unique_json(read_evidence(record["focused_commands"]))
+    if record.get("turn_id") and evidence.get("turn_id") != record["turn_id"]:
+        hold("DIRECTED_EVIDENCE_STALE", "focused commands belong to another turn")
+    if checkout and (evidence["admission_checkpoint"] != record["manifest"]["checkpoint"]
+                     or evidence["workspace_before_sha256"] != evidence["workspace_terminal_sha256"]
+                     or evidence["prompt_message_id"] != record["prompt_message_id"]):
+        hold("DIRECTED_EVIDENCE_STALE", "focused observation does not match the unchanged dispatch")
+    for index, item in enumerate(evidence["commands"]):
+        if not (item.get("output") or item.get("output_sha256")):
+            continue
+        if successful_shell:
+            child = item.get("child_exit_code")
+            command = item.get("command")
+            if (item.get("exit_scope") != "shell" or type(item.get("exit_code")) is not int
+                    or item["exit_code"] != 0 or item.get("incomplete") or item.get("reported_child_exit_code")
+                    or not isinstance(command, str) or not command.strip()
+                    or (child is not None and (type(child) is not int or child != 0))
+                    or (child is None and not direct_command(command))):
+                continue
+        fact = {k: v for k, v in item.items() if k not in {"call_id", "assistant_message_id"}}
+        if isinstance(fact.get("output"), str):
+            fact["output"] = CLOCK.sub("", fact["output"]).strip()
+            if not fact["output"]:
+                continue
+        if checkout:
+            cwd = item.get("workdir") or checkout
+            if (not isinstance(item.get("output"), str) or not isinstance(cwd, str)
+                    or not (Path(checkout) / cwd).resolve().is_relative_to(checkout)):
+                continue
+        yield index, identity(fact), item
+
+
+def new_observations(turn, previous, *, successful_shell=False, checkout=None):
     """Return dispatch-local references to changed observed facts on this tree."""
     def facts(record):
-        if not record.get("focused_commands"):
-            return {}
-        evidence = unique_json(read_evidence(record["focused_commands"]))
-        if record.get("turn_id") and evidence.get("turn_id") != record["turn_id"]:
-            hold("DIRECTED_EVIDENCE_STALE", "focused commands belong to another turn")
-        result = {}
-        for index, item in enumerate(evidence["commands"]):
-            if not (item.get("output") or item.get("output_sha256")):
-                continue
-            if successful_shell:
-                child = item.get("child_exit_code")
-                command = item.get("command")
-                if (item.get("exit_scope") != "shell" or type(item.get("exit_code")) is not int
-                        or item["exit_code"] != 0 or item.get("incomplete") or item.get("reported_child_exit_code")
-                        or not isinstance(command, str) or not command.strip()
-                        or (child is not None and (type(child) is not int or child != 0))
-                        or (child is None and not direct_command(command))):
-                    continue
-            fact = {k: v for k, v in item.items() if k not in {"call_id", "assistant_message_id"}}
-            if isinstance(fact.get("output"), str):
-                fact["output"] = CLOCK.sub("", fact["output"]).strip()
-                if not fact["output"]:
-                    continue
-            result[identity(fact)] = index
-        return result
+        return {key: index for index, key, _ in focused_facts(
+            record, successful_shell=successful_shell, checkout=checkout)}
 
     current = facts(turn)
     for prior in reversed(previous):
@@ -668,7 +802,17 @@ def build_invocation(controller, role, turn_id, binding):
     navigation = git_evidence(controller.repository, pins, seams)
     manifest["git_evidence_sha256"] = digest(navigation)
     manifest["objections"] = objections(details["turns"], details)
-    extended = authority["instructions"][role]["sha256"] == V6_INSTRUCTIONS[role][1]
+    instruction = authority["instructions"][role]["sha256"]
+    v7 = instruction == V7_INSTRUCTIONS[role][1]
+    extended = v7 or instruction == V6_INSTRUCTIONS[role][1]
+    result_version = OBSERVED_REVIEW if v7 else REVIEW_VERSION
+    if role == "implement":
+        result_version = IMPLEMENT["schema_version"]
+        if v7:
+            requests = [key for key in open_ids if manifest["findings"][key]["payload"].get("runtime")
+                        and not manifest["findings"][key]["payload"].get("observations")]
+            if requests:
+                manifest["observation_requests"] = requests
     groups = proposal_groups(details["pending_knowledge"]) if extended else {}
     if candidate:
         manifest["dispatch"] = dict(turn_id=turn_id, purpose=purpose, scope=scope)
@@ -676,7 +820,9 @@ def build_invocation(controller, role, turn_id, binding):
             manifest["changed_knowledge"] = [
                 name for name in ("fork-seams.md", "fork-keepers.md")
                 if manifest["knowledge"][name] != authority["documents"][name]["sha256"]]
-            review_questions(details, manifest, groups)
+            if v7:
+                manifest["checkout"] = config["checkout"]
+            review_questions(details, manifest, groups, result_version)
         manifest["evidence_bases"] = ["candidate", "authority", "recipe"]
         if manifest["validation"]:
             manifest["evidence_bases"].append("validation")
@@ -849,7 +995,6 @@ def build_invocation(controller, role, turn_id, binding):
                                         for key, note in notes.items()]
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
-    result_version = IMPLEMENT["schema_version"] if role == "implement" else REVIEW_VERSION
     if role == "implement":
         example = dict(IMPLEMENT, status="hold", summary="A required check could not run.",
                        blockers=["The required test environment is unavailable."])
@@ -912,6 +1057,12 @@ def build_invocation(controller, role, turn_id, binding):
             "procedure, dependencies, execution conditions and reference applicability.\n"
         )
     if role == "implement":
+        if manifest.get("observation_requests"):
+            coverage_guidance += (
+                "For addressed runtime findings without original observations, include observations in your "
+                "result, mapping each finding ref to the exact project output lines ACCEPT should verify. "
+                "Use the actual output for evidence-only checks. Never replace an original control.\n"
+            )
         if receipt and not receipt["execution_complete"]:
             coverage_guidance += (
                 "Validation stopped incomplete. Cleanup was reconciled. Inspect latest_validation gaps, "
@@ -952,7 +1103,7 @@ def build_invocation(controller, role, turn_id, binding):
         )
     else:
         coverage_guidance += (
-            f"{REVIEW_VERSION}. Echo review_ref {state['review_ref']} and purpose {purpose}. "
+            f"{result_version}. Echo review_ref {state['review_ref']} and purpose {purpose}. "
             "For PASS explain the decisive source or discriminating witness and gaps in validation_assessment. "
             "For HOLD state what is missing or explain the blocker in validation_assessment. "
             "The controller binds review_scope. Do not copy it into JSON. Resolve verified blocking findings "
@@ -995,7 +1146,15 @@ def build_invocation(controller, role, turn_id, binding):
             "by document key (keepers or seams) unless identical text already appears in proposals. "
             "Use applied (requires changed Keepers or Seams), covered, rejected or deferred. Omit resolutions if empty.\n"
         )
-        if refs:
+        if refs and v7:
+            coverage_guidance += (
+                'For runtime use one listed source covering all observations or a list in observation order. '
+                'For lane use "lane:<command id>" from latest_validation. Use scheduled only at readiness. '
+                'For source proof use candidate. Still list every verified '
+                'blocking ref in resolved_finding_ids, including readiness carryover. For an outstanding '
+                'witness alone return findings with its current ref in missing_evidence.\n'
+            )
+        elif refs:
             coverage_guidance += (
                 "For finding resolutions use candidate for source proof, a W key from witnesses (history turn "
                 "and zero-based command index), current for a direct check in this review, scheduled for a "

@@ -27,6 +27,29 @@ The controller already permits tracked Keepers and Seams edits, verifies frozen 
 
 Distinguish behavior-dependent findings at origin. Link successful observations to their turn and resulting tree without claiming command-time source. Reuse the independent readiness judgment on unchanged premises. An explicitly scheduled check still needs final evidence. Keep semantic relevance with ACCEPT, including equivalent controls and source-decisive repairs. Reuse the existing evidence-only path and correction bounds.
 
+## Runtime evidence after Part 1
+
+The v6 menu answered whether any direct command succeeded and whether a
+validation receipt existed. Neither identified the observation resolving
+the original question. Keep one owner for each fact. The initial reviewer
+specifies the decisive verification and, where available, exact stable
+results emitted by the project. For a finding without such pins the
+addressing IMPLEMENT turn may supply the expected lines. Freeze these
+before the closing review. A reviewer allowed to select a quotation from
+its own output could simply quote a successful build. The controller checks citations against
+retained execution, using the existing resolution, focused receipts and
+named commands in the qualified archive. Independent ACCEPT judges the
+producer, coverage and equivalence. See the [contract](contracts/operation-results.md#runtime-citations-with-accept-v7).
+
+Use the same check for first admission and replay. A focused check from
+an editing turn has ambiguous ordering. Obtain any missing observations
+in the existing review or on an unchanged evidence-only turn. Carry a
+verified answer through the linked readiness review until explicitly
+reopened or its premises change. A different candidate needs fresh review
+and qualification. Keep the original correction limits and effect order.
+No new role, persistent queue, parser for test results or project-specific
+scenario vocabulary.
+
 ## Technical Context
 
 - **Language/Version**: Python ≥3.15 (`pyproject.toml` requires-python; recorded development environment 3.15.2). Standard library only (`dependencies = []`); no new dependencies.

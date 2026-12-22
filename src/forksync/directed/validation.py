@@ -211,6 +211,22 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
     return result
 
 
+def validation_log(reference, lane):
+    """Look up one native log in an already qualified archive. Never infer test results from it."""
+    receipt = unique_json(read_evidence(reference))
+    if not receipt["execution_complete"] or not receipt["writers_reconciled"]:
+        raise ValueError("incomplete validation")
+    with ZipFile(BytesIO(read_evidence(receipt["archive"]))) as archive:
+        # extract_archive checked unique IDs, source, exits, cleanup and
+        # member digests before this exact archive could qualify.
+        commands = unique_json(archive.read("commands.json"))
+        for command in commands:
+            if (command["id"] == lane and command["exit"] == 0 and not command.get("interrupted")
+                    and command.get("ok") is True and command.get("test_ok") is True):
+                return archive.read(command["log"])
+    raise ValueError("no successful validation command with this ID")
+
+
 def interrupted_validation_cleanup(intent, receipt):
     """Prove the stopped invocation's groups and disposable workspace are unused.
 

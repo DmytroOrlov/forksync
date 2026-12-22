@@ -200,6 +200,8 @@ import sys
 import forksync.directed
 assert Path(forksync.directed.__file__).resolve().is_relative_to(Path(sys.argv[1]))
 for name, expected in (
+    ("implement-v7.md", "fd7d07324af5dc922ac5295bfab0e8327075206fae5bb1741e93927b8433034f"),
+    ("accept-v7.md", "65eaf848f68913899b2e4d57ec626e1a862b82430b3e8f29d4c982d787191610"),
     ("implement-v6.md", "9a80fe3fe2ff892fb6962839c4945ff3cabdb5c4bfca499664eb85fa70640df3"),
     ("implement-v5.md", "87119efcb8dce954dce7f902b6c15cba18d3fe1678ed7772fd3d4924a97978dd"),
     ("accept-v6.md", "651b0dbc827d9f6ce9213872b57c19ec316bd51270e24eb9ac1dc728be746de3"),

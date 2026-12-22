@@ -23,6 +23,7 @@ to the state observed at the time.
 
 ### Engineering evidence by topic
 
+- **Runtime findings** — [observation ownership and producer boundary](#runtime-observation-ownership-2026-12-22) and [public-path counterexamples](testing.md#runtime-citation-regression).
 - **Initial architecture** — [native dispatch](#r1-native-dispatch-boundary-without-the-legacy-three-role-profile), [state](#r8-durable-state-compact-per-repository-sqlite--refs--immutable-files) and [branch topology](#r10-branch-topology-and-recurrence).
 - **First use** — [resource limits](#r12-t027-directed-resource-semantics-2026-12-13), [recipe evolution](#r13-t028-project-native-recipe-evolution-2026-12-13), [readiness](#r14-t029-whole-update-readiness-and-evidence-handoff-2026-12-13), [retirement](#r15-t030-explicit-unaccepted-retirement-2026-12-13) and [operator admission](#first-update-verification-2026-12-17).
 - **Long runs** — [disposable recovery tests](#directed-recovery-hardening-2026-12-19), [transport failure](#empty-terminal-transport-failure-after-repair-2026-12-21) and [remaining platform checks](plan.md#long-running-directed-recovery-slice-2026-12-19).
@@ -2049,3 +2050,68 @@ migration, compare actual intermediate endpoint executions, reproduce the
 reported Mac typecheck, or change any OpenCode source, runtime, accepted
 result, historical HOLD or branch. The proposed follow-ups require their
 ordinary scoped authorization. The documentation record alone grants none.
+
+## Runtime observation ownership (2026-12-22)
+
+On `76e6f0f9ce4d065b2152d60fa4da8b6dc3811c9b`, a readiness resolution
+using `current` needed some successful direct check. A scheduled answer
+needed another resolution at final, where `validation` could cite the
+whole profile. The controller correctly preserved both approvals.
+Neither identified the effect that made the repair acceptable. See the
+[five public CLI outcomes](testing.md#runtime-citation-regression).
+
+A trial fix required the closing reviewer to quote a line of actual output.
+It still promoted when that reviewer quoted `Build complete` verbatim.
+That experiment used the original unpinned runtime finding and a repaired
+fixture. The result established a provenance check and exposed a circular
+decision about relevance.
+
+**Decision.** Freeze expected observations before the closing review.
+Prefer distinctive, stable results in the original finding. Where those
+are unavailable, the IMPLEMENT turn addressing that ID can identify the
+results. This accommodates a new check developed during repair or actual
+variable output in an evidence-only turn. Reject substitutions for original
+pins. Reuse the frozen manifest, finding ID, addressing turn, resolution
+and native receipts. Independent ACCEPT selects the actual sources and
+assesses whether the results meet the original decisive verification.
+See [write ordering](data-model.md#finding-findings).
+
+The controller compares literal complete lines without learning any test
+syntax. Matching a result from a different source tree, a failed check or
+an unexecuted plan supplies no permission. A matching line from an eligible
+command establishes occurrence only. A weak target chosen at origin, a
+mistaken engineering proposal accepted by the reviewer, a program printing
+a success message without testing, an invisible source substitution or a
+wrapper hiding a failed child can still mislead. The controller cannot
+infer these semantics from arbitrary output. The original reviewer also
+owns whether the question needs execution at all.
+
+### Minimal OpenCode integration proposal
+
+The existing recipe fields consumed here identify the candidate, commands,
+exits, cleanup and log bytes. They do not establish which assertion emitted
+a line, that both barriers were reached, that a particular scenario ran
+without skips, or which product artifact it exercised. The supplied
+OpenCode dev reference `3edb7b151e15e5fb1b5efc87fca0cec8b17f9208`
+identifies reusable native and served Web checks. No inspection, execution
+or change of that checkout is claimed here.
+
+First reuse any distinctive stable results already emitted by those
+checks. If absent, have the project print a distinct, stable result line
+**after** each control has actually succeeded, both in focused output
+and in the corresponding existing lane log when selected. Keep dynamic
+diagnostics and the real failing child status separately. Omit the
+success line for a skipped, interrupted, listing-only or failed check.
+
+- For the native `silent` example, require reaching the pre-header barrier,
+  recovery and exactly two requests.
+- For `stall`, require the post-header partial-body barrier, one request,
+  observed refusal and the valid next response still unused.
+- For served Web checks, the producer should establish the served build
+  identity and the actual exercised path before reporting success.
+
+These are project examples. ForkSync needs no scenario list or new command
+syntax. For stronger attribution than literal lines, the project would
+need to retain assertion-level executed outcomes, artifact identity and
+actual child status tied to the command in its existing evidence. No
+such producer attestation or native decision protocol is assumed here.

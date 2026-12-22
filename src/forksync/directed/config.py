@@ -31,7 +31,11 @@ V6_INSTRUCTIONS = {
     "implement": ("implement-v6.md", "9a80fe3fe2ff892fb6962839c4945ff3cabdb5c4bfca499664eb85fa70640df3"),
     "accept": ("accept-v6.md", "651b0dbc827d9f6ce9213872b57c19ec316bd51270e24eb9ac1dc728be746de3"),
 }
-INSTRUCTIONS = V6_INSTRUCTIONS
+V7_INSTRUCTIONS = {
+    "implement": ("implement-v7.md", "fd7d07324af5dc922ac5295bfab0e8327075206fae5bb1741e93927b8433034f"),
+    "accept": ("accept-v7.md", "65eaf848f68913899b2e4d57ec626e1a862b82430b3e8f29d4c982d787191610"),
+}
+INSTRUCTIONS = V7_INSTRUCTIONS
 LOCATOR = PurePosixPath("node_modules/.forksync-inputs/batch-state.json")
 AUTHORITY_FILES = {"contract": "fork-contract.md", "keepers": "fork-keepers.md", "seams": "fork-seams.md"}
 OID = r"[0-9a-f]{40}|[0-9a-f]{64}"
@@ -39,7 +43,8 @@ SHA256 = r"[0-9a-f]{64}"
 
 
 def instruction_versions(role):
-    versions = [INSTRUCTIONS[role], V5_INSTRUCTIONS[role], PREVIOUS_INSTRUCTIONS[role], LEGACY_INSTRUCTIONS[role]]
+    versions = [pair[role] for pair in (V7_INSTRUCTIONS, V6_INSTRUCTIONS, V5_INSTRUCTIONS,
+                                        PREVIOUS_INSTRUCTIONS, LEGACY_INSTRUCTIONS)]
     if role == "accept":
         versions.extend((ACCEPT_V4, PREVIOUS_ACCEPT))
     return {sha: name for name, sha in versions}
