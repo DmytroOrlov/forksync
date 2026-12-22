@@ -13,6 +13,7 @@ to the state observed at the time.
 
 | OpenCode trial | Recorded outcome |
 |---|---|
+| [First attempt at `e143468798`](../../docs/writer-admission-2026-12-22.md) | Batch `b-a47068d8` held after 18.054 seconds with its first prompt unsent. A [separate replay](../../docs/writer-admission-2026-12-22.md#reproduction-across-roles) exposed inconsistent writer admission on two revisions. The operator selected a fresh trial after correction. |
 | [Accepted `9b31adad` update](#independent-review-of-the-accepted-9b31adad-update-2026-12-21) | Batch `b-90346009…` delivered `77c811b` in 49m06s with one green full profile and no post-approval intervention. Earlier attempts count toward the [whole update](#product-measurements-and-next-decisions). See [residual findings](#migration-code-quality-and-residual-findings). |
 | [Earlier IMPLEMENT report at `9b31adad`](#9b31adad-implement-report-hold-2026-12-21) | A valid JSON object without a Markdown fence stopped review after checkpointing. Includes the three `resume` experiments and separate decision attribution controls. |
 | [6,790 commits to `ac31884`](#ac31884-assisted-acceptance-2026-12-20) | Assisted final ACCEPT after the [finding ID](#ac31884-finding-id-hold-2026-12-19) and [stat-only](#ac31884-resumed-stat-only-hold-2026-12-19) HOLDs. Later product review found gaps. |

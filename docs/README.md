@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Operator quickstart](../specs/001-directed-maintenance/quickstart.md) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
 
-[Roadmap after the 9b31adad migration](directed-roadmap.md) tracks the published ForkSync and OpenCode changes, the next native evidence check, the historical endpoint comparison and criteria for the next real update.
+[The roadmap](directed-roadmap.md) tracks migration quality, operator effort and the next fresh trial. The [December 22 writer investigation](writer-admission-2026-12-22.md) distinguishes the real pre-dispatch HOLD from a separate unsafe dispatch. The [external review brief](writer-admission-review.md) includes an executable test.
 
 ## Operate a maintenance clone
 

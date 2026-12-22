@@ -220,7 +220,7 @@ writer. Ordinary OpenCode work can continue in other projects.
 | Foreground observation | Meaning |
 |---|---|
 | `Waiting for runtime child PID` or `Identity unavailable` | Leave the command running. The controller [rechecks owned processes](research.md#ordinary-runtime-child-during-first-use-2026-12-17) in the same invocation. |
-| `Waiting for owned writers` | [Terminal idle can precede job exit](research.md#modern-target-trial-terminal-idle-with-running-job-2026-12-19). Pre-dispatch quiescence is bounded, normally at 120 seconds. After a response, verified ongoing work can continue under any explicit turn or active-time limit. |
+| `Waiting for owned writers` | [Terminal idle can precede job exit](research.md#modern-target-trial-terminal-idle-with-running-job-2026-12-19). The usual 120-second quiescence limit is an upper bound for an observation. Some pre-dispatch checks can report activity immediately. After a response, verified ongoing work can continue under any explicit turn or active-time limit. |
 | `work stopped` and `private runtime idle` | Release was verified at the last HOLD. The private server was retained. Only `private runtime stopped` reports verified shutdown. |
 | `Accepted` | [Verify the destination and receipt](#verify-the-result). |
 
@@ -291,6 +291,7 @@ and follow [stop and check release](#stop-and-check-release).
 
 | Observation | Next step |
 |---|---|
+| `DIRECTED_WRITER_ACTIVE` with a pending prompt | Keep the checkout exclusive. Check [current ownership and release](#stop-and-check-release). A counted turn or a pending prompt alone cannot tell you whether OpenCode received it. Preserve the journal and private logs. [The December 22 case](../../docs/writer-admission-2026-12-22.md) stopped before sending. A later empty inventory cannot establish that fact for a different batch. |
 | Pending prompt or recorded stop | Preserve the original session and Git identity. [Reconcile that effect](#stop-and-check-release) before launching more work. Never resend the prompt manually. |
 | `DIRECTED_RESULT_INCOMPLETE`, no pending effect and work stopped | Check the rejection and report. Check that the clean work branch is at `current_checkpoint.commit` and the destination matches `destination_expected`. Ordinary resume authorizes one new judgment on the retained work. IMPLEMENT is writable. |
 | `DIRECTED_ACCEPT_HOLD` or `DIRECTED_IMPLEMENT_HOLD` | Check the reported objection. Independent review needs a specific explanation tied to identified evidence to resolve it. A sufficient unchanged validation receipt can be reused. |
