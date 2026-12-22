@@ -7,7 +7,7 @@ import re
 import shlex
 from uuid import uuid4
 
-from .config import LOCATOR, V6_INSTRUCTIONS, V7_INSTRUCTIONS, shape, string, strings
+from .config import LOCATOR, V6_INSTRUCTIONS, V7_INSTRUCTIONS, V8_INSTRUCTIONS, shape, string, strings
 from .git_evidence import git_evidence
 from .recovery import next_recovery, rejection_history
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json
@@ -40,7 +40,8 @@ ACCEPT = {
 
 REVIEW_VERSION = "forksync-accept-result/4"
 OBSERVED_REVIEW = "forksync-accept-result/5"
-REVIEW_VERSIONS = (REVIEW_VERSION, OBSERVED_REVIEW)
+BOUND_REVIEW = "forksync-accept-result/6"
+REVIEW_VERSIONS = (REVIEW_VERSION, OBSERVED_REVIEW, BOUND_REVIEW)
 REVIEW_FIELDS = ("review_ref purpose verdict findings missing_evidence resolved_finding_ids "
                  "validation_assessment knowledge_proposals")
 
@@ -126,7 +127,7 @@ def review_questions(details, manifest, groups, version):
     manifest["proposal_digests"] = {k: identity(g["text"]) for k, g in groups.items()}
     reviewed = set()
     verified = set()
-    observed = version == OBSERVED_REVIEW
+    observed = version in (OBSERVED_REVIEW, BOUND_REVIEW)
     followup = manifest.get("review_followup") or {}
     if observed:
         # A later handoff can concern a different finding. Keep each one's
@@ -210,9 +211,11 @@ def review_questions(details, manifest, groups, version):
             # a green command. Original controls always take precedence.
             repair = addressing.get(manifest["findings"][key]["addressed_by_turn_id"]) or {}
             expected = item.get("observations") or repair.get("observations", {}).get(key, [])
-            if not expected:
-                bases = [b for b in bases if b == "scheduled"]
-            questions[ref] = dict(sources=bases, observations=expected)
+            question = questions[ref] = dict(sources=bases, observations=expected)
+            if version == BOUND_REVIEW:
+                question["operations"] = item.get("operations") or repair.get("operations", {}).get(key, [])
+            if not expected or question.get("operations") == []:
+                question["sources"] = [b for b in bases if b == "scheduled"]
         else:
             questions[ref] = bases
 
@@ -224,48 +227,126 @@ def observation_lines(value):
     return lines
 
 
+def check_operations(entries, observations):
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("expected project commands or named lanes")
+    missing = set(range(1, len(observations or []) + 1))
+    for entry in entries:
+        if isinstance(entry, dict) and "lane" in entry:
+            shape(entry, "lane", "controls")
+            string(entry["lane"])
+        else:
+            shape(entry, "command", "workdir controls")
+            if not direct_command(string(entry["command"])):
+                raise ValueError("expected a direct foreground command")
+            string(entry.get("workdir", "."))
+        if "controls" in entry:
+            controls = entry["controls"]
+            if (not observations or not isinstance(controls, list) or not controls
+                    or any(type(i) is not int or not 1 <= i <= len(observations) for i in controls)):
+                raise ValueError("controls must name positions in observations starting at 1")
+            missing.difference_update(controls)
+        else:
+            missing.clear()
+    if missing:
+        raise ValueError("each observation needs an intended operation")
+
+
+def operation_key(operation, checkout):
+    if "lane" in operation:
+        return "lane:" + operation["lane"]
+    workdir = operation.get("workdir")
+    cwd = (Path(checkout) / ("." if workdir is None else string(workdir))).resolve()
+    if not cwd.is_relative_to(checkout):
+        raise ValueError("operation outside checkout")
+    return cwd, tuple(shlex.split(operation["command"]))
+
+
+def bound_matches(commands, checkout, allowed, required, selected=None):
+    """Match only declared producers. Never choose between conflicting runs in one receipt."""
+    indices = {}
+    for index, item in enumerate(commands):
+        if not isinstance(item.get("command"), str) or not direct_command(item["command"]):
+            continue
+        try:
+            key = operation_key(item, checkout)
+        except (ValueError, TypeError, OSError):
+            continue
+        lines = [line for line, producers in allowed.items() if key in producers]
+        if not lines:
+            continue
+        if not successful_command(item) or not isinstance(item.get("output"), str):
+            raise ValueError("failed or incomplete direct check for this control")
+        output = item["output"].encode().splitlines()
+        for line in lines:
+            if line not in required:
+                continue
+            if line not in output:
+                raise ValueError("direct check omitted a required control")
+            if selected is None or index == selected:
+                indices.setdefault(line, index)
+    if len(indices) != len(required):
+        raise ValueError("missing intended successful direct check on this candidate")
+    return [indices[line] for line in required]
+
+
 def check_observations(invocation, ref, question, basis, proof):
     """Resolve literal observations against actual execution, never the explanation."""
     manifest = invocation["manifest"]
     bases = question["sources"]
     expected = question["observations"]
-    if not expected:
-        raise ValueError("request the missing controls from IMPLEMENT with missing_evidence")
-    # One source can cover the whole question. For mixed evidence select
-    # one source per expected line, in the order frozen before dispatch.
+    bound = invocation["result_schema_version"] == BOUND_REVIEW
+    if not expected or (bound and not question["operations"]):
+        raise ValueError("request missing controls or operations from IMPLEMENT with missing_evidence")
     selected = basis if isinstance(basis, list) else [basis] * len(expected)
     if len(selected) != len(expected):
         raise ValueError("cite one source per original observation")
+    checkout = manifest["checkout"]
     citations = {}
-    for source, line in zip(selected, expected):
-        citations.setdefault(string(source), []).append(line)
+    allowed = {}
+    for i, (source, line) in enumerate(zip(selected, expected), 1):
+        citations.setdefault(string(source), []).append(line.encode())
+        allowed[line.encode()] = {operation_key(op, checkout) for op in question.get("operations", [])
+                                  if "controls" not in op or i in op["controls"]}
+    if bound:
+        # Even a retained success cannot erase a failed repeat at closure.
+        indices = bound_matches(focused_commands(invocation, checkout), checkout, allowed, citations.get("current", []))
     for source, lines in citations.items():
-        if source == "current" and source in bases:
-            # The current turn has no receipt at dispatch. Resolve each line
-            # to exactly one command now and reproduce that binding on replay.
-            matches = {line.encode(): [] for line in lines}
-            for index, _, command in focused_facts(invocation, successful_shell=True, checkout=manifest["checkout"]):
-                for line in matches.keys() & command["output"].encode().splitlines():
-                    matches[line].append(index)
-            if any(len(indices) != 1 for indices in matches.values()):
-                raise ValueError("each current line must identify one successful direct check on this candidate")
-            if proof is not None:
-                proof["focused_sha256"] = invocation["focused_commands"]["sha256"]
-                key = manifest["finding_refs"][ref]
-                proof.setdefault("command_indices", {})[key] = [indices[0] for indices in matches.values()]
+        if "lane" in bases and source.startswith("lane:"):
+            if bound and any(source not in allowed[line] for line in lines):
+                raise ValueError("lane is not an intended operation for this control")
+            output = validation_log(manifest["validation"], string(source[5:]), bound=bound)
+            if not set(lines).issubset(output.splitlines()):
+                raise ValueError("cited lines are absent from this command")
             continue
-        if source in bases and source in manifest["witnesses"]:
+        if source not in bases:
+            raise ValueError("unavailable observation source")
+        if source in manifest["witnesses"]:
             link = manifest["witnesses"][source]
             receipt = invocation["visible"][f"focused-{link['turn_id']}.json"]
             if receipt["sha256"] != link["receipt_sha256"]:
                 hold("DIRECTED_EVIDENCE_STALE", "focused citation differs from the dispatch")
-            output = unique_json(read_evidence(receipt))["commands"][link["index"]]["output"].encode()
-        elif "lane" in bases and source.startswith("lane:"):
-            output = validation_log(manifest["validation"], string(source[5:]))
-        else:
+            commands = unique_json(read_evidence(receipt))["commands"]
+            if bound:
+                bound_matches(commands, checkout, allowed, lines, link["index"])
+            elif not set(lines).issubset(commands[link["index"]]["output"].encode().splitlines()):
+                raise ValueError("cited lines are absent from this command")
+            continue
+        if source != "current":
             raise ValueError("unavailable observation source")
-        if not {line.encode() for line in lines}.issubset(output.splitlines()):
-            raise ValueError("cited lines are absent from this command")
+        if not bound:
+            # Frozen v7 requires uniqueness even for repeated successful checks.
+            matches = {line: [] for line in lines}
+            for index, _, command in focused_facts(invocation, successful_shell=True, checkout=checkout):
+                for line in matches.keys() & command["output"].encode().splitlines():
+                    matches[line].append(index)
+            if any(len(found) != 1 for found in matches.values()):
+                raise ValueError("each current line must identify one successful direct check on this candidate")
+            indices = [found[0] for found in matches.values()]
+        if proof is not None:
+            proof["focused_sha256"] = invocation["focused_commands"]["sha256"]
+            key = manifest["finding_refs"][ref]
+            proof.setdefault("command_indices", {})[key] = indices
 
 
 def check_review_reference(value, invocation, proof):
@@ -446,8 +527,10 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                                                and invocation["manifest"].get("validation_retry")):
                 raise ValueError("retry_check only applies to a readiness PASS on a red receipt")
         else:
-            requests = invocation.get("manifest", {}).get("observation_requests") if role == "implement" else None
-            shape(value, " ".join(schema), "observations" if requests else "")
+            manifest = invocation.get("manifest", {})
+            requests = {field: manifest[field + "_requests"] for field in ("observation", "operation")
+                        if role == "implement" and manifest.get(field + "_requests")}
+            shape(value, " ".join(schema), " ".join(field + "s" for field in requests))
             if value["schema_version"] != schema["schema_version"] or expected != schema["schema_version"]:
                 raise ValueError("result schema version differs")
         try:
@@ -468,15 +551,23 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
             addressed = set(value["findings_addressed"])
             if not addressed <= open_ids:
                 raise ValueError("implementation cites unknown findings")
-            if "observations" in value:
-                field = "observations"
+            for name, eligible in requests.items():
+                field = name + "s"
+                if field not in value:
+                    continue
                 supplied = value[field]
                 if not isinstance(supplied, dict):
-                    raise ValueError("expected observation lines keyed by requested finding")
+                    raise ValueError(f"expected {field} keyed by requested finding")
                 keys = finding_ids(list(supplied), invocation, open_ids)
-                if not set(keys) <= addressed.intersection(requests):
-                    raise ValueError("only addressed findings without original observations can receive controls")
-                value[field] = {key: observation_lines(lines) for key, lines in zip(keys, supplied.values())}
+                if not set(keys) <= addressed.intersection(eligible):
+                    raise ValueError(f"only addressed findings without original {field} can receive {field}")
+                value[field] = dict(zip(keys, supplied.values()))
+                for key, entries in value[field].items():
+                    if field == "observations":
+                        observation_lines(entries)
+                    else:
+                        original = manifest["findings"][key]["payload"]
+                        check_operations(entries, original.get("observations") or value.get("observations", {}).get(key))
             if value["status"] == "hold" and value["blockers"]:
                 return value
             if value["status"] == "continue":
@@ -510,8 +601,10 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
             for index, finding in enumerate(value["findings"]):
                 field = f"findings[{index}]"
                 optional = "runtime" if extended else ""
-                if expected == OBSERVED_REVIEW:
+                if expected in (OBSERVED_REVIEW, BOUND_REVIEW):
                     optional = "runtime observations"
+                if expected == BOUND_REVIEW:
+                    optional += " operations"
                 shape(finding, "id requirement owner evidence required_outcome decisive_verification blocking", optional)
                 if type(finding.get("runtime", False)) is not bool:
                     raise ValueError("runtime must be boolean")
@@ -519,7 +612,11 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                     if not finding.get("runtime"):
                         raise ValueError("only runtime findings can pin observations")
                     observation_lines(finding["observations"])
-                for key in sorted(finding.keys() - {"blocking", "runtime", "observations"}):
+                if "operations" in finding:
+                    if not finding.get("runtime"):
+                        raise ValueError("only runtime findings can pin operations")
+                    check_operations(finding["operations"], finding.get("observations"))
+                for key in sorted(finding.keys() - {"blocking", "runtime", "observations", "operations"}):
                     field = f"findings[{index}].{key}"
                     string(finding[key])
                 if finding["id"] in ids or type(finding["blocking"]) is not bool:
@@ -671,8 +768,9 @@ def focused_command_outcomes(export, observation, shell_action):
                     item["reported_child_exit_code"] = metadata["child_exit_code"]
                 elif metadata.get("child_exit_code") is not None:
                     item["incomplete"] = True
-                if (event.status != "completed" or metadata.get("status") in {"running", "error", "cancelled", "interrupted"}
-                        or metadata.get("timeout") or metadata.get("killed") or metadata.get("interrupted")):
+                if (event.status != "completed" or metadata.get("status") not in (None, "completed", "exited")
+                        or metadata.get("timeout") or metadata.get("killed") or metadata.get("interrupted")
+                        or metadata.get("truncated") or metadata.get("timed_out") or metadata.get("incomplete")):
                     item["incomplete"] = True
             commands.append(item)
     return commands
@@ -705,10 +803,9 @@ def direct_command(command):
     }
 
 
-def focused_facts(record, *, successful_shell, checkout=None):
-    """Keep the original output separate from the clock-insensitive progress key."""
+def focused_commands(record, checkout):
     if not record.get("focused_commands"):
-        return
+        return []
     evidence = unique_json(read_evidence(record["focused_commands"]))
     if record.get("turn_id") and evidence.get("turn_id") != record["turn_id"]:
         hold("DIRECTED_EVIDENCE_STALE", "focused commands belong to another turn")
@@ -716,18 +813,25 @@ def focused_facts(record, *, successful_shell, checkout=None):
                      or evidence["workspace_before_sha256"] != evidence["workspace_terminal_sha256"]
                      or evidence["prompt_message_id"] != record["prompt_message_id"]):
         hold("DIRECTED_EVIDENCE_STALE", "focused observation does not match the unchanged dispatch")
-    for index, item in enumerate(evidence["commands"]):
+    return evidence["commands"]
+
+
+def successful_command(item):
+    child = item.get("child_exit_code")
+    command = item.get("command")
+    return (item.get("exit_scope") == "shell" and type(item.get("exit_code")) is int
+            and item["exit_code"] == 0 and not item.get("incomplete") and not item.get("reported_child_exit_code")
+            and isinstance(command, str) and command.strip()
+            and (direct_command(command) if child is None else type(child) is int and child == 0))
+
+
+def focused_facts(record, *, successful_shell, checkout=None):
+    """Keep the original output separate from the clock-insensitive progress key."""
+    for index, item in enumerate(focused_commands(record, checkout)):
         if not (item.get("output") or item.get("output_sha256")):
             continue
-        if successful_shell:
-            child = item.get("child_exit_code")
-            command = item.get("command")
-            if (item.get("exit_scope") != "shell" or type(item.get("exit_code")) is not int
-                    or item["exit_code"] != 0 or item.get("incomplete") or item.get("reported_child_exit_code")
-                    or not isinstance(command, str) or not command.strip()
-                    or (child is not None and (type(child) is not int or child != 0))
-                    or (child is None and not direct_command(command))):
-                continue
+        if successful_shell and not successful_command(item):
+            continue
         fact = {k: v for k, v in item.items() if k not in {"call_id", "assistant_message_id"}}
         if isinstance(fact.get("output"), str):
             fact["output"] = CLOCK.sub("", fact["output"]).strip()
@@ -803,16 +907,18 @@ def build_invocation(controller, role, turn_id, binding):
     manifest["git_evidence_sha256"] = digest(navigation)
     manifest["objections"] = objections(details["turns"], details)
     instruction = authority["instructions"][role]["sha256"]
-    v7 = instruction == V7_INSTRUCTIONS[role][1]
-    extended = v7 or instruction == V6_INSTRUCTIONS[role][1]
-    result_version = OBSERVED_REVIEW if v7 else REVIEW_VERSION
+    bound = instruction == V8_INSTRUCTIONS[role][1]
+    observed = bound or instruction == V7_INSTRUCTIONS[role][1]
+    extended = observed or instruction == V6_INSTRUCTIONS[role][1]
+    result_version = BOUND_REVIEW if bound else OBSERVED_REVIEW if observed else REVIEW_VERSION
     if role == "implement":
         result_version = IMPLEMENT["schema_version"]
-        if v7:
-            requests = [key for key in open_ids if manifest["findings"][key]["payload"].get("runtime")
-                        and not manifest["findings"][key]["payload"].get("observations")]
-            if requests:
-                manifest["observation_requests"] = requests
+        if observed:
+            for name in ("observation", "operation") if bound else ("observation",):
+                missing = [key for key in open_ids if manifest["findings"][key]["payload"].get("runtime")
+                           and not manifest["findings"][key]["payload"].get(name + "s")]
+                if missing:
+                    manifest[name + "_requests"] = missing
     groups = proposal_groups(details["pending_knowledge"]) if extended else {}
     if candidate:
         manifest["dispatch"] = dict(turn_id=turn_id, purpose=purpose, scope=scope)
@@ -820,7 +926,7 @@ def build_invocation(controller, role, turn_id, binding):
             manifest["changed_knowledge"] = [
                 name for name in ("fork-seams.md", "fork-keepers.md")
                 if manifest["knowledge"][name] != authority["documents"][name]["sha256"]]
-            if v7:
+            if observed:
                 manifest["checkout"] = config["checkout"]
             review_questions(details, manifest, groups, result_version)
         manifest["evidence_bases"] = ["candidate", "authority", "recipe"]
@@ -1057,6 +1163,11 @@ def build_invocation(controller, role, turn_id, binding):
             "procedure, dependencies, execution conditions and reference applicability.\n"
         )
     if role == "implement":
+        if manifest.get("operation_requests"):
+            coverage_guidance += (
+                "Supply operations keyed by addressed runtime finding ref where missing. "
+                "Pin the actual focused commands and workdirs or exact lane IDs before review.\n"
+            )
         if manifest.get("observation_requests"):
             coverage_guidance += (
                 "For addressed runtime findings without original observations, include observations in your "
@@ -1146,7 +1257,7 @@ def build_invocation(controller, role, turn_id, binding):
             "by document key (keepers or seams) unless identical text already appears in proposals. "
             "Use applied (requires changed Keepers or Seams), covered, rejected or deferred. Omit resolutions if empty.\n"
         )
-        if refs and v7:
+        if refs and observed:
             coverage_guidance += (
                 'For runtime use one listed source covering all observations or a list in observation order. '
                 'For lane use "lane:<command id>" from latest_validation. Use scheduled only at readiness. '

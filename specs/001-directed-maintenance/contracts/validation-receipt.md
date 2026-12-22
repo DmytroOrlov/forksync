@@ -30,7 +30,16 @@ interrupt and failed runs; no retry that replaces the original evidence.
 
 ### Runtime evidence for a blocking finding
 
-The full receipt qualifies the exact invocation. For [ACCEPT v7](operation-results.md#runtime-citations-with-accept-v7)
+The full receipt qualifies the exact invocation. [ACCEPT v8](operation-results.md#runtime-citations-with-accept-v8)
+also requires the exact lane ID to be authorized for each cited control
+before closing review. A successful sibling lane with identical text
+cannot substitute. Reject a shared log path with ambiguous command
+ownership. An interrupted receipt or an explicitly truncated or incomplete
+command log also supplies no observation. The frozen recipe and independent review establish what the
+lane ID means. The controller does not infer a focused command from a
+lane name or the reverse.
+
+For [ACCEPT v7](operation-results.md#runtime-citations-with-accept-v7)
 a claim about a particular runtime observation needs its own citation.
 With expected result lines frozen before review, the reviewer can cite
 one or more named commands in that receipt. ForkSync opens the protected archive

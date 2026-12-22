@@ -211,7 +211,7 @@ def extract_archive(raw, commit, tree, recipe_sha256=None, *, exit_code=None, hi
     return result
 
 
-def validation_log(reference, lane):
+def validation_log(reference, lane, *, bound=False):
     """Look up one native log in an already qualified archive. Never infer test results from it."""
     receipt = unique_json(read_evidence(reference))
     if not receipt["execution_complete"] or not receipt["writers_reconciled"]:
@@ -223,6 +223,12 @@ def validation_log(reference, lane):
         for command in commands:
             if (command["id"] == lane and command["exit"] == 0 and not command.get("interrupted")
                     and command.get("ok") is True and command.get("test_ok") is True):
+                if bound:
+                    if (command.get("truncated") or command.get("incomplete")
+                            or unique_json(archive.read("receipt.json")).get("interrupted")):
+                        raise ValueError("incomplete validation observation")
+                    if sum(c["log"] == command["log"] for c in commands) != 1:
+                        raise ValueError("ambiguous validation log ownership")
                 return archive.read(command["log"])
     raise ValueError("no successful validation command with this ID")
 

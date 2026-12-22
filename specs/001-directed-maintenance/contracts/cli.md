@@ -144,7 +144,7 @@ another unchanged attempt. A previous substantive rejection requires a
 specific evidence-based resolution. See [recovery examples](../quickstart.md#resume-a-held-update).
 
 For `DIRECTED_VETO_OPEN` inspect the resolution key and original report.
-With [ACCEPT v7](operation-results.md#runtime-citations-with-accept-v7),
+With [ACCEPT v8](operation-results.md#runtime-citations-with-accept-v8),
 an invalid runtime citation keeps the blocking finding open. At readiness
 it spends no validation. At final it preserves the completed receipt for
 ordinary correction. No new CLI flag or permission to repeat a full run

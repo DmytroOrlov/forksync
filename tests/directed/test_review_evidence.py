@@ -24,7 +24,8 @@ def resolution(basis, explanation):
 BEFORE = "Before headers recovered after two requests."
 AFTER = "After headers refused once, next response unused."
 CONTROLS = BEFORE + " " + AFTER
-PINNED = dict(RUNTIME, observations=[BEFORE, AFTER])
+PROBE = [{"command": "probe"}]
+PINNED = dict(RUNTIME, observations=[BEFORE, AFTER], operations=PROBE)
 # The disposable project's deterministic log format belongs only to its tests.
 PROFILE_LINES = [f"(pass) {effect} [0.01ms]" for effect in (BEFORE, AFTER)]
 
@@ -39,16 +40,16 @@ def repair_feature(state):
     return implement(state, changes={"feature.txt": b"repaired"})
 
 
-def supply_controls(state, *lines, changes=None):
+def supply_controls(state, *lines, changes=None, operations=PROBE):
     result, changes = implement(state, changes=changes)
     item, = state["open_findings"]
-    return dict(result, observations={item["ref"]: list(lines)}), changes
+    return dict(result, observations={item["ref"]: list(lines)}, operations={item["ref"]: operations}), changes
 
 
 class ReviewEvidenceTests(unittest.TestCase):
     def test_runtime_evidence_at_readiness_and_final_review(self):
         # The first five are the original v6 reports. Also try an accurate
-        # build quotation and the same successful probe with the v7 contract.
+        # build quotation and the same successful probe with the current contract.
         for case, command, output, status, explanation, accepted, runs in (
             ("absent", None, None, None, CONTROLS, False, 0),
             ("failed", "probe", CONTROLS, 1, CONTROLS, False, 0),
@@ -159,7 +160,7 @@ class ReviewEvidenceTests(unittest.TestCase):
 
                 f.native.after_post = tools
                 f.native.steps.extend([lambda s: review(s, verdict="findings",
-                                                        findings=[dict(RUNTIME, observations=[CONTROLS])]),
+                                                        findings=[dict(RUNTIME, observations=[CONTROLS], operations=PROBE)]),
                                        repair_feature, claim, claim])
                 for command in ("run", "resume"):
                     code, held = f.command(command)
@@ -173,7 +174,7 @@ class ReviewEvidenceTests(unittest.TestCase):
             with self.subTest(available=available), DirectedFixture(conflict=False, skip=True) as f:
                 f.write_profile(identities=[dict(file="probe", name=line) for line in (BEFORE, AFTER)[:available]])
                 self.assertEqual(f.command("init")[0], 1)
-                finding = dict(RUNTIME, observations=PROFILE_LINES)
+                finding = dict(RUNTIME, observations=PROFILE_LINES, operations=[{"lane": "unit"}, *PROBE])
 
                 def final(state):
                     item, = state["open_findings"]
@@ -202,18 +203,19 @@ class ReviewEvidenceTests(unittest.TestCase):
                     self.assertEqual(f.destination(), result["last_validation"]["candidate_commit"])
 
     def test_matching_log_cannot_supply_a_different_or_unsuccessful_lane(self):
-        for command in (dict(id="other"), dict(test_ok=False)):
+        for command in (dict(id="other"), dict(test_ok=False), dict(truncated=True)):
             with self.subTest(command=command), DirectedFixture(conflict=False, skip=True) as f:
                 f.write_profile(identities=[dict(file="probe", name=line) for line in (BEFORE, AFTER)],
                                 command_patch=command)
                 self.assertEqual(f.command("init")[0], 1)
-                finding = dict(RUNTIME, observations=PROFILE_LINES)
+                finding = dict(RUNTIME, observations=PROFILE_LINES, operations=[{"lane": "unit"}, *PROBE])
                 f.native.steps.extend([lambda s: review(s, verdict="findings", findings=[finding]), repair_feature,
                                        lambda s: answer(s, "scheduled", "Unit is due to exercise both barriers."),
                                        lambda s: answer(s, "lane:unit", CONTROLS)])
                 code, held = f.command("run")
                 self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_VETO_OPEN"))
-                self.assertIn("no successful validation command", held["blocker"]["message"])
+                reason = "incomplete validation observation" if "truncated" in command else "no successful validation command"
+                self.assertIn(reason, held["blocker"]["message"])
                 self.assertEqual(held["last_validation"]["exit_code"], 0)
                 self.assertEqual(held["consumption"]["validation_runs"], 1)
                 self.assertEqual(f.destination(), f.f0)
@@ -230,7 +232,7 @@ class ReviewEvidenceTests(unittest.TestCase):
             f.native.after_post = tools
             f.native.steps.extend([
                 lambda s: review(s, verdict="findings", findings=[RUNTIME], missing_evidence=[RUNTIME["id"]]),
-                lambda s: supply_controls(s, *PROFILE_LINES),
+                lambda s: supply_controls(s, *PROFILE_LINES, operations=[{"lane": "unit"}]),
                 lambda s: answer(s, "scheduled", "Unit is due to exercise both barriers."),
                 lambda s: answer(s, "lane:unit", CONTROLS)])
             code, done = f.command("run")
@@ -376,7 +378,8 @@ class ReviewEvidenceTests(unittest.TestCase):
             f.native.after_post = tools
             f.native.steps.extend([lambda s: review(s, verdict="findings", findings=[RUNTIME]),
                                    lambda s: implement(s, changes={"client/http/native.rs": b"repair"}),
-                                   missing, lambda s: supply_controls(s, "before: recovered, after: refused sends=1"),
+                                   missing, lambda s: supply_controls(s, "before: recovered, after: refused sends=1",
+                                                                      operations=[{"command": "probe --barriers"}]),
                                    close, final])
             code, result = f.command("run")
             self.assertEqual(code, 0, result.get("blocker"))
@@ -553,6 +556,8 @@ class ReviewEvidenceTests(unittest.TestCase):
             f.write_config()
             self.assertEqual(f.command("init")[0], 1)
 
+            attempts = [{"command": f"probe --attempt {turn}"} for turn in (3, 5)]
+
             def tools():
                 turn = len(f.native.calls)
                 if turn in (3, 5):
@@ -575,7 +580,7 @@ class ReviewEvidenceTests(unittest.TestCase):
 
             f.native.after_post = tools
             f.native.steps.extend([lambda s: review(s, verdict="findings",
-                                                   findings=[dict(RUNTIME, observations=[CONTROLS])]), repair_feature,
+                                                   findings=[dict(RUNTIME, observations=[CONTROLS], operations=attempts)]), repair_feature,
                                    lambda s: answer(s, "current", CONTROLS),
                                    lambda s: review(s, verdict="findings", missing_evidence=[s["open_findings"][0]["ref"]]),
                                    implement, another, implement, close, close])
@@ -605,7 +610,7 @@ class ReviewEvidenceTests(unittest.TestCase):
 
             f.native.after_post = tools
             f.native.steps.extend([lambda s: review(s, verdict="findings",
-                                                   findings=[dict(RUNTIME, observations=[CONTROLS])]), repair_feature,
+                                                   findings=[dict(RUNTIME, observations=[CONTROLS], operations=PROBE)]), repair_feature,
                                    lambda s: answer(s, "scheduled", "Check the unit lane for both controls."),
                                    lambda s: answer(s, "current", CONTROLS)])
             with patch.object(GitRepository, "update_ref_cas", interrupt):
@@ -635,7 +640,7 @@ class ReviewEvidenceTests(unittest.TestCase):
 
             f.native.after_post = run_probe
             f.native.steps.extend([lambda s: review(s, verdict="findings", findings=[dict(
-                                       RUNTIME, observations=["refused once, recovered before headers"])]),
+                                       RUNTIME, operations=PROBE, observations=["refused once, recovered before headers"])]),
                                    lambda s: implement(s, changes={"feature.txt": b"repaired"}),
                                    inspect, inspect, lambda s: review(s, resolved_finding_ids=[s["open_findings"][0]["ref"]])])
             code, held = f.command("run")

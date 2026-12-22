@@ -15,6 +15,8 @@
 
 The [Constitution](../.specify/memory/constitution.md), [active requirements](../specs/001-directed-maintenance/spec.md) and each batch's frozen inputs remain authoritative. This plan changes no runtime, approved scope, release gate or recorded verdict.
 
+**Runtime handoff update for new batches.** Use [v8 operation attribution](#runtime-operation-attribution) for the next controlled update. The earlier v7 plans and measurements below describe the starting point. The published producer already supplies the two lines. Keep their meaning and the selected entrypoints under project review.
+
 ## What actually happened
 
 | Reference | Pinned value |
@@ -158,9 +160,15 @@ The last two cases deliberately violate review guidance. They bound the guarante
 
 Across 11 fixture runs, six advanced and five held. The replay checked the handoff and destination behavior. It did not execute the Rust product, a live model, the macOS profile or the historical migration. The [OpenCode observations](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/history/observations-5b621b4.md) describe separate product experiments on `5b621b4efd`.
 
+### Runtime operation attribution
+
+[ACCEPT v8](../specs/001-directed-maintenance/contracts/operation-results.md#runtime-citations-with-accept-v8) checks each expected line against its intended execution. A successful command reading a guide or old log can print every line. Its output cannot establish a different command's result. The [public regression](../specs/001-directed-maintenance/testing.md#runtime-operation-regression) also covers the reverse collision, where redundant correct observations previously prevented a decision.
+
+For the next controlled v2.6.7 update the supplied OpenCode reference is `4dfc88d05a7d7913e215620d50d34e1f4ee9d0ac`. Verify actual owners and commands on the selected candidate. Pin both controls when applicable. Where the producer must move, let IMPLEMENT identify its successor before closing review. Inspect child status, cleanup, the selected build and the actual barriers. A printed line cannot establish those facts alone. The examples below are project guidance. ForkSync has no built-in command or scenario list.
+
 ### Part 1 delivery boundary
 
-Preserve the v7 handoff and the source-only path. Show the reviewer who classified the finding and selected the checks. Keep the original instruction bytes and checksums usable by retained batches. Version any changed packaged instructions and update the resources, compatibility tests and operator-facing contracts together. Preserve deterministic normalization, decision attribution, veto history, writer release, budgets, checkpoints and exact compare-and-swap promotion. Avoid a general evidence language or a wider controller state machine. Distinguish scripted contract tests from a real model's ability to find a defect.
+Preserve the frozen v7 handoff and the source-only path. Show the reviewer who classified the finding and selected the checks. Keep the original instruction bytes and checksums usable by retained batches. Version any changed packaged instructions and update the resources, compatibility tests and operator-facing contracts together. Preserve deterministic normalization, decision attribution, veto history, writer release, budgets, checkpoints and exact compare-and-swap promotion. Avoid a general evidence language or a wider controller state machine. Distinguish scripted contract tests from a real model's ability to find a defect.
 
 ## 2. Make behavioral checks repeatable
 
@@ -179,11 +187,18 @@ The [OpenCode guide](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5
 | `kit silent recovered requests=2` | Withhold the first headers through the deadline, authenticate exactly two requests and verify the healthy reply, identity and mode. |
 | `kit stall refused requests=1 spare=unused` | Flush the headers and three promised body bytes, hold past the deadline, observe the expected refusal after exactly one authenticated request and leave a valid second response unused. |
 
-From `packages/desktop`, follow the [native setup](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/validation.md#native-managed-service) and run these as separate foreground commands. Stop on failure. Repeat the observer in a separate capture. Citing two matching commands as `current` in one review is ambiguous.
+From `packages/desktop`, follow the [native setup](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/validation.md#native-managed-service) and run these as separate foreground commands. Stop on failure. Use the combined group or both isolated forms. List the applicable alternatives under `operations` with `workdir` set to `packages/desktop`. The group covers both observations. In the order above use `"controls":[1]` for silent and `"controls":[2]` for stall. V8 accepts consistent repeats and retains the selected command indices.
 
 ```sh
 python3 ../../script/n.py --extended cargo build --locked -p opencode-kit -p opencode-servers -p rune-core
 python3 ../../script/n.py --quick bash ../../script/observations/native-admission/run.sh
+```
+
+Isolated alternatives after the same preparation
+
+```sh
+python3 ../../script/n.py --quick bash ../../script/observations/native-admission/run.sh --only silent
+python3 ../../script/n.py --quick bash ../../script/observations/native-admission/run.sh --only stall
 ```
 
 **Exit test.** Both correct repeats reach the validated fixture destination with one profile each. A broken or incomplete readiness claim cannot start validation. A scheduled claim missing at final review cannot promote. An evidence-only repair can reuse a still-applicable receipt. A changed tree requires fresh validation. The reviewer must reject targets that the broken control can satisfy even when they match exactly.

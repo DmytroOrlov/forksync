@@ -2115,3 +2115,34 @@ syntax. For stronger attribution than literal lines, the project would
 need to retain assertion-level executed outcomes, artifact identity and
 actual child status tied to the command in its existing evidence. No
 such producer attestation or native decision protocol is assumed here.
+
+## Runtime operation ownership (2026-12-22)
+
+The [public reproduction](testing.md#runtime-operation-regression) distinguishes
+four facts. The project defines the behavior, the original finding or
+addressing turn names an operation for each control, the retained execution
+records what actually ran and independent ACCEPT judges whether it answers
+the question. The missing relationship in v7 was between the second and
+third facts. An unambiguous output line could come from a guide. Running
+the correct check as well made that line ambiguous.
+
+Keep the operation with the question in the existing dispatch. Matching
+literal shell arguments after safe tokenization tolerates spacing and
+quoting. A command string alone loses the package directory. An executable
+name loses script, selector and wrapper arguments. Guessing from names,
+excluding file readers or removing examples from the guide cannot identify
+the producer. Letting the closing reviewer select a new producer from
+successful output would leave the original circular decision in place.
+A second execution service or a new project report would duplicate evidence
+already available for this distinction.
+
+The [v8 contract](contracts/operation-results.md#runtime-citations-with-accept-v8)
+allows explicit alternatives. A named lane uses the existing command ID
+within the pinned recipe and qualified receipt. Review actual lane contents
+and implementation changes. The controller cannot establish executable
+resolution, shell aliases, environment equivalence, intermediate edits,
+assertion provenance, unreported skips, hidden child failures or deliberately
+misleading output. A project may print the right line for the wrong reason.
+A weak target and weak operation selected together can still pass if
+independent review agrees. Preserve negative controls and inspect whether
+a broken product could generate the same evidence.

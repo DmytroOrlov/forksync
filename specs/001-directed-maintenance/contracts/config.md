@@ -28,8 +28,8 @@ Its reference IDs must match the supplied archives. For E different from T,
 use `endpoint_applicable_reference_ids` only for target receipts that the
 operator has established also apply at E.
 
-Omit `instructions` to use the packaged [IMPLEMENT v7](../../../src/forksync/directed/instructions/implement-v7.md)
-and [ACCEPT v7](../../../src/forksync/directed/instructions/accept-v7.md)
+Omit `instructions` to use the packaged [IMPLEMENT v8](../../../src/forksync/directed/instructions/implement-v8.md)
+and [ACCEPT v8](../../../src/forksync/directed/instructions/accept-v8.md)
 on new batches. The explicit digests below pin those bodies. The
 [controller's result schema](operation-results.md) has its own version.
 Omitting a pin during resume retains the original choice.
@@ -74,8 +74,8 @@ Omitting a pin during resume retains the original choice.
     "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": null, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
   },
   "instructions": {
-    "implement": {"path": "<packaged default>", "sha256": "fd7d07324af5dc922ac5295bfab0e8327075206fae5bb1741e93927b8433034f"},
-    "accept": {"path": "<packaged default>", "sha256": "65eaf848f68913899b2e4d57ec626e1a862b82430b3e8f29d4c982d787191610"}
+    "implement": {"path": "<packaged default>", "sha256": "5d1d64f07c8e726ec9a24301d3b17dada7b2bb33a4f1fe90c1e17da38fa2da18"},
+    "accept": {"path": "<packaged default>", "sha256": "cda5fa9a40ae258550082beac0222f728663d034ecc71123bfbc9e51fc28603e"}
   },
   "skip_implement": false,
   "limits": {"max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null}
@@ -124,10 +124,14 @@ Omitting a pin during resume retains the original choice.
   different project locator requires an approved matching instruction version,
   not a contradictory second locator in a footer. Do not require this layout
   for every project.
-- New admissions default to IMPLEMENT v7 and ACCEPT v7 above. Explicit
+- New admissions default to IMPLEMENT v8 and ACCEPT v8 above. Explicit
   pins and retained authorities can select earlier packaged bodies. The
-  [runtime citation rules](operation-results.md#runtime-citations-with-accept-v7)
-  follow the frozen ACCEPT version. IMPLEMENT v6
+  [runtime citation rules](operation-results.md#runtime-citations-with-accept-v8)
+  follow the frozen ACCEPT version. IMPLEMENT v7
+  (`fd7d07324af5dc922ac5295bfab0e8327075206fae5bb1741e93927b8433034f`)
+  and ACCEPT v7
+  (`65eaf848f68913899b2e4d57ec626e1a862b82430b3e8f29d4c982d787191610`)
+  retain the earlier line-only contract. IMPLEMENT v6
   (`9a80fe3fe2ff892fb6962839c4945ff3cabdb5c4bfca499664eb85fa70640df3`)
   and ACCEPT v6
   (`651b0dbc827d9f6ce9213872b57c19ec316bd51270e24eb9ac1dc728be746de3`)

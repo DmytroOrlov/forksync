@@ -203,6 +203,13 @@ answer even if a subsequent handoff concerns another ID. Use the latest
 linked evidence for each reopened ID on this candidate and receipt. A
 request made before validation cannot exclude the new receipt.
 
+[ACCEPT v8](contracts/operation-results.md#runtime-citations-with-accept-v8)
+adds `operations` to the same runtime question. The finding payload can
+pin these independently of `observations`. A missing list permits
+IMPLEMENT v8 to supply it for an addressed ID in `operation_requests`.
+Freeze the derived lists and control associations in the existing manifest
+before POST. No new journal record or mutation of the original finding.
+
 The current review's focused evidence only exists after execution. Retain
 the correlated export and focused receipt before linking the decision.
 For a current citation, the decision records `focused_sha256` and zero-based

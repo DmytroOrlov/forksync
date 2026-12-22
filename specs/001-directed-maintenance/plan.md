@@ -39,7 +39,17 @@ before the closing review. A reviewer allowed to select a quotation from
 its own output could simply quote a successful build. The controller checks citations against
 retained execution, using the existing resolution, focused receipts and
 named commands in the qualified archive. Independent ACCEPT judges the
-producer, coverage and equivalence. See the [contract](contracts/operation-results.md#runtime-citations-with-accept-v7).
+producer, coverage and equivalence.
+
+The [v7 collision](testing.md#runtime-operation-regression) showed that
+an exact result alone can come from several unrelated operations. With
+[v8](contracts/operation-results.md#runtime-citations-with-accept-v8)
+freeze the intended producers alongside the expected results. Keep the
+original finding authoritative for each supplied field. Allow the latest
+addressing IMPLEMENT turn to fill gaps during ordinary repair or evidence
+follow-up. Compare literal argument vectors and checkout working directories
+or exact lane IDs before crediting a line. Keep the selected receipt and
+index. This uses the existing dispatch and decision boundaries.
 
 Use the same check for first admission and replay. A focused check from
 an editing turn has ambiguous ordering. Obtain any missing observations

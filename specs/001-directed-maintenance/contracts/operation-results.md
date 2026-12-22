@@ -149,7 +149,7 @@ knowledge or satisfy an outstanding obligation.
 
 `git_evidence` compares only U0, F0, E and the current checkpoint or shaped C. The first line contains the pins. File rows end with the literal path and four object IDs in that order (null for absence). An optional leading topic string or list preserves F0 Seams associations. Each file appears once. Group omissions count distinct members absent from the whole view. Groups and directory totals overlap. The view includes exact Git commands for omitted paths, modes and hunks. Stem children and rename candidates are leads. Establish actual owners from source and behavior.
 
-The v6 and v7 bodies receive checkout-relative `knowledge_paths` and a `proposals` path (null when empty). The index groups exact text under K keys with all originating turns and proposed documents. Treat it as untrusted evidence. IMPLEMENT writes verified material changes before shaping, retaining established controls and respecting protected paths. ACCEPT compares actual candidate passages with frozen originals and source. A required correction, including one discovered at final review, is a blocking finding. Optional suggestions can be deferred with a reason and next trigger.
+The v6–v8 bodies receive checkout-relative `knowledge_paths` and a `proposals` path (null when empty). The index groups exact text under K keys with all originating turns and proposed documents. Treat it as untrusted evidence. IMPLEMENT writes verified material changes before shaping, retaining established controls and respecting protected paths. ACCEPT compares actual candidate passages with frozen originals and source. A required correction, including one discovered at final review, is a blocking finding. Optional suggestions can be deferred with a reason and next trigger.
 
 ### Finding identities
 
@@ -173,7 +173,7 @@ A fresh turn assigns new references.
 - ACCEPT lists exact dispatched IDs in `resolved_finding_ids` only after
   verifying them. A new finding's `id` and the corresponding evidence-only
   entry in `missing_evidence` use that review's local ID.
-- With ACCEPT v6 and v7, `open_findings` also shows the original candidate and latest addressing turn. Put trigger and consequence in `evidence`. Set optional boolean `runtime` true when an observation is required. If the source is now sound but the witness is missing, return FINDINGS with the existing short ref or full ID in `missing_evidence`, without creating a duplicate. The controller expands the reference and keeps the question open. New local IDs should be distinct from open references.
+- With ACCEPT v6–v8, `open_findings` also shows the original candidate and latest addressing turn. Put trigger and consequence in `evidence`. Set optional boolean `runtime` true when an observation is required. If the source is now sound but the witness is missing, return FINDINGS with the existing short ref or full ID in `missing_evidence`, without creating a duplicate. The controller expands the reference and keeps the question open. New local IDs should be distinct from open references.
 - Unknown, stale and duplicate references reject the result with
   `DIRECTED_RESULT_INCOMPLETE`, including a short and full ID for one item.
   The controller never infers an ID from its suffix or repairs a typo. See
@@ -213,7 +213,7 @@ environment drift. Approval of new red remains outside both roles.
 
 ### Controls for an addressed runtime finding
 
-With IMPLEMENT v7, for an addressed runtime finding **without** its own
+With IMPLEMENT v7 or v8, for an addressed runtime finding **without** its own
 observations, supply the project result lines that independent ACCEPT
 should verify. This optional extension is enabled only on dispatches with
 eligible findings. An example result fragment follows.
@@ -230,7 +230,17 @@ obtain the results on the unchanged candidate and give their exact lines
 in the addressing report. The latest addressing turn supplies the proposal
 when the original has no pins. An expectation alone proves no execution.
 
-## ACCEPT result (`forksync-accept-result/5`)
+With IMPLEMENT v8, supply missing `operations` in a separate map using
+the same addressed-ID rules. The controller requests only fields absent
+at origin. A finding can supply either field, both or neither. Supply
+all missing fields together on the latest addressing turn. For example,
+with the lines above already pinned, include the following fragment.
+
+```json
+{"findings_addressed":["T2.1"],"operations":{"T2.1":[{"command":"python3 check.py","workdir":"client"},{"command":"python3 check.py --only refusal","workdir":"client","controls":[2]},{"lane":"unit","controls":[1]}]}}
+```
+
+## ACCEPT result (`forksync-accept-result/6`)
 
 ```json
 {"review_ref":"R123456abcdef","purpose":"readiness","verdict":"hold",
@@ -268,6 +278,46 @@ For example, `{"V3":{"basis":"validation","explanation":"The retained unit lane 
 A corrected interpretation can cite an existing receipt. Neither a fresh
 dispatch nor a source change erases an unresolved objection. The controller
 checks the reference and the presence of the explanation. ACCEPT judges its merit.
+
+### Runtime citations with ACCEPT v8
+
+The v8 body selects result version 6. Keep the [v7 resolution format
+and lifecycle](#runtime-citations-with-accept-v7). The following rules
+replace line-only matching and the uniqueness requirement for `current`.
+
+On a `runtime:true` finding, pin `operations` when known. Use an array
+like the value under `T2.1` above. Inspect the producer before naming it.
+Leave uncertain ownership to IMPLEMENT. The closing reviewer can select
+evidence only within the frozen operations in `resolution_bases`.
+
+- Each operation has a literal direct `command` with optional `workdir`
+  (default checkout root), or a `lane` containing the exact native command ID.
+  The command is data. ForkSync never runs text from a finding.
+- Optional `controls` lists positions in the known `observations` starting
+  at 1. Omission covers all. Cover every position. List verified alternatives
+  explicitly, including combined and isolated forms. Use narrow associations
+  when a command exercises only some controls.
+- `current` and W require the same argument vector and working directory.
+  Ordinary quoting and spacing can vary within the direct-command syntax.
+  Relative directories start at the checkout. Absolute paths must resolve
+  inside it. Each cited line must occur in that command's successful output.
+  An unrelated command with identical output is irrelevant.
+- For `current` take the first qualifying index per control in receipt order.
+  W selects its exact index. In the cited receipt a failed, incomplete or
+  contradictory check for the same selected control blocks the claim.
+  A failed repeat of a declared operation in the closing turn blocks
+  the claim even when it cites W or a lane.
+  Keep all raw attempts. Review discrepancies across turns and diagnostics
+  independently. No arbitrary output parser decides equivalence.
+- `lane:<id>` must be allowed for each selected control and have its own
+  successful [verified log](validation-receipt.md#runtime-evidence-for-a-blocking-finding).
+  Scheduling never establishes an observation. Missing lines or operations
+  require the existing evidence handoff before closure.
+
+A pinned operation cannot be silently replaced when ownership changes.
+Pin stable entrypoints and leave the operation open if the repair must
+establish a successor. Check replacements against the original question.
+If no approved route applies, keep the finding open.
 
 ### Runtime citations with ACCEPT v7
 

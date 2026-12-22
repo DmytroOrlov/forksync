@@ -106,6 +106,24 @@ class ValidationObservationsTests(unittest.TestCase):
         self.assertFalse(duplicate["cleanup_verified"])
         self.assertTrue(duplicate["gaps"])
 
+    def test_runtime_citation_requires_an_unambiguous_complete_lane_log(self):
+        from tempfile import TemporaryDirectory
+        from forksync.directed.state import write_once
+        from forksync.directed.validation import validation_log
+
+        with zipfile.ZipFile(io.BytesIO(make_archive())) as archive:
+            command, = json.loads(archive.read("commands.json"))
+        for raw in (make_archive(commands=[command, dict(command, id="other")]),
+                    make_archive(receipt_patch={"interrupted": True})):
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                receipt = dict(archive=write_once(root / "native.zip", raw),
+                               execution_complete=True, writers_reconciled=True)
+                ref = write_once(root / "receipt.json", json.dumps(receipt).encode())
+                self.assertEqual(validation_log(ref, "unit"), b"native lane log\n")
+                with self.assertRaises(ValueError):
+                    validation_log(ref, "unit", bound=True)
+
     def test_stability_server_cleanup_must_be_completed_and_logged(self):
         server_log = b"server log\n"
         record = {"argv": ["bun", "serve"], "cwd": "/workspace", "exit_after_stop": 0,

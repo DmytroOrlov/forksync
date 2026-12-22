@@ -164,6 +164,86 @@ under exclusive checkout ownership. The three shared modules above
 passed 36/36, validation archive checks 10/10 and journal recovery 1/1.
 No live provider, project migration or OpenCode modification was involved.
 
+### Runtime operation regression
+
+The reviewed baseline `00ebc12101c6809054ae2c52d788b7d9ec266b4a` differs
+from the local `main` at `c41937c4f1183e091f96ab3dcc5a307461ef7c7f`
+only in the roadmap. Before editing production code, ran the stock fixture
+with both lines pinned on v7. Then ran it with [v8 operation bindings](contracts/operation-results.md#runtime-citations-with-accept-v8).
+The [test](../../tests/directed/test_runtime_sources.py) creates a tracked
+guide, prior log, stock implementation and assertion driver. Exact
+depletion succeeds. Over-ordering must leave stock unchanged. The broken
+variant actually fails the refusal assertion. The local subprocess output
+and status enter scripted tool messages. Decisions are scripted. Git,
+the controller, fixture validation child, receipts and CAS are real.
+
+Every HOLD was exit 3, `DIRECTED_VETO_OPEN`, four model turns, zero
+validations and destination `16d962a282ad191b6e8661abc1cff6f98dcdf236`
+(F0). Every hash is an exit 0 ACCEPT after five turns and one validation,
+with destination equal to that run's exact validated commit. The first
+turn adds the disposable project. Commit IDs vary between runs.
+
+| Commands in closing readiness | v7 destination | v8 destination |
+|---|---|---|
+| Guide | `2ae77ea7fd8b5003f7fc964dcde848357ced7b91` | HOLD |
+| Prior log | `c06e6a551f8a9944043a70be648d6edcea97f70d` | HOLD |
+| Guide and failed refusal | `1e8142b8069b792e3edc07fece9ddf89a46deb8c` | HOLD |
+| Guide and both isolated checks | HOLD | `6107baf9f254bbee9cbee5c0ef879a0e139f2c94` |
+| Group and both isolated checks | HOLD | `6f1f4c04cce6eca280ce396403eac18852e132f8` |
+| Group | `506ae3132b80847ef1fa22f630b0cd0c98e077e2` | `4e8cc5f3e812ff1828be65d2c04743ed7b41df5c` |
+| Both isolated checks | `15c3d1ec4fc09e34202be2facdf2ca692881f0d3` | `edc655d1c831c0fab0e969ab010b1b17a678671d` |
+| Group twice | — | `3cacbe290f657b03b59ef1b79f175b181791018a` |
+
+Each successful v8 check selects the first qualifying index per control.
+The same module exercises retained W and named lane collisions, missing
+or substituted operations and frozen v7 duplicate rejection through
+resume. The OpenCode examples use constructed messages with dynamic
+diagnostics and the supplied invocation shapes. They cover exit 130
+after a successful first line and a reversal with reported child exit
+101 and wrapper exit 1. They do not execute the maintained project.
+
+The opt-in `NativeQualification.test_runtime_operation` uses the real
+local shell tool and a scripted loopback provider. A read and an exact-line
+check on `feature.txt` both return `fork`. Only the latter is declared.
+The first PASS must leave the fixture at F0 without a run. Resume must
+retain that rejection and accept only after the actual check and one
+validation. This qualifies tool attribution only.
+
+A further public control caught an earlier v8 attempt that allowed a W
+success to hide the same operation failing during closing review. Check
+current failures before resolving even a retained citation. A separate
+in-memory comparison of 16,105 ordered receipts (zero through four calls
+from eleven outcomes) checked first qualifying indices and failures
+against a symbolic expectation. It did not exercise the controller.
+
+**Implementation cost.** Physical lines in `src/forksync/directed/*.py`
+including comments and blanks went from 9,775 to 9,896. Function
+definitions including nested functions went from 339 to 344.
+`results.py` changed from 1,193 lines and 25 functions to 1,304 and 30.
+`controller.py` stayed at 3,019 lines and 85 functions. Both versions use
+the same 12 next operations including `done` and the same four SQLite
+tables. New fields live in existing JSON records. The active instruction
+pair went from 17,262 to 19,311 bytes. No extra mandatory turn, effect,
+validation or storage migration.
+
+**Local verification on macOS, Python 3.15.3.** Directed discovery
+ran in isolated processes, with the new module run separately. Combined
+coverage was 337 passes and two skips across 339 distinct tests. Checked
+the result names against discovery. The live provider probe stayed off
+and the historical concurrent-writer case assumes stronger protection
+than exclusive checkout ownership. During the gate the W conflict above
+prompted a targeted correction. Rechecked affected focused, lane, recovery
+and collision cases on the final implementation. The shared validation
+archive, recipe, session protocol and Git draft modules passed 47/47.
+
+The separate native attribution test passed with OpenCode
+`0.0.0-dev-202612221049`, SHA256
+`bb11a7cce3b6b76b2ecd55ef9cbe4a7301a04cc0b349c9b74161643710415322`.
+Python reported subprocess resource warnings during the supervised test.
+The controller recorded shutdown and the reported PIDs were absent on
+inspection afterward. No paid provider, product build or migration was
+used. This test predicts neither live reviewer judgment nor product safety.
+
 ### Scenario addendum
 
 For A1, A11 and A12, a second disposable batch starts from the

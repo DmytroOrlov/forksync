@@ -76,6 +76,49 @@ def isolated(f, responder, *, supervised=False):
 
 
 class NativeQualification(unittest.TestCase):
+    def test_runtime_operation(self):
+        """Actual shell tool, identical output from two commands, bounded correction."""
+        from tests.directed.test_findings_loop import FINDING
+        from tests.directed.test_review_evidence import answer
+
+        with DirectedFixture(conflict=False, skip=True, real_native=True) as f:
+            check = "grep -x fork feature.txt"
+            finding = dict(FINDING, runtime=True, observations=["fork"], operations=[{"command": check}],
+                           decisive_verification="Require the exact-line check to match the fixture marker")
+            replies = iter([
+                lambda s: review(s, verdict="findings", findings=[finding], missing_evidence=[finding["id"]]),
+                ToolCall("inspect", "read", {"path": "feature.txt"}),
+                lambda s: implement(s)[0],
+                ToolCall("print", "shell", dict(command="cat feature.txt", description="Inspect fixture")),
+                lambda s: answer(s, "current", "Scripted claim using only a file read"),
+                ToolCall("verify", "shell", dict(command=check, description="Check the exact line")),
+                lambda s: answer(s, "current", "Scripted claim using the intended operation"),
+                lambda s: review(s, resolved_finding_ids=[s["open_findings"][0]["ref"]]),
+            ])
+
+            def responder(_):
+                reply = next(replies)
+                if isinstance(reply, ToolCall):
+                    return ProviderReply(tool_calls=(reply,))
+                return ProviderReply(fenced(reply(json.loads((f.repository.path / LOCATOR).read_text()))))
+
+            with isolated(f, responder, supervised=True):
+                f.write_config()
+                self.assertEqual(f.command("init")[0], 1)
+                code, held = f.command("run")
+                self.assertEqual((code, held.get("blocker", {}).get("code")), (3, "DIRECTED_VETO_OPEN"), held)
+                self.assertEqual((f.destination(), held["consumption"]["validation_runs"]), (f.f0, 0))
+                code, done = f.command("resume")
+                self.assertEqual(code, 0, done.get("blocker"))
+                self.assertEqual(f.destination(), done["last_validation"]["candidate_commit"])
+                self.assertEqual(done["consumption"]["validation_runs"], 1)
+                turns = f.batch()["details"]["turns"]
+                for turn, command in zip(turns[2:4], ["cat feature.txt", check]):
+                    item, = json.loads(read_evidence(turn["focused_commands"]))["commands"]
+                    self.assertEqual((item["command"], item["output"].strip(), item["exit_code"]), (command, "fork", 0))
+                self.assertIsNone(turns[2]["result"])
+                self.assertEqual(list(turns[3]["decision"]["command_indices"].values()), [[0]])
+
     def test_boundary(self):
         value = implement({"open_findings": []})[0]
         with (DirectedFixture(conflict=False, real_native=True) as f,

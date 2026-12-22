@@ -136,10 +136,15 @@ This order applies to new batches. Resume preserves the order frozen at admissio
 
 ### What closes a runtime finding
 
-New batches use [ACCEPT v7](contracts/operation-results.md#runtime-citations-with-accept-v7).
+New batches use [ACCEPT v8](contracts/operation-results.md#runtime-citations-with-accept-v8).
 The reviewer marks execution-dependent findings and can pin stable lines
-that the project emits on success. If those lines are unknown at first,
-IMPLEMENT can identify them during repair. A pending lane can justify waiting for
+that the project emits on success. Pin the actual foreground commands
+and working directories or exact full-profile lane IDs for those controls.
+When the lines or operations are unknown, IMPLEMENT can identify them
+during repair. Check `resolution_bases` before running a probe. Use its
+working directory directly, keeping each invocation separate. Repeated
+matching checks are usable. Reading a guide or old log with identical
+text cannot stand in for the specified check. A pending lane can justify waiting for
 the profile. Final review must still cite the observed controls. For a
 recovery rule, check what happened on both sides of the failure boundary.
 A green build or lane alone leaves the question open.
@@ -406,7 +411,7 @@ not establish delivery.
 
 Compare the delivered Keepers and Seams with F0 and the actual owners in HEAD. The default paths are `docs/fork/keepers.md` and `docs/fork/seams.md`. A fresh clone inherits those files. Proposals and rejected evidence stay in the original private journal. Avoid hand-editing the work branch.
 
-For a review HOLD inspect the [resolution keys](contracts/operation-results.md#runtime-citations-with-accept-v7) and retained reports. A required documentation edit follows ordinary repair and validation. Keep later observations separate from the accepted verdict.
+For a review HOLD inspect the [resolution keys](contracts/operation-results.md#runtime-citations-with-accept-v8) and retained reports. A required documentation edit follows ordinary repair and validation. Keep later observations separate from the accepted verdict.
 
 ### Check where a branch goes
 
