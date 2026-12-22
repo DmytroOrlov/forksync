@@ -203,7 +203,7 @@ class RuntimeSources(unittest.TestCase):
 
 
 # Constructed tool messages using the published invocation shapes. No product execution.
-KIT = "--quick bash ../../script/observations/native-admission/run.sh"
+KIT = "--quick bash ../../.cache/fork-observations/native-admission/run.sh"
 SILENT, STALL = KIT + " --only silent", KIT + " --only stall"
 DESKTOP = "packages/desktop"
 KIT_LINES = ["kit silent recovered requests=2", "kit stall refused requests=1 spare=unused"]
