@@ -11,6 +11,7 @@
 | [Current assignment](#correct-writer-admission-first) | The approved update handles ordinary activity and recoverable interruptions without operator coordination. Every model request has one defensible permission to proceed. |
 | [Next real observation](#preserve-progress-and-start-a-fresh-trial) | The operator can repeat the stopped experiment from a fresh clone and compare the outcome with the original attempt. |
 | [Series delivery, 3A](#3a-reconstruct-functional-commits) | The selected series is delivered intact and the next update starts from the right upstream and fork tips. Manual history reconstruction disappears. |
+| [Storage lifecycle, 3D](#3d-make-runtime-storage-attributable-and-reclaimable) | The operator can reclaim completed ForkSync-owned storage without losing ordinary OpenCode data or protected recovery evidence. |
 | [Portability evidence](#support-another-fork) | A conventional second fork can use its own native procedure and chosen history without adopting OpenCode's project layout. |
 
 The [previous roadmap](https://github.com/DmytroOrlov/forksync/blob/ad71d49395db43d1ee993e248583a009bb4a015f/docs/directed-roadmap.md) and [experiment record](v0.2-experiment/9b31adad-evidence.md) preserve the earlier alternatives and measurements. Section numbers below keep the original work references stable.
@@ -81,6 +82,16 @@ Show the current activity, last observed event, wait or block reason, retained e
 ### 3C. Collect evidence and product measures
 
 Use existing records for read-only collection. Separate HOLD, assisted recovery, independent local delivery and publication. Preserve privacy and report missing observations explicitly. [Collection scope](v0.2-experiment/9b31adad-evidence.md#3c-collect-evidence-and-product-measures).
+
+### 3D. Make runtime storage attributable and reclaimable
+
+**Open product defect, observed on 22 December 2026.** A private ForkSync OpenCode server still uses the selected profile's data, cache and state roots and database ([environment binding](https://github.com/DmytroOrlov/forksync/blob/af3655a8757a293bfa93492415b738ff5a6608e3/src/forksync/directed/native.py#L152-L156)). The operator encountered storage pressure and could not tell what could be removed without losing ordinary OpenCode history or maintenance recovery state. Their directory inventory contained databases, snapshots, command outputs, memory and a worktree from a separately requested OpenCode verification. It does not establish the byte cost or ownership of all those files, and that worktree is not evidence of a ForkSync-created worktree. Sharing an authenticated native profile must not make reclaiming ForkSync's storage depend on wiping the user's data.
+
+The [earlier profile decisions](../design-history/forksync-decision-retrospective-2026-12-11.md#shared-profile-exclusivity-displaced-user-work-2026-12-14) explain why coexistence and native authentication matter. [Disk headroom](../specs/001-directed-maintenance/contracts/cli.md#local-disk-headroom) prevents some new work under pressure; it does not reclaim space or establish ownership. Do not repeat the rejected credential-copy or whole-profile-exclusivity designs.
+
+**Required product outcome before routine repeated maintenance.** The operator can locate and measure the storage attributable to ForkSync, preserve or export the required evidence, then reclaim finished/retired ForkSync-owned native state and disposable artifacts through a documented, reliable, explicitly authorized procedure. Ordinary OpenCode sessions, authentication, memory and unrelated working trees remain intact and usable. Preserve unresolved batches and their existing frozen profile bindings; do not delete/rebind them or erase unknown work. Do not require a new paid request just to recover or purge evidence. A completed batch's required evidence and accepted pair must remain independently recoverable after reclamation.
+
+**Qualify the smallest supported solution.** Measure attributable storage before/after a representative disposable batch and its cleanup, including interruption and retained evidence, while an unrelated native session remains usable. Prefer existing native lifecycle and storage interfaces; consider a separate persistent runtime data boundary only if supported native authentication and recovery make it simpler. No fourth OpenCode feature, raw credential/database copying, blanket deletion, recurring cleanup daemon, or new orchestration subsystem. Report any native retention that cannot safely be reclaimed. Keep the current real trial unchanged; this is a distinct lifecycle outcome, not a prerequisite for that trial.
 
 ## 1. Improve migration quality
 
