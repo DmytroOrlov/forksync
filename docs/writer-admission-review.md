@@ -1,4 +1,9 @@
-# Independent review of ForkSync writer admission and safe recovery
+# Writer admission experiment and archived review brief
+
+The [incident investigation](writer-admission-2026-12-22.md) records the results of the [reference experiment](#reference-experiment). The [product review](../design-history/product-architecture-review-2026-12-22.md) assessed the recorded evidence. It did not run the experiments requested in the earlier brief. Follow the [roadmap](directed-roadmap.md) for current work.
+
+<details>
+<summary>Original review request for d6a26a96, retained for context</summary>
 
 Act as an independent systems reviewer. Decide which change, if any, would justify a fresh operator-controlled migration. Challenge the incident diagnosis, the recovery proposal and the premise that new architecture would help. You may reject every proposal. Produce a decision with runnable evidence. You have no authority to change either maintained repository.
 
@@ -47,6 +52,8 @@ Lead with separate decisions on the observed stop, unsafe dispatch, safe automat
 Give an ordered trace for each material counterexample with revision, source location, raw observation, pending status, actual POST count and IDs, validation launches, checkpoint, before/after destination, operator action and restart result. Include a clean control. Show a deliberate reversal that your test detects and the smallest case that defeats your preferred remedy. Supply the runnable reproducer and distinguish supplied facts, reproduced behavior, assumptions and unknowns.
 
 Compare changed files, independent permissions, durable states, deleted code including displaced complexity, mandatory turns, repeated validation and human actions. Explain which old controls show the same failure family and which remain distinct. Recommend the smallest safe change, specify what to remove and list evidence that would reverse your recommendation. Identify which checks block this controlled trial and which matter only for stronger autonomy claims. Do not equate a test count, native success, model score or one successful migration with product readiness.
+
+</details>
 
 ## Reference experiment
 

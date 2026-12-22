@@ -18,6 +18,7 @@ inside a snapshot belongs to that snapshot.
 | 2026-12-07 | [Independent review](v02-independent-review-2026-12-07.md) | Product cost, responsibility for coordination and evidence quality |
 | 2026-12-08 | [First direct run](v02-direct-loop-2026-12-08/observation.md) | Move from a separate coordinator to direct engineering and review |
 | From 2026-12-11 | [Decision retrospective](forksync-decision-retrospective-2026-12-11.md) | Decisions, observed failures and later corrections |
+| 2026-12-22 | [Independent product and architecture review](product-architecture-review-2026-12-22.md) | What to retain, what to simplify, prompt admission and delivery of the selected history |
 
 ## Reading old references
 

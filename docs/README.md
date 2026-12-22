@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Operator quickstart](../specs/001-directed-maintenance/quickstart.md) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
 
-[The roadmap](directed-roadmap.md) tracks migration quality, operator effort and the next fresh trial. The [December 22 writer investigation](writer-admission-2026-12-22.md) distinguishes the real pre-dispatch HOLD from a separate unsafe dispatch. The [external review brief](writer-admission-review.md) includes an executable test.
+Start with [the roadmap](directed-roadmap.md) for the current assignment and the next product milestone. The [independent product review](../design-history/product-architecture-review-2026-12-22.md) explains why safe prompt recovery comes first and why delivery of the selected Git history remains open.
 
 ## Operate a maintenance clone
 
@@ -44,9 +44,11 @@ defines the current scope and success criteria.
 
 For real update outcomes, start with the [trial index](../specs/001-directed-maintenance/research.md#trial-index).
 Read the [measures for a whole update](v0.2-design.md#measuring-product-outcomes-on-real-migrations)
-alongside the [latest independent review](../specs/001-directed-maintenance/research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21).
+alongside the [independent review of the accepted 9b31adad batch](../specs/001-directed-maintenance/research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21).
 A single accepted batch can follow earlier unsuccessful attempts.
 
+- [December 22 investigation](writer-admission-2026-12-22.md) separates the real pre-dispatch HOLD from a reproduced unsafe dispatch. The [reference experiment](writer-admission-review.md#reference-experiment) remains runnable.
+- [9b31adad measurements](v0.2-experiment/9b31adad-evidence.md) preserve ownership counts, runtime controls, validation cost, history reconstruction and endpoint comparisons.
 - [Endpoint selection](endpoint-selection/README.md) separates the available command from the proposed outer loop and links to the frozen research corpus.
 - [OpenCode migration lessons](v0.2-experiment/opencode-migration-lessons.md) cover the assisted migration and a proposed experiment. [Ten-commit engineering notes](../specs/001-directed-maintenance/opencode-first-10.md) apply to an earlier pair.
 - [Experimental coordination log](v0.2-experiment/coordination.md), [pilot results](v0.2-experiment/pilot-63-results.md), [quality hypotheses](v0.2-experiment/quality-hypotheses.md), [017 comparison](v0.2-experiment/post017-comparison.md) and [live 017](v0.2-experiment/live-017-autonomous-convergence.md) preserve dated observations. Paths under `evidence/` refer to private files excluded from Git.
