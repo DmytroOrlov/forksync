@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Operator quickstart](../specs/001-directed-maintenance/quickstart.md) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
 
-[Roadmap after the 9b31adad migration](directed-roadmap.md) covers the four proposed iterations, historical endpoint comparison and criteria for the next real update.
+[Roadmap after the 9b31adad migration](directed-roadmap.md) tracks the published ForkSync and OpenCode changes, the next native evidence check, the historical endpoint comparison and criteria for the next real update.
 
 ## Operate a maintenance clone
 

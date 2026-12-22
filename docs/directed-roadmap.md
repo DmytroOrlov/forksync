@@ -2,25 +2,25 @@
 
 [Documentation](README.md) · [Independent migration review](../specs/001-directed-maintenance/research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21) · [Active implementation plan](../specs/001-directed-maintenance/plan.md) · [Product measures](v0.2-design.md#measuring-product-outcomes-on-real-migrations)
 
-**Planning snapshot, 2026-12-22.** Start with the information available to IMPLEMENT and independent ACCEPT. The reviewer caught two real defects before the expensive run. The accepted tree still lacked decisive runtime evidence and several lessons that the next clone needed. Both gaps can be tested on the existing case.
+**Decision on 2026-12-22.** Start in OpenCode. Make the two native observations below repeatable as evidence for ForkSync v7. Then check their use through the public controller and measure the next wanted migration. The controller can check what a command printed. OpenCode owns the checks that give those lines meaning.
 
-Part 1 has a [local implementation and fixture results](#part-1-implementation-and-measurements). Parts 2–4 remain proposals. The [Constitution](../.specify/memory/constitution.md), [active requirements](../specs/001-directed-maintenance/spec.md) and each batch's frozen inputs remain authoritative. Publishing this plan changes no runtime, approved scope, release gate or recorded verdict.
+| Work | Published or measured | Next decision |
+|---|---|---|
+| [1. Migration quality](#1-improve-migration-quality) · ForkSync | [main at fbfb3256](https://github.com/DmytroOrlov/forksync/commit/fbfb325686c53e30af49490a2aeb8a977f2c547f) includes owner discovery, reviewed knowledge and v7 runtime citations. Scripted regressions cover the two original false promotions. | Can the reviewer select and enforce decisive controls on a real change? |
+| [2. Behavioral checks](#2-make-behavioral-checks-repeatable) · OpenCode | [dev at 3edb7b151e](https://github.com/DmytroOrlov/opencode/commit/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208) tracks native and served Web observers, instructions and measurements. The 42-lane recipe is unchanged. | **First**, expose stable results for `silent` and `stall`. [Replay the pair](#how-to-qualify-the-handoff) with a broken control before extending coverage. |
+| [3. Operator effort](#3-reduce-operator-work) · ForkSync | The five-commit reconstruction is a historical example. Progress reporting, collection and automated series shaping remain proposals. | Show missing evidence and safe recovery first. Measure operator work before changing delivery. |
+| [4. Decision ownership](#4-simplify-decision-ownership) · Both | Small reductions and a separate finality model have been tried in isolation. The shipping protocol still owns all recovery paths. | Review small deletions separately. Require a real writer-boundary experiment before removing safety mechanisms. |
 
-| Order | Work | Owner | Decision at the end |
-|---|---|---|---|
-| [1](#1-improve-migration-quality) · P1 | Find replacement owners, carry verified knowledge forward, close findings with appropriate evidence | ForkSync | Does the existing loop expose and retain what the next engineer needs? |
-| [2](#2-make-behavioral-checks-repeatable) · P1 | Reproduce the native and served Web observations, measure focused and full checks | OpenCode | Can a fresh checkout distinguish a correct repair from a plausible broken one at reasonable cost? |
-| [3](#3-reduce-operator-work) · P1/P2 | Reconstruct functional commits, report progress and whole-update results, collect diagnostics | ForkSync | Can the operator use the result without reconstructing history or assembling evidence by hand? |
-| [4](#4-simplify-decision-ownership) · P2 | Compare controller simplification with a small native OpenCode contract | Both projects | Which states and recovery paths can we safely remove? |
+**Order of work.** Run the [native handoff](#how-to-qualify-the-handoff) first. A read-only [endpoint comparison](#compare-endpoints-on-the-same-history), clearer status and the small refactor can proceed independently. Use the [next wanted update](#measure-the-whole-update) for real model evidence. Leave unrelated Web, Desktop and history experiments off its critical path.
 
-The [endpoint comparison](#compare-endpoints-on-the-same-history) and the design study in part 4 can run alongside the first three iterations. Use saved evidence before spending model turns. Reserve the next wanted migration for the [product test](#measure-the-whole-update).
+The [Constitution](../.specify/memory/constitution.md), [active requirements](../specs/001-directed-maintenance/spec.md) and each batch's frozen inputs remain authoritative. This plan changes no runtime, approved scope, release gate or recorded verdict.
 
 ## What actually happened
 
 | Reference | Pinned value |
 |---|---|
 | ForkSync during the successful run | `946cf241486dd6f4d305ecc36a41e1547c6bc265` |
-| ForkSync reviewed for this plan | [fde8a82](https://github.com/DmytroOrlov/forksync/commit/fde8a82b498ef824eba263fd3177c6a4698f3cca) |
+| ForkSync at the original planning review | [fde8a82](https://github.com/DmytroOrlov/forksync/commit/fde8a82b498ef824eba263fd3177c6a4698f3cca) |
 | Historical U0 | `ac31884e0c86bb879844f2832257c6fa8d503314` |
 | Historical F0 | `a19d5e2ca252ca51a1f1afb653d2ed9327329e69` |
 | E = T | [9b31adad77](https://github.com/DmytroOrlov/opencode/commit/9b31adad77abef9b98e00ac0453dd05cc91c4e41) |
@@ -53,6 +53,8 @@ Use the existing IMPLEMENT → readiness → validation → final ACCEPT cycle. 
 
 ### 1A. Show new owners early
 
+**Implemented and measured on a fixture.** Check which owners the next real IMPLEMENT actually reads before its first edit.
+
 [Git evidence](../src/forksync/directed/git_evidence.py) compares U0, F0, E and the current checkpoint or shaped candidate C. The model can inspect full objects on demand. The bounded first view matters because the initial IMPLEMENT read stopped at line 313 of 346.
 
 All three distinct retained navigation snapshots had 248 file rows for 225 unique paths, including all 64 shared changes. They showed the old `client/http.rs` twice and omitted `client/http/native.rs`, even once the repair changed it. One of 35 upstream-changed paths from the old owner map was missing, `opencode-servers/src/health.rs`. ACCEPT found the integration defects independently. The omission is observable. Its effect on model behavior remains unmeasured.
@@ -75,6 +77,8 @@ The delivered delta also added `packages/desktop/apps/desktop/src/workspace/serv
 
 ### 1B. Publish reviewed knowledge with the candidate
 
+**Implemented with scripted clone coverage.** Audit the next accepted tree in a fresh clone without the journal.
+
 Five turns left five `pending_knowledge` entries with four distinct proposal texts across Keepers and Seams. The final three repeated the same Seams proposal. All five tracked knowledge and authority hashes at C matched F0. A fresh clone could not learn the new native owner from the journal.
 
 Use the existing [role instructions](../src/forksync/directed/instructions/), [result contract](../specs/001-directed-maintenance/contracts/operation-results.md) and [candidate checks](../src/forksync/directed/controller.py). Keep the original turn IDs, evidence and wording. Group identical text for presentation while retaining its origins. Let the reviewer decide semantic equivalence.
@@ -94,13 +98,15 @@ Readiness compares the actual candidate documents with source and the frozen obl
 
 ### 1C. Close the finding that was actually raised
 
+**Mechanically checked in v7.** Relevance still depends on the original finding, the project checks and independent review.
+
 The first review found a managed `/api/info` incomplete-body rule stranded in a wasm-only path and native `Server::exchange` bypassing admission retirement. The repair restored the native classification and the path `exchange → exchange_with_limit → exchange_admitted → exchange_with_limit_sync`. The next review cited source, preflight and compilation. Those facts support the repair but cannot demonstrate a one-request refusal after a body stall or the fate of a reply arriving after retirement.
 
 - Carry the original requirement, trigger, owner, consequence, required outcome and `decisive_verification` through the existing finding ID, revision, history and focused-command links. Distinguish a source-decisive question from a required live observation.
 - IMPLEMENT reports what ran, on which candidate and under which relevant conditions, the observed effect, raw child exit and limitations. Independent ACCEPT explains the evidence resolving each material objection and the equivalence of any substitute. Use the smallest discriminating check. Preserve prior failures and unknown exits.
 - If only evidence is missing on unchanged premises, use the existing missing-evidence follow-up. Route a real implementation defect to repair. A consequential unresolved requirement prevents PASS. Do not classify arbitrary prose, path matches or test counts as proof. Use deterministic checks only for mechanical facts such as identity and references.
 
-**Exit test.** A compile-only response leaves a requested runtime observation outstanding. An applicable positive/negative pair can resolve it. A genuine source-only finding can still close from source. Stale, unrelated, interrupted or masked evidence cannot authorize a retry or promotion. Demonstrate unchanged-evidence reuse and changed-candidate invalidation. The ordinary successful path still needs only one applicable full profile.
+**Exit test.** With decisive original observations pinned, a compile-only response leaves the runtime finding outstanding. An applicable positive/negative pair can resolve it. A genuine source-only finding can still close from source. Stale, unrelated, interrupted or masked evidence cannot authorize a retry or promotion. Demonstrate unchanged-evidence reuse and changed-candidate invalidation. The ordinary successful path still needs only one applicable full profile.
 
 ### Part 1 implementation and measurements
 
@@ -129,28 +135,71 @@ existing evidence-only loop. No extra role, mandatory turn or full run.
 See the [before and after cases](../specs/001-directed-maintenance/testing.md#runtime-citation-regression)
 and the [producer boundary](../specs/001-directed-maintenance/research.md#runtime-observation-ownership-2026-12-22).
 
-**Next wanted update.** Measure first-read coverage, owner discovery before repair, formatting corrections, missed controls, evidence quality and operator effort. Audit the accepted knowledge in a fresh clone. Mechanical identity checks cannot establish model judgment or exercise the real native and Web scenarios in Part 2.
+### What the two changes establish together
+
+[ACCEPT v7](../src/forksync/directed/instructions/accept-v7.md) uses result version 5. It requires complete lines for runtime findings. [IMPLEMENT](../src/forksync/directed/instructions/implement-v7.md) can supply missing targets before the closing review. A line cited as `current` must identify exactly one eligible successful command on the unchanged candidate. A retained witness or named validation command must have its own matching output. The [matcher](../src/forksync/directed/results.py) compares literal lines. The progress filter for clock values does not normalize evidence.
+
+The [Rust probe](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/script/observations/native-admission/main.rs#L50-L80) prints elapsed time before its assertions. The [Python observer](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/script/observations/native-admission/observe.py#L164-L208) prints varying request times before it checks the child, barriers and counts. A line copied from one successful run can fail on the next. The exact text from the same retained witness can still work.
+
+**Independent replay at fbfb3256.** Two loopback captures used the tracked Python observer with a simulated client and different start delays. A temporary wrapper printed the proposed lines only after each observation returned successfully. A broken client retried after the partial body. The public controller ran in disposable Git repositories with scripted role/tool messages, real fixture validation and a Linux process adapter. Each HOLD below kept the original destination. Each ACCEPT advanced the fixture destination. The counts are validation runs.
+
+| Finding and evidence | Outcome | Decision |
+|---|---|---|
+| Pin the two Python diagnostic lines and replay the same capture | ACCEPT · 1 | A matching capture is usable. |
+| Keep those targets and repeat the same barriers with new timings | HOLD · 0 | Avoid volatile targets for a future command. |
+| Script both proposed lines with exit zero | ACCEPT · 1 | Establish the positive fixture control independently of the observer. |
+| Pin both proposed stable lines and replay each of the two new captures | ACCEPT · 1 per run | Keep variable diagnostics alongside stable outcomes. |
+| Extra request on stall, observer exit 1 and no stall success line | HOLD · 0 | Keep the failed execution and both request counts. |
+| Successful command missing the second line, or failed command containing both | HOLD · 0 each | Both content and successful execution matter. |
+| Runtime finding without original lines, IMPLEMENT selects `Build complete`, scripted ACCEPT agrees | **ACCEPT · 1** | The roles chose insufficient evidence. The same compile against the pinned pair gave HOLD · 0 in a separate run. |
+| Same behavioral request without the runtime flag, scripted reviewer cites only the candidate | **ACCEPT · 1** | Incorrect classification bypasses runtime evidence. |
+
+The last two cases deliberately violate review guidance. They bound the guarantee of the checker. They do not estimate how often a model will make those mistakes. Preserve them as negative controls for role evaluation. Track who classified each finding, who chose its targets and whether a broken implementation could satisfy them. A generic build, observer startup or a global green result cannot answer a request about managed retry. Use source-only closure when the source actually decides the question.
+
+Across 11 fixture runs, six advanced and five held. The replay checked the handoff and destination behavior. It did not execute the Rust product, a live model, the macOS profile or the historical migration. The [OpenCode observations](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/history/observations-5b621b4.md) describe separate product experiments on `5b621b4efd`.
 
 ### Part 1 delivery boundary
 
-Start with the smallest changes to navigation, existing role inputs and review guidance. Keep the original instruction bytes and checksums usable by retained batches. Version any changed packaged instructions and update the resources, compatibility tests and operator-facing contracts together. Preserve deterministic normalization, decision attribution, veto history, writer release, budgets, checkpoints and exact compare-and-swap promotion. Avoid a general evidence language or a wider controller state machine. Distinguish scripted contract tests from a real model's ability to find a defect.
+Preserve the v7 handoff and the source-only path. Show the reviewer who classified the finding and selected the checks. Keep the original instruction bytes and checksums usable by retained batches. Version any changed packaged instructions and update the resources, compatibility tests and operator-facing contracts together. Preserve deterministic normalization, decision attribution, veto history, writer release, budgets, checkpoints and exact compare-and-swap promotion. Avoid a general evidence language or a wider controller state machine. Distinguish scripted contract tests from a real model's ability to find a defect.
 
 ## 2. Make behavioral checks repeatable
 
-The [OpenCode validation guide](https://github.com/DmytroOrlov/opencode/blob/5b621b4efd2b5cb66dea350cbf1d51b9ce8d4730/docs/fork/validation.md) and maintenance record now describe focused experiments. Some used temporary external drivers. First locate and reuse any equivalent tracked scenario. Turn the remaining high-value experiments into small project-owned checks that a clean checkout can execute. Start with the two defects above.
+The [OpenCode guide](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/validation.md) now provides tracked launchers and preparation steps. The [measurements and reversals](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/history/observations-5b621b4.md) show what each covers. Reuse these checks. A bare `script/n.py --quick` inspects the plan. A focused invocation includes an explicit command. Neither supplies a complete candidate receipt.
 
-| Priority and boundary | Minimal discriminating observation |
+### How to qualify the handoff
+
+1. **OpenCode, first change.** In `script/observations/native-admission/observe.py`, emit one stable line for each of the two kit cases below after the Rust child and all Python checks for that case succeed. Document the exact lines beside the checks in the validation guide and link them from the relevant Keeper. Keep elapsed time, PID, actual counts, binary provenance and detailed failures separate. Emit no success for an unexecuted or failed case. Preserve child status, interruption and cleanup. Use different labels for the single probe and multi-acquisition Desktop runs.
+2. **OpenCode, real product.** From a clean macOS checkout rebuild the selected kit on the exact source. Run the documented foreground command from `packages/desktop` twice with different timing. Use the recorded isolated body-classification reversal as the broken control. Restore the correct build before collecting evidence for the candidate. Keep the command, source, artifacts, stdout, status and cleanup for each run.
+3. **ForkSync, independent replay.** Feed the captured output and statuses through [the public fixture](../tests/directed/test_review_evidence.py) with the two original lines pinned and with IMPLEMENT supplying the same pair when absent. Verify that the reviewer sees both under the same finding. Repeat with a missing line, an unrelated build, duplicate matches across commands, a failed child, a stale candidate and the reversed product. Verify the destination and validation count after restart. Never present a replay as authority for another candidate.
+4. **Use the existing review loop.** On a new candidate check the applicable behavior directly during readiness or use a qualifying retained witness. Reserve `scheduled` for an identified lane that actually emits the controls. These focused observers are outside the current 42 lanes. A missing observation after a valid full run can use the existing evidence-only follow-up on unchanged premises. A changed candidate needs fresh qualification and independent final ACCEPT.
+5. **Stop when the pair works.** Keep the two controls in project guidance. Require no new generic matcher, model role, unconditional validation lane or scenario registry in ForkSync. Consider assertion-level records with executed/skipped status, artifact identity and child exit only if actual runs show that the line contract leaves important ambiguity.
+
+| Proposed complete output line | What must already have passed |
 |---|---|
-| First, native managed probe | Hold the first response before headers and then recover. Separately flush 200 plus partial JSON and stall or disconnect, offering a good next response. For a single managed probe require one observed refusal after the body failure. Verify that the server reached each barrier. Count separate acquisitions separately. |
-| First, retired authority | Hold A after the server receives a request, leave another A request unpolled, retire A and admit B at the same address. Complete a B request before releasing A. Require the stale result to be discarded, zero new sends from retired A and continued success for B. Repeat with unchanged and rotated credentials. |
-| Native lifecycle | Distinguish health reducer checks from windowed replacement, concurrent waiters, live PTY retirement, SSE, upgrades and direct media. Record which paths were executed. Keep packaged F04 separate. |
-| Served Web | Use a fresh headless browser, isolated loopback CLI and fixtures, no service-worker or cache reuse. Verify the served Wasm digest against the build. Exercise the mounted user path. |
-| Model pair | Observe keyboard, pointer and narrow touch selection, variants across exchange, hidden and unavailable targets, inheritance, explicit None and RTL. Inspect PATCH ordering, persisted state after reload, superseded failures and current failures. |
-| Attempt telemetry | Separate background traffic from a failed primary and successful retry. Observe progress, live rate, final duration and locale formatting on the actual surface. Preserve attempt identity across replacement sends. |
+| `kit silent recovered requests=2` | Withhold the first headers through the deadline, authenticate exactly two requests and verify the healthy reply, identity and mode. |
+| `kit stall refused requests=1 spare=unused` | Flush the headers and three promised body bytes, hold past the deadline, observe the expected refusal after exactly one authenticated request and leave a valid second response unused. |
+
+From `packages/desktop`, follow the [native setup](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/validation.md#native-managed-service) and run these as separate foreground commands. Stop on failure. Repeat the observer in a separate capture. Citing two matching commands as `current` in one review is ambiguous.
+
+```sh
+python3 ../../script/n.py --extended cargo build --locked -p opencode-kit -p opencode-servers -p rune-core
+python3 ../../script/n.py --quick bash ../../script/observations/native-admission/run.sh
+```
+
+**Exit test.** Both correct repeats reach the validated fixture destination with one profile each. A broken or incomplete readiness claim cannot start validation. A scheduled claim missing at final review cannot promote. An evidence-only repair can reuse a still-applicable receipt. A changed tree requires fresh validation. The reviewer must reject targets that the broken control can satisfy even when they match exactly.
+
+### What still needs product evidence
+
+| Surface | Observed on the maintained product | Remaining work when applicable |
+|---|---|---|
+| Native retry | Removing body classification broke `stall` but `cut` still passed. A normal healthy probe took one request. | Keep the slow partial body and immediate close separate. A successful disconnect check cannot replace the stall. |
+| Retired authority | In `same` and `rotate`, B completed before A was released. Held, queued and new A returned `AuthorityRetired`. A broken funnel retained the wire counts but changed the classification. | Require classification, ordering, zero new A traffic and continued B read, media and ticket access. Removing only the early check escaped the external oracle. Inspect synchronous entry when that guard moves. |
+| Native lifecycle | Reducers and a read-only headless Desktop process exercised retries and replacement. A later acquisition can recover. | Keep windowed replacement, real concurrent waiters, live PTY retirement, SSE, upgrades and packaged F04 separate. Do not apply the single-probe request count across process acquisitions. |
+| Served Web | The observer checked served assets, keyboard, pointer, touch, model pairs, variants, hidden and unavailable models, reload, failed writes, RTL, retry and localized painted telemetry. | Keep `identity`, `models` and `telemetry` distinct. Require the served build and actual path before claiming behavior. Check a broken product control before relying on a new success line. No Web production reversal was measured. |
 
 Retain the AI static lane and the original parity, surface and export checks. A failing typecheck followed by passing runtime tests must remain red. Preserve actual child exit separately from process cleanup and the signal boundary at ZIP finalization. Keep both independent nested transport directions and the same-generation replacement control in focused coverage. Use synthetic services and no real credentials. Only the maintained project chooses which checks belong in its approved full profile.
 
-**Exit test.** Run the same witness against a known broken control and a repaired candidate with the necessary production path active. Preserve the observation, exact command, scope, exit, skipped paths and cleanup. A clean checkout can repeat it without an engineer reconstructing a temporary driver. Select costly checks by applicability and obtain the required evidence on the actual candidate. No new waiver or compulsory broad build for every change.
+**For each follow-up.** Run the same witness against a known broken control and a repaired candidate with the necessary production path active. Preserve the observation, exact command, scope, exit, skipped paths and cleanup. A clean checkout can repeat it without an engineer reconstructing a temporary driver. Select costly checks by applicability and obtain the required evidence on the actual candidate. No new waiver or compulsory broad build for every change.
 
 ### Spend the validation budget where it changes a decision
 
@@ -175,9 +224,11 @@ After the HTTP repair, guardrails timed out at 120.42 s, took 241.084 s with the
 | Client | 59.093 |
 | CLI | 58.379 |
 
-The retained `cli-rs-machines-deep` Bun log reported 15 passes. Its [plugin fixture](https://github.com/DmytroOrlov/opencode/blob/5b621b4efd2b5cb66dea350cbf1d51b9ce8d4730/packages/cli-rs/parity/machines/plugins.test.tsx) spent 273.5 s on plugin life, 73.5 s on manager keys, 61.8 s on manager views recovery and 54.1 s on diff viewer recovery. The first case alone used about 21% of full-profile time. Measure cold preparation, independent app creation per path, actual action time and waits on comparable runs. Preserve path coverage, fresh-state isolation, deep walks and fault controls. Adopt an optimization only with equivalent observations and measurable gains. Avoid editing unrelated upstream tests for a timing target.
+The retained `cli-rs-machines-deep` Bun log reported 15 passes. Its [plugin fixture](https://github.com/DmytroOrlov/opencode/blob/5b621b4efd2b5cb66dea350cbf1d51b9ce8d4730/packages/cli-rs/parity/machines/plugins.test.tsx) spent 273.5 s on plugin life, 73.5 s on manager keys, 61.8 s on manager views recovery and 54.1 s on diff viewer recovery. The first case alone used about 21% of full-profile time. The subsequent [CLI-RS breakdown](https://github.com/DmytroOrlov/opencode/blob/3edb7b151e15e5fb1b5efc87fca0cec8b17f9208/docs/fork/history/observations-5b621b4.md#cli-rs-cost) measured 287.1 s for 781 life paths, including 99.8 s of observations and 83.7 s of deliberate stalls. File reads took 0.45 s. The runs used different conditions. Cold dependency installation remains unknown. No safe speedup was demonstrated. Keep isolation and the negative timing controls. Revisit waits only with a signal that distinguishes late repaint and dropped input. Preserve path coverage, deep walks and fault controls. Adopt an optimization only with equivalent observations and measurable gains. Avoid editing unrelated upstream tests for a timing target.
 
 ## 3. Reduce operator work
+
+Start with [3B](#3b-keep-meaningful-milestones-visible) and [3C](#3c-collect-evidence-and-product-measures). Record the finding ID, whether runtime evidence was required, the origin of expected lines, which observations remain absent or ambiguous, and whether a new review can reuse validation. Use existing records. Keep the [series experiment](#3a-reconstruct-functional-commits) offline.
 
 ### 3A. Reconstruct functional commits
 
@@ -190,6 +241,8 @@ The operator has repeatedly rebuilt the original five logical commits after deli
 | Session resilience and recovery | `da4d07b9c9` | `b16c06b085` |
 | Attempt-scoped telemetry | `e399d3e947` | `fbd9073b95` |
 | External-directory approval revert | `a19d5e2ca2` | `5b621b4efd` |
+
+The new observer commit `3edb7b151e` sits directly above `5b621b4efd`. That makes six commits above the historical endpoint on the reviewed dev tip. Preserve the five-commit comparison below as a fixed test. Include the new observer changes when evaluating the current product and request an explicit grouping policy before folding them into an earlier responsibility.
 
 Count each path once per commit touching it, then compare ordinal ownership across series. There were 666 distinct historical paths and 671 reconstructed paths, 660 common, 11 new and six absent. Of the common paths, 629 had one historical owner. All 629 retained that same sole ordinal in the reference series, 93.7% of the 671 paths. The remaining 31 common paths had shared historical ownership. In the reconstructed inventory of the maintained product, 552 of those 629 paths retained F0 content or absence with no upstream change. These are path-level observations from this case. They do not establish hunk ownership for another migration.
 
@@ -230,13 +283,13 @@ Provide a read-only diagnostic bundle from existing records. Include revision an
 
 ## 4. Simplify decision ownership
 
-Use the [five architecture questions](v0.2-design.md#directed-maintenance-architecture-review) and the [previous counterexamples](../specs/001-directed-maintenance/research.md#independent-review-of-2087cca-2026-12-21). At the reviewed revision, directed Python had 9,414 physical lines including blanks and comments. The controller had 3,009, first run 1,152, native adapter 1,126 and results 903. Controller overhead was about 1% of this run. Prioritize reliability, readable state, recovery and maintenance cost. Line count is one comparison measure.
+Use the [five architecture questions](v0.2-design.md#directed-maintenance-architecture-review) and the [previous counterexamples](../specs/001-directed-maintenance/research.md#independent-review-of-2087cca-2026-12-21). At the original planning review, directed Python had 9,414 lines, including 3,009 in the controller. [The v7 change](../specs/001-directed-maintenance/testing.md#runtime-citation-regression) took the directed modules from 9,595 to 9,775 lines. The controller stayed at 3,019. Results grew by 159 lines. There was no new state, table or mandatory turn. Controller overhead was about 1% of the accepted run. Measure reliability, clarity and change cost separately from runtime.
 
-Compare three options against the same scenarios.
+The [review evidence tests](../tests/directed/test_review_evidence.py) and [result grammar tests](../tests/directed/test_result_grammar.py) passed on both the published snapshot and a temporary copy with the small refactor (25 distinct tests, Python 3.13 with Linux process adapters). That checks compatibility with this subset. The macOS process and recovery paths still need separate qualification before adopting the refactor.
 
-1. Keep the existing boundary and consolidate duplicate observations and recovery paths.
-2. Prototype a small native OpenCode contract for idempotent dispatch, attributable immutable completion, pending tools and background writers, and a final event boundary that prevents later output from superseding a sealed decision.
-3. Replace substantial controller sections only if the new division of ownership eliminates enough states to justify transition and compatibility costs.
+1. **Small reductions first.** The isolated refactor prepared on `76e6f0f9` still applies to `fbfb3256`. Review the shared observation-prefix comparison, separate current and historical review checks, common recipe process handling and removal of duplicate report paths. Verify old journal readers, retain public prompt fields and keep F0 and candidate exit policies distinct. Compare effects and recovery traces before adopting any deletion. Keep this independent of the evidence rules.
+2. **Test writer ownership at the source.** An isolated SQLite model explored idempotent dispatch, pending writers and immutable completion. Test a real OpenCode instance with a local scripted provider next. Delay a permitted background delivery, interrupt after persistence and before delivery, lose the close acknowledgement and recover. Repeat before validation and promotion, with an unrelated active session. Require a durable outcome for both the original request and any late HOLD.
+3. **Decide what can be removed.** Only a proven immutable writer boundary could replace reconstruction of decision history and external database reads. Removing server shutdown separately requires evidence that no relevant process can still write the checkout. Keep the current protection until each specific replacement works. Defer a broad rewrite and avoid permanent parallel protocols.
 
 OpenCode can own native execution identity and finality. ForkSync retains approved inputs, budget accounting, effects, checkpoint history, exact validation, independent review requirements and Git compare-and-swap. An immutable native result can still be semantically wrong. Retain deterministic tolerance of equivalent output representations and explicit handling of conflicting decisions.
 
@@ -286,6 +339,6 @@ Keep the approved batch and the operator's complete intended update as separate 
 
 The accepted run used 223 unique assistant messages, 218 tool-call finishes, five stop finishes and 254 tools. Reported token fields were 511,533 input, 53,566 output, 48,415 reasoning, 39,522,956 cache reads and zero cache writes. Retain each field separately. The native cost sum was zero. Actual billing, currency, subscription impact and hands-on minutes were unknown. The earlier 1,486.3 s HOLD plus the successful 2,946.1 s alone account for at least 4,432.4 s of active work. Preserve earlier failures and assistance in the whole-update record.
 
-For the next wanted update, record the expected baseline, approved target, material checks and evidence gaps before the run. After delivery, inspect the exact result independently, try the applicable project checks and confirm a new clone inherits the verified knowledge. Record late findings beside the historical verdict. Distinguish local delivery, pre-push readiness and packaged release. Evaluate engineering capability, controller autonomy and semantic preservation separately. A single success cannot establish 99% useful autonomy.
+For the next wanted update, recheck the actual dev tip and merge base, the approved target, frozen recipe and applicable checks. Keep `9b31adad77` as the historical reference. Use a fresh dedicated clone and preserve the two earlier batches. Capture first-read owner discovery, material proposals inherited by a new clone, runtime findings missing a label or decisive target, corrective turns and late defects. Count every full run and record what justified any repeat. After delivery, inspect the exact result independently, try the applicable project checks and confirm a new clone inherits the verified knowledge. Record late findings beside the historical verdict. Distinguish local delivery, pre-push readiness and packaged release. Evaluate engineering capability, controller autonomy and semantic preservation separately. A single success cannot establish 99% useful autonomy.
 
 **Defer** additional review roles, a generic test language, automatic endpoint routing, speculative JSON expansion, an unmeasured controller rewrite and a repeat of the same paid migration solely to improve statistics. Reopen a decision when a concrete failure, measured saving or demonstrated simplification warrants it.
