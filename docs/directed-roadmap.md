@@ -2,13 +2,13 @@
 
 [Documentation](README.md) · [Independent migration review](../specs/001-directed-maintenance/research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21) · [Active implementation plan](../specs/001-directed-maintenance/plan.md) · [Product measures](v0.2-design.md#measuring-product-outcomes-on-real-migrations)
 
-**Decision on 2026-12-22.** Two P1 tasks can proceed independently. Verify the new OpenCode observations through ForkSync v7. Start [3A](#3a-reconstruct-functional-commits) now so the operator can recover the five original functional commits without manually splitting each migrated tree.
+**Decision on 2026-12-22.** Two P1 tasks can proceed independently. Verify the new OpenCode observations through ForkSync v7. Start [3A](#3a-reconstruct-functional-commits) now so ForkSync can reconstruct the operator’s chosen commit series for any fork.
 
 | Work | Published or measured | Next decision |
 |---|---|---|
 | [1. Migration quality](#1-improve-migration-quality) · ForkSync | [main at fbfb3256](https://github.com/DmytroOrlov/forksync/commit/fbfb325686c53e30af49490a2aeb8a977f2c547f) includes owner discovery, reviewed knowledge and v7 runtime citations. Scripted regressions cover the two original false promotions. | Can the reviewer select and enforce decisive controls on a real change? |
 | [2. Behavioral checks](#2-make-behavioral-checks-repeatable) · Both | [OpenCode ed5868ecbd](https://github.com/DmytroOrlov/opencode/commit/ed5868ecbd1ffa9b2ab99314715391c79a159b55) adds the stable kit results. The 42-lane recipe is unchanged. | **P1** · [Replay the real captures](#how-to-qualify-the-handoff) against the public controller, including a broken implementation and interruption. |
-| [3. Operator effort](#3-reduce-operator-work) · ForkSync | Both earlier updates needed manual history reconstruction. Automatic series delivery remains unimplemented. | **P1** · Reconstruct the five commits offline, preserve complete message bytes and verify the current seven-commit input. Progress and collection can proceed alongside it. |
+| [3. Operator effort](#3-reduce-operator-work) · ForkSync | Both earlier updates needed manual history reconstruction. Automatic series delivery remains unimplemented. | **P1** · Reconstruct the selected series in order with complete original messages. The current OpenCode target is exactly five commits. Progress and collection can proceed alongside it. |
 | [4. Decision ownership](#4-simplify-decision-ownership) · Both | Small reductions and a separate finality model have been tried in isolation. The shipping protocol still owns all recovery paths. | Review small deletions separately. Require a real writer-boundary experiment before removing safety mechanisms. |
 
 **Order of work.** Neither P1 task depends on another upstream update. Keep the [endpoint comparison](#compare-endpoints-on-the-same-history) read-only and review the small refactor separately. Measure the [next wanted migration](#measure-the-whole-update) using the delivery policy actually supported at approval. Count manual reconstruction and subsequent fixes in operator effort.
@@ -232,29 +232,29 @@ The retained `cli-rs-machines-deep` Bun log reported 15 passes. Its [plugin fixt
 
 ### 3A. Reconstruct functional commits
 
-**Target for this OpenCode fork.** Deliver exactly five coherent, nonempty commits in the order below with the five original messages byte for byte. New parent and tree identities imply new commit IDs. Read raw messages and author headers from the original series ending at `a19d5e2ca2`. The reconstructed series ending at `5b621b4efd` is a comparison, never a source of future assignments. Other forks can select a different series.
+**P1 for any fork.** The operator selects the reference series for that fork. Its commits define the number, order, responsibilities and complete messages to deliver. The number of commits accumulated during development or migration has no bearing on the output count. Keep repository names, paths, feature lists and commit counts out of the shared algorithm.
 
-**Current boundary.** [FR-013](../specs/001-directed-maintenance/spec.md#functional-requirements) still delivers one commit with E as parent. The first implementation is an offline reconstruction and comparison. Do not rewrite a delivered branch or reuse a single-commit ACCEPT for the reconstructed history.
+Reconstruct the migrated tree on the selected upstream endpoint. Fold later fixes, tests and documentation into the commits whose behavior they support. Split changes within a file when responsibilities overlap. Preserve the entire resulting tree, including file modes and binary content. Read the full messages from the selected Git objects and preserve them byte for byte, including bodies, blank lines, trailers and final newlines. Preserve author identity, date and timezone. New parent or tree identities change commit IDs.
 
-| Logical change in original order | Previous series | Reconstructed series |
+**Acceptance.** Verify the exact selected count and order, each commit’s scope, the original message bytes and author fields, and final tree equality. Never silently add, omit or combine selected commits. Shape the series before validation and final ACCEPT so both cover the actual delivered tip. Keep operational checkpoints separate.
+
+[FR-013](../specs/001-directed-maintenance/spec.md#functional-requirements) currently implements a single commit above the endpoint. Series delivery requires updating ancestry checks, validation, independent review, restart and protected local advancement together. A single-commit result cannot satisfy a request for a longer series.
+
+#### Current OpenCode series
+
+The operator requires **exactly five commits** for the current fork. They cover validation infrastructure, the three current features and the external-directory revert. The table runs from oldest to newest. Subjects identify the reference commits. Each linked Git object supplies its complete message.
+
+| Order | Reference | Original subject |
 |---|---|---|
-| Native headless validation | `0362bceb02` | `6586a2a8c1` |
-| Verified TLS CA policy | `48db27ae80` | `05fdd1cc5d` |
-| Session resilience and recovery | `da4d07b9c9` | `b16c06b085` |
-| Attempt-scoped telemetry | `e399d3e947` | `fbd9073b95` |
-| External-directory approval revert | `a19d5e2ca2` | `5b621b4efd` |
+| 1 | [`6586a2a8c1`](https://github.com/DmytroOrlov/opencode/commit/6586a2a8c11817c383fff2b34c2afa4c75b36472) | `chore(validation): qualify native headless test infrastructure` |
+| 2 | [`05fdd1cc5d`](https://github.com/DmytroOrlov/opencode/commit/05fdd1cc5d251d3ef34355c566b05b1a998dd817) | `feat(opencode): enforce verified TLS CA policy across V2 runtimes` |
+| 3 | [`b16c06b085`](https://github.com/DmytroOrlov/opencode/commit/b16c06b085719c8156b08e78493c5f4913b59e1f) | `feat(session): make long-running agent turns resilient to failures` |
+| 4 | [`fbd9073b95`](https://github.com/DmytroOrlov/opencode/commit/fbd9073b95ed5d262132b0ea926669f8881dfd82) | `feat(opencode): add attempt-scoped generation telemetry` |
+| 5 | [`5b621b4efd`](https://github.com/DmytroOrlov/opencode/commit/5b621b4efd2b5cb66dea350cbf1d51b9ce8d4730) | `Revert "feat(core): stop asking for external directory access by default (#53585)"` |
 
-**Two required cases.** First reconstruct the historical product tree at `5b621b4efd` above `9b31adad77`. Then reconstruct the [current dev tree](https://github.com/DmytroOrlov/opencode/commit/ed5868ecbd1ffa9b2ab99314715391c79a159b55) above the same endpoint. It contains seven commits, including `3edb7b151e` and `ed5868ecbd`. Keep every later change in the final tree. Classify observer infrastructure, behavioral checks and maintenance knowledge by responsibility and dependency, splitting shared files or hunks where necessary. Keep the revert focused. Surface unresolved ownership with the exact paths and proposed alternatives. Never discard later work or silently add a sixth commit.
+Keep the revert limited to its original purpose. Include subsequent observer changes in the appropriate commits above. They add no extra commits to the requested series.
 
-Count each path once per commit touching it, then compare ordinal ownership across series. There were 666 distinct historical paths and 671 reconstructed paths, 660 common, 11 new and six absent. Of the common paths, 629 had one historical owner. All 629 retained that same sole ordinal in the reference series, 93.7% of the 671 paths. The remaining 31 common paths had shared historical ownership. In the reconstructed inventory of the maintained product, 552 of those 629 paths retained F0 content or absence with no upstream change. These are path-level observations from this case. They do not establish hunk ownership for another migration.
-
-1. Read the original commits, full raw messages, author headers and deltas from Git. Record the exact source series and intended final tree. Identify renames, mode changes, deletions, generated files and shared dependencies.
-2. Propose deterministic placement for unambiguous changes. Check whether the original responsibility still applies. Ask IMPLEMENT to resolve new, shared or moved responsibilities and intermediate versions where necessary. Keep the revert narrow.
-3. Build provisional trees and commits without touching unrelated refs or the operator's work. Preserve full message bytes, blank lines, trailers, final newline, author identity, timestamp and timezone. Do not transplant invalid signatures. Report metadata differences.
-4. Check parent order, count, meaningful nonempty changes, intermediate dependency coherence and final tree equality, including modes and binary data. Use the reconstructed series as an independent comparison after proposing the split. A matching final tree alone can hide incorrect intermediate commits.
-5. Before enabling delivery, revise FR-013, candidate ancestry, validation bindings, independent review, restart and promotion tests together. Shape before validation and final ACCEPT. Bind the approved series, base, exact tip and tree, then use the existing protected local advancement. No automatic rewrite after acceptance or remote publication.
-
-**Exit test.** Rebuild both cases without reading the reference split as an assignment map. Starting from E, traverse exactly five single-parent commits. Compare the five raw messages and author fields in order. Inspect each intermediate delta for ownership and build dependencies. Compare the final Git tree ID to the intended input tree for each case. Record manual decisions and hands-on minutes. Reject changed content or modes, stale refs, invalid ancestry, empty commits and unsafe splits. Preserve the existing one-commit mode for batches approved that way. A request for five must never silently fall back to one.
+**Historical evidence.** The earlier commits corresponding to these rows were `0362bceb02`, `48db27ae80`, `da4d07b9c9`, `e399d3e947`, `a19d5e2ca2` in order. 666 distinct historical paths and 671 reconstructed paths, 660 common, 11 new and six absent. Of the common paths, 629 had one historical owner. All 629 retained that same sole ordinal in the reference series, 93.7% of the 671 paths. The remaining 31 common paths had shared historical ownership. In the reconstructed inventory of the maintained product, 552 of those 629 paths retained F0 content or absence with no upstream change. These are path-level observations from this case. They do not establish hunk ownership for another migration.
 
 ### 3B. Keep meaningful milestones visible
 
