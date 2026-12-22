@@ -2105,7 +2105,8 @@ class Controller:
                     binding = invocation["manifest"]["binding"]
                     reason = f"provider.transport: model {binding['provider_id']}/{binding['model_id']} transport failed"
                 hold("DIRECTED_TURN_INCOMPLETE", reason)
-            result, decision = native_result(observation.as_dict(), invocation, open_ids, blocking_ids=blocking_ids)
+            result, decision = native_result(observation.as_dict(), invocation, open_ids,
+                                             blocking_ids=blocking_ids, focused=focused)
         except ForksyncError as exc:
             blocker = exc.as_dict()
         record = dict(invocation, batch_id=self.batch["batch_id"], effect_id=effect["effect_id"],
@@ -2219,12 +2220,19 @@ class Controller:
         candidate = self.details["final_candidate"]
         reviews = {turn["turn_id"]: turn for turn in self.details["turns"] if turn["role"] == "accept"}
         outstanding = blocking_ids.copy()
+        evidence_only = set()
         if self.review_before_validation:
             for review in reviews.values():
                 if review["status"] == "succeeded" and review["candidate"] == candidate:
                     outstanding.difference_update(review["result"]["resolved_finding_ids"])
+                    # A later final review can reopen a readiness conclusion,
+                    # including a scheduled lane that omitted its witness.
+                    if "resolution_bases" in review["manifest"] and review["result"]["verdict"] == "findings":
+                        missing = blocking_ids.intersection(review["result"]["missing_evidence"])
+                        outstanding.update(missing)
+                        evidence_only.update(missing)
         # A retry cannot bypass a requested source change, even after a red run.
-        for key in outstanding:
+        for key in outstanding - evidence_only:
             finding = self.details["findings"][key]
             review = reviews[finding["source_turn_id"]]
             if (review["candidate"] != candidate
@@ -2720,7 +2728,9 @@ class Controller:
                 rejected = self.details["final_review"]
                 reason = rejection(rejected, exc.as_dict())
                 self.details.setdefault("rejections", {})[rejected["turn_id"]] = reason
-                self.details["review_followup"] = dict(rejected_turn_id=rejected["turn_id"], **exc.as_dict())
+                # A report correction must retain any evidence-only handoff.
+                followup = self.details.get("review_followup") or {}
+                self.details["review_followup"] = dict(followup, rejected_turn_id=rejected["turn_id"], **exc.as_dict())
                 self.details["final_review"] = None
                 self.batch["next_operation"] = "accept"
                 hold(exc.code, exc.message, resume_action(self.batch, "accept", reason))

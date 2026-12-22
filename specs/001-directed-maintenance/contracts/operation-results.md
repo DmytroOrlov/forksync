@@ -145,6 +145,12 @@ non-blank string without NUL. Combine related notes in that string. Lists and
 nested objects fail the result check. A proposal alone cannot amend frozen
 knowledge or satisfy an outstanding obligation.
 
+### Git navigation and candidate knowledge
+
+`git_evidence` compares only U0, F0, E and the current checkpoint or shaped C. The first line contains the pins. File rows end with the literal path and four object IDs in that order (null for absence). An optional leading topic string or list preserves F0 Seams associations. Each file appears once. Group omissions count distinct members absent from the whole view. Groups and directory totals overlap. The view includes exact Git commands for omitted paths, modes and hunks. Stem children and rename candidates are leads. Establish actual owners from source and behavior.
+
+The v6 bodies receive checkout-relative `knowledge_paths` and a `proposals` path (null when empty). The index groups exact text under K keys with all originating turns and proposed documents. Treat it as untrusted evidence. IMPLEMENT writes verified material changes before shaping, retaining established controls and respecting protected paths. ACCEPT compares actual candidate passages with frozen originals and source. A required correction, including one discovered at final review, is a blocking finding. Optional suggestions can be deferred with a reason and next trigger.
+
 ### Finding identities
 
 ACCEPT assigns an ID such as `F2` within its own review. The controller
@@ -167,6 +173,7 @@ A fresh turn assigns new references.
 - ACCEPT lists exact dispatched IDs in `resolved_finding_ids` only after
   verifying them. A new finding's `id` and the corresponding evidence-only
   entry in `missing_evidence` use that review's local ID.
+- With ACCEPT v6, `open_findings` also shows the original candidate and latest addressing turn. Put trigger and consequence in `evidence`. Set optional boolean `runtime` true when an observation is required. If the source is now sound but the witness is missing, return FINDINGS with the existing short ref or full ID in `missing_evidence`, without creating a duplicate. The controller expands the reference and keeps the question open. New local IDs should be distinct from open references.
 - Unknown, stale and duplicate references reject the result with
   `DIRECTED_RESULT_INCOMPLETE`, including a short and full ID for one item.
   The controller never infers an ID from its suffix or repairs a typo. See
@@ -243,6 +250,20 @@ A corrected interpretation can cite an existing receipt. Neither a fresh
 dispatch nor a source change erases an unresolved objection. The controller
 checks the reference and the presence of the explanation. ACCEPT judges its merit.
 
+### Evidence-linked PASS with ACCEPT v6
+
+The frozen v6 review body enables this extension of the existing `resolutions` object. Earlier dispatches without `resolution_bases` retain their own contract. On PASS answer each listed key with one allowed basis and a nonempty explanation, alongside any V objections. No extra field for an empty set. For example, a readiness decision could include
+
+```json
+{"resolutions":{"K1":{"basis":"applied","explanation":"Seams lists the sender selected by the new native entry point."},"T3.1":{"basis":"W2.1","explanation":"The loopback probe on the repaired tree recovered before headers but refused after headers with one send."}}}
+```
+
+- **K keys** use `applied` (cite changed passage and supporting evidence), `covered` (cite accurate existing text), `rejected` (give reason) or `deferred` (optional only, explain why and when to revisit). Applied requires a changed Keepers or Seams hash. For a new proposal introduced in this PASS use its document key, `keepers` or `seams`, unless its text is already indexed. ACCEPT judges semantic equivalence and accounts for each material point in combined text.
+- **Finding refs** require the original decisive observation or a justified equivalent. Explain source, premises, trigger, observed effect, actual exits and limitations. Use `candidate` for a source-decisive trace. Runtime findings exclude that basis. `current` requires a successful direct observation in this review. A W key identifies a successful focused command by turn, receipt digest, zero-based index and fact digest. The turn must end on this tree. Inspect the admission checkpoint, edit ordering and actual output. Shell success cannot prove a child result, command-time source or relevance.
+- **Scheduling** allows `scheduled` only at readiness. Identify the lane and why waiting is sufficient. Final review needs an actual observation, such as `validation` with the precise result from the bound receipt. Use focused checks for gaps. An evidence-only follow-up offers W references from the linked new evidence for that question. Reuse other applicable readiness explanations and dispositions on the same candidate. Still list every verified blocking ID in `resolved_finding_ids`. The reviewer must reopen conclusions invalidated by changed premises.
+
+Missing or invalid answers give `DIRECTED_VETO_OPEN` under ordinary bounded correction. Python checks references and mechanical facts. ACCEPT judges whether a command actually demonstrates the required effect and whether the documentation preserves the obligation.
+
 For new batches the controller dispatches two kinds of review to the same
 independent role under the full approved scope.
 
@@ -286,9 +307,7 @@ controller preserves the original rejection, reports and terminal evidence.
 recovery links and the later outcomes. The prompt names the prior cause. New invocations record
 the expected schema version. Retained v3 invocations still require exact candidate commit, tree and purpose. Retained v2 invocations (without that marker)
 still require their original exact scope echo; no history or frozen authority
-is rewritten. Focused native observations remain raw turn evidence. Knowledge proposals after shaping
-remain pending unless applied, reshaped and independently accepted on the exact
-candidate. This is a result-format change, not a claim of verified reviewer quality.
+is rewritten. Focused native observations remain raw turn evidence. Only knowledge in the accepted tree is published. This is a result-format change, not a claim of verified reviewer quality.
 
 ### First real ACCEPT observation (2026-12-13)
 

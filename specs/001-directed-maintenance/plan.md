@@ -17,7 +17,15 @@ demonstrated one unassisted batch after earlier attempts. The review
 documents behavioral gaps, a reported static check failure and knowledge
 proposals absent from the delivered tree. T031, SC-005 and SC-006 remain open.
 
-See the [post-migration roadmap](../../docs/directed-roadmap.md) for the proposed work and its exit tests. [Part 1](../../docs/directed-roadmap.md#1-improve-migration-quality) addresses Git evidence, tracked knowledge and finding closure within the existing directed loop.
+See the [post-migration roadmap](../../docs/directed-roadmap.md) for delivery status and exit tests. [Part 1](../../docs/directed-roadmap.md#1-improve-migration-quality) addresses Git evidence, tracked knowledge and finding closure within the existing directed loop.
+
+## Part 1 design decisions
+
+The four inventories already contain extracted owners. Separate topic, fork and candidate lists spent space twice and skipped endpoint-only files. Select distinct paths across competing groups before printing directory counts. Use changed owner stems and Git moves as leads. Avoid project rules, semantic inference and another model request.
+
+The controller already permits tracked Keepers and Seams edits, verifies frozen copies and hashes the shaped documents again before CAS. Proposals stayed in reports because no role owned publication. Give IMPLEMENT the configured paths and ACCEPT the grouped proposals. Reuse evidence-linked review resolutions for short, attributable dispositions and for the original blocking questions. A prose reminder alone still permits silent omission. A separate knowledge store or post-review editor would split authority or invalidate the tested tree.
+
+Distinguish behavior-dependent findings at origin. Link successful observations to their turn and resulting tree without claiming command-time source. Reuse the independent readiness judgment on unchanged premises. An explicitly scheduled check still needs final evidence. Keep semantic relevance with ACCEPT, including equivalent controls and source-decisive repairs. Reuse the existing evidence-only path and correction bounds.
 
 ## Technical Context
 
@@ -141,7 +149,7 @@ For `run --target`, hold the repository lock from admission through execution. B
    the receipt, changed premises and outstanding findings under the full
    approved scope. Require explicit closure and preserve rejected candidates
    and reports. Reuse an applicable receipt for evidence-only follow-up.
-   Keep knowledge proposals pending until included in the reviewed tree.
+   Keep original proposals and review their dispositions. Only tracked changes in the reviewed tree travel with delivery.
 7. Verify the final gate, persist the expected and intended destination,
    close the private runtime and recheck the gate, stop and budget. Perform
    and observe compare-and-swap (CAS). In one SQLite transaction reconcile

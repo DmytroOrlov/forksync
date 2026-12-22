@@ -4,7 +4,7 @@
 
 **Planning snapshot, 2026-12-22.** Start with the information available to IMPLEMENT and independent ACCEPT. The reviewer caught two real defects before the expensive run. The accepted tree still lacked decisive runtime evidence and several lessons that the next clone needed. Both gaps can be tested on the existing case.
 
-This is a proposed sequence of work. The [Constitution](../.specify/memory/constitution.md), [active requirements](../specs/001-directed-maintenance/spec.md) and each batch's frozen inputs remain authoritative. Publishing this plan changes no runtime, approved scope, release gate or recorded verdict. A future implementation should update the relevant Spec Kit records and public contracts with the behavior it actually delivers.
+Part 1 has a [local implementation and fixture results](#part-1-implementation-and-measurements). Parts 2–4 remain proposals. The [Constitution](../.specify/memory/constitution.md), [active requirements](../specs/001-directed-maintenance/spec.md) and each batch's frozen inputs remain authoritative. Publishing this plan changes no runtime, approved scope, release gate or recorded verdict.
 
 | Order | Work | Owner | Decision at the end |
 |---|---|---|---|
@@ -101,6 +101,23 @@ The first review found a managed `/api/info` incomplete-body rule stranded in a 
 - If only evidence is missing on unchanged premises, use the existing missing-evidence follow-up. Route a real implementation defect to repair. A consequential unresolved requirement prevents PASS. Do not classify arbitrary prose, path matches or test counts as proof. Use deterministic checks only for mechanical facts such as identity and references.
 
 **Exit test.** A compile-only response leaves a requested runtime observation outstanding. An applicable positive/negative pair can resolve it. A genuine source-only finding can still close from source. Stale, unrelated, interrupted or masked evidence cannot authorize a retry or promotion. Demonstrate unchanged-evidence reuse and changed-candidate invalidation. The ordinary successful path still needs only one applicable full profile.
+
+### Part 1 implementation and measurements
+
+The [navigation fixture](../tests/directed/test_git_evidence.py) builds real Git objects with 1,208 upstream changes, 666 fork changes and 64 shared paths. It recreates the selection pressure and three surviving-owner splits. It does not reproduce the historical blobs, commit sequence or conflict count.
+
+| Fixture snapshot | Bytes | File rows | Distinct files | Distinct omitted | Shared shown | Children shown | Added probe shown |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Original selector, draft | 49,505 | 287 | 251 | 1,559 | 64 | 0 | Absent from tree |
+| New selector, draft | 48,346 | 297 | 297 | 1,513 | 64 | 3 | Absent from tree |
+| Original selector, repaired | 49,505 | 287 | 251 | 1,560 | 64 | 0 | No |
+| New selector, repaired | 48,316 | 297 | 297 | 1,514 | 64 | 3 | Yes |
+
+Omissions are relative to the union of changed and mapped paths. Directory rows are separate. Original omissions here are computed from unique files, since the old sections counted duplicates. The first 32 KiB now includes the native child even at E = C for that path, moved checks and guidance. Search stays unchanged. File hints cannot prove compiled ownership. The historical 58,120 bytes and the earlier 54 KB estimate above remain separate observations.
+
+[Default v6 roles](../specs/001-directed-maintenance/contracts/operation-results.md#evidence-linked-pass-with-accept-v6) use the existing review loop and resolutions. IMPLEMENT edits tracked candidate knowledge. ACCEPT checks dispositions, original findings and actual evidence. Only the reviewed tree travels through local delivery. [Scripted controller cases](../tests/directed/test_review_evidence.py) exercise fresh clone inheritance, late edits, unchanged follow-up and evidence limits. No new role, mandatory turn or full run.
+
+**Next wanted update.** Measure first-read coverage, owner discovery before repair, formatting corrections, missed controls, evidence quality and operator effort. Audit the accepted knowledge in a fresh clone. Mechanical identity checks cannot establish model judgment or exercise the real native and Web scenarios in Part 2.
 
 ### Part 1 delivery boundary
 

@@ -166,6 +166,15 @@ def review(state, **changes):
         receipt = state.get("latest_validation")
         assessment = ("Unit witnesses exercise the integrated fork behavior and cleanup on the candidate."
                       if not receipt or receipt["exit_code"] == 0 else None)
+        # Default scripted questions are source comparisons. Runtime witnesses
+        # and veto resolutions always require an explicit scripted assessment.
+        if changes.get("verdict", "pass") == "pass" and state.get("resolution_bases"):
+            changes.setdefault("resolutions", {
+                key: (dict(basis="candidate", explanation="The repaired fixture source retains the fork line.")
+                      if "candidate" in choices else
+                      dict(basis="rejected", explanation="No additional obligation in the fixture contract."))
+                for key, choices in state["resolution_bases"].items()
+                if "candidate" in choices or "rejected" in choices})
         return dict(review_ref=state["review_ref"], purpose=state["review_purpose"], verdict="pass",
                     findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
                     validation_assessment=assessment) | changes

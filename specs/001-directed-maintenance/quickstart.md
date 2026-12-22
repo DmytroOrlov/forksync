@@ -378,6 +378,12 @@ of the retained failures. A prior exception cannot authorize the next batch.
 A checkpoint count, readiness PASS or exit zero from `status` alone does
 not establish delivery.
 
+### Check the inherited lessons
+
+Compare the delivered Keepers and Seams with F0 and the actual owners in HEAD. The default paths are `docs/fork/keepers.md` and `docs/fork/seams.md`. A fresh clone inherits those files. Proposals and rejected evidence stay in the original private journal. Avoid hand-editing the work branch.
+
+For a review HOLD inspect the cited [resolution keys](contracts/operation-results.md#evidence-linked-pass-with-accept-v6) and retained reports. Verify that a requested runtime effect was actually observed. A scheduled check is still pending until demonstrated. An unchanged candidate can reuse a sufficient receipt for evidence-only follow-up. A required documentation edit follows ordinary repair and validation. Keep later observations separate from the accepted verdict.
+
 ### Check where a branch goes
 
 ```sh

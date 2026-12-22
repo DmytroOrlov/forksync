@@ -28,8 +28,8 @@ Its reference IDs must match the supplied archives. For E different from T,
 use `endpoint_applicable_reference_ids` only for target receipts that the
 operator has established also apply at E.
 
-Omit `instructions` to use the packaged [IMPLEMENT v5](../../../src/forksync/directed/instructions/implement-v5.md)
-and [ACCEPT v5](../../../src/forksync/directed/instructions/accept-v5.md)
+Omit `instructions` to use the packaged [IMPLEMENT v6](../../../src/forksync/directed/instructions/implement-v6.md)
+and [ACCEPT v6](../../../src/forksync/directed/instructions/accept-v6.md)
 on new batches. The explicit digests below pin those bodies. The
 [controller's result schema](operation-results.md) has its own version.
 Omitting a pin during resume retains the original choice.
@@ -74,8 +74,8 @@ Omitting a pin during resume retains the original choice.
     "limits": {"startup_seconds": 20, "request_seconds": 30, "wait_seconds": null, "shutdown_seconds": 10, "quiescence_seconds": 120, "max_prompt_bytes": 131072, "max_response_bytes": 2097152, "max_message_pages": 50, "max_message_entries": 10000, "log_tail_bytes": 65536}
   },
   "instructions": {
-    "implement": {"path": "<packaged default>", "sha256": "87119efcb8dce954dce7f902b6c15cba18d3fe1678ed7772fd3d4924a97978dd"},
-    "accept": {"path": "<packaged default>", "sha256": "f3ac24039162d1c18246262a3787857dc883db42cc1721dc3c1064d180632f60"}
+    "implement": {"path": "<packaged default>", "sha256": "9a80fe3fe2ff892fb6962839c4945ff3cabdb5c4bfca499664eb85fa70640df3"},
+    "accept": {"path": "<packaged default>", "sha256": "651b0dbc827d9f6ce9213872b57c19ec316bd51270e24eb9ac1dc728be746de3"}
   },
   "skip_implement": false,
   "limits": {"max_model_turns": null, "max_validation_runs": null, "max_active_seconds": null}
@@ -124,8 +124,11 @@ Omitting a pin during resume retains the original choice.
   different project locator requires an approved matching instruction version,
   not a contradictory second locator in a footer. Do not require this layout
   for every project.
-- New admissions default to IMPLEMENT v5 and ACCEPT v5 above. Explicit
-  version pins may also select earlier packaged bodies, including IMPLEMENT v3
+- New admissions default to IMPLEMENT v6 and ACCEPT v6 above. Explicit
+  version pins may also select earlier packaged bodies, including IMPLEMENT v5
+  (`87119efcb8dce954dce7f902b6c15cba18d3fe1678ed7772fd3d4924a97978dd`),
+  ACCEPT v5 (`f3ac24039162d1c18246262a3787857dc883db42cc1721dc3c1064d180632f60`)
+  and IMPLEMENT v3
   (`382b5714b40a3727ccd00c1979c9e07c2da607613f4667a741f5bef943a240de`)
   or earlier ACCEPT versions, including v2
   (`1a4d24d011b061a46f32d4cf5c2d4533a7f410adf42525fab6c38d0b9cdaf857`)

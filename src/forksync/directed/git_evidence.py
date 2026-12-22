@@ -3,7 +3,7 @@
 import os
 import re
 
-from .endpoints import resolve_owners
+from .endpoints import delta, resolve_owners
 from .state import canonical
 
 
@@ -36,79 +36,114 @@ def git_evidence(repo, pins, seams):
     trees = {rev: inventory(repo, rev) for rev in set(pins.values())}
     base, fork, endpoint, current = [trees[pins[key]] for key in ("U0", "F0", "E", "C")]
     owners = resolve_owners(seams, fork)
-    fork_delta = [p for p in base.keys() | fork.keys() if base.get(p) != fork.get(p)]
-    candidate_delta = [p for p in endpoint.keys() | current.keys() if endpoint.get(p) != current.get(p)]
+    topics = {}
+    for topic, paths in owners.items():
+        for path in paths:
+            topics.setdefault(path, []).append(topic)
 
-    # An automatic merge can still change a fork obligation on a shared path.
-    overlap = {p for p in fork_delta if base.get(p) != endpoint.get(p)}
+    def changed(left, right):
+        return {p for p in left.keys() | right.keys() if left.get(p) != right.get(p)}
 
-    def identities(path):
-        return [tree[path].split()[-1].decode() if path in tree else None
-                for tree in (base, fork, endpoint, current)]
+    upstream = changed(base, endpoint)
+    fork_delta = changed(base, fork)
+    candidate = changed(endpoint, current)
+    overlap = fork_delta & upstream
+    affected = {p for p in topics if p in upstream or p not in current or fork[p] != current[p]}
 
-    def topic_rows():
-        # Give each topic a turn before a large early topic can fill the view.
-        # Within a topic, lead with missing paths and upstream changes.
-        def rank(p):
-            return p in current, base.get(p) == endpoint.get(p), p
-
-        rows = [(index, topic, p) for topic, paths in owners.items()
-                for index, p in enumerate(sorted(paths, key=rank))]
-        for _, topic, path in sorted(rows, key=lambda row: row[0]):
-            yield [topic, path, identities(path)]
+    # A split can leave the mapped path in place. Look up ancestors of
+    # additions, without scanning every upstream path once per owner.
+    stems = {os.path.splitext(p)[0] for p in affected}
+    leads = set()
+    for path in endpoint.keys() - base.keys():
+        directory = path.rpartition("/")[0]
+        while directory:
+            if directory in stems:
+                leads.add(path)
+                break
+            directory = directory.rpartition("/")[0]
 
     def check(path):
-        # Notes inside a specs directory still compete as ordinary fork changes.
-        if path.lower().endswith((".md", ".mdx", ".rst")):
-            return False
-        return bool(re.search(r"(^|[./_-])(tests?|specs?)([./_-]|$)", path, re.I))
+        return (not path.lower().endswith((".md", ".mdx", ".rst"))
+                and re.search(r"(^|[./_-])(tests?|specs?)([./_-]|$)", path, re.I))
 
-    def fork_rank(path):
-        is_check = check(path)
-        missing_check = is_check and path in fork and path not in current
-        return not missing_check, path not in overlap, not is_check, path in endpoint, path
+    checks = {p for p in upstream if check(p)}
+    move_sources = affected | checks | fork_delta
+    if move_sources & (base.keys() - endpoint.keys()):
+        _, moves = delta(repo, pins["U0"], pins["E"])
+        leads.update(os.fsdecode(new) for old, new in moves.items()
+                     if os.fsdecode(old) in move_sources)
 
-    # Reserve space independently so large upstream changes cannot crowd out old checks.
+    def rank(p):
+        return p.rpartition("/")[2] != "AGENTS.md", p in current, not check(p), p
+
+    def mapped(paths):
+        # Round-robin topics within each priority class.
+        rows = [(i, topic, p) for topic, group in owners.items()
+                for i, p in enumerate(sorted(paths.intersection(group), key=rank))]
+        return [p for _, _, p in sorted(rows)]
+
     lines = [canonical(pins),
-             "Path rows end in object IDs [U0,F0,E,C], null means absent. Names are hints only.",
-             "See frozen fork-seams.md for omitted topic paths. Row order does not set scope.",
-             "E -> C favors paths not already shown in U0 -> F0. Check all four columns.",
-             "Substitute pinned commits and quote literal paths. Full inventory and exact hunks:",
+             "File rows [optional F0 topic(s), path, IDs]. IDs = [U0,F0,E,C], null means absent.",
+             "Names and possible successors are hints only. Inspect frozen fork-seams.md and full Git facts:",
              "git ls-tree -r F0",
              "git --literal-pathspecs show 'F0:path'",
              "git diff --no-renames --name-status U0 F0",
              "git --literal-pathspecs diff --no-ext-diff --no-textconv --no-renames E C -- 'path'",
-             "Use any pair above for code, checks or guidance. Directory counts overlap."]
+             "Substitute any pinned pair. Counts overlap and include paths shown in other groups."]
 
-    def section(title, rows, limit):
+    # Share the file budget but reserve first-read space for each signal.
+    # Only the final inventory counts omissions, after all groups have run.
+    groups = {
+        "Changed or missing mapped owners": mapped(affected),
+        "Possible extractions or moves": sorted(leads, key=rank),
+        "Candidate outside fork delta": sorted(candidate - fork_delta, key=rank),
+        "Changed fork checks": sorted((p for p in fork_delta if check(p) and fork.get(p) != current.get(p)),
+                                      key=lambda p: (p in current, p not in base, p)),
+        "Shared changes": sorted(overlap, key=rank),
+        "Upstream checks and guidance": sorted(checks | {p for p in upstream if p.split("/")[-1] == "AGENTS.md"}, key=rank),
+        "Other mapped owners": mapped(topics.keys() - affected),
+        "Fork changes": sorted(fork_delta, key=rank),
+        "Candidate changes": sorted(candidate, key=rank),
+    }
+    limits = {"Changed or missing mapped owners": 10240, "Shared changes": 16384,
+              "Fork changes": 16384, "Candidate changes": 12288}
+    shown = set()
+    remaining = 42 * 1024
+    for title, paths in groups.items():
+        limit = min(remaining, limits.get(title, 3072))
         lines.append(title)
-        shown = set()
-        omitted = 0
-        for row in rows:
+        for path in paths:
+            if limit < 32:
+                break
+            if path in shown:
+                continue
+            ids = [tree[path].split()[-1].decode() if path in tree else None
+                   for tree in (base, fork, endpoint, current)]
+            names = topics.get(path, [])
+            row = [path, ids]
+            if names:
+                row.insert(0, names[0] if len(names) == 1 else names)
             line = canonical(row)
-            if len(line) + 1 <= limit:
+            size = len(line) + 1
+            if size <= limit:
                 lines.append(line)
-                shown.add(row[-2])  # Each row ends with a path and its data.
-                limit -= len(line) + 1
-            else:
-                omitted += 1
-        lines.append(f"Omitted rows: {omitted}")
-        return shown
+                shown.add(path)
+                limit -= size
+                remaining -= size
+    for title, paths in groups.items():
+        lines.append(f"{title} omitted: {len(set(paths) - shown)}")
+    lines.append(f"U0 -> E omitted files: {len(upstream - shown)}")
+    lines.append(f"Distinct files omitted: {len((fork_delta | candidate | upstream | topics.keys()) - shown)}")
 
-    section("U0 -> E directories [path, [added, removed, modified]]",
-            concentrations(base, endpoint), 4096)
-    section("F0 topics [topic, path, IDs]", topic_rows(), 16384)
-    # Include private additions even if upstream never had a path to delete.
-    fork_delta.sort(key=fork_rank)
-    shown_fork = section("U0 -> F0 fork changes [path, IDs]", ([p, identities(p)] for p in fork_delta), 24576)
-
-    def candidate_rank(path):
-        # Every earlier file row already shows E and C. Keep changed guidance
-        # first, then spend scarce space on paths absent from the fork section.
-        name = path.rpartition("/")[2]
-        return (name != "AGENTS.md", path in shown_fork, path not in overlap,
-                not check(name), not check(path), path)
-
-    candidate_delta.sort(key=candidate_rank)
-    section("E -> C changes [path, IDs]", ([p, identities(p)] for p in candidate_delta), 12288)
+    lines.append("U0 -> E directories [path, [added, removed, modified]]")
+    limit = 4096
+    omitted = 0
+    for row in concentrations(base, endpoint):
+        line = canonical(row)
+        if len(line) + 1 <= limit:
+            lines.append(line)
+            limit -= len(line) + 1
+        else:
+            omitted += 1
+    lines.append(f"Omitted rows: {omitted}")
     return ("\n".join(lines) + "\n").encode()

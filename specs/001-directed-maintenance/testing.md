@@ -90,6 +90,12 @@ shape or per-test inventory.
 | A17 | Incomplete execution / unknown cleanup / lost exit / drift | missing or contradictory operational records, empty/missing pending accounting, unresolved child/server cleanup, incomplete required invocation or stale source/recipe block; no replay while writer unresolved |
 | A18 | Protected-path edit by IMPLEMENT | checkpoint HOLD; protected bytes unchanged in product tree |
 
+### Roadmap Part 1
+
+[Git navigation](../../tests/directed/test_git_evidence.py) uses real disposable Git objects with 1,208 upstream paths, 666 fork paths and 64 shared paths. Check the pre-repair snapshot against its own pins, then the repaired delta. [Review evidence](../../tests/directed/test_review_evidence.py) covers grouped proposals, fresh clone inheritance, a late required repair, original-ID follow-up, scheduled versus actual execution, masked child status and v5 resume. These scripted observations exercise controller decisions. They cannot qualify a real sender or predict reviewer judgment.
+
+**Local verification against d9833bf plus Part 1.** Python 3.15.3 discovery ran 314 directed cases in isolated groups of up to four, with nine processes. The first pass had 307 passes, two documented skips and five failures. Two red-assessment corrections exposed a missing `findings` key in report-only follow-up. Preserve linked evidence across correction and handle absent finding IDs. Three timing-sensitive cases passed serially without changed deadlines (F0 recovery, terminal idle stop and readiness transport retry). The serial check passed all eight cases including both corrected assessments, both additional witness cases and the original repair control. Combined coverage was 314 passes and two skips across 316 distinct directed cases. The three shared modules outside directed discovery passed 36/36.
+
 ### Scenario addendum
 
 For A1, A11 and A12, a second disposable batch starts from the

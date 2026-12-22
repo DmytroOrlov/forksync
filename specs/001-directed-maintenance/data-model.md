@@ -186,12 +186,14 @@ Only explicit independent verification of the finding on the current final
 candidate closes it; omission from a later report cannot close it. Retain
 all historical results and reopen affected review when material premises change.
 
+With ACCEPT v6 the invocation manifest derives `resolution_bases`, `proposal_digests`, `changed_knowledge` and `witnesses` from the shaped tree and existing history. The protected proposal index links exact text to each source turn and document. A successful review retains its explanations in the original result. Reconstruct the questions from that dispatch, including its short references. No mutable disposition table or new effect. Evidence-only requests for existing findings use canonical IDs in the parsed result. Reopening one on the same tree supersedes its earlier clearance for follow-up.
+
 ### Accepted state (`accepted_state`, at most one row per repository)
 Keyed by `project_id`. The `value_json` object records `project_id`,
 `accepted_upstream=E`, `accepted_fork=final_commit`, `batch_id`,
 `knowledge` and `updated_at`. The controller hashes the tracked documents
 in the final tree. Entries in `pending_knowledge` do not edit those documents
-or automatically carry into the next baseline. See the [observed gap](research.md#p1--accumulated-knowledge-is-not-published-with-the-accepted-baseline).
+or automatically carry into the next baseline. IMPLEMENT writes verified changes before checkpointing. ACCEPT reviews them before validation and again at final judgment. See the historical [observed gap](research.md#p1--accumulated-knowledge-is-not-published-with-the-accepted-baseline).
 
 The controller writes this row only when it reconciles the observed
 promotion under FR-015. The next `directed init` defaults its accepted pair from here. If the first batch retired before any acceptance, use its frozen U0/F0 for both defaults and explicit mismatch checks. Retirement never writes this table.
