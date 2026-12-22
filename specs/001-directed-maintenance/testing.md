@@ -47,6 +47,17 @@ package resources and historical runtime pins. Scripted sessions establish
 controller behavior. Native compatibility and real product usefulness need
 separate evidence.
 
+## Focused recipe evidence
+
+Run `tests.directed.test_recipe_operations` and `tests.directed.test_runtime_sources`
+with the scripted setup above. The store runs the issued commands, real assertions
+and full archive recipe in disposable Git. Session messages, interruptions and
+the pre-CAS fault are scripted. Removing the new freeze marker reproduces
+the original environment rejection. Suppressing a contrary child result only
+until CAS tests recovery independently. The [OpenCode examples](../../tests/directed/test_runtime_sources.py)
+use dispatched prefixes and published focused arguments with constructed
+output. They do not execute OpenCode or establish observer behavior.
+
 ## Functional series
 
 Run the public CLI scenarios with disposable Git, SQLite, scripted native

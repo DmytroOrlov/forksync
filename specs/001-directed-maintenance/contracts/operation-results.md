@@ -329,6 +329,27 @@ Pin stable entrypoints and leave the operation open if the repair must
 establish a successor. Check replacements against the original question.
 If no approved route applies, keep the finding open.
 
+#### Focused recipe commands
+
+For newly frozen v8 pairs with `recipe_operations`, append literal focused
+arguments to this turn’s `validation_recipe.command`. Keep preparation and
+cleanup separate. The dispatch manifest binds the exact interpreter, approved
+environment (including any `/usr/bin/env` arguments) and path. Ordinary commands
+retain literal matching. Other environment prefixes and shell chains do not qualify.
+
+IMPLEMENT can declare the intended check using its working path. ForkSync
+renders it in `resolution_bases` with the verified candidate invocation before
+review. A check pinned by ACCEPT follows a relocated protected copy only for
+the same Git blob. Leave the operation open at origin if the recipe must change.
+Arguments, control positions and working directory still apply. Only an unchanged
+turn on the exact candidate and receipt can provide a W. Neither a declaration
+nor matching output establishes command-time source or a child exit.
+
+Final ACCEPT can reuse readiness without another check. A failed, incomplete
+or contradictory repeat blocks that reuse, including on promotion recovery.
+Reassessment needs evidence after the contradiction. A previously frozen batch
+without the marker keeps its original rules.
+
 ### Runtime citations with ACCEPT v7
 
 The v7 body selects result version 5. The envelope, review reference,

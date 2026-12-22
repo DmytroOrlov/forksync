@@ -1895,7 +1895,8 @@ class Controller:
             self.progress("export matches observed turn")
         except (OSError, ValueError, MemoryError, RecursionError) as exc:
             hold("DIRECTED_TURN_EVIDENCE_MISSING", f"native evidence capture failed ({type(exc).__name__})")
-        commands = focused_command_outcomes(exported, observation, self.runtime["shell_action"])
+        commands = focused_command_outcomes(exported, observation, self.runtime["shell_action"],
+                                            retain_empty="recipe_argv" in invocation["manifest"])
         focused = self.store.receipt(self.batch["batch_id"], self.json_bytes(dict(
             turn_id=invocation["turn_id"], prompt_message_id=prompt.prompt_message_id,
             admission_checkpoint=invocation["manifest"]["checkpoint"],

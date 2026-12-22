@@ -119,6 +119,44 @@ def dispositions(changed):
     return ["covered", "rejected", "deferred"] + (["applied"] if changed else [])
 
 
+def review_operations(entries, origin, manifest):
+    """Render a declaration for the shaped candidate, never relocate an observation."""
+    issued = origin["recipe_argv"]
+    current = manifest["recipe_argv"]
+    # A working declaration describes the requested repair. A protected
+    # declaration already pins source. Compare controller metadata, not reports.
+    pinned = origin.get("candidate_recipe")
+    same_source = not pinned or pinned == manifest["candidate_recipe"] or (
+        unique_json(read_evidence(pinned))["blob"] == unique_json(read_evidence(manifest["candidate_recipe"]))["blob"])
+    result = []
+    for entry in entries:
+        args = recipe_args(entry.get("command", ""), issued)
+        if args:
+            if same_source and issued[:-1] == current[:-1]:
+                result.append(dict(entry, command=shlex.join(current + args)))
+        elif not recipe_args(entry.get("command", ""), current):
+            result.append(entry)  # Never upgrade an ordinary declaration into recipe authority.
+    return result
+
+
+def after_conflict(question, manifest, attempts):
+    """Only later evidence can supersede a contradiction, even from a rejected report."""
+    if not attempts or not question.get("operations"):
+        return None
+    checkout = manifest["checkout"]
+    try:
+        allowed = producers(question, checkout, manifest["recipe_argv"])
+    except (ValueError, OSError) as exc:
+        hold("DIRECTED_VETO_OPEN", f"invalid operation directory ({exc})")
+    later = set()
+    for turn_id, prefix, commands in reversed(attempts):
+        try:
+            bound_matches(commands, checkout, allowed, [], recipe=prefix)
+        except ValueError:
+            return later
+        later.add(turn_id)
+
+
 def review_questions(details, manifest, groups, version):
     """Derive PASS requirements from this dispatch, never a second mutable task list."""
     candidate = manifest["candidate"]
@@ -127,7 +165,7 @@ def review_questions(details, manifest, groups, version):
     questions = manifest["resolution_bases"] = {}
     manifest["proposal_digests"] = {k: identity(g["text"]) for k, g in groups.items()}
     reviewed = set()
-    verified = set()
+    verified = {}
     observed = version in (OBSERVED_REVIEW, BOUND_REVIEW)
     followup = manifest.get("review_followup") or {}
     if observed:
@@ -149,10 +187,11 @@ def review_questions(details, manifest, groups, version):
         for ref, key in ready["manifest"].get("finding_refs", {}).items():
             answer = ready["result"].get("resolutions", {}).get(ref)
             if answer and answer["basis"] != "scheduled":
-                verified.add(key)
+                verified[key] = ready["manifest"]["resolution_bases"][ref]
         prior = ready["manifest"].get("review_followup") or {}
         if observed or followup.get("evidence") != prior.get("evidence"):
-            verified.difference_update(handoffs)
+            for key in handoffs:
+                verified.pop(key, None)
         if observed and ready["manifest"].get("engineering_context") != manifest.get("engineering_context"):
             verified.clear()
     for key in groups:
@@ -161,9 +200,10 @@ def review_questions(details, manifest, groups, version):
         questions[key] = dispositions(manifest["changed_knowledge"])
 
     pending = {}
+    recipe = manifest.get("recipe_argv")
     for ref, key in manifest.get("finding_refs", {}).items():
         item = manifest["findings"][key]["payload"]
-        if key in verified or not item["blocking"]:
+        if not item["blocking"] or (key in verified and not (recipe and item.get("runtime"))):
             continue
         if observed and not item.get("runtime"):
             questions[ref] = ["candidate"]
@@ -174,10 +214,11 @@ def review_questions(details, manifest, groups, version):
     if not pending:
         return
     endings = {c["source_turn_id"]: c for c in details["checkpoints"] if c.get("source_turn_id")}
+    attempts = []
     for i, turn in enumerate(details["turns"], 1):
         admission = turn["manifest"]["checkpoint"]
         end = endings.get(turn["turn_id"], admission)
-        if turn["status"] != "succeeded" or not turn.get("focused_commands"):
+        if not turn.get("focused_commands"):
             continue
         if observed:
             # An editing turn cannot establish whether the check preceded
@@ -188,35 +229,58 @@ def review_questions(details, manifest, groups, version):
                 continue
         elif end["tree"] != candidate["tree"] or (turn["candidate"] and turn["candidate"] != candidate):
             continue  # v6 allowed the checkpoint produced by an editing turn
+        if recipe:
+            # Even a rejected report can contradict an earlier witness.
+            commands = focused_commands(turn, manifest["checkout"])
+            attempts.append((turn["turn_id"], turn["manifest"]["recipe_argv"], commands))
+        if turn["status"] != "succeeded":
+            continue
         for check in new_observations(turn, [], successful_shell=True, checkout=manifest.get("checkout")).values():
-            witnesses[f"W{i}.{check['index'] + 1}"] = dict(
+            link = witnesses[f"W{i}.{check['index'] + 1}"] = dict(
                 turn_id=turn["turn_id"], terminal_commit=end["commit"], terminal_tree=end["tree"], **check,
                 receipt_sha256=turn["focused_commands"]["sha256"])
-    addressing = {turn["turn_id"]: turn["result"] for turn in details["turns"] if turn["role"] == "implement"}
+            if recipe:
+                link["recipe_argv"] = turn["manifest"]["recipe_argv"]
+    turns = {turn["turn_id"]: turn for turn in details["turns"]}
     for ref, item in pending.items():
         key = manifest["finding_refs"][ref]
+        finding = manifest["findings"][key]
+        addressed = turns.get(finding["addressed_by_turn_id"])
+        repair = (addressed or {}).get("result") or {}
+        # The closing reviewer cannot invent targets. Original controls
+        # take precedence over those supplied by the addressing turn.
+        question = dict(observations=item.get("observations") or repair.get("observations", {}).get(key, []))
+        if key in verified:
+            question = verified[key]
+        elif version == BOUND_REVIEW:
+            entries = item.get("operations") or repair.get("operations", {}).get(key, [])
+            if recipe and entries:
+                origin = turns[finding["source_turn_id"]] if item.get("operations") else addressed
+                entries = review_operations(entries, origin["manifest"], manifest)
+            question["operations"] = entries
+        later = after_conflict(question, manifest, attempts)
+        if key in verified and later is None:
+            manifest.setdefault("readiness_checks", {})[ref] = question
+            continue
+
         bases = ["current"]
         reopened = key in handoffs
         if manifest["dispatch"]["purpose"] == "readiness":
             bases.append("scheduled")
         elif not observed:
             bases.append("validation")
-        elif not reopened:
+        elif not reopened and later is None:
             bases.append("lane")
         if not item.get("runtime"):
             bases.append("candidate")
         # Do not offer the same evidence that left this question open.
-        bases.extend(w for w, link in witnesses.items() if not reopened or link["turn_id"] in handoffs[key])
+        bases.extend(w for w, link in witnesses.items()
+                     if (not reopened or link["turn_id"] in handoffs[key])
+                     and (later is None or link["turn_id"] in later))
         if observed:
-            # The closing reviewer cannot invent its own target after seeing
-            # a green command. Original controls always take precedence.
-            repair = addressing.get(manifest["findings"][key]["addressed_by_turn_id"]) or {}
-            expected = item.get("observations") or repair.get("observations", {}).get(key, [])
-            question = questions[ref] = dict(sources=bases, observations=expected)
-            if version == BOUND_REVIEW:
-                question["operations"] = item.get("operations") or repair.get("operations", {}).get(key, [])
-            if not expected or question.get("operations") == []:
-                question["sources"] = [b for b in bases if b == "scheduled"]
+            if not question["observations"] or question.get("operations") == []:
+                bases = [b for b in bases if b == "scheduled"]
+            questions[ref] = dict(question, sources=bases)
         else:
             questions[ref] = bases
 
@@ -228,7 +292,7 @@ def observation_lines(value):
     return lines
 
 
-def check_operations(entries, observations):
+def check_operations(entries, observations, recipe=None):
     if not isinstance(entries, list) or not entries:
         raise ValueError("expected project commands or named lanes")
     missing = set(range(1, len(observations or []) + 1))
@@ -238,7 +302,7 @@ def check_operations(entries, observations):
             string(entry["lane"])
         else:
             shape(entry, "command", "workdir controls")
-            if not direct_command(string(entry["command"])):
+            if not direct_command(string(entry["command"]), recipe):
                 raise ValueError("expected a direct foreground command")
             string(entry.get("workdir", "."))
         if "controls" in entry:
@@ -253,42 +317,48 @@ def check_operations(entries, observations):
         raise ValueError("each observation needs an intended operation")
 
 
-def operation_key(operation, checkout):
+def operation_key(operation, checkout, recipe=None):
     if "lane" in operation:
         return "lane:" + operation["lane"]
     workdir = operation.get("workdir")
     cwd = (Path(checkout) / ("." if workdir is None else string(workdir))).resolve()
     if not cwd.is_relative_to(checkout):
         raise ValueError("operation outside checkout")
+    if args := recipe_args(operation["command"], recipe):
+        return cwd, tuple(recipe[:-1]), tuple(args)
     return cwd, tuple(shlex.split(operation["command"]))
 
 
-def bound_matches(commands, checkout, allowed, required, selected=None):
+def bound_matches(commands, checkout, allowed, required, selected=None, *, recipe=None):
     """Match only declared producers. Never choose between conflicting runs in one receipt."""
     indices = {}
     for index, item in enumerate(commands):
-        if not isinstance(item.get("command"), str) or not direct_command(item["command"]):
+        if not isinstance(item.get("command"), str) or not direct_command(item["command"], recipe):
             continue
         try:
-            key = operation_key(item, checkout)
+            key = operation_key(item, checkout, recipe)
         except (ValueError, TypeError, OSError):
             continue
         lines = [line for line, producers in allowed.items() if key in producers]
         if not lines:
             continue
-        if not successful_command(item) or not isinstance(item.get("output"), str):
+        if not successful_command(item, recipe) or not isinstance(item.get("output"), str):
             raise ValueError("failed or incomplete direct check for this control")
         output = item["output"].encode().splitlines()
         for line in lines:
-            if line not in required:
-                continue
-            if line not in output:
+            if line not in output and (recipe or line in required):
                 raise ValueError("direct check omitted a required control")
-            if selected is None or index == selected:
+            if line in required and (selected is None or index == selected):
                 indices.setdefault(line, index)
     if len(indices) != len(required):
         raise ValueError("missing intended successful direct check on this candidate")
     return [indices[line] for line in required]
+
+
+def producers(question, checkout, recipe):
+    return {line.encode(): {operation_key(op, checkout, recipe) for op in question.get("operations", [])
+                            if "controls" not in op or i in op["controls"]}
+            for i, line in enumerate(question["observations"], 1)}
 
 
 def check_observations(invocation, ref, question, basis, proof):
@@ -304,14 +374,14 @@ def check_observations(invocation, ref, question, basis, proof):
         raise ValueError("cite one source per original observation")
     checkout = manifest["checkout"]
     citations = {}
-    allowed = {}
-    for i, (source, line) in enumerate(zip(selected, expected), 1):
+    for source, line in zip(selected, expected):
         citations.setdefault(string(source), []).append(line.encode())
-        allowed[line.encode()] = {operation_key(op, checkout) for op in question.get("operations", [])
-                                  if "controls" not in op or i in op["controls"]}
+    recipe = manifest.get("recipe_argv")
+    allowed = producers(question, checkout, recipe)
     if bound:
         # Even a retained success cannot erase a failed repeat at closure.
-        indices = bound_matches(focused_commands(invocation, checkout), checkout, allowed, citations.get("current", []))
+        indices = bound_matches(focused_commands(invocation, checkout), checkout, allowed, citations.get("current", []),
+                                recipe=recipe)
     for source, lines in citations.items():
         if "lane" in bases and source.startswith("lane:"):
             if bound and any(source not in allowed[line] for line in lines):
@@ -329,7 +399,7 @@ def check_observations(invocation, ref, question, basis, proof):
                 hold("DIRECTED_EVIDENCE_STALE", "focused citation differs from the dispatch")
             commands = unique_json(read_evidence(receipt))["commands"]
             if bound:
-                bound_matches(commands, checkout, allowed, lines, link["index"])
+                bound_matches(commands, checkout, allowed, lines, link["index"], recipe=link.get("recipe_argv"))
             elif not set(lines).issubset(commands[link["index"]]["output"].encode().splitlines()):
                 raise ValueError("cited lines are absent from this command")
             continue
@@ -362,6 +432,16 @@ def check_review_reference(value, invocation, proof):
         if value["verdict"] == "hold" and not value["missing_evidence"]:
             string(value["validation_assessment"])
         return
+    # A carried readiness answer requires no second resolution. Still check
+    # contrary observations in this final turn, including pre-CAS replay.
+    for ref, question in manifest.get("readiness_checks", {}).items():
+        try:
+            checkout = manifest["checkout"]
+            recipe = manifest["recipe_argv"]
+            bound_matches(focused_commands(invocation, checkout), checkout, producers(question, checkout, recipe),
+                          [], recipe=recipe)
+        except ValueError as exc:
+            hold("DIRECTED_VETO_OPEN", f"{ref} contradicts readiness ({exc})")
     outstanding = dict.fromkeys(manifest["objections"], manifest["evidence_bases"])
     if "resolution_bases" in manifest:
         outstanding.update(manifest["resolution_bases"])
@@ -573,7 +653,8 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                         observation_lines(entries)
                     else:
                         original = manifest["findings"][key]["payload"]
-                        check_operations(entries, original.get("observations") or value.get("observations", {}).get(key))
+                        check_operations(entries, original.get("observations") or value.get("observations", {}).get(key),
+                                         manifest.get("recipe_argv"))
             if value["status"] == "hold" and value["blockers"]:
                 return value
             if value["status"] == "continue":
@@ -621,7 +702,8 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
                 if "operations" in finding:
                     if not finding.get("runtime"):
                         raise ValueError("only runtime findings can pin operations")
-                    check_operations(finding["operations"], finding.get("observations"))
+                    check_operations(finding["operations"], finding.get("observations"),
+                                     invocation["manifest"].get("recipe_argv"))
                 for key in sorted(finding.keys() - {"blocking", "runtime", "observations", "operations"}):
                     field = f"findings[{index}].{key}"
                     string(finding[key])
@@ -719,7 +801,7 @@ def _native_text(content, *, shell, metadata):
     return text
 
 
-def focused_command_outcomes(export, observation, shell_action):
+def focused_command_outcomes(export, observation, shell_action, *, retain_empty=False):
     """A native tool status alone says nothing about the command's exit."""
     commands = []
     # The verified interval fixes order. Providers can reuse a call ID
@@ -762,7 +844,9 @@ def focused_command_outcomes(export, observation, shell_action):
             else:
                 command = inputs.get("command")
                 code = metadata.get("exit")
-                if not isinstance(command, str) or (type(code) is not int and not output):
+                # A repeat with neither exit nor output still contradicts a pass.
+                # Older dispatches retain their original receipt indexing.
+                if not isinstance(command, str) or (not retain_empty and type(code) is not int and not output):
                     continue
                 item.update(command=command, workdir=metadata.get("cwd") or inputs.get("workdir"),
                             exit_scope="shell", exit_code=code if type(code) is int else None,
@@ -789,15 +873,33 @@ CLOCK = re.compile(r"\b(?:\d{4}-\d\d-\d\d[T ]?)?\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|
                    r'|"(?:seconds|timestamp|elapsed)"\s*:\s*\d+(?:\.\d+)?')
 
 
-def direct_command(command):
-    """Accept only a literal program and arguments when all we have is a shell status."""
+def literal_words(command):
     if not re.fullmatch(r"""[a-zA-Z0-9_./,:@%+= '"\t-]+""", command):
-        return False
+        return []
     try:
-        words = shlex.split(command)
+        return shlex.split(command)
     except ValueError:
-        return False
-    if not words or not re.fullmatch(r"[a-zA-Z0-9_./+-]+", words[0]):
+        return []
+
+
+def recipe_args(command, recipe):
+    """Only the issued prefix may contain env or controller-quoted special characters."""
+    if not recipe:
+        return None
+    prefix = shlex.join(recipe)
+    if command.startswith(prefix) and command[len(prefix):].startswith((" ", "\t")):
+        return literal_words(command[len(prefix):]) or None
+    words = literal_words(command)
+    if words[:len(recipe)] == recipe:
+        return words[len(recipe):] or None
+
+
+def direct_command(command, recipe=None):
+    """Accept only a literal program and arguments when all we have is a shell status."""
+    if recipe_args(command, recipe):
+        return True
+    words = literal_words(command)
+    if not words or words == recipe or not re.fullmatch(r"[a-zA-Z0-9_./+-]+", words[0]):
         return False
     # Shell syntax, interpreters of shell strings and status wrappers cannot
     # attest a child. A direct tool's relevance still needs independent review.
@@ -822,13 +924,13 @@ def focused_commands(record, checkout):
     return evidence["commands"]
 
 
-def successful_command(item):
+def successful_command(item, recipe=None):
     child = item.get("child_exit_code")
     command = item.get("command")
     return (item.get("exit_scope") == "shell" and type(item.get("exit_code")) is int
             and item["exit_code"] == 0 and not item.get("incomplete") and not item.get("reported_child_exit_code")
             and isinstance(command, str) and command.strip()
-            and (direct_command(command) if child is None else type(child) is int and child == 0))
+            and (direct_command(command, recipe) if child is None else type(child) is int and child == 0))
 
 
 def focused_facts(record, *, successful_shell, checkout=None):
@@ -836,7 +938,7 @@ def focused_facts(record, *, successful_shell, checkout=None):
     for index, item in enumerate(focused_commands(record, checkout)):
         if not (item.get("output") or item.get("output_sha256")):
             continue
-        if successful_shell and not successful_command(item):
+        if successful_shell and not successful_command(item, record.get("manifest", {}).get("recipe_argv")):
             continue
         fact = {k: v for k, v in item.items() if k not in {"call_id", "assistant_message_id"}}
         if isinstance(fact.get("output"), str):
@@ -918,6 +1020,13 @@ def build_invocation(controller, role, turn_id, binding):
     bound = instruction == V8_INSTRUCTIONS[role][1]
     observed = bound or instruction == V7_INSTRUCTIONS[role][1]
     extended = observed or instruction == V6_INSTRUCTIONS[role][1]
+    recipe = controller.shaped_recipe(candidate) if candidate else authority["recipe"]
+    argv = recipe["argv"]
+    if controller.recipe_evolution and not candidate:
+        argv = [*argv[:-1], str(controller.repository.checkout / recipe["recipe"])]
+    if controller.recipe_evolution and authority.get("recipe_operations"):
+        # Freeze the exact prefix issued to this role before hashing the dispatch.
+        manifest["recipe_argv"] = argv
     result_version = BOUND_REVIEW if bound else OBSERVED_REVIEW if observed else REVIEW_VERSION
     if role == "implement":
         result_version = IMPLEMENT["schema_version"]
@@ -973,7 +1082,6 @@ def build_invocation(controller, role, turn_id, binding):
             finding.update(origin_candidate=turns[item["source_turn_id"]]["candidate"],
                            addressed_by_turn_id=item["addressed_by_turn_id"])
         findings.append(finding)
-    recipe = controller.shaped_recipe(candidate) if candidate else authority["recipe"]
     previous = {}
     index = []
     rejected = {entry["turn_id"]: entry for entry in rejection_history(details)}
@@ -1097,9 +1205,7 @@ def build_invocation(controller, role, turn_id, binding):
             state["validation_recipe"]["source_copy"] = str(directory / "candidate-recipe.py")
         else:
             # Working bytes may change after dispatch, including restoration of a missing recipe.
-            path = str(controller.repository.checkout / original["recipe"])
-            argv = [*original["argv"][:-1], path]
-            state["validation_recipe"] = dict(path=path, argv_prefix=argv, command=shlex.join(argv),
+            state["validation_recipe"] = dict(path=argv[-1], argv_prefix=argv, command=shlex.join(argv),
                                              environment=config["validation"]["environment"])
         if receipt:
             for key in ("recipe_sha256", "recipe_metadata_sha256", "argv"):
@@ -1138,6 +1244,11 @@ def build_invocation(controller, role, turn_id, binding):
         "actual exits. A shell exit covers only the surrounding invocation. Never mutate maintained refs "
         "or config. Finish with a result even when blocked.\n"
     )
+    if "recipe_argv" in manifest:
+        coverage_guidance += (
+            "For a recipe operation use this dispatch's validation_recipe.command followed by the exact "
+            "focused arguments. Keep setup and cleanup separate. Check the source before pinning a recipe.\n"
+        )
     if series:
         coverage_guidance += (
             "Inspect reference_series in order (1-based), using git show for each responsibility. "

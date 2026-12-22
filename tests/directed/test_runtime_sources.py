@@ -203,7 +203,7 @@ class RuntimeSources(unittest.TestCase):
 
 
 # Constructed tool messages using the published invocation shapes. No product execution.
-KIT = "python3 ../../script/n.py --quick bash ../../script/observations/native-admission/run.sh"
+KIT = "--quick bash ../../script/observations/native-admission/run.sh"
 SILENT, STALL = KIT + " --only silent", KIT + " --only stall"
 DESKTOP = "packages/desktop"
 KIT_LINES = ["kit silent recovered requests=2", "kit stall refused requests=1 spare=unused"]
@@ -216,26 +216,37 @@ class NativeAdmissionExamples(unittest.TestCase):
     def exercise(self, attempts, *, accept=False, operations=KIT_OPS, supply=False):
         with DirectedFixture(conflict=False, skip=True) as f:
             self.assertEqual(f.command("init")[0], 1)
-            finding = dict(RUNTIME, observations=KIT_LINES)
-            if operations:
-                finding["operations"] = operations
+
+            def issued(state, entries):
+                prefix = state["validation_recipe"]["command"]
+                return [dict(op, command=prefix + " " + op["command"]) for op in entries]
+
+            def ask(state):
+                finding = dict(RUNTIME, observations=KIT_LINES)
+                if operations:
+                    finding["operations"] = issued(state, operations)
+                return review(state, verdict="findings", findings=[finding])
 
             def repair(state):
                 result, changes = repair_feature(state)
                 if supply:
-                    result["operations"] = {state["open_findings"][0]["ref"]: KIT_OPS}
+                    result["operations"] = {state["open_findings"][0]["ref"]: issued(state, KIT_OPS)}
                 return result, changes
 
-            def tools():
+            def assess(state):
                 turn = len(f.native.calls) - 3
-                if 0 <= turn < len(attempts):
-                    for command, output, meta in reversed(attempts[turn]):
+
+                def tools():
+                    for args, output, meta in reversed(attempts[turn]):
+                        command = state["validation_recipe"]["command"] + " " + args
                         observe(f, "shell", dict(command=command, workdir="./" + DESKTOP),
                                 f"elapsed={turn + 1}ms\n{output}\n", **({"exit": 0} | meta))
+                    f.native.after_post = None
 
-            f.native.after_post = tools
-            f.native.steps.extend([lambda s: review(s, verdict="findings", findings=[finding]), repair])
-            f.native.steps.extend([lambda s: answer(s, "current", "Both barriers reached")] * len(attempts))
+                f.native.after_post = tools
+                return answer(state, "current", "Both barriers reached")
+
+            f.native.steps.extend([ask, repair, *([assess] * len(attempts))])
             f.native.steps.append(lambda s: review(s, resolved_finding_ids=[s["open_findings"][0]["ref"]]))
             for i in range(len(attempts)):
                 code, result = f.command("resume" if i else "run")
