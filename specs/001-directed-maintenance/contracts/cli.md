@@ -159,6 +159,11 @@ stays linked in `pending_evidence`. A conflicting page is retained as
 `conflicting_history`. A genuinely unrelated export or a consistent
 fragment missing the current request permits another read without a second POST.
 
+For a pending prompt, `pending_effect.sent` is the durable send boundary.
+`false` means unsent with a reserved turn. `true` means possibly sent,
+including after a lost acknowledgement. Neither value proves completion
+or writer release. Session IDs from the activity check stay private.
+
 For a pending validation, `pending_effect.phase` shows `preparing`,
 `launch_possible` or `legacy`. Only `launch_possible=false` establishes
 that the validation process could not have started. The preparing status

@@ -134,6 +134,14 @@ def _print_hold_diagnostics(payload, checkout):
              f"at {payload['destination_tip']} | shaped={bool(payload.get('final_candidate'))} | "
              f"validations={payload['consumption']['validation_runs']} | ACCEPT turns={payload['review_turns']} | "
              f"pending={json.dumps(payload.get('pending_effect'))}")
+        pending = payload.get("pending_effect") or {}
+        if blocker.get("code") == "DIRECTED_ADMISSION_CONFLICT":
+            line("The original writer check does not authorize this turn. A later idle session cannot repair it.")
+        if pending.get("kind") == "prompt":
+            if pending.get("sent") is False:
+                line("Prompt not sent. One turn is reserved. After release, resume may send this request and incur model costs.")
+            elif pending.get("sent") is True:
+                line("Prompt possibly sent. Resume checks the original request without resending it. Later turns can incur costs.")
         if payload.get("rejections"):
             reason = payload["rejections"][-1]
             line(f"Last rejected {reason['role'].upper()} {reason['purpose']} ({reason['seconds']:.1f}s) "

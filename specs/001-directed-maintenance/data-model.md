@@ -50,6 +50,7 @@ The controller reads these fields from the decoded `details_json`.
 | `initial_branch`, `initial_destination`, `destination_expected`, `work_branch` | Starting branch, original destination tip if present, F0 expected for promotion and engineering branch |
 | `draft`, `current_checkpoint`, `final_candidate` | Initial integration, current recoverable work and exact shaped candidate when available |
 | `runtime`, `sessions`, `session_history` | Private generation, verified launch evidence and distinct role sessions |
+| `admission_activity` (optional) | Private map of sessions observed active before dispatch. First sighting includes time, operation and pending effect ID when available. It confers no session ownership. |
 | `turns`, `checkpoints`, `findings`, `pending_knowledge` | Attributed decisions, retained commits, review issues and proposals |
 | `last_validation`, `validation_ref`, `final_review` | Applicable execution evidence and review when available |
 | `consumption`, `amendments`, `blocker` | Cumulative turns, validation runs and active seconds, authorized changes and current HOLD |
@@ -73,6 +74,18 @@ The following summaries describe the facts bound by each operation. Some identit
 - `destination_init` records the branch, observed old value and intended F0 before creating a missing destination.
 - `retire` binds the batch and authority digest, work branch and checkpoint commit/tree, destination and F0, full accepted value and original byte digest (both null if absent), reason, prior operation and blocker. Preserve the blocker here before clearing it in the terminal batch. Retry from the exact clean source or clean destination with the work ref intact. Record the returned branch and commit atomically with `retired/done`. Consumption and all existing evidence remain unchanged.
 - `prompt` binds the session, prompt and attempt IDs, request hash, role, purpose and anchor commit.
+  Persist `sent=false` with the reservation. Before sending, record activity
+  from the private service before an internal wait can hide a peer. Check
+  observed sessions and their descendant jobs again even after restart.
+  Repeat the read-only checks within one wait window bounded by quiescence,
+  active time and the applicable turn deadline. Recheck prior decisions,
+  session binding, workspace and Git identity. Record the affirmative
+  inventory and `sent=true` together before POST. A crash from this point
+  requires reconciliation of the same request. Both the dispatch intent
+  and retained observation must show no active sessions, inbox items or
+  pending approvals before a result can authorize work. A conflict blocks
+  dependent actions, including reuse of an older completed review.
+  An already completed destination update still reconciles by exact tip.
   Completion requires the current-turn terminal observation, not the ack.
   `abandoned_not_dispatched` only on positive proof of non-admission (e.g.
   failure before sending or authoritative native rejection). Absence from

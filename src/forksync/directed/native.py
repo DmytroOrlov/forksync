@@ -19,7 +19,7 @@ from ..runtime.native import (
     MINIMAL_PATH, NativeHTTPClient, NativeProcess, observe_process, observe_process_family, verify_executable, verify_listener,
 )
 from ..runtime.session import (
-    PromptDispatch, canonical_directory, export_session, interrupt_and_reconcile,
+    PromptDispatch, Quiescence, canonical_directory, export_session, interrupt_and_reconcile,
     observe_quiescence, observe_turn, prepare_prompt_intent, session_identity,
 )
 from .config import LOCATOR, process_limits as limits, profile_paths
@@ -206,25 +206,59 @@ class PendingChildren(ObservedWriter):
         self.children = children
 
 
-def ensure_quiet(client, sessions, seconds):
+class ActiveSessions(ObservedWriter):
+    """Private service activity, without attributing a checkout write."""
+
+    def __init__(self, sessions):
+        super().__init__("the private runtime reports active sessions or running jobs")
+        self.sessions = tuple(sorted(sessions))
+
+
+def block_active(sessions):
+    raise ActiveSessions(sessions)
+
+
+def require_admission(value):
+    # Check the underlying observations too. A recorded Boolean alone is
+    # insufficient, and a later quiet sample cannot repair a prior POST.
+    if canonical(value) != canonical(Quiescence((), 0, 0).as_dict()):
+        hold("DIRECTED_ADMISSION_CONFLICT", "the prompt lacks affirmative writer admission",
+             "preserve the checkout and original prompt evidence; do not resend or rely on this turn")
+
+
+def ensure_quiet(client, sessions, seconds, *, peers=(), admitting=False):
     deadline = time.monotonic() + seconds
     for session in set(sessions):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before session observation")
-        state = observe_quiescence(client, session, deadline_seconds=remaining)
+        state = observe_quiescence(client, session, deadline_seconds=remaining,
+                                   on_active=block_active if admitting else None)
         remaining = min(client.deadline_seconds, deadline - time.monotonic())
         if remaining <= 0:
             hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before the running jobs query")
         if client.running_jobs(session, deadline_seconds=remaining):
+            if admitting:
+                raise ActiveSessions([session])
             raise ObservedWriter("the owned session or a descendant has running jobs")
         if state.active_sessions:
-            raise ObservedWriter("the runtime reports another active writer")
+            raise ActiveSessions(state.active_sessions)
+    # Observed peers are never added to the owned sessions or interrupted.
+    # Disappearing from /active alone cannot exclude surviving background jobs.
+    for peer in set(peers).difference(sessions):
+        remaining = min(client.deadline_seconds, deadline - time.monotonic())
+        if remaining <= 0:
+            hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired checking observed jobs")
+        if client.running_jobs(peer, deadline_seconds=remaining):
+            raise ActiveSessions([peer])
     remaining = min(client.deadline_seconds, deadline - time.monotonic())
     if remaining <= 0:
         hold("DIRECTED_WRITER_UNRECONCILED", "deadline expired before the final session query")
-    if client.active_sessions(deadline_seconds=remaining):
-        raise ObservedWriter("the runtime reports an active writer")
+    active = client.active_sessions(deadline_seconds=remaining)
+    if active:
+        if not isinstance(active, dict):
+            raise ObservedWriter("the runtime reports an active writer")
+        raise ActiveSessions(active)
 
 
 def observe_stop_quiescence(client, sessions, seconds):

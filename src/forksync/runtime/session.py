@@ -325,8 +325,9 @@ def observe_quiescence(
     session_id: str,
     *,
     deadline_seconds: float,
+    on_active=None,
 ) -> Quiescence:
-    """Observe active/inbox/approval state within one absolute deadline."""
+    """Expose activity before a target-session wait can replace the sample."""
 
     deadline = time.monotonic() + float(deadline_seconds)
     while True:
@@ -346,6 +347,8 @@ def observe_quiescence(
                 stage="session",
             )
         active_ids = tuple(sorted(key for key in active if isinstance(key, str)))
+        if on_active and active_ids:
+            on_active(active_ids)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise Hold(

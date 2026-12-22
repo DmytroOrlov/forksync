@@ -220,6 +220,7 @@ writer. Ordinary OpenCode work can continue in other projects.
 | Foreground observation | Meaning |
 |---|---|
 | `Waiting for runtime child PID` or `Identity unavailable` | Leave the command running. The controller [rechecks owned processes](research.md#ordinary-runtime-child-during-first-use-2026-12-17) in the same invocation. |
+| `Waiting for private session activity to clear` | The prompt is unsent. Leave the controller running. It rechecks the private service, jobs, processes and checkout within the remaining allowance. |
 | `Waiting for owned writers` | [Terminal idle can precede job exit](research.md#modern-target-trial-terminal-idle-with-running-job-2026-12-19). The usual 120-second quiescence limit is an upper bound for an observation. Some pre-dispatch checks can report activity immediately. After a response, verified ongoing work can continue under any explicit turn or active-time limit. |
 | `work stopped` and `private runtime idle` | Release was verified at the last HOLD. The private server was retained. Only `private runtime stopped` reports verified shutdown. |
 | `Accepted` | [Verify the destination and receipt](#verify-the-result). |
@@ -231,6 +232,16 @@ endpoint lists zero running jobs. During validation, check the latest recipe
 notice and process observation. Silence, a vanished PID or an unchanged
 output size cannot establish completion. Never kill a process based on a
 previous sample. See [the status contract](contracts/cli.md#status-payload-minimum-keys).
+
+For a pending prompt, check `pending_effect.sent` in the read-only status.
+With `false`, one turn is reserved. After verified release, resume may send
+that same request and incur model costs. With `true`, the prompt may already
+have reached OpenCode. Resume reconciles its ID without resending. Later
+turns may still cost money. Never infer release from this flag.
+
+On `DIRECTED_ADMISSION_CONFLICT`, preserve the checkout and original
+observations. A later idle service cannot authorize use of that response.
+Keep the checkout exclusive while work is active or release is unknown.
 
 ### Stop and check release
 

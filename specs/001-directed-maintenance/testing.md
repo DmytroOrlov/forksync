@@ -18,10 +18,20 @@ and recovery without duplicate work.
 unset TELEGRAM TELEGRAM_CHAT_ID
 unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
 PYTHONPATH=src:. .venv/bin/python -m unittest -v \
+  tests.directed.test_prompt_admission \
   tests.directed.test_first_run.FirstRunTests.test_fresh_clone_selects_opencode_once_without_a_config_or_previous_journal \
   tests.directed.test_first_run.FirstRunTests.test_refusal_keeps_refs_and_never_measures_or_dispatches \
   tests.directed.test_first_run.FirstRunTests.test_interruption_and_resume_from_frozen_inputs_without_duplicate_work
 ```
+
+[Prompt admission tests](../../tests/directed/test_prompt_admission.py)
+inject one active peer at each observed read of an unsent IMPLEMENT,
+readiness or final review. They check the original message ID, journal at
+POST, validation count and destination. The mixed-session case keeps a
+peer job running after both sessions disappear from the active list.
+Restart cases cover interruption, lost acknowledgement and old negative
+inventories. Git and SQLite are real. The scripted service cannot establish
+which sessions a native OpenCode instance reports across services.
 
 Choose focused tests for the changed behavior and affected shared mechanisms.
 For a full directed regression run, use discovery from the same root.

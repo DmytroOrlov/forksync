@@ -669,6 +669,7 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                                   seconds=t["active_seconds"], decision=t.get("decision"))
                              for t in details["turns"]])
     if pending and pending["kind"] == "prompt":
+        result["pending_effect"]["sent"] = pending["intent"]["sent"]
         result["pending_evidence"] = {key: value for key, value in pending["intent"].items()
                                       if key in {"initial_source", "initial_report", "terminal_observation",
                                                  "terminal_export", "conflicting_observation", "conflicting_export",
@@ -1041,7 +1042,8 @@ class Controller:
                 return
         children.append(child)
 
-    def require_quiet(self, *, wait_for_writers=False, writer_deadline=None, releasing=False, wait_for_stop=False):
+    def require_quiet(self, *, wait_for_writers=False, writer_deadline=None, releasing=False, wait_for_stop=False,
+                      until=None):
         native.verify_profile(self.config)
         client = self.connect()
         if client:
@@ -1054,7 +1056,7 @@ class Controller:
             # Before admission and during recovery, reconciliation is bounded.
             # After an ordinary terminal observation, positively observed work
             # is still part of the admitted turn, not a quiescence failure.
-            deadline = time.monotonic() + seconds
+            deadline = time.monotonic() + seconds if until is None else until
             if writer_deadline is not None:
                 writer_monotonic_deadline = time.monotonic() + max(0, writer_deadline - time.time())
 
@@ -1065,8 +1067,11 @@ class Controller:
             while True:
                 fresh_inventory = False
                 try:
+                    if until is not None:
+                        seconds = until - time.monotonic()
                     native.ensure_quiet(client, self.details["session_history"],
-                                        min(seconds, 3) if self.interrupted() and not wait_for_stop else seconds)
+                                        min(seconds, 3) if self.interrupted() and not wait_for_stop else seconds,
+                                        peers=self.details.get("admission_activity", ()), admitting=until is not None)
                     helper = native.verify_runtime_writers(record)
                     native.verify_missing_children(self.details.get("unverified_children", ()), helper)
                     self.details.pop("unverified_children", None)
@@ -1155,7 +1160,7 @@ class Controller:
             return
         self.check_stop()
         binding = self.binding(role)
-        self.require_quiet()
+        until = self.await_admission(creating_session=True)
         rules = native.permissions(self.runtime, role, self.protected_paths)
         if pending is None:
             # A recovered launch may already have consumed the active budget.
@@ -1192,6 +1197,7 @@ class Controller:
         self.details["sessions"][role] = session_id
         self.details["session_history"].append(session_id)
         self.complete(pending, next_operation, session.as_dict())
+        return until
 
     def reopen_runtime(self, pending, prior, *, reboot=None):
         if not prior or (not reboot and not native.runtime_stopped(prior, self.details["session_history"])):
@@ -1254,11 +1260,11 @@ class Controller:
             client = self.reopen_runtime(pending, prior, reboot=reboot)
         return client, reboot
 
-    def current_messages(self, observed, *, through=None):
+    def current_messages(self, observed, *, through=None, until=None):
         limits = self.runtime["limits"]
         return self.client.messages(observed["session_id"], through_message_id=through or observed["prompt_message_id"],
                                     max_pages=limits["max_message_pages"], max_entries=limits["max_message_entries"],
-                                    deadline_seconds=limits["request_seconds"])
+                                    deadline_seconds=self.read_seconds(until))
 
     def boundary(self, turn):
         revoke = self.details.get("revocations", {}).get(turn["turn_id"], {})
@@ -1400,9 +1406,9 @@ class Controller:
         self.verify_fragment(exported["messages"], observed["session_id"],
                              export_session_id=exported.get("info", {}).get("id") or "")
 
-    def fresh_decisions(self, *, closing=False):
+    def fresh_decisions(self, *, closing=False, until=None):
         """Reconcile the latest dispatch per session, including other roles' tails."""
-        self.require_quiet()
+        self.require_quiet(until=until)
         latest = {t["session_id"]: t for t in self.details["turns"] if t.get("boundary")}
         ends = {}
         for turn in sorted(latest.values(), key=lambda t: t is self.details["turns"][-1]):
@@ -1417,8 +1423,9 @@ class Controller:
             boundary = self.boundary(turn)
             if current or closing:
                 native.verify_session(self.client, session, turn["manifest"]["binding"], self.repository.checkout,
-                                      native.permissions(self.runtime, turn["role"], self.protected_paths))
-            messages = self.current_messages(turn, through=None if current or closing else boundary)
+                                      native.permissions(self.runtime, turn["role"], self.protected_paths),
+                                      deadline_seconds=self.read_seconds(until))
+            messages = self.current_messages(turn, through=None if current or closing else boundary, until=until)
             settled = {}
             try:
                 positions = [i for i, message in enumerate(messages) if message.get("id") == boundary]
@@ -1579,9 +1586,90 @@ class Controller:
             hold("AUTH_ATTRIBUTION_AMBIGUOUS", "conflicting native evidence requires reconciliation")
         return report, observed
 
+    def completed_prompt(self, turn):
+        effect = self.store.effect(turn["effect_id"])
+        if (not effect or effect["kind"] != "prompt" or effect["status"] != "completed"
+                or effect["batch_id"] != self.batch["batch_id"]):
+            hold("DIRECTED_REVIEW_STALE", "missing the original completed prompt effect")
+        return effect
+
+    @staticmethod
+    def verify_admission(effect, observed):
+        native.require_admission(effect["intent"].get("admission"))
+        dispatch = unique_json(read_evidence(observed)).get("admission")
+        native.require_admission(dispatch.get("admission_quiescence") if isinstance(dispatch, dict) else None)
+
+    def read_seconds(self, until):
+        seconds = self.runtime["limits"]["request_seconds"]
+        if until is None:
+            return seconds
+        self.check_stop()
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            hold("DIRECTED_WRITER_UNRECONCILED", "writer admission window expired before dispatch")
+        return min(seconds, remaining)
+
+    def await_admission(self, pending=None, *, creating_session=False, until=None):
+        """Only repeat read-only checks, never the intent, turn charge or POST."""
+        intent = pending["intent"] if pending else None
+        deadline = intent["deadline"] if intent else None
+        allowance = self.runtime["limits"]["quiescence_seconds"]
+        remaining = self.budget()
+        if remaining is not None:
+            allowance = min(allowance, remaining)
+        if deadline is not None:
+            allowance = min(allowance, deadline - time.time())
+        # The first positive activity starts one wait window. Carry it across
+        # session creation and turn reservation. Neither buys a fresh retry.
+        limit = time.monotonic() + allowance
+        waited = until is not None
+        until = min(until, limit) if waited else limit
+        while True:
+            self.check_stop()
+            try:
+                if creating_session:
+                    self.require_quiet(until=until)
+                else:
+                    self.fresh_decisions(until=until)
+                if waited:
+                    self.budget()
+                    verify_originals(self.authority)
+                    check_locator(self.repository, self.details["visible"])
+                    self.check_disk()
+                if self.client is None:
+                    hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "private service stopped before dispatch")
+                if not intent:
+                    self.read_seconds(until)
+                    return until if waited else None
+                session_id = intent["prompt"]["session_id"]
+                binding = intent["invocation"]["manifest"]["binding"]
+                rules = native.permissions(self.runtime, intent["invocation"]["role"], self.protected_paths)
+                session = native.verify_session(self.client, session_id, binding, self.repository.checkout, rules,
+                                                deadline_seconds=self.read_seconds(until))
+                quiet = observe_quiescence(self.client, session_id, deadline_seconds=until - time.monotonic(),
+                                          on_active=native.block_active)
+                native.require_admission(quiet.as_dict())
+                self.read_seconds(until)
+                return session, quiet
+            except native.ActiveSessions as exc:
+                activity = self.details.setdefault("admission_activity", {})
+                if any(peer not in activity for peer in exc.sessions):
+                    for peer in exc.sessions:
+                        activity.setdefault(peer, dict(at=time.time(), operation=self.batch["next_operation"],
+                                                       effect_id=pending["effect_id"] if pending else None))
+                    self.store.save(self.batch)
+                left = until - time.monotonic()
+                if left <= 0.025 or self.interrupted():
+                    raise
+                self.progress(f"Waiting for private session activity to clear | prompt not sent | {left:.1f}s left",
+                              periodic=waited, permanent=not waited)
+                waited = True
+                time.sleep(min(0.25, left / 2))
+
     def prompt(self, role, pending, *, bounded=False, confirm_reboot=False):
         native.require_probe_cleanup(self.repository.layout)
         native.verify_profile(self.config)
+        until = None
         if pending is None or pending["kind"] != "prompt":
             if pending is None:
                 # A repair of incomplete execution needs another full run.
@@ -1593,10 +1681,10 @@ class Controller:
                 self.check_disk()
             next_recovery(self, role)
             self.check_stop()
-            self.ensure_runtime(role, pending)
+            until = self.ensure_runtime(role, pending)
             self.check_stop()
             self.budget("turns")
-            self.fresh_decisions()
+            until = self.await_admission(until=until)
             # Reconciled startup/session effects must not admit a new turn
             # when disk headroom has been lost in the meantime.
             self.check_disk()
@@ -1635,8 +1723,6 @@ class Controller:
             hold("AUTH_ATTRIBUTION_AMBIGUOUS", "prompt does not match the authorized invocation")
         client, reboot = self.prompt_client(pending, prompt, role, bounded, confirm_reboot)
         intent = pending["intent"]
-        rules = native.permissions(self.runtime, role, self.protected_paths)
-        session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout, rules)
         if not intent["sent"]:
             # A durably unsent prompt may be held, but never gate observation
             # or reconciliation of a possibly admitted prompt on disk space.
@@ -1654,9 +1740,7 @@ class Controller:
             publish_inputs(self.repository, self.details["visible"], invocation["visible"])
             self.details["visible"] = invocation["visible"]
             self.store.save(self.batch)
-            self.fresh_decisions()
-            quiet = observe_quiescence(client, prompt.session_id,
-                                       deadline_seconds=self.runtime["limits"]["quiescence_seconds"])
+            session, quiet = self.await_admission(pending, until=until)
             text = read_evidence(invocation["prompt"]).decode()
             if "\0" in text or len(text.encode()) > self.runtime["limits"]["max_prompt_bytes"]:
                 hold("DIRECTED_PROMPT_TOO_LARGE", "the frozen invocation exceeds the prompt bound")
@@ -1673,7 +1757,9 @@ class Controller:
             self.store.amend_intent(pending, intent)
             purpose = f" {invocation['purpose']}" if role == "accept" else ""
             self.progress(f"dispatch {role.upper()}{purpose} {prompt.prompt_message_id}")
-            if self.interrupted():
+            if deadline is not None:
+                request_seconds = min(request_seconds, deadline - time.time())
+            if self.interrupted() or request_seconds <= 0:
                 # Still on the synchronous side of POST. No admission is possible.
                 self.charge_time()
                 self.store.complete(self.batch, pending, {"sent": False}, abandoned=True)
@@ -1683,8 +1769,14 @@ class Controller:
             self.store.amend_intent(pending, intent)
         else:
             from ..runtime.session import Quiescence
-            value = intent["admission"]
-            quiet = Quiescence(tuple(value["active_sessions"]), value["inbox_items"], value["pending_approvals"])
+            rules = native.permissions(self.runtime, role, self.protected_paths)
+            session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout, rules)
+            value = intent.get("admission")
+            try:
+                quiet = Quiescence(tuple(value["active_sessions"]), value["inbox_items"], value["pending_approvals"])
+            except (KeyError, TypeError):
+                hold("DIRECTED_ADMISSION_CONFLICT", "missing or malformed original prompt inventory",
+                     "preserve the checkout and dispatch evidence without resending")
             dispatched = native.dispatch_from(prompt, session, quiet, intent.get("acknowledgement", {}))
 
         def stop_turn():
@@ -1788,6 +1880,10 @@ class Controller:
             source_at_command=None, commands=commands,
         ))) if commands else None
         self.require_quiet()
+        # A possibly sent prompt still needs observation and writer release.
+        # Preserve its evidence but never attribute edits or decisions to a
+        # dispatch made against a negative inventory by an older controller.
+        self.verify_admission(pending, observed)
         self.finish_turn(pending, observation, report, native_export, observed, focused)
 
     def is_protected(self, path):
@@ -2600,9 +2696,8 @@ class Controller:
         for turn in self.details["turns"]:
             if not turn.get("boundary"):
                 continue
-            completed = effect if turn["effect_id"] == review["effect_id"] else self.store.effect(turn["effect_id"])
-            if not completed or completed["status"] != "completed" or completed["batch_id"] != self.batch["batch_id"]:
-                hold("DIRECTED_REVIEW_STALE", "missing the original completed prompt effect")
+            completed = effect if turn["effect_id"] == review["effect_id"] else self.completed_prompt(turn)
+            native.require_admission(completed["intent"].get("admission"))
             for ref in completed["intent"].get("unmatched_exports", {}).values():
                 self.verify_unmatched(ref, unique_json(read_evidence(turn["observation"])))
         result = review["result"]
@@ -2852,6 +2947,7 @@ class Controller:
 
     def drive(self, *, initializing=False, replacements=(), selected=None, confirm_reboot=False):
         old_blocker = self.details.get("blocker")
+        prior_turns = tuple(self.details["turns"])
         try:
             while True:
                 operation = self.batch["next_operation"]
@@ -2874,6 +2970,15 @@ class Controller:
                 # Reconcile a completed CAS even if its prior premises no longer hold.
                 completed_cas = bool(pending and pending["kind"] == "promotion" and
                                      checked_tip(self.repository, self.config["destination_branch"]) == pending["intent"]["new_value"])
+                # Older versions could complete a turn against a negative sample.
+                # Reconcile issued work first. Check recovered turns once before
+                # any new dispatch, shaping, validation or unperformed promotion.
+                if (prior_turns and not completed_cas and operation in {"implement", "accept", "shape", "validation", "promotion"}
+                        and not (pending and (pending["kind"] == "validation" or
+                                              pending["kind"] == "prompt" and pending["intent"]["sent"]))):
+                    for turn in prior_turns:
+                        self.verify_admission(self.completed_prompt(turn), turn["observation"])
+                    prior_turns = ()
                 # A crash can land after linking a page but before comparing it.
                 if not completed_cas and operation not in {"return_checkout", "done"}:
                     for evidence in self.details.get("history_fragments", {}).values():
