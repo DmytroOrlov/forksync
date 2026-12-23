@@ -4,7 +4,7 @@ import json
 import unittest
 
 from forksync.directed import results
-from forksync.directed.state import canonical, digest
+from forksync.directed.state import canonical, digest, identity
 from forksync.outcomes import Hold
 from tests.support.directed_fixture import implement
 
@@ -50,6 +50,35 @@ class ResultGrammar(unittest.TestCase):
                         results.parse_result(a + "\n\n" + b, self.current, set())
         self.assertEqual(results.parse_result(negative, self.current, set())["status"], "hold")
         self.assertEqual(results.parse_result(fenced(negative), self.current, set())["status"], "hold")
+
+    def test_series_ownership_echo_is_input_only_and_dispatch_bound(self):
+        previous = {"readme": 1, "shared": [1, 2]}
+        manifest = dict(reference_series=["a", "b"], previous_owners_sha256=identity(previous))
+        current = dict(self.current, manifest=manifest)
+        ready = dict(self.value, owners={"readme": 2, "shared": [1, 2]})
+        raw = canonical(dict(ready, previous_owners=previous))
+        proof = {}
+        self.assertEqual(results.parse_result(raw, current, set(), proof=proof), ready)
+        self.assertEqual(proof["fragment_sha256"], digest(raw.encode()))
+        self.assertEqual(proof["ignored_input_echo"], "previous_owners")
+        for invalid in (
+            {}, None, [], dict(previous, readme=True), dict(previous, readme=2),
+            dict(previous, shared=[2, 1]),
+        ):
+            with self.subTest(echo=invalid), self.assertRaisesRegex(Hold, "previous_owners"):
+                results.parse_result(canonical(dict(ready, previous_owners=invalid)), current, set())
+        for case in (
+            canonical(dict(self.value, previous_owners=previous)),
+            canonical(dict(ready, previous_owners=previous, extra={})),
+            canonical(dict(ready, previous_owners=previous, blockers=["unresolved"])),
+            '{"previous_owners":{},' + raw[1:],
+            canonical(dict(self.value, status="hold", blockers=["stop"])) + "\n\n" + raw,
+        ):
+            with self.subTest(case=case), self.assertRaises(Hold):
+                results.parse_result(case, current, set())
+        for older in (self.current, dict(self.current, manifest={"reference_series": ["a", "b"]})):
+            with self.assertRaises(Hold):
+                results.parse_result(raw, older, set())
 
     def test_competing_decision_is_independent_of_json_whitespace(self):
         negative = dict(self.value, status="hold", blockers=["blocked"])

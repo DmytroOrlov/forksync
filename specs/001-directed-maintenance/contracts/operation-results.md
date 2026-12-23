@@ -149,6 +149,15 @@ knowledge or satisfy an outstanding obligation.
 
 For a selected series, the invocation binds `reference_series` in delivery order. IMPLEMENT sees unresolved paths in `needs_owners` with 1-based reference slots as hints, any `series_issue` and `previous_owners`. On `ready_for_acceptance` it may supply an `owners` object keyed by repository-relative path. Supply unresolved assignments and applicable previous explicit choices for the resulting E-to-checkpoint delta, including new files. The project's approval-bound history policy governs responsibility. The hint arrays list historical slots, not the order of hunks.
 
+`previous_owners` is input only. New series IMPLEMENT dispatches bind its
+canonical JSON digest as `previous_owners_sha256` in the manifest before
+submission. A ready result with an explicit `owners` object can redundantly
+echo that exact input map. Record `ignored_input_echo` in the decision proof
+and omit the echo from the decoded decision. Keep the complete original
+fragment and digest. Only `owners` supplies assignments. A changed echo,
+duplicate key, another unexpected field or a missing dispatch digest still
+blocks the result. No prior rejection is reinterpreted.
+
 For new approvals the controller uses the Git versions when the path's reference transitions connect from E to the checkpoint, including modes. A sole owner's identical file is also preserved if its mode and blob match. Where E diverged, a contiguous series permits projecting each relevant prefix independently onto E. A conflict on that path or a different final entry prevents using the projection. Matching versions take precedence over any proposed assignment. The retained proposals in `previous_owners` describe what IMPLEMENT requested. Inspect the actual commits for the result. Older approvals retain their original override rules.
 
 - An integer assigns an unresolved path to one slot. An adapted path with one historical owner defaults to that slot. If the architecture requires a transfer, assign it explicitly and explain why in the IMPLEMENT summary.

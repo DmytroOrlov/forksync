@@ -62,6 +62,35 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(f.destination(), tip)
         return commits
 
+    def test_series_input_echo_preserves_assignments_and_original_report(self):
+        with DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            for name in ("reader", "writer", "metrics", "policy"):
+                repo.write(name, b"feature\n")
+                fork = repo.commit(name)
+            refs = repo.text("rev-list", "--reverse", f.u0 + ".." + fork).split()
+            f.retain_settings()
+            owners = {f"new/{i}.txt": 3 if i < 4 else 4 for i in range(11)}
+
+            def migrate(state):
+                self.assertEqual(state["previous_owners"], {})
+                value, edits = assigned(state, owners, changes={p: b"new\n" for p in owners})
+                return dict(value, previous_owners={}), edits
+
+            f.native.steps.extend([migrate, readiness, review])
+            code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination", "--yes")
+            self.assertEqual(code, 0, result)
+            series = self.assert_delivery(f, f.endpoint, refs, result["accepted_fork"])
+            first, _, _ = f.batch()["details"]["turns"]
+            self.assertIn('"previous_owners":{}', Path(first["report"]["path"]).read_text())
+            self.assertNotIn("previous_owners", first["result"])
+            self.assertEqual(first["decision"]["ignored_input_echo"], "previous_owners")
+            self.assertEqual(first["result"]["owners"], owners)
+            self.assertEqual((len(f.native.calls), result["consumption"]["validation_runs"]), (3, 1))
+            for slot in (3, 4):
+                paths = repo.text("diff", "--name-only", series[slot-2], series[slot-1], "--", "new")
+                self.assertEqual(set(paths.splitlines()), {p for p, n in owners.items() if n == slot})
+
     def test_overlap_recovery_and_next_update(self):
         with DirectedFixture(conflict=False) as f:
             repo = f.repository

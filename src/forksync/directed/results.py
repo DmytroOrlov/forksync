@@ -614,6 +614,16 @@ def parse_result(text, invocation, open_ids, *, blocking_ids=None, proof=None):
             optional = [field + "s" for field in requests]
             if role == "implement" and manifest.get("reference_series"):
                 optional.append("owners")
+                # An exact echo of a dispatched input contributes no assignment.
+                # Old invocations have no digest and keep their original contract.
+                if isinstance(value, dict) and "previous_owners" in value:
+                    echo = value["previous_owners"]
+                    if (value.get("status") != "ready_for_acceptance" or not isinstance(value.get("owners"), dict)
+                            or not isinstance(echo, dict) or identity(echo) != manifest.get("previous_owners_sha256")):
+                        raise ValueError("previous_owners is input only. Return assignments in owners on ready_for_acceptance.")
+                    del value["previous_owners"]
+                    if proof is not None:
+                        proof["ignored_input_echo"] = "previous_owners"
             shape(value, " ".join(schema), " ".join(optional))
             if "owners" in value and (value["status"] != "ready_for_acceptance" or not isinstance(value["owners"], dict)):
                 raise ValueError("owners requires a ready_for_acceptance path map")
@@ -994,6 +1004,8 @@ def build_invocation(controller, role, turn_id, binding):
                 "review_followup": details.get("review_followup")}
     if series := config.get("reference_series"):
         manifest["reference_series"] = series
+        if role == "implement":
+            manifest["previous_owners_sha256"] = identity(details.get("series_owners", {}))
     if candidate and controller.review_before_validation:
         manifest["readiness_turn_id"] = details.get("readiness_turn_id")
         manifest["validation_retry"] = details.get("validation_retry")
@@ -1272,7 +1284,8 @@ def build_invocation(controller, role, turn_id, binding):
                 "of responsibility requires an override under the project policy. Explain each override in summary. "
             )
             coverage_guidance += (
-                "At ready_for_acceptance supply owners for unresolved changes and retain applicable previous_owners. "
+                "At ready_for_acceptance return a single owners map for unresolved changes, including applicable "
+                "prior assignments. previous_owners, needs_owners and series_issue are inputs only. Never return those keys. "
                 f"{ownership_rule}"
                 "Resolve new files and series_issue. Read the reference and endpoint diffs. "
                 "needs_owners lists possible historical slots, NOT hunk order. "
