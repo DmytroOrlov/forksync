@@ -68,11 +68,12 @@ upstream history into this clone before retrying.
 ### First use without a settings file
 
 1. **Executable.** Select a trusted native build outside the maintenance
-   clone. For a local clone of `~/git/opencode` on Apple Silicon, ForkSync
-   looks for [the native build](https://github.com/DmytroOrlov/opencode/blob/fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7/packages/cli/script/build.ts)
-   at `~/git/opencode/packages/cli/dist/cli-darwin-arm64/bin/opencode`, then
-   checks PATH. Press Enter if the displayed path is correct or enter its
-   absolute path. ForkSync checks `--version` and records the executable hash.
+   clone. ForkSync suggests the resolved `opencode` on PATH when available.
+   Confirm the path or enter one explicitly. If you rebuild OpenCode in
+   parallel, choose a separate installation outside your build output.
+   ForkSync checks the version and records the digest directly at that
+   path. A server restart after validation can require the same executable
+   again. The controller neither copies the binary nor updates your PATH.
 2. **Model.** Press Enter for `opencode-go/muse-ember-1.1#max` or supply
    another `provider/model#variant`. Use the selected executable's `models`
    command to check availability. Check your provider allowance before approving.

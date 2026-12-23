@@ -8,7 +8,6 @@ No external run JSON, archive copying or separate init is needed.
 from copy import deepcopy
 from pathlib import Path
 import os
-import platform
 import re
 import shutil
 import signal
@@ -169,43 +168,28 @@ DEFAULT_MODEL = "opencode-go/muse-ember-1.1#max"
 
 
 def default_opencode(repository):
-    """Suggest the native build in a local clone's source, or the installed command.
-
-    The OpenCode build must stay outside the checkout that ForkSync is changing.
-    Looking up a candidate does not execute it or approve its identity.
-    """
-    origin = os.fsdecode(repository.run(
-        ["config", "--local", "--get", "remote.origin.url"], allowed=(0, 1)).stdout).rstrip("\n")
-    candidates = []
-    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(
-        platform.machine().lower())
-    if origin and Path(origin).is_absolute() and arch:
-        target = f"cli-{sys.platform}-{arch}"
-        candidates.append(Path(origin) / "packages/cli/dist" / target / "bin/opencode")
+    """Offer only the installed command outside the maintained checkout."""
     installed = shutil.which("opencode")
-    if installed:
-        candidates.append(Path(installed).absolute())
-    for path in candidates:
-        try:
-            resolved = path.resolve(strict=True)
-        except (OSError, RuntimeError):
-            continue
-        if (not path.is_relative_to(repository.checkout)
-                and not resolved.is_relative_to(repository.checkout)
-                and resolved.is_file() and os.access(resolved, os.X_OK)):
-            return resolved
-    return None
+    if not installed:
+        return None
+    path = Path(installed).absolute()
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if (path.is_relative_to(repository.checkout) or resolved.is_relative_to(repository.checkout)
+            or not resolved.is_file() or not os.access(resolved, os.X_OK)):
+        return None
+    return resolved
 
 
 def first_settings(repository, *, approve, interrupted):
     """Never turn --yes or a pipe into consent to discover and run a binary."""
     if not approve and sys.stdin.isatty():
         candidate = default_opencode(repository)
-        hint = f" [{candidate}]" if candidate else ""
-        answer = _prompt_line(
-            f"Trusted OpenCode executable to check with --version{hint}\n"
-            "Enter its path or accept the displayed default: ",
-            interrupted=interrupted)
+        prompt = "Trusted OpenCode executable to check with --version"
+        prompt += f" [{candidate}]\nEnter its path or accept the displayed default: " if candidate else " (absolute path): "
+        answer = _prompt_line(prompt, interrupted=interrupted)
         if answer and (answer.strip() or candidate):
             path = Path(answer.strip() or candidate).expanduser()
             if not path.is_file() or not os.access(path, os.X_OK):

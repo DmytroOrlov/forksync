@@ -5,6 +5,7 @@ from dataclasses import replace
 from io import StringIO
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import signal
@@ -322,30 +323,26 @@ sys.stdin.buffer.read()
             profile = f.config["runtime"]["profile"]
             home = Path(profile["home"])
             sha = digest(f.executable.read_bytes())
-            built = original / "packages/cli/dist" / f"cli-{sys.platform}-arm64/bin/opencode"
+            arch = {"aarch64": "arm64", "x86_64": "x64"}.get(platform.machine(), platform.machine())
+            built = original / "packages/cli/dist" / f"cli-{sys.platform}-{arch}/bin/opencode"
             built.parent.mkdir(parents=True)
-            f.executable.rename(built)
-            # A stale experimental copy and another installed executable must not
-            # displace the native build in the original checkout.
-            obsolete = home / "git/forksync-v02-live-inputs/opencode-4f5b28145fb9ca47"
-            obsolete.parent.mkdir(parents=True)
-            obsolete.write_text("#!/bin/sh\nexit 99\n")
-            obsolete.chmod(0o700)
+            built.write_text("#!/bin/sh\nexit 98\n")
+            built.chmod(0o700)
             installed = home / "bin/opencode"
             installed.parent.mkdir()
-            installed.write_text("#!/bin/sh\nexit 98\n")
-            installed.chmod(0o700)
+            f.executable.rename(installed)
             environment = {key.upper(): value for key, value in profile.items() if key != "database"}
             environment.update(OPENCODE_DB=profile["database"], FIXTURE_PROFILE=str(f.profile),
                                PATH=str(installed.parent) + os.pathsep + os.environ["PATH"])
-            with patch.dict(os.environ, environment), patch.object(first_run.platform, "machine", return_value="arm64"):
+            with patch.dict(os.environ, environment):
                 code, missing, _ = run_cli(args + ["--yes"], cwd=clone, with_checkout=False, terminal=True)
                 self.assertEqual((code, missing["blocker"]["code"]), (3, "DIRECTED_SETTINGS_REQUIRED"))
-                code, held, plan = run_cli(args, cwd=clone, stdin_text="\n\nn\n", with_checkout=False, terminal=True)
+                with patch.object(process_api, "_version_output", wraps=process_api._version_output) as probe:
+                    code, held, plan = run_cli(args, cwd=clone, stdin_text="\n\nn\n", with_checkout=False, terminal=True)
+                probe.assert_called_once_with(installed.resolve())
                 self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_APPROVAL_REQUIRED"))
-                self.assertIn(str(built), plan)
-                self.assertNotIn(str(obsolete), plan)
-                self.assertNotIn(str(installed), plan)
+                self.assertIn(str(installed), plan)
+                self.assertNotIn(str(built), plan)
                 self.assertIn(profile["database"], plan)
                 self.assertIn("OpenCode model for build and plan [opencode-go/muse-ember-1.1#max]", plan)
                 self.assertNotIn("muse-ember-1.1-free", plan)
@@ -381,7 +378,7 @@ sys.stdin.buffer.read()
                     self.assertIsNone(journal.local_get("evidence"))
                     runtime = journal.local_get("settings")["settings"]["runtime"]
                     self.assertEqual(runtime["executable"]["sha256"], sha)
-                    self.assertEqual(runtime["executable"]["path"], str(built.resolve()))
+                    self.assertEqual(runtime["executable"]["path"], str(installed.resolve()))
                     self.assertEqual(runtime["config_files"], [])
                     self.assertEqual(runtime["implement"]["agent"], "build")
                     self.assertEqual(runtime["accept"]["agent"], "plan")
@@ -390,6 +387,7 @@ sys.stdin.buffer.read()
                         self.assertEqual(runtime[role]["model_id"], "muse-ember-1.1")
                         self.assertEqual(runtime[role]["variant"], "max")
                 f.native.steps.extend([implement, readiness, review])
+                built.write_text("#!/bin/sh\nexit 99\n")
                 code, repeated, _ = run_cli(["run", "--target", f.target[:10], "--yes"],
                                             cwd=clone, with_checkout=False)
                 self.assertEqual(code, 0, repeated)
@@ -853,7 +851,7 @@ sys.stdin.buffer.read()
                 self.assertIn(str(database), plan)
                 self.assertEqual(f.native.calls, [])
 
-    def test_default_opencode_falls_back_to_resolved_path_without_selecting_managed_files(self):
+    def test_default_opencode_resolves_path_without_selecting_managed_files(self):
         with DirectedFixture(conflict=False, skip=True) as f:
             repo = GitRepository.open(f.repository.path)
             external = f.root / "bin/opencode"
@@ -861,9 +859,6 @@ sys.stdin.buffer.read()
             external.symlink_to(f.executable)
             with patch.dict(os.environ, PATH=str(external.parent) + os.pathsep + os.environ["PATH"]):
                 self.assertEqual(first_run.default_opencode(repo), f.executable.resolve())
-            # An unavailable local build falls back to the same installed command.
-            f.repository.git("remote", "add", "origin", str(f.root / "source"))
-            repo = GitRepository.open(f.repository.path)
             real_which = first_run.shutil.which
             def installed_opencode(path):
                 return lambda name, *args, **kwargs: path if name == "opencode" else real_which(name, *args, **kwargs)

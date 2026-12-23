@@ -61,6 +61,10 @@ its batch history intact.
 Use a prepared fork with the [tracked inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input)
 and the tools its validation recipe needs. Have a trusted OpenCode executable
 outside the maintenance clone and a signed-in profile with model access.
+When developing OpenCode in parallel, select a stable installation outside
+the build output you replace. ForkSync proposes `opencode` on PATH and
+accepts a trusted path you enter. Replacing the selected file can block
+the next server start.
 
 **Already have a maintenance clone?** Keep it and run the checks below in
 that directory. Otherwise, with your local fork on the intended committed

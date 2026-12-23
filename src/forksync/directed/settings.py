@@ -39,14 +39,14 @@ def _validate(settings, repository, *, expected_files=None):
         for role, expected_agent in (("implement", "build"), ("accept", "plan")):
             if runtime[role]["agent"] != expected_agent:
                 raise ValueError(f"{role} role binding must use the native {expected_agent} agent")
-        spec = runtime["executable"]
-        verify_executable(spec["path"], expected_sha256=spec["sha256"], expected_version=spec["version"],
-                          maintained_roots=(repository.checkout,))
         files = {}
         for name in runtime["config_files"]:
             path = Path(runtime["config_dir"]) / name
             files[name] = digest(protected_bytes(path))
         if expected_files is not None:
+            spec = runtime["executable"]
+            verify_executable(spec["path"], expected_sha256=spec["sha256"], expected_version=spec["version"],
+                              maintained_roots=(repository.checkout,))
             if files.keys() != expected_files.keys():
                 raise ValueError("configuration file set changed since the settings were approved")
             for name, checksum in files.items():
