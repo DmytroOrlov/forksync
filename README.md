@@ -14,16 +14,78 @@ Repeat updates reuse the delivered series. The original source branch stays
 in place. Publishing the result and installing the application are separate
 operator decisions.
 
+## Install ForkSync
+
+Use macOS, Python 3.15+ and Git 2.40+ with `git merge-tree --write-tree --merge-base`.
+The examples use `python3.15`. If `python3 --version` reports 3.15 or later,
+you can use `python3` instead.
+
+**Already have `~/git/forksync`?** Skip the clone and go straight to
+[Create the environment](#create-the-environment). Otherwise, get the CLI source once.
+
+```sh
+mkdir -p "$HOME/git" &&
+git clone https://github.com/DmytroOrlov/forksync.git "$HOME/git/forksync"
+```
+
+### Create the environment
+
+Git does not include `.venv`. If `source` reports `no such file or directory`
+for `.venv/bin/activate`, run this block from any directory. It installs
+the CLI from your local ForkSync checkout and prints help without starting
+a migration. The parentheses keep your current directory unchanged.
+
+```sh
+(
+  cd "$HOME/git/forksync" &&
+  python3.15 -m venv .venv &&
+  .venv/bin/python -m pip install --editable . &&
+  .venv/bin/forksync directed run --help
+)
+```
+
+In this terminal and each new one, activate the environment and verify
+that the command resolves to `~/git/forksync/.venv/bin/forksync`.
+
+```sh
+source "$HOME/git/forksync/.venv/bin/activate" &&
+command -v forksync
+```
+
+You can also use `"$HOME/git/forksync/.venv/bin/forksync"` directly.
+Recreating the CLI environment leaves an existing maintenance clone and
+its batch history intact.
+
 ## First update
 
-[Install ForkSync and prepare a clone](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork).
-You need Python 3.15+, Git 2.40+, the fork's
-[tracked inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input)
-and a trusted OpenCode installation outside the maintenance clone.
+Use a prepared fork with the [tracked inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input)
+and the tools its validation recipe needs. Have a trusted OpenCode executable
+outside the maintenance clone and a signed-in profile with model access.
 
-With the ForkSync environment active, run this in the clean maintenance
-clone. If it has been used before, [check progress](#check-progress-or-resume)
-first. Enter a commit ID available locally and a separate local branch name.
+**Already have a maintenance clone?** Keep it and run the checks below in
+that directory. Otherwise, with your local fork on the intended committed
+branch, create a dedicated clone at an unused path. This example uses
+`~/git/opencode` as the source.
+
+```sh
+git clone --no-hardlinks "$HOME/git/opencode" "$HOME/git/forksync-opencode"
+```
+
+Use your actual maintenance path in the first line. Keep this checkout
+exclusive to ForkSync during the update.
+
+```sh
+cd "$HOME/git/forksync-opencode" &&
+git --no-optional-locks status --short --branch &&
+forksync directed status --json
+```
+
+On a fresh clone, expect a clean fork branch and `no directed batch`.
+If a batch or measurement exists, [check progress or resume](#check-progress-or-resume).
+Otherwise, run the following in the maintenance clone. Enter a locally
+available upstream commit strictly after the fork’s upstream base on the
+same line of history. Choose a separate local destination branch. The first
+run needs no `init` or settings file. [Operator guide and troubleshooting](specs/001-directed-maintenance/quickstart.md#operator-quickstart-first-update-from-a-prepared-fork).
 
 ```sh
 printf 'Upstream commit ID: ' && read -r target &&
