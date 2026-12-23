@@ -471,7 +471,7 @@ def freeze(config, repository, path, *, store=None):
     # not by the permission flag alone. The final gate still requires an
     # applicable complete red reference and the exact independent assessment.
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
-                     report_clarification=True, review_before_validation=True, recipe_evolution=True,
+                     report_clarification="fields/1", review_before_validation=True, recipe_evolution=True,
                      recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, references=references)
     if values.get("reference_series"):

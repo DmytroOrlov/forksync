@@ -91,6 +91,41 @@ class SeriesTests(unittest.TestCase):
                 paths = repo.text("diff", "--name-only", series[slot-2], series[slot-1], "--", "new")
                 self.assertEqual(set(paths.splitlines()), {p for p, n in owners.items() if n == slot})
 
+    def test_compact_confirmation_retains_summary_ownership_and_review_question(self):
+        with DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            for name in ("reader", "writer", "metrics", "policy"):
+                repo.write(name, b"feature\n")
+                fork = repo.commit(name)
+            refs = repo.text("rev-list", "--reverse", f.u0 + ".." + fork).split()
+            f.retain_settings()
+            owners = {f"new/{i}.txt": 3 if i < 4 else 4 for i in range(11)}
+            summary = "x" * 1677 + "."
+            notes = {"seams": "Check both transport paths."}
+            reply = dict(status="ready_for_acceptance", remaining_obligations=[])
+
+            def migrate(state):
+                value, edits = assigned(state, owners, changes={p: b"new\n" for p in owners})
+                return dict(value, previous_owners={}, summary=summary, remaining_obligations="",
+                            knowledge_proposals=notes), edits
+
+            f.native.steps.extend([migrate, lambda s: reply, readiness, review])
+            code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination", "--yes")
+            self.assertEqual(code, 0, result)
+            self.assert_delivery(f, f.endpoint, refs, result["accepted_fork"])
+            first, confirmed, ready, final = f.batch()["details"]["turns"]
+            self.assertIsNone(first["result"])
+            self.assertEqual(confirmed["manifest"]["report_fields"]["source_sha256"], first["observation"]["sha256"])
+            self.assertEqual(confirmed["manifest"]["report_fields"]["requested"], {"remaining_obligations": []})
+            self.assertIn(canonical(reply), f.native.calls[1]["text"])
+            self.assertNotIn(summary, Path(confirmed["report"]["path"]).read_text())
+            self.assertEqual(confirmed["result"]["summary"], summary)
+            self.assertEqual(confirmed["result"]["owners"], owners)
+            self.assertNotIn("previous_owners", confirmed["result"])
+            self.assertEqual(confirmed["result"]["knowledge_proposals"], notes)
+            self.assertIn("K1", ready["manifest"]["resolution_bases"])
+            self.assertEqual((len(f.native.calls), result["consumption"]["validation_runs"]), (4, 1))
+
     def test_overlap_recovery_and_next_update(self):
         with DirectedFixture(conflict=False) as f:
             repo = f.repository

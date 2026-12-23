@@ -6,8 +6,9 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from forksync.directed import controller
-from forksync.directed.state import canonical, read_evidence
+from forksync.directed import controller, results
+from forksync.directed.state import canonical, identity, read_evidence
+from forksync.outcomes import Hold
 from tests.directed.test_findings_loop import FINDING
 from tests.directed.test_readiness import observe
 from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
@@ -23,11 +24,19 @@ def wrong_type(state):
     return dict(implement(state)[0], remaining_obligations="")
 
 
+def invalid_notes(state):
+    return dict(status="ready_for_acceptance", knowledge_proposals=[])
+
+
+def confirm_empty(state):
+    return dict(status="ready_for_acceptance", knowledge_proposals={})
+
+
 class ReportClarification(unittest.TestCase):
     def test_charged_intent_recovers_then_corrects_without_another_edit(self):
         with DirectedFixture() as f:
             self.assertEqual(f.command("init")[0], 1)
-            f.native.steps.extend([malformed, wrong_type, implement, readiness, review])
+            f.native.steps.extend([malformed, invalid_notes, confirm_empty, readiness, review])
             begin = controller.DirectedStore.begin
             ids = []
 
@@ -75,14 +84,95 @@ class ReportClarification(unittest.TestCase):
                 self.assertIn("knowledge_proposals", prompt)
                 self.assertNotIn("Reassess the evidence", prompt)
                 if n == 2:
-                    self.assertIn("remaining_obligations: expected a list of strings", prompt)
+                    self.assertIn("knowledge_proposals: expected a JSON object", prompt)
             for key in ("report", "observation", "export"):
                 self.assertTrue(read_evidence(first[key]))
+
+    def test_frozen_owner_and_original_ref_survive_a_different_short_id_map(self):
+        key = "a" * 32 + ":F1"
+        original = dict(implement({}, addressed=["T2.1"])[0], owners={"file": 1}, blockers=None)
+        origin = dict(finding_refs={"T2.1": key}, findings={key: {"payload": {"blocking": True}}})
+        manifest = dict(origin, reference_series=["ref"], finding_refs={"T3.1": key},
+                        report_anchor=results.report_anchor(original, origin),
+                        report_fields=results.report_fields(original, origin["finding_refs"], {key}))
+        invocation = dict(role="implement", representation_version=results.REPRESENTATION,
+                          manifest=manifest, manifest_sha256=identity(manifest))
+        reply = dict(status="ready_for_acceptance", blockers=[])
+        result = results.parse_result(canonical(reply), invocation, {key})
+        self.assertEqual(result, dict(original, blockers=[], findings_addressed=[key]))
+        for extra in (dict(owners={"file": 2}), dict(operations={}), dict(remaining_obligations=["repair"])):
+            with self.assertRaises(Hold):
+                results.parse_result(canonical(dict(reply, **extra)), invocation, {key})
+        manifest["report_fields"]["retained"]["summary"] = "Different"
+        with self.assertRaisesRegex(Hold, "does not match its dispatch"):
+            results.parse_result(canonical(reply), invocation, {key})
+
+    def test_partial_note_correction_preserves_sibling_and_requires_explicit_repair(self):
+        with DirectedFixture(conflict=False) as f:
+            self.assertEqual(f.command("init")[0], 1)
+            notes = dict(seams="Keep both transport paths.", keepers=["Retain the control."])
+            f.native.steps.extend([
+                lambda s: dict(implement(s)[0], knowledge_proposals=notes),
+                confirm_empty,
+                lambda s: dict(status="ready_for_acceptance", knowledge_proposals={"keepers": "Retain the control."}),
+                readiness, review])
+            code, done = f.command("run")
+            self.assertEqual(code, 0, done.get("blocker"))
+            first, retry, corrected, ready, final = f.batch()["details"]["turns"]
+            self.assertIsNone(first["result"])
+            self.assertIsNone(retry["result"])
+            self.assertEqual(corrected["result"]["knowledge_proposals"], dict(notes, keepers="Retain the control."))
+            self.assertEqual(set(ready["manifest"]["resolution_bases"]), {"K1", "K2"})
+            self.assertEqual(done["consumption"]["validation_runs"], 1)
+
+    def test_confirmation_cannot_delete_replace_or_add_knowledge(self):
+        for replacement in ({}, {"keepers": "Different"}, {"seams": "Different"}):
+            with self.subTest(replacement=replacement), DirectedFixture(conflict=False) as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.extend([
+                    lambda s: dict(wrong_type(s), knowledge_proposals={"seams": "Check both paths."}),
+                    lambda s: dict(status="ready_for_acceptance", remaining_obligations=[],
+                                   knowledge_proposals=replacement)])
+                code, held = f.command("run")
+                self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_RESULT_INCOMPLETE"))
+                self.assertEqual((len(f.native.calls), held["consumption"]["validation_runs"]), (2, 0))
+                self.assertEqual(f.destination(), f.f0)
+
+    def test_confirmation_must_be_explicit_and_can_veto(self):
+        for answer, expected in (({"knowledge_proposals": {}}, "DIRECTED_RESULT_INCOMPLETE"),
+                                 ({"status": "hold", "blockers": ["Uncertain"]}, "DIRECTED_IMPLEMENT_HOLD")):
+            with self.subTest(answer=answer), DirectedFixture() as f:
+                self.assertEqual(f.command("init")[0], 1)
+                f.native.steps.extend([malformed, lambda s: answer])
+                code, held = f.command("run")
+                self.assertEqual((code, held["blocker"]["code"]), (3, expected))
+                self.assertEqual(held["consumption"]["validation_runs"], 0)
+                self.assertEqual(f.destination(), f.f0)
+                if "blockers" in answer:
+                    self.assertEqual(held["implementation_hold"]["reported_blockers"], answer["blockers"])
+
+    def test_frozen_full_report_approval_does_not_enable_compact_confirmation(self):
+        with DirectedFixture() as f:
+            freeze = controller.freeze
+
+            def old(config, repository, directory):
+                authority = freeze(config, repository, directory)
+                authority["report_clarification"] = True
+                (directory / "authority.json").write_text(canonical(authority))
+                return authority
+
+            with patch.object(controller, "freeze", old):
+                self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([malformed, confirm_empty])
+            code, held = f.command("run")
+            self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_RESULT_INCOMPLETE"))
+            self.assertNotIn("report_fields", f.batch()["details"]["turns"][-1]["manifest"])
+            self.assertEqual(f.destination(), f.f0)
 
     def test_exhaustion_survives_resume_and_model_change(self):
         with DirectedFixture() as f:
             self.assertEqual(f.command("init")[0], 1)
-            f.native.steps.extend([malformed, wrong_type, wrong_type])
+            f.native.steps.extend([malformed, invalid_notes, invalid_notes])
             for args in (("run",), ("resume",), ("resume", "--replace-model", "implement=fixture/new#max")):
                 code, held = f.command(*args)
                 self.assertEqual((code, held["blocker"]["code"]), (3, "DIRECTED_CLARIFICATION_EXHAUSTED"))
@@ -94,7 +184,7 @@ class ReportClarification(unittest.TestCase):
     def test_interrupt_before_post_spends_the_reserved_slot(self):
         with DirectedFixture() as f:
             self.assertEqual(f.command("init")[0], 1)
-            f.native.steps.extend([malformed, wrong_type])
+            f.native.steps.extend([malformed, invalid_notes])
             begin = controller.DirectedStore.begin
 
             def stop(store, batch, kind, intent):
@@ -129,7 +219,7 @@ class ReportClarification(unittest.TestCase):
             f.native.after_post = check
             f.native.steps.extend([readiness, lambda s: review(s, verdict="findings", findings=[FINDING],
                                                               missing_evidence=["F1"]),
-                                   wrong_type, implement, close])
+                                   wrong_type, lambda s: dict(status="ready_for_acceptance", remaining_obligations=[]), close])
             code, done = f.command("run")
             self.assertEqual(code, 0, done.get("blocker"))
             ready, finding, original, correction, final = f.batch()["details"]["turns"]
@@ -221,7 +311,7 @@ class ReportClarification(unittest.TestCase):
         with DirectedFixture(conflict=False, skip=True) as f:
             self.assertEqual(f.command("init")[0], 1)
             f.native.steps.extend([readiness, lambda s: review(s, verdict="findings", findings=[FINDING]),
-                                   malformed, implement, readiness,
+                                   malformed, confirm_empty, readiness,
                                    lambda s: review(s, resolved_finding_ids=[s["open_findings"][0]["ref"]])])
             code, done = f.command("run")
             self.assertEqual(code, 0, done.get("blocker"))

@@ -4,7 +4,8 @@
 
 Ordinary engineering and review use the following composition.
 [Restricted clarification](#automatic-report-clarification) has its own
-report-only prompt and the same IMPLEMENT result schema.
+report-only prompt. ForkSync validates the confirmed result with the
+ordinary IMPLEMENT schema.
 
 The [invocation builder](../../../src/forksync/directed/results.py) combines
 the frozen [instruction body](config.md#schema) with the following footer.
@@ -224,8 +225,10 @@ A fresh turn assigns new references.
    in place of one blocking ID. A bare local ID, duplicate alias or omitted
    claim fails. Send the original decision, original reference map, current
    IDs and finding text, checkpoint, receipt ID if any, required shape and
-   field diagnostics as data in the prompt. Require the model to reissue
-   the full list explicitly or HOLD. Never select an ID from its suffix.
+   field diagnostics as data in the prompt. For a mistyped reference,
+   require the complete corrected list using current refs or full IDs.
+   Otherwise resolve valid original refs using the original map and keep
+   the exact claims. Never select an ID from its suffix.
    If the complete prompt exceeds the approved bound, stop before submission.
 4. Use the approved IMPLEMENT binding in a separate session with exactly
    `[{"action":"*","resource":"*","effect":"deny"}]`. Check readback at
@@ -233,9 +236,21 @@ A fresh turn assigns new references.
    tool events even on a native success. Require the exact prior workspace
    and Git identity. A permission or writer failure stops the operation.
 5. Parse the fresh response from its own terminal part under ordinary rules.
-   Preserve the original summary, owners and optional finding claims. No
-   new runtime controls, changed decision or continuation. A new HOLD
-   remains a veto. Only the new valid report can propose knowledge or mark
+   With `fields/1`, require explicit `ready_for_acceptance` and corrections
+   for the requested fields. For example, if only the empty obligation
+   list was malformed, the complete reply can be
+   `{"status":"ready_for_acceptance","remaining_obligations":[]}`.
+   A model can instead veto with `{"status":"hold","blockers":["reason"]}`.
+   The historical boolean marker still requires a complete report.
+6. For a confirmation, assemble the result from the frozen dispatch and
+   the corrected fields. Retain the summary, owners, valid proposals and
+   optional finding claims. Accept identical echoes. Reject attempts to
+   change a retained field or introduce a new one. A malformed note under
+   one key requires correction only under that key. Omitting it leaves it
+   invalid. A valid sibling stays in the independent review even if absent
+   from the reply. Validate the whole result again. No new runtime controls,
+   changed decision or continuation. A new HOLD remains a veto. Only the
+   newly confirmed and validated result can propose knowledge or mark
    findings addressed. Actual command evidence remains with its original
    producer. Recheck unchanged premises, novelty when required, command
    identity and outputs before use. Independent review alone closes findings.

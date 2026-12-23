@@ -392,7 +392,13 @@ creation intent records its permission slot. Keep the session ID in
 `session_history` for finality even after releasing its slot. The prompt
 manifest binds `recovery.clarification` (1 or 2), the originating turn
 in `correction`, the immediately prior observation and a `report_anchor`
-digest for immutable claims. Count reservations since rejection against
+digest for immutable claims. On `fields/1` clarification dispatches only,
+`report_fields` binds the originating observation digest, retained values
+and requested corrections inside the hashed manifest. Both attempts use
+the same original decision. A failed correction cannot supply new defaults.
+The response fragment digest covers the model's actual reply. The result
+digest covers the fully assembled and validated report.
+Count reservations since rejection against
 the two slots, including abandoned unsent prompts. A pending prompt keeps
 its own number. Neither resume nor model substitution refreshes the count.
 An empty provider failure inside clarification uses the remaining slot.

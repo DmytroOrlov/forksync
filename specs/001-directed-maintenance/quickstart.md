@@ -361,7 +361,11 @@ IMPLEMENT report can trigger **automatic report clarification** after the
 checkpoint. No action is needed while it runs. ForkSync sends the rejected
 claim and field guidance to the same model binding in a session with all
 tools denied. At most two turns are charged within the existing limits.
-A corrected claim still needs independent review. **Ordinary reassessment**
+On new approvals the model confirms the retained report and supplies
+only the requested corrections. ForkSync keeps the summary, ownership
+assignments and valid notes for review. A changed claim can still stop
+the batch. Existing batches keep their approved protocol. A valid first
+report adds no clarification turn. A corrected claim still needs independent review. **Ordinary reassessment**
 is separate and has the usual role permissions. Check `rejections` and
 `pending_effect.recovery` before deciding whether to resume.
 

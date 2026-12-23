@@ -208,7 +208,7 @@ class NativeQualification(unittest.TestCase):
                     requests.append(request)
                     if hostile and len(requests) == 1:
                         return ProviderReply(tool_calls=calls)
-                    return ProviderReply(canonical(dict(value, knowledge_proposals={"keepers": "note"})))
+                    return ProviderReply(canonical(dict(status="ready_for_acceptance", knowledge_proposals={"keepers": "note"})))
 
                 with isolated(f, respond, supervised=True) as (_, api):
                     f.write_config()

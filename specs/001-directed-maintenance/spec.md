@@ -34,8 +34,10 @@ engineering and unsafe claims. Normalize proven equivalents locally. After
 saving attributable edits, request a [restricted corrected report](contracts/operation-results.md#automatic-report-clarification)
 only for an explicit IMPLEMENT readiness claim with a correctable defect.
 Allow at most two charged attempts including empty failures and abandoned
-reservations. No ordinary writable fallback. Require a fresh complete
-decision, unchanged engineering claims and all ordinary independent gates.
+reservations. No ordinary writable fallback. Require a fresh confirmation
+or HOLD. The controller keeps valid content, including each valid knowledge
+proposal, and requests only defective fields. Require full validation of the
+assembled report, unchanged engineering claims and all independent gates.
 Retain historical decisions under the rules frozen for their dispatches.
 See [qualification results](testing.md#bounded-report-clarification).
 

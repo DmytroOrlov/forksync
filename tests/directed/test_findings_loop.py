@@ -46,7 +46,8 @@ class FindingsLoopTests(unittest.TestCase):
                 for item in state["open_findings"]:
                     self.assertIn(item["id"], prompt)
                     self.assertIn(item["evidence"], prompt)
-                return implement(state, addressed=[item["ref"] for item in state["open_findings"]])
+                return dict(status="ready_for_acceptance",
+                            findings_addressed=[item["ref"] for item in state["open_findings"]])
 
             def verify(state):
                 self.assertEqual(len(state["open_findings"]), 11)

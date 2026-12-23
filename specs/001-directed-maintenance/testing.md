@@ -580,6 +580,43 @@ PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 GIT_OPTIONAL_LOCKS=0 \
 
 ## Bounded report clarification
 
+### Field confirmation, 2026-12-23
+
+On `9c1fd90`, a model correcting only `remaining_obligations: ""` could
+drop or replace a valid `seams` proposal. The readiness questions then
+omitted the original note. Removing the last period from a 1,678-character
+summary instead stopped the batch on the first correction.
+
+With `fields/1`, the five-commit CLI regression in
+`test_compact_confirmation_retains_summary_ownership_and_review_question`
+confirms readiness and supplies the list. All eleven assignments and the
+exact summary survive. Readiness receives K1. Explicit deletion and
+replacement attempts stop before validation. A separate two-note case
+keeps the valid sibling through an unsuccessful first correction. The
+original rejected turn remains incomplete.
+
+The following local comparison used five runs per revision, the supplied
+December 23 IMPLEMENT report, disposable five-commit Git repositories,
+scripted OpenCode responses and a fixture validation subprocess. Commands
+ran on Linux with Python 3.13 and a test adapter for macOS process and
+filesystem APIs. The first and last revisions were interleaved. Times
+cover the public run command and exclude fixture setup.
+
+| Controller | Turns | Validations | Total prompt bytes | Median seconds (range) |
+|---|---:|---:|---:|---:|
+| `613e848` | 3 | 1 | 44,793 | 5.04 (4.04–5.77) |
+| `9c1fd90` | 3 | 1 | 44,793 | 5.87 (4.51–6.58) |
+| `fields/1` | 3 | 1 | 44,793 | 4.77 (4.22–6.43) |
+
+A separate run per protocol injected the list defect into the supplied
+report. Both needed four turns and one validation. Clarification prompt
+bytes fell from 3,834 to 3,409. The scripted fenced response fell from
+2,470 to 72 bytes. These measurements cover ForkSync prompt text and
+response bytes only. They establish neither speedup nor provider token
+counts, price or model behavior. Native qualification below records the
+earlier full-report implementation. The updated loopback case needs the
+incident executable to qualify the compact reply on macOS.
+
 ### Baseline and scope
 
 On 2026-12-23, before changing production code at `613e848`, we ran
