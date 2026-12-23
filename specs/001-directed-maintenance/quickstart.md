@@ -151,10 +151,13 @@ limited to its original purpose. The five responsibilities are specific to
 this fork; the automatic selection works with any linear series length. Do not select operational checkpoints
 or use a prior PASS as proof of behavior.
 
-ForkSync first migrates the net fork delta. It then uses Git path ownership
-and exact mixed-file transitions, requesting [IMPLEMENT decisions](contracts/operation-results.md#functional-series)
-for gaps. Repeated unresolved ownership or an empty slot can hold the
-update. Inspect `series_issue` and the retained reports. Resume under the
+ForkSync first migrates the net fork delta. It preserves matching reference
+versions, including intermediate changes that Git can project cleanly onto
+the endpoint. These take precedence over suggested owners for new approvals.
+[IMPLEMENT](contracts/operation-results.md#functional-series) assigns new
+files, resolves ambiguous changes and explains transfers of adapted paths.
+Repeated unresolved ownership or an empty slot can hold the update.
+Inspect `series_issue` and the retained reports. Resume under the
 original approval. Keep the work branch and controller refs intact.
 Independent ACCEPT reviews each reconstructed commit against its reference
 and the project contract before full validation. An identical final tree

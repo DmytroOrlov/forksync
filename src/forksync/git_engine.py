@@ -1164,21 +1164,16 @@ class GitRepository:
 
     def prepare_draft(self, lock: Any, authority: OperationAuthority) -> DraftResult:
         self.verify_admission(lock, authority, require_clean=True)
-        completed = self.run(
-            [
-                "merge-tree",
-                "--write-tree",
-                "--messages",
-                "-z",
-                f"--merge-base={authority.accepted_upstream}",
-                authority.selected_endpoint,
-                authority.accepted_fork,
-            ],
-            allowed=(0, 1),
-        )
-        draft = parse_merge_tree_output(completed.stdout, completed.returncode)
+        draft = self.project_tree(lock, authority.accepted_upstream, authority.selected_endpoint, authority.accepted_fork)
         self.validate_draft_objects(draft)
         return draft
+
+    def project_tree(self, lock, base, endpoint, fork) -> DraftResult:
+        """Merge one cumulative delta without touching the checkout, index or refs."""
+        self._require_lock(lock)
+        result = self.run(["merge-tree", "--write-tree", "--messages", "-z",
+                           f"--merge-base={base}", endpoint, fork], allowed=(0, 1))
+        return parse_merge_tree_output(result.stdout, result.returncode)
 
     def validate_draft_objects(self, draft: DraftResult) -> None:
         if self.object_type(draft.result_tree) != "tree":

@@ -1,6 +1,7 @@
 """Repartition the finished E..checkpoint delta without replaying the old patches."""
 
 from collections import defaultdict
+from functools import cache
 import os
 import re
 
@@ -85,25 +86,72 @@ def _delta(repository, base, tip):
         yield path, (before, old), (after, new)
 
 
-def ownership(repository, config, tree, owners=None):
-    """Reuse exact mixed transitions only if both boundaries and every link match."""
-    owners = owners or {}
-    refs = config["reference_series"]
+def ownership(repository, lock, config, tree, owners, *, project):
+    """Resolve the same E..tree paths for the IMPLEMENT inventory and for shaping."""
+    refs, endpoint = config["reference_series"], config["endpoint"]
     history = defaultdict(list)
+    parents = []
+    touched = defaultdict(set)
     for slot, (commit, _) in enumerate(_sources(repository, refs), 1):
-        for path, old, new in _delta(repository, commit.parents[0], commit.commit):
+        parent = commit.parents[0]
+        parents.append(parent)
+        for path, old, new in _delta(repository, parent, commit.commit):
             history[path].append((slot, old, new))
-    for path, old, new in _delta(repository, config["endpoint"], tree):
-        changes = history[path]
-        automatic = {}
-        if len(refs) == 1 or len(changes) == 1:
-            automatic[changes[0][0] if changes else 1] = new
-        elif (changes and changes[0][1] == old
-              and all(a[2] == b[1] for a, b in zip(changes, changes[1:]))
-              and (changes[-1][2] == new or owners.get(os.fsdecode(path)) == "reference")):
-            automatic = {slot: entry for slot, _, entry in changes}
-            automatic[changes[-1][0]] = new
-        yield os.fsdecode(path), old, new, automatic, [slot for slot, _, _ in changes]
+            touched[slot].add(path)
+
+    linear = parents[1:] == refs[:-1]
+
+    @cache
+    def prefix(slot):
+        # Always project from the same base onto E. Never feed one merge's
+        # conflicts into another. Cache only this slot's paths, not the full prefix.
+        draft = repository.project_tree(lock, parents[0], endpoint, refs[slot - 1])
+        delta = {p: entry for p, _, entry in _delta(repository, endpoint, draft.result_tree) if p in touched[slot]}
+        return delta, touched[slot].intersection(draft.conflicted_paths)
+
+    for raw, old, new in _delta(repository, endpoint, tree):
+        path = os.fsdecode(raw)
+        changes = history[raw]
+        slots = [slot for slot, _, _ in changes]
+        # Sole ownership is the default for adaptations. An identical file
+        # (mode and blob) still belongs to that owner even if E lacks it.
+        if len(slots) == 1 or len(refs) == 1:
+            if path not in owners or (project and changes and changes[0][2] == new and new[0] != b"000000"):
+                yield path, {slots[0] if slots else 1: new}, slots
+                continue
+
+        entries = {}
+        if changes and changes[0][1] == old and all(a[2] == b[1] for a, b in zip(changes, changes[1:])):
+            entries = {slot: entry for slot, _, entry in changes}
+        elif project and linear and changes:
+            for slot in slots:
+                delta, conflicts = prefix(slot)
+                if raw in conflicts:
+                    entries.clear()
+                    break
+                entries[slot] = delta.get(raw, old)
+
+        # A complete projection wins even over a whole-file or line override.
+        # Previously frozen batches allowed explicit choices to take precedence.
+        if entries and entries[slots[-1]] == new and (project or path not in owners):
+            yield path, entries, slots
+            continue
+        if path not in owners:
+            entries = {}
+        else:
+            choice = owners[path]
+            if type(choice) is int and 1 <= choice <= len(refs):
+                entries = {choice: new}
+            elif isinstance(choice, list):
+                try:
+                    entries = _split(repository, lock, old, new, choice, len(refs))
+                except ValueError as exc:
+                    raise ValueError(f"{path}: {exc}") from exc
+            elif choice == "reference" and len(entries) > 1 and changes[0][1] == old:
+                entries[slots[-1]] = new
+            else:
+                raise ValueError(f"invalid owner for {path}")
+        yield path, entries, slots
 
 
 def _lines(data):
@@ -149,24 +197,13 @@ def _split(repository, lock, old, new, owners, count):
     return entries
 
 
-def reconstruct(repository, lock, config, tree, owners, timestamp):
+def reconstruct(repository, lock, config, tree, owners, timestamp, *, project=True):
     refs = config["reference_series"]
     updates = [{} for _ in refs]
     remaining = owners.copy()
     missing = {}
-    for path, old, new, automatic, hints in ownership(repository, config, tree, owners):
-        entries = automatic
-        if path in remaining:
-            choice = remaining.pop(path)
-            if type(choice) is int and 1 <= choice <= len(refs):
-                entries = {choice: new}
-            elif isinstance(choice, list):
-                try:
-                    entries = _split(repository, lock, old, new, choice, len(refs))
-                except ValueError as exc:
-                    raise ValueError(f"{path}: {exc}") from exc
-            elif choice != "reference" or len(automatic) < 2:
-                raise ValueError(f"invalid owner for {path}")
+    for path, entries, hints in ownership(repository, lock, config, tree, owners, project=project):
+        remaining.pop(path, None)
         if not entries:
             missing[path] = hints
         for slot, (mode, oid) in entries.items():
@@ -180,7 +217,7 @@ def reconstruct(repository, lock, config, tree, owners, timestamp):
     parent = config["endpoint"]
     commits = []
     previous = repository.tree_of(parent)
-    trees = repository.series_trees(lock, parent, updates)
+    trees = list(repository.series_trees(lock, parent, updates))
     for (source, metadata), current in zip(_sources(repository, refs), trees, strict=True):
         if current == previous:
             raise ValueError(f"empty responsibility for {source.commit}")
@@ -192,4 +229,8 @@ def reconstruct(repository, lock, config, tree, owners, timestamp):
         parent, previous = commit, current
     if previous != tree:
         hold("DIRECTED_SERIES_TREE", "reconstructed tree differs from the migrated checkpoint")
+    # Check every written tree before journaling the tip. Its parent hashes
+    # then bind the entire verified sequence through recovery and promotion.
+    if [commit.tree for commit, _, _ in repository.commit_objects(commits)] != trees:
+        hold("DIRECTED_COMMIT_MISMATCH", "written series differs from the reconstructed trees")
     return dict(commit=parent, tree=tree, parent=commits[-2] if len(commits) > 1 else config["endpoint"], series=commits)

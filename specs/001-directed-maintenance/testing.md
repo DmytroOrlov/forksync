@@ -61,11 +61,12 @@ output. They do not execute OpenCode or establish observer behavior.
 ## Functional series
 
 Run the public CLI scenarios with disposable Git, SQLite, scripted native
-sessions and real validation subprocesses. For the two OpenCode object
+sessions and real validation subprocesses. For the four OpenCode object
 cases, point `FORKSYNC_SERIES_OBJECTS` at a local Git object directory
-containing both five-commit histories and `77c811bea6`. The disposable
-repository reads it as an alternate. No product checkout or execution is
-needed. Without it those two cases skip.
+containing the histories ending at `5b621b4efd`, `6bf8b54212`, `35da09bf20`,
+`6103092b25`, `09702da476` and `77c811bea6`. The disposable repository reads
+it as an alternate. Without it those four cases skip. The fixture executes
+only its own recipe.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -80,7 +81,7 @@ explicit single delivery. Verify the automatically selected order and the
 subsequent accepted pair. Fresh-product-baseline coverage checks the full
 two-commit delivery rather than requiring the tip's immediate parent to be E.
 
-23 December 2026 bounded qualification: the series suite and the first-run,
+In the earlier 23 December 2026 bounded qualification, the series suite and the first-run,
 repeat, Git evidence and result grammar suites passed 62 distinct scenarios
 (including one rerun after updating the expected delivery chain). Two
 optional complete OpenCode object tests were skipped. The live measurement
@@ -90,7 +91,7 @@ macOS process/filesystem adapter, not the supported macOS runtime. Exact
 commit objects from the corrected OpenCode dev confirmed automatic discovery
 of all five ordered IDs without executing product code. No paid model, full
 product validation or real migration ran. The ownership counterexamples
-remain open as recorded in the [roadmap](../../docs/directed-roadmap.md#outstanding-ownership-qualification).
+remained open at that point. See the [subsequent checks](#ownership-qualification-on-macos).
 
 Check raw author headers and full message bytes independently with
 `git cat-file`. Compare each parent and the checkpoint, validation, review
@@ -102,6 +103,70 @@ recipe and archive boundary. The five-commit CLI case uses real reference
 objects against a small synthetic migration. Offline specimens check the
 full historical trees, including the earlier one-commit migration. These
 checks do not qualify live model judgment or product behavior.
+
+### Ownership qualification on macOS
+
+On 23 December 2026, the [series tests](../../tests/directed/test_series.py)
+used Apple Silicon macOS 26.7.3, Python 3.15.3 and Git 2.56.0. Both Telegram
+variables and live probe settings were unset. The specimens are local Git
+objects. No paid model, OpenCode product validation or real update ran.
+
+**Regression result.** Across 130 distinct tests, 129 passed and one was
+skipped. The series suite passed all 17 cases, including four with local
+OpenCode objects and the seven-commit case run separately. First run passed
+39, including the measurement interruption that failed under the Linux
+adapter. Promotion passed 12 and decision recovery passed six. Repeat, Git
+evidence, result grammar and Git draft engine passed 28 combined. Recovery
+passed 27 with the existing indistinguishable-concurrent-writer test skipped
+under the exclusive-checkout premise. These totals exclude the baseline
+reversal and superseded test runs.
+
+| Check | Observed result |
+|---|---|
+| Public reversal on published `b44eeb3` | With readiness and final ACCEPT scripted to PASS, the controller promoted after one validation. The first four commits differed from the corrected history on the sampled paths. The fifth matched. |
+| Same public input after correction | The three verification scripts and TLS fixture land in slot 2. The package gains the utility dependency in slot 3 and the telemetry export in slot 4, the reverse of their order in the file. All five sampled trees match. Three turns, one validation. |
+| Complete corrected history | All five tree IDs match `35da09bf20` and its predecessors without assignments. Of 669 distinct paths, 640 have a sole owner and 29 have multiple owners. Whole-file, hunk and nested line proposals cannot displace the actual intermediate versions. |
+| Complete incorrect histories | `6103092b25` differs from the correction only in the first tree. `09702da476` also differs throughout in `docs/fork/contract.md`, `docs/fork/validation.md` and `packages/ai-rs/AGENTS.md`. Reconstruction against the corrected references repairs the three scripts and preserves each specimen's final bytes. |
+| Independent fork | A clean upstream edit between two changes survives both projected versions. The rewritten dispatch entry moves from the reader to the backend as requested. A conflicting assignment for the unchanged feature cannot move it. Three turns, one validation. |
+| Seven-commit fork with a clean final merge | The slot 2 projection conflicts even though slot 7 removes the conflicting change. IMPLEMENT sees the unresolved path with hints [2, 7]. The delivered path keeps the upstream version until slot 7. |
+| New guide with no reference | Independent readiness compares the actual diff with the approved contract, blocks the feature placement and requires a new series on the same tree. The guide moves to slot 1 before the only validation. The first test script omitted final closure of the finding and correctly held at promotion. Explicit closure passed. |
+| Faults and compatibility | Changing only the first written tree blocks adoption. An interrupted prefix rebuilds identically. A recorded shape and a completed destination CAS resume without duplicate effects. A simulated earlier approval retains explicit owner precedence. Repeat starts from the endpoint and delivered tip. |
+
+**Write ordering.** The shape intent binds the checkpoint and proposed owners.
+The controller builds the trees in a disposable index and reads the written
+commits back in one batch. It checks every intended tree, the final checkpoint,
+the parent chain and raw metadata before recording the complete candidate.
+Only then can the work ref move. The tip binds the earlier trees through
+its parent hashes. Readiness, the validation receipt, final review and the
+destination compare-and-swap all identify that same candidate. The retained
+turn still records the original proposal, including any superseded assignments.
+
+**Measured cost against `b44eeb3`.** The five production files changed by
++95/−49 lines, net +46. `series.py` grew from 195 to 236 lines. The separate
+override pass in `reconstruct` is gone. Counting Python `if`, conditional
+expressions, `for` and `except` nodes in `ownership` and `reconstruct` together
+gives 21 before and 27 after. The price is a more complex resolver and one
+frozen authority flag for compatibility. No new role, result field, controller
+phase or table was added.
+
+The corrected history already needed zero assignments on the baseline.
+The improvement there is that a proposal cannot undo the Git result.
+The shifted mixed path in the independent fork goes from one required
+assignment to zero. The earlier `77c811bea6` specimen still needs 11.
+The three full ownership specimens require zero additional prefix merges.
+For divergent paths the resolver uses at most one `merge-tree` and one
+tree diff per relevant slot per inventory or shape. Each merge starts
+at the original base and E. Only affected paths are cached for that pass.
+
+**Limits.** Projection needs connected entries or a contiguous reference
+chain with clean results for the path at every relevant prefix and an exact
+final mode and object. An unchanged sole-owner file also matches directly.
+The resolver keys paths literally. A rename may therefore need an explicit
+assignment. It cannot recover changes absent from the net delta or prove
+ownership of individual lines inside an unmatched file. IMPLEMENT may split
+such a file by hunk or by line. A mistaken reference or a semantic PASS
+contrary to policy can still give the wrong history. The [real run](../../docs/directed-roadmap.md#ownership-qualification)
+still needs separate authorization.
 
 ## Related regression tests
 

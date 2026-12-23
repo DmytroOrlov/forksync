@@ -169,7 +169,8 @@ def git_step(controller, kind):
             repository.verify_admission(lock, authority, require_clean=True)
             exact_workspace(repository, work, anchor["commit"], anchor["tree"])
             try:
-                new = reconstruct(repository, lock, config, anchor["tree"], intent["owners"], effect["created_at"])
+                new = reconstruct(repository, lock, config, anchor["tree"], intent["owners"], effect["created_at"],
+                                  project=batch["authority"].get("series_projection", False))
             except ValueError as exc:
                 # No ref has moved. The next ordinary IMPLEMENT owns the correction.
                 issue = dict(tree=anchor["tree"], reason=str(exc))

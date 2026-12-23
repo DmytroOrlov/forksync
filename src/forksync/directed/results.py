@@ -1217,8 +1217,9 @@ def build_invocation(controller, role, turn_id, binding):
         state.update(reference_series=series, previous_owners=details.get("series_owners", {}))
         if not candidate:
             state["series_issue"] = details.get("series_issue")
-            state["needs_owners"] = {path: hints for path, _, _, automatic, hints in
-                                     ownership(controller.repository, config, state["current_tree"]) if not automatic}
+            paths = ownership(controller.repository, controller.lock, config, state["current_tree"], {},
+                              project=authority.get("series_projection", False))
+            state["needs_owners"] = {path: hints for path, entries, hints in paths if not entries}
     save("batch-state.json", canonical(state).encode())
     body = read_evidence(authority["instructions"][role]).decode()
     if role == "implement":
@@ -1263,10 +1264,16 @@ def build_invocation(controller, role, turn_id, binding):
                 "Report misplaced changes as blocking findings at readiness even if the final tree is correct.\n"
             )
         else:
-            coverage_guidance += (
-                "At ready_for_acceptance supply owners for unresolved changes and retain applicable previous_owners. "
+            ownership_rule = (
+                "Omit paths matching the reference or its clean projection onto E. Git preserves those versions "
+                "even if proposed owners disagree. Explain any transfer of an adapted path in summary. "
+                if authority.get("series_projection") else
                 "Omit automatic sole-reference owners and matching mixed blob sequences unless an actual change "
                 "of responsibility requires an override under the project policy. Explain each override in summary. "
+            )
+            coverage_guidance += (
+                "At ready_for_acceptance supply owners for unresolved changes and retain applicable previous_owners. "
+                f"{ownership_rule}"
                 "Resolve new files and series_issue. Read the reference and endpoint diffs. "
                 "needs_owners lists possible historical slots, NOT hunk order. "
                 'Example: "owners":{"new.txt":2,"mixed.py":[1,2],"adjacent.py":[[1,2]]}. '

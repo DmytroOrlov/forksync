@@ -1,17 +1,31 @@
 """Public delivery through disposable clones with scripted native decisions."""
 
+from collections import Counter
 import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from forksync.directed import controller
 from forksync.directed.series import reconstruct, verify_delivery
-from forksync.directed.state import DirectedStore
+from forksync.directed.state import DirectedStore, canonical
 from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
 from forksync.store import RepositoryLock
 from tests.directed.test_repeat import command
-from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
+from tests.support.directed_fixture import DirectedFixture, build_directed_repository, implement, readiness, review
+
+
+CORRECTED = "35da09bf207faae0124e794c4da0a8fb76ffb416"
+MISPLACED = ("6103092b259606a936a1087c626b3e91bc4cd6db", "09702da476804856bcf381d68b2b5254044299bf")
+SCRIPTS = ["packages/cli/script/" + name + ".ts" for name in ("native-matrix", "service-smoke-process", "service-smoke")]
+PACKAGE = "packages/ai/package.json"
+
+
+def opencode_objects(repo):
+    # Only the disposable repository is writable. Never execute product code.
+    objects = Path(os.environ["FORKSYNC_SERIES_OBJECTS"]).resolve(strict=True)
+    (repo.path / ".git/objects/info/alternates").write_text(str(objects) + "\n")
 
 
 def raw_identity(repo, oid):
@@ -118,6 +132,148 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual((config["accepted_upstream"], config["accepted_fork"]), (f.endpoint, tip))
             self.assertEqual(config["reference_series"], delivered)
             self.assert_delivery(f, f.target, delivered, repeat["accepted_fork"])
+
+    def test_existing_approval_retains_its_explicit_ownership_rules(self):
+        freeze = controller.freeze
+
+        def previous(config, repository, directory):
+            authority = freeze(config, repository, directory)
+            del authority["series_projection"]
+            (directory / "authority.json").write_text(canonical(authority))
+            return authority
+
+        with DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            repo.write("chart", b"data\n")
+            repo.write("guide", b"guide\n")
+            second = repo.commit("Chart and guide")
+            f.config.update(accepted_fork=second, reference_series=[f.f0, second])
+            f.frozen_references()
+            f.write_config()
+            with patch.object(controller, "freeze", previous):
+                self.assertEqual(f.command("init")[0], 1)
+            f.native.steps.extend([lambda state: assigned(state, {"guide": 1}), readiness, review])
+            code, result = f.command("resume")
+            self.assertEqual(code, 0, result)
+            first, tip = self.assert_delivery(f, f.endpoint, [f.f0, second], result["accepted_fork"])
+            self.assertEqual(repo.text("diff", "--name-only", first, tip), "chart")
+
+    def test_clean_projection_and_changed_responsibility(self):
+        # Two changes in reverse file order. Upstream independently edits
+        # the middle. A legacy entry point is rewritten for the new backend.
+        def library(repo, **kwargs):
+            repo.write("settings", b"top\na\nb\nc\nbottom\n")
+            base, _, _, _ = build_directed_repository(repo, **kwargs)
+            repo.write("settings", b"top\na\nb\nc\nfast\n")
+            repo.write("dispatch", b"use legacy reader\n")
+            repo.commit("Reader")
+            repo.write("settings", b"backend\na\nb\nc\nfast\n")
+            fork = repo.commit("Backend")
+            repo.switch("upstream")
+            repo.write("settings", b"top\na\nupstream\nc\nbottom\n")
+            repo.write("registry", b"Backends must register dispatch. Reader hooks are removed.\n")
+            endpoint = repo.commit("Replace reader hooks with backend registration")
+            repo.switch("main")
+            return base, fork, endpoint, endpoint
+
+        with patch("tests.support.directed_fixture.build_directed_repository", library), DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            f.retain_settings()
+
+            def migrate(state):
+                self.assertEqual(state["needs_owners"], {})
+                result, changes = assigned(state, {"feature.txt": 3, "settings": [[2, 2], [3, 3]], "dispatch": 3},
+                                           changes={"dispatch": b"use backend registry\n"})
+                result["summary"] = "Backend now owns registration and dispatch instead of the legacy reader."
+                return result, changes
+
+            f.native.steps.extend([migrate, readiness, review])
+            code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination", "--yes")
+            self.assertEqual(code, 0, result)
+            refs = repo.text("rev-list", "--reverse", f.u0 + ".." + f.f0).split()
+            first, second, last = self.assert_delivery(f, f.endpoint, refs, result["accepted_fork"])
+            self.assertEqual(repo.text("diff", "--name-only", f.endpoint, first), "feature.txt")
+            self.assertEqual(repo.text("diff", "--name-only", first, second), "settings")
+            self.assertEqual(repo.text("show", second + ":settings"), "top\na\nupstream\nc\nfast")
+            self.assertEqual(repo.text("show", last + ":settings"), "backend\na\nupstream\nc\nfast")
+            self.assertEqual(repo.text("show", last + ":dispatch"), "use backend registry")
+            self.assertEqual((len(f.native.calls), result["consumption"]["validation_runs"]), (3, 1))
+
+    def test_conflicted_prefix_needs_owners_even_with_a_clean_final_merge(self):
+        def conflicting(repo, **kwargs):
+            repo.write("shared", b"old\nseparator\nbase\n")
+            base, _, _, _ = build_directed_repository(repo, **kwargs)
+            repo.write("shared", b"temporary\nseparator\nbase\n")
+            repo.write("reader", b"reader\n")
+            repo.commit("Reader with temporary setting")
+            for i in range(4):
+                repo.write(f"adapter-{i}", b"enabled\n")
+                repo.commit(f"Adapter {i}")
+            repo.write("shared", b"old\nseparator\nnew\n")
+            fork = repo.commit("New default without temporary setting")
+            repo.switch("upstream")
+            repo.write("shared", b"upstream\nseparator\nbase\n")
+            endpoint = repo.commit("Upstream setting")
+            repo.switch("main")
+            return base, fork, endpoint, endpoint
+
+        with patch("tests.support.directed_fixture.build_directed_repository", conflicting), DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            f.retain_settings()
+
+            def resolve(state):
+                self.assertTrue(state["draft"]["clean"])
+                self.assertEqual(state["needs_owners"], {"shared": [2, 7]})
+                return assigned(state, {"shared": 7})
+
+            f.native.steps.extend([resolve, readiness, review])
+            code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination", "--yes")
+            self.assertEqual(code, 0, result)
+            refs = repo.text("rev-list", "--reverse", f.u0 + ".." + f.f0).split()
+            commits = self.assert_delivery(f, f.endpoint, refs, result["accepted_fork"])
+            for oid in commits[:-1]:
+                self.assertEqual(repo.rev_parse(oid + ":shared"), repo.rev_parse(f.endpoint + ":shared"))
+            self.assertEqual(repo.text("show", commits[-1] + ":shared"), "upstream\nseparator\nnew")
+
+    def test_new_document_policy_finding_precedes_validation(self):
+        with DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            policy = "Ship all new fork guides in the first commit."
+            repo.write("docs/contract.md", (policy + "\n").encode())
+            documentation = repo.commit("Fork guide policy")
+            repo.write("chart", b"data\n")
+            fork = repo.commit("Add chart")
+            refs = [documentation, f.f0, fork]
+            f.config.update(accepted_fork=fork, reference_series=refs)
+            f.frozen_references()
+            f.write_config()
+            self.assertEqual(f.command("init")[0], 1)
+            path = "docs/fork/new-guide.md"
+            rejected = []
+
+            def inspect(state):
+                self.assertEqual(state["review_purpose"], "readiness")
+                self.assertIn(policy, Path(state["authority"]["fork-contract.md"]).read_text())
+                candidate = state["final_candidate"]
+                rejected.append(candidate)
+                self.assertIn(path, repo.text("diff", "--name-only", *candidate["series"][:2]).splitlines())
+                self.assertEqual(f.destination(), fork)
+                self.assertEqual(f.batch()["details"]["consumption"]["validation_runs"], 0)
+                return review(state, verdict="findings", findings=[dict(
+                    id="guide", requirement=policy, owner="documentation", evidence="new guide in second commit",
+                    required_outcome="move guide to first", decisive_verification="inspect both diffs", blocking=True)])
+
+            f.native.steps.extend([
+                lambda s: assigned(s, {path: 2}, changes={path: b"New guide\n"}), inspect,
+                lambda s: assigned(s, {path: 1}), readiness,
+                lambda s: review(s, resolved_finding_ids=[item["id"] for item in s["open_findings"]])])
+            code, result = f.command("run")
+            self.assertEqual(code, 0, result)
+            first, _, tip = self.assert_delivery(f, f.endpoint, refs, result["accepted_fork"])
+            self.assertEqual(repo.text("show", first + ":" + path), "New guide")
+            self.assertEqual(repo.rev_parse(tip + "^{tree}"), rejected[0]["tree"])
+            self.assertNotEqual(tip, rejected[0]["commit"])
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
 
     def test_same_tree_reassignment_requires_fresh_qualification(self):
         with DirectedFixture(conflict=False) as f:
@@ -241,10 +397,78 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual(code, 0, result)
             self.assertNotIn("series", result["final_candidate"])
 
+    @unittest.skipUnless(os.environ.get("FORKSYNC_SERIES_OBJECTS"), "optional local OpenCode Git objects")
+    def test_wrong_opencode_owners_with_passing_reviewers(self):
+        tls = "packages/cli/test/fixture/tls-ca-mode/harness.ts"
+        paths = [*SCRIPTS, tls, PACKAGE, "packages/core/src/agent.ts", "packages/core/src/session/compaction-identity.ts",
+                 "packages/ai/src/telemetry/splash.ts", "packages/cli/test/fixture/tls-ca-mode/direct-cli.ts"]
+
+        def specimen(repo, **kwargs):
+            opencode_objects(repo)
+            base = CORRECTED + "~5"
+            for path in repo.text("ls-tree", "-r", "--name-only", base, "--", *paths).splitlines():
+                repo.write(path, repo.git("cat-file", "blob", base + ":" + path).stdout)
+            upstream, _, endpoint, target = build_directed_repository(repo, **kwargs)
+            for path in paths:
+                repo.write(path, repo.git("cat-file", "blob", CORRECTED + ":" + path).stdout)
+            return upstream, repo.commit("Combined fixture delta"), endpoint, target
+
+        with patch("tests.support.directed_fixture.build_directed_repository", specimen), DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            refs = repo.text("rev-list", "--reverse", "-5", CORRECTED).split()
+            wrong = dict.fromkeys(SCRIPTS, 1) | {tls: 5, PACKAGE: [3, 4], "feature.txt": 1}
+            f.retain_settings()
+            f.native.steps.extend([lambda state: assigned(state, wrong), readiness, review])
+            code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination",
+                                   "--series", ",".join(refs), "--yes")
+            self.assertEqual(code, 0, result)
+            commits = self.assert_delivery(f, f.endpoint, refs, result["accepted_fork"])
+            self.assertEqual((len(f.native.calls), result["consumption"]["validation_runs"]), (3, 1))
+            for slot, (actual, expected) in enumerate(zip(commits, refs, strict=True), 1):
+                with self.subTest(slot=slot):
+                    self.assertEqual(repo.text("diff", "--name-only", expected, actual, "--", *paths), "")
+
+    @unittest.skipUnless(os.environ.get("FORKSYNC_SERIES_OBJECTS"), "optional local OpenCode Git objects")
+    def test_corrected_and_misplaced_opencode_trees(self):
+        with DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            opencode_objects(repo)
+            refs = repo.text("rev-list", "--reverse", "-5", CORRECTED).split()
+            endpoint = repo.rev_parse(refs[0] + "^")
+            paths = [repo.text("diff", "--no-renames", "--name-only", oid + "^", oid).splitlines() for oid in refs]
+            counts = Counter(path for group in paths for path in group)
+            self.assertEqual((len(counts), sum(n == 1 for n in counts.values())), (669, 640))
+            self.assertEqual([i for i, group in enumerate(paths, 1) if PACKAGE in group], [3, 4])
+            tree = repo.rev_parse(CORRECTED + "^{tree}")
+            git = GitRepository.open(repo.path)
+            config = dict(endpoint=endpoint, reference_series=refs)
+            with RepositoryLock.acquire(repo.path) as lock:
+                for tip in MISPLACED:
+                    wrong = repo.text("rev-list", "--reverse", "-5", tip).split()
+                    self.assertEqual(repo.rev_parse(wrong[0] + "^"), endpoint)
+                    drift = [] if tip == MISPLACED[0] else [
+                        "docs/fork/contract.md", "docs/fork/validation.md", "packages/ai-rs/AGENTS.md"]
+                    for slot, (a, b) in enumerate(zip(refs, wrong, strict=True), 1):
+                        self.assertEqual(repo.text("diff", "--name-only", a, b).splitlines(),
+                                         sorted(drift + (SCRIPTS if slot == 1 else [])))
+                    # Preserve the specimen's final content differences. Repair
+                    # the three scripts and deliberately reversed package hunks.
+                    owners = dict.fromkeys(SCRIPTS, 1) | {PACKAGE: [3, 4]} | dict.fromkeys(drift, 1)
+                    candidate = reconstruct(git, lock, config, repo.rev_parse(tip + "^{tree}"), owners, 1700000000)
+                    verify_delivery(git, config, candidate)
+                    for oid, source, prior in zip(candidate["series"], refs, wrong, strict=True):
+                        self.assertEqual(repo.text("diff", "--name-only", prior, oid).splitlines(),
+                                         SCRIPTS if prior == wrong[0] else [])
+                        self.assertEqual(repo.text("diff", "--name-only", source, oid).splitlines(), drift)
+                        self.assertEqual(raw_identity(repo, oid), raw_identity(repo, source))
+                for choice in (None, 3, [4, 3], [[3], [4]], "reference"):
+                    owners = {} if choice is None else {PACKAGE: choice}
+                    candidate = reconstruct(git, lock, config, tree, owners, 1700000000)
+                    self.assertEqual([repo.rev_parse(c + "^{tree}") for c in candidate["series"]],
+                                     [repo.rev_parse(c + "^{tree}") for c in refs])
+
     def opencode_references(self, repo):
-        # Only the disposable repository is writable. Never check out or execute product code.
-        objects = Path(os.environ["FORKSYNC_SERIES_OBJECTS"]).resolve(strict=True)
-        (repo.path / ".git/objects/info/alternates").write_text(str(objects) + "\n")
+        opencode_objects(repo)
         refs = repo.text("rev-list", "--reverse", "-5", "6bf8b54212e22a5f171e639f1db08a9dec768323").split()
         old = repo.text("rev-list", "--reverse", "-5", "5b621b4efd2b5cb66dea350cbf1d51b9ce8d4730").split()
         self.assertEqual([raw_identity(repo, oid)[1] for oid in refs], [raw_identity(repo, oid)[1] for oid in old])
@@ -271,7 +495,9 @@ class SeriesTests(unittest.TestCase):
                 repo.write(path, repo.git("cat-file", "blob", refs[-1] + ":" + path).stdout)
             initial = repo.commit("Combined fixture delta")
             f.retain_settings()
-            f.native.steps.extend([lambda state: assigned(state, {"feature.txt": 1}), readiness, review])
+            # The endpoint lacks the revert file, but its entire mode and
+            # blob match its sole owner. An unrelated slot cannot claim it.
+            f.native.steps.extend([lambda state: assigned(state, {"feature.txt": 1, paths[-1]: 2}), readiness, review])
             code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination",
                                    "--series", ",".join(refs), "--yes")
             self.assertEqual(code, 0, result)
@@ -408,6 +634,9 @@ class SeriesTests(unittest.TestCase):
             bad_base = lambda raw: raw.replace(f.endpoint.encode(), f.u0.encode())
             changes = [
                 (bad_base, "DIRECTED_SERIES_INVALID"),
+                # Replace only the first tree. The last commit still names the checkpoint tree.
+                (lambda raw: raw.replace(raw.splitlines()[0], b"tree " + repo.rev_parse(f.endpoint + "^{tree}").encode())
+                 if f.endpoint.encode() in raw else raw, "DIRECTED_COMMIT_MISMATCH"),
                 (lambda raw: raw.rstrip(b"\n"), "DIRECTED_SERIES_INVALID"),
                 (lambda raw: raw.replace(b"+0000\ncommitter", b"-0300\ncommitter"), "DIRECTED_SERIES_INVALID"),
                 (lambda raw: raw.replace(repo.rev_parse(anchor + "^{tree}").encode(),
