@@ -12,6 +12,7 @@ from forksync import cli
 from tests.directed.test_findings_loop import FINDING
 from tests.directed.test_resources import pending_prompt
 from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
+from tests.support.pty_capture import scrollback, terminal
 
 
 def observe(fixture, name, inputs, output, **metadata):
@@ -230,8 +231,13 @@ class ReadinessTests(unittest.TestCase):
 
             fixture.native.after_post = record_check
             fixture.native.steps.extend([readiness, missing, witness, close])
-            code, result = fixture.command("run")
+            with terminal() as data:
+                code, result = fixture.command("run")
             self.assertEqual(code, 0, result.get("blocker"))
+            history = scrollback(data)
+            self.assertEqual(history.count("Validation started"), 1)
+            self.assertEqual(history.count("Validation receipt reused for review"), 1)
+            self.assertIn("ACCEPT final follow-up | PASS recorded", history)
             self.assertEqual(result["consumption"]["validation_runs"], 1)
             self.assertEqual(result["open_findings"], 0)
             self.assertEqual(len(fixture.native.calls), 4)

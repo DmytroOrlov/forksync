@@ -91,7 +91,7 @@ On published `b44eeb3`, a public run with scripted PASS decisions promoted the m
 
 ### 3B. Keep meaningful milestones visible
 
-Show the current activity, last observed event, wait or block reason, retained evidence location and safe next action. Distinguish a charged turn, an actual request and verified release. See the [historical example](v0.2-experiment/9b31adad-evidence.md#3b-keep-meaningful-milestones-visible).
+[Foreground progress](../specs/001-directed-maintenance/contracts/cli.md#foreground-run-and-resume) keeps the draft, turns, repairs, delivery history, validation and local outcome in scrollback. Only the live observation changes in place. A HOLD identifies retained work, release state and a read-only next step. Compare the [historical example](v0.2-experiment/9b31adad-evidence.md#3b-keep-meaningful-milestones-visible) with the [disposable PTY captures](../specs/001-directed-maintenance/testing.md#foreground-milestones-on-macos). Operator experience on a real update remains to be observed.
 
 ### 3C. Collect evidence and product measures
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from forksync.directed import controller
 from forksync.directed.state import DirectedStore
 from tests.support.directed_fixture import DirectedFixture, implement, readiness, review
+from tests.support.pty_capture import scrollback, terminal
 
 
 PEER = {"ses_other": {"type": "running"}}
@@ -233,10 +234,12 @@ class PromptAdmission(unittest.TestCase):
                     return PEER
                 return {}
 
-            with patch.object(f.native, "active_sessions", active):
+            with terminal() as data, patch.object(f.native, "active_sessions", active):
                 code, result = f.command("run")
             self.assertEqual(code, 3)
             self.assertFalse(result["pending_effect"]["sent"])
+            self.assertIn("Request unsent", scrollback(data))
+            self.assertNotIn("request acknowledged", scrollback(data))
             self.assertFalse(f.native.calls)
             self.assertEqual(result["consumption"]["turns"], 1)
             self.assertEqual(f.destination(), f.f0)

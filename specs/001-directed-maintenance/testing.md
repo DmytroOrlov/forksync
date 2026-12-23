@@ -58,6 +58,175 @@ until CAS tests recovery independently. The [OpenCode examples](../../tests/dire
 use dispatched prefixes and published focused arguments with constructed
 output. They do not execute OpenCode or establish observer behavior.
 
+## Foreground milestones on macOS
+
+On 23 December 2026, the [3B scenario](../../docs/directed-roadmap.md#3b-keep-meaningful-milestones-visible) reproduced the [lost history](../../docs/v0.2-experiment/9b31adad-evidence.md#3b-keep-meaningful-milestones-visible) on `cc972028`. A successful update with two reconstructed histories, a rejection and a repair left just two progress lines. The same scenario now shows the rejected tip, the repair, the second review and which commit reached the local destination.
+
+These are real stderr PTY captures with JSON on a separate stream. The baseline ran from an archive of the commit. Each scenario used a disposable Git repository and SQLite journal, a scripted native service, fixture processes and a local Python recipe. No provider, live profile, real migration or publication was involved. Only progress is shown. Approval text, test instrumentation and some intermediate lines are omitted. Carriage return and erase-line replace the current row. The examples show the surviving logical lines without visual wrapping. Times and object IDs belong to each run.
+
+### Repair and successful delivery
+
+Before, at 80 columns
+
+```text
++0.0s DESTINATION_INIT | Ctrl+C to stop | b-5a47f18911b54e7f9df9cb280bfcd88b
++26.7s Accepted | work stopped | private runtime stopped
+```
+
+After, at 38 columns. All 43 discarded frames fit in 37 columns. Each run made five scripted prompt calls and ran one full validation.
+
+```text
++0.0s DESTINATION_INIT | Ctrl+C to stop | b-d0299af77b5e45b7979d32f3c8eb2119
++0.0s Upstream f86886c533..6a2fbbd875 | delivery: series of 2
++0.0s Evidence (Git common dir) | forksync-directed/receipts/b-d0299af77b5e45b7979d32f3c8eb2119
++2.8s Draft checkpoint 61f2bdca16 | conflict paths: 1
++4.0s IMPLEMENT | turn 1 reserved
++4.3s IMPLEMENT | request acknowledged
++5.9s IMPLEMENT reports ready for acceptance
++8.7s Checkpoint saved 2b5b31eeab
++11.1s Delivery history reconstructed | commits: 2 | tip 552f7b22f0
++11.7s ACCEPT readiness | turn 2 reserved
++12.1s ACCEPT readiness | request acknowledged
++12.8s ACCEPT readiness | findings: 1 (1 blocking) | repair requested
++13.1s IMPLEMENT repair | turn 3 reserved
++13.4s IMPLEMENT repair | request acknowledged
++14.6s IMPLEMENT reports ready for acceptance | 1 addressed, pending review
++17.1s Checkpoint saved fa225b469e
++19.3s Delivery history reconstructed | commits: 2 | tip 2aa42912f5
++19.5s ACCEPT readiness reconsideration | turn 4 reserved
++19.9s ACCEPT readiness reconsideration | request acknowledged
++20.7s ACCEPT readiness reconsideration | PASS recorded
++21.4s Validation started | candidate 2aa42912f5
++21.8s Validation complete | exit 0 | candidate 2aa42912f5
++22.1s ACCEPT final follow-up | turn 5 reserved
++22.5s ACCEPT final follow-up | request acknowledged
++23.3s ACCEPT final follow-up | PASS recorded
++24.5s Promoted locally 2aa42912f5 | findings closed: 1
++24.9s Batch | turns charged: 5 | turns recorded: 5 | validation runs charged: 1
++24.9s Accepted | work stopped | private runtime stopped
+```
+
+### Lost acknowledgement, long wait and recovery
+
+Before, the HOLD and the next invocation left these excerpts.
+
+```text
++0.6s HOLD | work unknown | private runtime idle | FIXTURE_LOST_ACK
++0.6s Keep checkout exclusive. Inspect directed status and private logs.
++13.6s Accepted | work stopped | private runtime stopped
+```
+
+In the updated run, the fixture had received one request. The controller lacked the acknowledgement. The next invocation observed that same message. The fixture counted three calls across both invocations, including both ACCEPT turns.
+
+```text
++0.3s IMPLEMENT | turn 1 reserved
++0.7s Batch | turns charged: 1 | turns recorded: 0 | validation runs charged: 0
++0.7s HOLD | work unknown | private runtime idle | FIXTURE_LOST_ACK
++0.7s Retained checkpoint e22e0bc655 | open findings: 0 | pending: prompt
++0.7s Request possibly sent | resume checks original without resending
++0.7s Keep checkout exclusive. Inspect directed status and private logs.
++0.7s Next in the maintained checkout: forksync directed status --json
++0.1s Recovering prompt | IMPLEMENT
++0.1s IMPLEMENT | checking possibly sent request without resending
++1803.6s IMPLEMENT reports ready for acceptance
++1806.5s Checkpoint saved e5b2bb3359
++1815.3s Promoted locally 11c3e9a1ef | findings closed: 0
++1815.7s Batch | turns charged: 3 | turns recorded: 3 | validation runs charged: 1
++1815.7s Accepted | work stopped | private runtime stopped
+```
+
+The wait test advanced the wall and monotonic clocks twice by 901 seconds. The second sample lost attribution. These are **live row excerpts**, before and after respectively, clipped here before the session inventory or reason. Neither poll occupied a permanent line.
+
+```text
++901.1s IMPLEMENT waiting | last prompt observed (901s ago)
++1802.1s IMPLEMENT waiting | last unknown [AUTH_CURRENT_TURN_MISSING] (unavailable)
++901.1s IMPLEMENT waiting | last prompt observed (901s old at poll)
++1802.1s IMPLEMENT waiting | activity unknown | last prompt observed at 1798020546.593
+```
+
+### Interruption and release
+
+A real Ctrl+C on a controlling PTY during a slow read produced the first two lines before the change. The second group shows the updated run. Stop acknowledgement took 0.104 s. The private child was reaped after 1.104 s, before the release report. An unrelated fixture process remained alive. The pending prompt survived, the destination stayed at F0 and the CLI returned 3.
+
+```text
++0.6s Stopping | checking release
++1.7s HOLD | work stopped | private runtime stopped | DIRECTED_TURN_UNRESOLVED
+
++0.5s IMPLEMENT | request acknowledged
++0.7s Stopping | checking release
++1.7s Batch | turns charged: 1 | turns recorded: 0 | validation runs charged: 0
++1.7s HOLD | work stopped | private runtime stopped | DIRECTED_TURN_UNRESOLVED
++1.7s Retained checkpoint e0cabef161 | open findings: 0 | pending: prompt
++1.7s Request acknowledged | resume checks original without resending
++1.7s Next in the maintained checkout: forksync directed status --json
+```
+
+A separate interruption during writer admission reserved a turn with **zero** native prompt calls. After release, resume used the original request ID. A stop at validation intent produced no validation start line and consumed no validation run.
+
+```text
++0.5s Batch | turns charged: 1 | turns recorded: 0 | validation runs charged: 0
++0.5s HOLD | work stopped | private runtime stopped | DIRECTED_INTERRUPTED
++0.5s Retained checkpoint f38ee87633 | open findings: 0 | pending: prompt
++0.5s Request unsent | after release, resume may send it and incur costs
++0.5s Next in the maintained checkout: forksync directed status --json
+```
+
+### Failed validation and receipt reuse
+
+Before, the failed case retained only the startup and HOLD lines. The updated run showed the failed recipe, unsuccessful repair and retained checkpoint. The destination stayed at F0.
+
+```text
++17.8s HOLD | work stopped | private runtime idle | DIRECTED_NO_PROGRESS
+
++9.5s Validation started | candidate 518397c668
++9.9s Validation failed | exit 1 | candidate 518397c668
++11.5s IMPLEMENT incomplete | DIRECTED_NO_PROGRESS
++11.5s HOLD | work stopped | private runtime idle | DIRECTED_NO_PROGRESS
++11.5s Retained checkpoint 518397c668 | open findings: 0 | pending: none
++11.5s Next in the maintained checkout: forksync directed status --json
+```
+
+The unchanged-candidate case supplied a focused witness after a final review finding. The test compares the original receipt and Git evidence before allowing the follow-up. Four native calls, one validation. The first two lines are the entire baseline progress history for the run.
+
+```text
++0.0s SHAPE | Ctrl+C to stop | b-8bc852eb0dc34df487b6b828c78794c0
++31.2s Accepted | work stopped | private runtime stopped
+
++4.4s Validation started | candidate dd4e77f65f
++4.8s Validation complete | exit 0 | candidate dd4e77f65f
++6.3s ACCEPT final | findings: 1 (1 blocking) | repair requested
++7.7s IMPLEMENT reports ready for acceptance | 1 addressed, pending review
++8.4s Validation receipt reused for review | exit 0 | candidate dd4e77f65f
++9.2s ACCEPT final follow-up | PASS recorded
++10.6s Promoted locally dd4e77f65f | findings closed: 1
++10.9s Accepted | work stopped | private runtime stopped
+```
+
+### Write ordering and checks
+
+The foreground controller reports reservations after the prompt intent commits and acknowledgements after the matching native response is journaled. A send boundary alone cannot confirm dispatch. The recipe start follows process creation and recording. Completed turns, checkpoints, reconstructed tips and promotion follow the existing effect transaction. A review PASS leaves the promotion gate in force. The HOLD report follows the saved stop and uses separate work and runtime observations. The display thread only repaints the latest sample and acknowledges stop requests. No new evidence, polling or persistence contract governs continuation.
+
+The seven [foreground PTY checks](../../tests/directed/test_milestones.py) passed in 120.887 s with Python 3.15.3. The narrow-terminal case passed again with an explicit check on every discarded frame. To reproduce in an independent test environment, use the prerequisites above and run the following from the source root.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+PYTHONPATH=src:. python -m unittest -v \
+  tests.directed.test_milestones \
+  tests.directed.test_foreground.ForegroundTests.test_ctrl_c_during_slow_read \
+  tests.directed.test_foreground.ForegroundTests.test_stop_after_validation_intent_does_not_launch \
+  tests.directed.test_prompt_admission.PromptAdmission.test_interrupt_during_automatic_recheck_preserves_the_unsent_request \
+  tests.directed.test_readiness.ReadinessTests.test_missing_witness_can_close_only_by_fresh_review_on_original_receipt
+```
+
+A separate targeted regression run passed 29 tests in 219.029 s. Neither run had failures or skips. These 36 distinct tests cover scripted controller behavior. Full discovery and live runtime qualification were outside this check.
+
+| Coverage | Result |
+|---|---|
+| Transport recovery, stop diagnostics and foreground observation | 16 passed. Redirected notices remained plain and throttled, a mismatched session supplied no attributed activity, and transport retries preserved the original request. |
+| Status activity, long recovery and first-run display | 7 passed. Missing inventory stayed unknown, the redirected stall retained event and poll times, and measurement and validation notices excluded private diagnostic text. |
+| Validation recovery, reconsideration, context resume and incomplete IMPLEMENT | 6 passed. A lost exit blocked replay. An observed receipt survived restart. The original objection still required a valid resolution. Recovery after ref advancement avoided another dispatch. Attributable work reached a checkpoint before HOLD. |
+
 ## Functional series
 
 Run the public CLI scenarios with disposable Git, SQLite, scripted native

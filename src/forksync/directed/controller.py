@@ -22,7 +22,7 @@ from .config import DirectedConfig, LOCATOR, freeze, tracked_text, verify_origin
 from .disk import describe_disk, observe_disk, require_disk
 from .gitsteps import (checked_tip, exact_workspace, git_authority, git_identity, git_matches, git_step,
                        ref, retirement_position)
-from .progress import Progress, recipe_notice
+from .progress import Progress, recipe_notice, turn_label
 from .recovery import (MODEL_RETRY_DELAYS, MODEL_UNAVAILABLE, next_recovery, prior_rejection, rejection,
                        rejection_history, resume_action)
 from .results import (build_invocation, check_locator, check_retry, focused_command_outcomes, new_observations,
@@ -306,11 +306,9 @@ def init_batch(checkout, config_path, *, check_legacy=None, target=None, scope=N
                 hold("DIRECTED_INTERRUPTED", "stopped before creating a new batch")
             batch = store.create(batch_id, authority, details)
             controller = Controller(repository, lock, store, batch, interrupted)
-            if target is None:
-                return controller.drive(initializing=True)
             # Keep the lock and stop signal across activation and the first prompt.
             with controller.progress:
-                return controller.drive()
+                return controller.drive(initializing=target is None)
 
 
 @contextmanager
@@ -911,12 +909,7 @@ class Controller:
             extra = f"running jobs={len(jobs)}, " + (f"shell output={size} bytes" if size is not None else "no matching shell")
         except (ForksyncError, OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-        event = activity.get("last_event_at")
-        age = f"{time.time() - event:.0f}s ago" if event else "unavailable"
-        reason = activity.get("unavailable_reason")
-        label = activity["event"] + (f" [{reason}]" if reason else "")
-        self.progress(f"{self.batch['next_operation'].upper()} waiting | last {label} ({age}) | "
-                      f"{extra} | {activity['source']}, last event={event}, poll={activity['polled_at']:.3f}")
+        self.progress.waiting(intent["invocation"]["role"], activity, extra)
 
     def context_pending(self):
         # sent=true binds the immutable manifest in the outstanding intent.
@@ -992,6 +985,7 @@ class Controller:
         self.charge_time()
         self.batch["next_operation"] = next_operation
         self.store.complete(self.batch, effect, observed, accepted=accepted)
+        self.progress.completed(effect, observed, self.details)
 
     def binding(self, role):
         return next((entry["new"] for entry in reversed(self.details["amendments"]) if entry["role"] == role),
@@ -1102,7 +1096,7 @@ class Controller:
                         raise
                     rechecks += 1
                     self.progress(f"Identity unavailable | {role} PID {exc.pid} | "
-                                  f"rechecking sessions and writers ({rechecks}/2)", permanent=True)
+                                  f"rechecking sessions and writers ({rechecks}/2)")
                 except native.PendingChildren as exc:
                     # Startup commands and tool descendants can outlive the
                     # HTTP response. Stay in this gate, even before turn one.
@@ -1122,7 +1116,7 @@ class Controller:
                         if remaining <= 0.05:
                             raise
                         delay = min(delay, remaining - 0.025)
-                    self.progress(exc.message, periodic=waiting_for_children, permanent=not waiting_for_children)
+                    self.progress(exc.message, periodic=waiting_for_children)
                     waiting_for_children = True
                 except native.ObservedWriter as exc:
                     peer = False
@@ -1683,8 +1677,8 @@ class Controller:
                 left = until - time.monotonic()
                 if left <= 0.025 or self.interrupted():
                     raise
-                self.progress(f"Waiting for private session activity to clear | prompt not sent | {left:.1f}s left",
-                              periodic=waited, permanent=not waited)
+                self.progress("Waiting for private session activity to clear | prompt not sent | auto-rechecking",
+                              periodic=waited)
                 waited = True
                 time.sleep(min(0.25, left / 2))
 
@@ -1725,6 +1719,7 @@ class Controller:
             pending = self.store.begin(self.batch, "prompt", dict(invocation=invocation, prompt=prompt.as_dict(),
                                        anchor_commit=anchor["commit"], before=base.snapshot(),
                                        git_before=git_identity(self.repository), sent=False, started_at=start, deadline=deadline))
+            self.progress.milestone(f"{turn_label(invocation)} | turn {self.details['consumption']['turns']} reserved")
         intent = pending["intent"]
         if (not bounded and intent.get("stop") and "reopen" not in intent
                 and not native.runtime_stopped(self.details["runtime"], self.details["session_history"])):
@@ -1789,7 +1784,10 @@ class Controller:
             dispatched = native.submit(client, prompt, text, session, quiet, request_seconds)
             intent = dict(intent, acknowledgement=dispatched.acknowledgement)
             self.store.amend_intent(pending, intent)
+            self.progress.acknowledged_request(invocation, self.details)
         else:
+            state = "acknowledged" if intent.get("acknowledgement") else "possibly sent"
+            self.progress.milestone(f"{turn_label(invocation)} | checking {state} request without resending")
             from ..runtime.session import Quiescence
             rules = native.permissions(self.runtime, role, self.protected_paths)
             session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout, rules)
@@ -1807,6 +1805,7 @@ class Controller:
 
         read_only = bool(bounded or reboot or intent.get("interrupted") or "terminal_workspace" in intent)
         activity = "reading" if read_only else "waiting for"
+        self.progress.last_event = None
         self.progress(f"{role.upper()} {activity} native turn | observation unknown")
         client.progress = self.progress
         observation = native.observe_directed(client, dispatched, binding, intent["deadline"],
@@ -2487,7 +2486,7 @@ class Controller:
             raise
         self.details["validation_restart_of"] = pending["effect_id"]
         self.complete(pending, "validation", observed)
-        self.progress("Interrupted validation cleanup reconciled; restarting the same qualification")
+        self.progress.milestone("Interrupted validation cleanup reconciled | restart pending")
 
     def check_validation_launch(self, pending):
         if self.review_before_validation:
@@ -2642,7 +2641,7 @@ class Controller:
                 self.details.setdefault("runtime_history", []).append(self.details["runtime"])
                 self.details["runtime"] = None
             self.complete(pending, "implement", observed)
-            self.progress("Incomplete validation | cleanup verified, returning to IMPLEMENT")
+            self.progress.milestone("Incomplete validation | cleanup verified, returning to IMPLEMENT")
             return
         if not receipt["writers_reconciled"]:
             hold("DIRECTED_VALIDATION_WRITER_UNKNOWN", "validation writer or process exit remains unresolved")
@@ -2658,6 +2657,7 @@ class Controller:
             next_operation = "implement"
         self.complete(pending, next_operation,
                       {"receipt": self.details["validation_ref"], "exit_code": receipt["exit_code"]})
+        self.progress.validation(receipt)
 
     def verified_validation(self, workspace):
         receipt = unique_json(read_evidence(self.details["validation_ref"]))
@@ -2968,6 +2968,7 @@ class Controller:
             time.sleep(min(remaining, 0.2))
 
     def drive(self, *, initializing=False, replacements=(), selected=None, confirm_reboot=False):
+        self.progress.plan(self.batch)
         old_blocker = self.details.get("blocker")
         prior_turns = tuple(self.details["turns"])
         try:
@@ -3059,6 +3060,8 @@ class Controller:
                 if initializing and operation not in INIT_OPERATIONS:
                     break
                 phase = ("recover " + pending["kind"] + " for " if pending else "") + operation.upper()
+                if pending:
+                    self.progress.milestone(f"Recovering {pending['kind']} | {operation.upper()}")
                 self.progress(phase + " | observation unknown")
                 if operation in GIT_OPERATIONS:
                     if operation in INIT_OPERATIONS:
@@ -3127,10 +3130,6 @@ class Controller:
                 blocker["next_action"] = (
                     f"forksync directed resume --checkout {self.repository.checkout} "
                     f"--run-id {self.batch['batch_id']}")
-            self.progress(f"HOLD | work {release['work']} | private runtime {release['runtime']} | {blocker['code']}",
-                          permanent=True)
-            if release["work"] != "stopped":
-                self.progress("Keep checkout exclusive. Inspect directed status and private logs.", permanent=True)
             self.details["blocker"] = blocker
             self.charge_time()
             pending = self.store.pending()
@@ -3139,10 +3138,12 @@ class Controller:
                         turn_id=self.details["turns"][-1]["turn_id"] if self.details["turns"] else None)
             self.details.setdefault("stops", []).append(stop)
             self.store.save(self.batch)
-        result = _status(self.repository, self.batch, self.store.accepted(self.batch["project_id"]), self.store.pending())
-        if not result["blocker"] and not initializing:
-            self.progress("Accepted | work stopped | private runtime stopped" if result["operation"] == "done"
-                          else "Bounded recovery finished | check directed status")
+        pending = self.store.pending()
+        result = _status(self.repository, self.batch, self.store.accepted(self.batch["project_id"]), pending)
+        if initializing and not result["blocker"]:
+            self.progress.milestone("Draft activated | ready for directed run")
+        else:
+            self.progress.finish(result, pending)
         if selected and result["status"] == "active":
             result["status"] = "partial"
         return result

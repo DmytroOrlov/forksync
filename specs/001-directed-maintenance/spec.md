@@ -136,6 +136,7 @@ As an operator I can interrupt and resume a batch without redoing completed work
 4. When the operator presses Ctrl+C during a foreground run, acknowledge the stop promptly, stop admitting new work, interrupt the owned work and show whether resources were released. Cover active model work, descendant jobs and validation. Preserve ordinary user OpenCode sessions. Reconcile an already performed ref update without repeating it.
 5. On return to the shell, report whether owned work stopped, is still running or could not be verified. Keep unresolved work visible and provide a concrete stop or recovery action. An idle private runtime and a running migration are different states. A historical HOLD cannot establish current activity.
 6. A second signal cannot repeat an external cancellation or prevent evidence capture. Missing job inventory is unknown. A still-running row after cancellation blocks further writes. A recipe exit alone cannot prove cleanup of independent lanes.
+7. After a long wait, the operator can read the approved interval and delivery size, draft conflicts, turn outcomes, retained work, repair and review history, validation and any local promotion in terminal scrollback. Keep one live row for observations. Show uncertainty, the last attributable event when available and a safe read-only action on HOLD. Keep JSON stdout independent. See the [PTY qualification](testing.md#foreground-milestones-on-macos).
 
 ### User Story 4 — Accept based on real evidence, not green counts (Priority: P1)
 

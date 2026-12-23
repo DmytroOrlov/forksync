@@ -441,6 +441,7 @@ def execute_recipe(controller, effect, interrupted, timeout):
                 # actual wait result and recipe cleanup evidence remain required.
                 pass
             store.amend_intent(effect, dict(effect["intent"], process=process, streams=str(root)))
+            controller.progress.milestone(f"Validation started | candidate {intent['candidate']['commit'][:10]}")
             while True:
                 try:
                     code = child.wait(timeout=0.2)

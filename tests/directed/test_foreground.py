@@ -18,6 +18,7 @@ from forksync.git_engine import GitRepository
 from forksync.outcomes import Hold
 from forksync.store import RepositoryLock
 from tests.support.directed_fixture import DirectedFixture, implement, quiet_telegram, readiness, review
+from tests.support.pty_capture import scrollback, terminal
 
 
 def foreground_case():
@@ -208,6 +209,11 @@ class ForegroundTests(unittest.TestCase):
             until(b"Stopping | checking release")
             ack = time.monotonic() - start
             until(b"work stopped")
+            until(b"forksync directed status --json")
+            history = scrollback(output)
+            self.assertLess(history.index("request acknowledged"), history.index("Stopping | checking release"))
+            self.assertLess(history.index("child reaped"), history.index("HOLD | work stopped | private runtime stopped"))
+            self.assertNotIn("Accepted |", history)
             elapsed = float(output.split(b"child reaped ")[1].splitlines()[0]) - start
             print(f"PTY acknowledgement {ack:.3f}s, private child reaped {elapsed:.3f}s", file=sys.stderr)
             self.assertLess(ack, .7)
@@ -332,9 +338,10 @@ class ForegroundTests(unittest.TestCase):
                     signal.raise_signal(signal.SIGINT)
                 return effect
 
-            with patch.object(DirectedStore, "begin", stop):
+            with terminal() as data, patch.object(DirectedStore, "begin", stop):
                 code, result = f.command("run")
             self.assertEqual(code, 3, result)
+            self.assertNotIn("Validation started", scrollback(data))
             self.assertTrue(result["blocker"]["stop_requested"])
             self.assertEqual(result["consumption"]["validation_runs"], 0)
             self.assertIsNone(result["pending_effect"])
