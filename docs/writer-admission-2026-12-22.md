@@ -35,6 +35,39 @@ The prompt remained pending with `sent=false`, no admission, no acknowledgement 
 
 The safety defect is accepting a known negative admission. The availability issue is asking the operator to coordinate a potentially transient observation before any send. Fixing the first does not settle how long, or under which evidence, the second can safely wait. Polling also leaves a gap between a clean observation and an external action. The exclusive checkout and owned-session assumptions remain necessary.
 
+## Recurrence on 23 December 2026
+
+**Peer identified. Native verification pending.** The second update stopped with `DIRECTED_WRITER_ACTIVE` while OpenCode's daily memory maintenance was active. Both batches retained an unsent IMPLEMENT intent, an unshaped checkpoint, the destination at F0 and zero validation or ACCEPT turns.
+
+The operator's read-only `session_v2` query returned `metadata.homeMemoryMaintenance=true`, a title matching `Memory maintenance` and an archive timestamp for both rows. On 23 December the query selected the exact peer recorded in `admission_activity` for the unsent request. On 22 December the query matched the observed session by its millisecond creation and busy timestamps. Its identity as a maintenance session is confirmed. The first rejection did not save an ID, so its link to the refusal remains probable. These fields identify the task. They cannot establish which client started it or whether any process wrote the checkout.
+
+| Local time (CET) | 22 Dec · `b-a47068d8` | 23 Dec · `b-acd15d02` |
+|---|---|---|
+| F0 → approved target | `6bf8b54212` → `e143468798` | `975a732905` → `a258b4aceb` |
+| Parentless session at the profile home created | 14:02:54.861 | 15:01:18 |
+| ForkSync role session created | 14:02:56.194 | 15:01:19 |
+| Other session busy → idle | 14:02:56.411 → 14:04:34.123 | 15:01:19 → 15:03:33 |
+| Evidence at admission | No recorded peer ID. Temporal overlap only. | The journal identifies the home session for this unsent IMPLEMENT effect at 15:01:21.626. |
+| HOLD since start / checkpoint | 18.054 s / `7446979682` | 139.2 s / `a2e60d1c02` |
+
+The earlier collector's directory digest matches the profile home. The later read-only sample records it directly. The later session's idle timestamp falls about 131 seconds after the journal sighting, beyond the 120-second allowance. A later count of zero running jobs cannot establish continuous activity or release at the deadline. The second attempt reserved one turn at +18.6 s and recorded zero turns. Its release still reported active work. Billing for other activity is unknown. The transcript identifies the same OpenCode build, `0.0.0-dev-202612221049`. It does not identify the installed ForkSync revision.
+
+### Why qualification passed
+
+[7816cc9](https://github.com/DmytroOrlov/forksync/commit/7816cc969a67aec91ae0644b143dd2c636c70023) added bounded rechecks and durable permission to send. [9d88399](https://github.com/DmytroOrlov/forksync/commit/9d88399d8ea6d75330c236f779e07346316d23d9) kept track of surviving jobs and rejected unexpected role history. The [native matrix](writer-admission-qualification-2026-12-22.md#native-evidence) counted persistent private activity blocking dispatch as success. A separate service using the same database had its own active map. Leaving Desktop open alone does not explain either incident.
+
+At the [reviewed main revision](https://github.com/DmytroOrlov/forksync/blob/0abb9724acc040b7129080526cdfca5fca3af113/src/forksync/directed/native.py#L232-L271), any active session on the private service can still block admission. The [controller](https://github.com/DmytroOrlov/forksync/blob/0abb9724acc040b7129080526cdfca5fca3af113/src/forksync/directed/controller.py#L1635-L1691) changed how long it waits and what survives interruption. Neither observation establishes a checkout write. The missing test was whether starting that service with an established profile could itself create unrelated work.
+
+### Prevent the private server from starting personal maintenance
+
+OpenCode's [home memory plugin](https://github.com/DmytroOrlov/opencode/blob/975a7329055342685c88326b622a574b61f8f396/packages/core/src/plugin/home-memory.ts#L71-L121) checks immediately on local activation. A fresh profile only records a starting time. After at least a day with eligible transcripts it can [create an archived root session at home and queue its own prompt](https://github.com/DmytroOrlov/opencode/blob/975a7329055342685c88326b622a574b61f8f396/packages/core/src/plugin/home-memory.ts#L147-L207). The two starts were about 25 hours apart. A successful rerun before the next daily check is weak evidence even if it reaches ACCEPT.
+
+[1cbebdf](https://github.com/DmytroOrlov/forksync/commit/1cbebdf48b1595d15492b835044baf4ec9c3f322) freezes `home_memory=false` for new batches and sets `OPENCODE_FLAGS=-home_memory` for their private servers and scratch probes. This removes the plugin's personal workspace reference there. Desktop keeps its own environment. Old batches retain the original launch policy across resume. The writer checks still apply to any activity that actually appears.
+
+**Verification so far.** A source replay with scripted storage, clock, Effect services and session calls queued one maintenance prompt on a dev build with work due. The [override](https://github.com/DmytroOrlov/opencode/blob/975a7329055342685c88326b622a574b61f8f396/packages/core/src/flag/resolve.ts#L14-L65) suppressed that prompt. Replaying the resulting activity through ForkSync with disposable Git, SQLite, a one-second window and scripted native responses gave HOLD before dispatch for the original policy, three controller requests and one fixture validation for the new policy, then HOLD before dispatch with another active peer. Six focused checks passed on Linux with platform adapters. These checks do not qualify the macOS executable.
+
+**Decisive native check.** Use equivalent disposable profiles with maintenance due, eligible synthetic conversations and a loopback provider. Demonstrate a maintenance request in the control. With the new launch policy require zero maintenance requests, one timely IMPLEMENT dispatch and continued operation of a separate service. Keep blocking unexplained peers, surviving jobs and foreign role history. A missing control request makes the comparison inconclusive. Leave real profiles and previous batches untouched.
+
 ## When it appeared
 
 | Revision | Evidence and limit |

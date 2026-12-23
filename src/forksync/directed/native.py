@@ -167,14 +167,21 @@ def prepare_directed_environment(authority, root):
         "OPENCODE_PASSWORD": password, "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
         "OPENCODE_DISABLE_CLAUDE_CODE": "1", "PATH": MINIMAL_PATH, "TZ": "UTC", "LANG": "C.UTF-8",
     }
+    # An established profile can queue its own daily prompt on local activation.
+    # Older batches keep the launch environment they originally approved.
+    if authority.get("home_memory") is False:
+        environment["OPENCODE_FLAGS"] = "-home_memory"
     return environment, password_ref
 
 
 def runtime_binding(authority):
     runtime = authority["config"]["runtime"]
-    return identity({"executable": runtime["executable"], "config": {
+    binding = {"executable": runtime["executable"], "config": {
         name: item["sha256"] for name, item in authority["runtime_files"].items()},
-        "profile": runtime["profile"], "limits": runtime["limits"]})
+        "profile": runtime["profile"], "limits": runtime["limits"]}
+    if authority.get("home_memory") is False:
+        binding["home_memory"] = False
+    return identity(binding)
 
 
 def verify_session(client, session_id, binding, checkout, rules, *, deadline_seconds=None):
@@ -1029,7 +1036,7 @@ def scratch_runtime(config, maintained_repository, *, advice=None, evidence=None
                                              protected_bytes(Path(runtime["config_dir"]) / name))
         if advice and {k: v["sha256"] for k, v in runtime_files.items()} != config.approved_runtime_files:
             hold("DIRECTED_SETTINGS_DRIFT", "runtime configuration changed after approval")
-        authority = dict(config=config.data, runtime_files=runtime_files)
+        authority = dict(config=config.data, runtime_files=runtime_files, home_memory=False)
         spec = runtime["executable"]
         executable = verify_executable(spec["path"], expected_sha256=spec["sha256"], expected_version=spec["version"],
                                        maintained_roots=(maintained_repository.checkout, checkout))

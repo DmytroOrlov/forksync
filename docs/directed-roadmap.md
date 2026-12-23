@@ -22,7 +22,9 @@ The [previous roadmap](https://github.com/DmytroOrlov/forksync/blob/ad71d49395db
 
 **One assignment.** Let an approved update continue safely through ordinary concurrent OpenCode use and recoverable prompt interruptions. Use one decision for sending an exact request and for using its result after interruption. Remove the competing permissions in the same change. Keep OpenCode unchanged. No additional role, provider, project protocol or parallel controller is required.
 
-The [real attempt](writer-admission-2026-12-22.md#what-survived-the-real-stop) held before sending. A [separate experiment](writer-admission-2026-12-22.md#reproduction-across-roles) sent requests on a negative last observation. A guard on future sends alone [failed on recovery](writer-admission-2026-12-22.md#what-a-local-fix-can-and-cannot-preserve). The identity behind the original activity remains unknown.
+The [real attempt](writer-admission-2026-12-22.md#what-survived-the-real-stop) held before sending. A [separate experiment](writer-admission-2026-12-22.md#reproduction-across-roles) sent requests on a negative last observation. A guard on future sends alone [failed on recovery](writer-admission-2026-12-22.md#what-a-local-fix-can-and-cannot-preserve). The first rejecting read did not retain the active session ID.
+
+**23 December follow-up.** [The recorded peer](writer-admission-2026-12-22.md#recurrence-on-23-december-2026) was OpenCode memory maintenance. [1cbebdf](https://github.com/DmytroOrlov/forksync/commit/1cbebdf48b1595d15492b835044baf4ec9c3f322) disables the plugin for newly approved private servers. Qualify the fix on macOS with maintenance due. The [previous qualification](writer-admission-qualification-2026-12-22.md#native-evidence) already covered an injected peer and a busy second service. Require a positive control with the plugin active, then one first dispatch without maintenance or disruption to ordinary work.
 
 | Test through the public workflow | Required outcome |
 |---|---|

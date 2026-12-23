@@ -218,6 +218,7 @@ def confirm_plan(plan, *, approve, interrupted):
         f"  Eligible IMPLEMENT report errors can use up to {MAX_CLARIFICATIONS} charged turns with tools denied.",
         f"  Runtime executable: {plan['runtime']['executable']}",
         f"  Runtime profile: {plan['runtime']['profile']}",
+        "  Private OpenCode server: personal workspace and daily memory maintenance disabled (-home_memory)",
         f"  Configuration files: {plan['runtime']['config_dir']} {plan['runtime']['config_files']} "
         f"sha256={plan['runtime'].get('config_files_sha256', {})}",
         f"  Validation: authority={plan['validation']['authority']} recipe={plan['validation']['recipe']} "

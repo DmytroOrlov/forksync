@@ -96,6 +96,32 @@ class NativeProbeTests(unittest.TestCase):
             self.assertEqual(database.read_bytes(), original)
             self.assertEqual(list(root.glob("*/**/auth.json")), [])
 
+    def test_private_home_memory_policy_preserves_prior_launches_and_other_services(self):
+        from unittest.mock import patch
+
+        from forksync.directed import native
+        from forksync.directed.state import identity
+        from tests.support.directed_fixture import DirectedFixture
+
+        with DirectedFixture() as fixture, patch.dict(os.environ, {"OPENCODE_FLAGS": "all"}):
+            self.assertEqual(fixture.command("init")[0], 1)
+            authority = fixture.batch()["authority"]
+            runtime = authority["config"]["runtime"]
+            prior = dict(authority)
+            self.assertIs(prior.pop("home_memory"), False)
+            old_binding = identity({"executable": runtime["executable"], "profile": runtime["profile"],
+                                    "limits": runtime["limits"], "config": {
+                name: item["sha256"] for name, item in prior["runtime_files"].items()}})
+            self.assertEqual(native.runtime_binding(prior), old_binding)
+            self.assertNotEqual(native.runtime_binding(authority), old_binding)
+            old, _ = native.prepare_directed_environment(prior, fixture.root / "legacy")
+            self.assertNotIn("OPENCODE_FLAGS", old)
+            for launch in ("first", "after-validation"):
+                env, _ = native.prepare_directed_environment(authority, fixture.root / launch)
+                self.assertEqual(env["OPENCODE_FLAGS"], "-home_memory")
+                self.assertEqual(env["OPENCODE_DB"], old["OPENCODE_DB"])
+            self.assertEqual(os.environ["OPENCODE_FLAGS"], "all")
+
     def test_missing_inside_or_drifted_profile_blocks_public_admission(self):
         from pathlib import Path
 

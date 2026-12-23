@@ -473,7 +473,7 @@ def freeze(config, repository, path, *, store=None):
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
                      report_clarification="fields/1", review_before_validation=True, recipe_evolution=True,
                      recipe=recipe, recipe_metadata_sha256=identity(recipe),
-                     runtime_files=runtime_files, references=references)
+                     runtime_files=runtime_files, references=references, home_memory=False)
     if values.get("reference_series"):
         authority["series_projection"] = True
     if all(instructions[role]["sha256"] == pin for role, (_, pin) in V8_INSTRUCTIONS.items()):
