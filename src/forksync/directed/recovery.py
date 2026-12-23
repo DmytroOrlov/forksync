@@ -1,10 +1,13 @@
-"""Directed rejection history and eligibility for a *new* ordinary dispatch."""
+"""Directed rejection history and eligibility for a fresh dispatch."""
 
 import shlex
 
 from .state import hold, identity
 
 
+REPORT_DEFECT = "DIRECTED_REPORT_DEFECT"
+CLARIFICATION_LIMIT = "DIRECTED_CLARIFICATION_EXHAUSTED"
+MAX_CLARIFICATIONS = 2
 MODEL_UNAVAILABLE = "DIRECTED_MODEL_UNAVAILABLE"
 MODEL_RETRY_DELAYS = (0, 10)
 CORRECTION_LIMIT = "DIRECTED_CORRECTION_EXHAUSTED"
@@ -20,7 +23,9 @@ def rejection(turn, blocker, *, delta=False):
         "DIRECTED_FINDINGS_OPEN": "resolved_finding_ids", "DIRECTED_VETO_OPEN": "resolutions",
         "DIRECTED_RETRY_EVIDENCE": "retry_check", "DIRECTED_RESULT_INCOMPLETE": "terminal JSON",
     }.get(code)
-    if field:
+    if code == REPORT_DEFECT:
+        kind = "communication"
+    elif field:
         kind = "invalid_result"
     elif code == MODEL_UNAVAILABLE:
         kind = "provider_unavailable"
@@ -42,7 +47,12 @@ def rejection(turn, blocker, *, delta=False):
         value = turn["result"]
         reason["reported_objections"] = (value.get("blockers") or value.get("missing_evidence")
                                          or [value.get("validation_assessment")])
-    if kind == "provider_unavailable":
+    attempt = recovery.get("clarification", 0)
+    if attempt and code in (REPORT_DEFECT, MODEL_UNAVAILABLE):
+        reason["eligibility"] = "clarify" if attempt < MAX_CLARIFICATIONS else "exhausted"
+    elif code == REPORT_DEFECT and (not recovery.get("correction") or delta):
+        reason["eligibility"] = "clarify"
+    elif kind == "provider_unavailable":
         count = recovery.get("provider_attempt", 0) + 1
         reason.update(attempt=count, eligibility="automatic" if count <= len(MODEL_RETRY_DELAYS) else "change model")
     elif kind == "safety":
@@ -84,6 +94,8 @@ def resume_action(batch, role, reason):
     elif not (batch["authority"].get("internal_config") or batch["authority"].get("repeat_from")):
         command.extend(["--config", "PATH"])
     eligibility = reason["eligibility"]
+    if eligibility == "clarify":
+        return f"Continue automatic report clarification with tools denied. Run {shlex.join(command)}"
     if eligibility == "reconcile":
         return reason.get("next_action") or "Reconcile the original effect and checkout before any new work."
     if eligibility == "exhausted":
@@ -116,7 +128,16 @@ def next_recovery(controller, role):
                             findings=sorted(details["findings"])))
     recovery = dict(turn_id=last["turn_id"], effect_id=last["effect_id"], code=reason["code"],
                     basis=last["observation"]["sha256"], premise=premise, rule="directed-recovery/1")
-    if provider:
+    if reason["eligibility"] == "clarify" and not controller.context_pending():
+        # A proven unsent, abandoned intent still spent a turn. An unresolved
+        # intent bypasses this function and keeps its exact number and ID.
+        spent = prior.get("clarification", 0) + details["consumption"]["turns"] - reason["charged_turns"]
+        if spent >= MAX_CLARIFICATIONS:
+            hold(CLARIFICATION_LIMIT, "Report clarification exhausted. " + reason["message"], LIMIT_ACTION)
+        return dict(recovery, action="automatic report clarification", clarification=spent + 1,
+                    correction=prior["correction"] if prior.get("clarification") else last["turn_id"])
+    # A failed restricted request cannot start an unrestricted provider retry.
+    if provider and not prior.get("clarification"):
         # Switching away and back to an already exhausted binding does
         # not buy another series of identical empty attempts.
         binding = controller.binding(role)
@@ -144,6 +165,8 @@ def next_recovery(controller, role):
                     and checkpoint["commit"] == details["current_checkpoint"]["commit"]):
                 hold(reason["code"], reason["message"], resume_action(controller.batch, role, reason))
         if prior.get("correction") and prior["premise"] == premise:
+            if prior.get("clarification") == MAX_CLARIFICATIONS and reason["code"] in (REPORT_DEFECT, MODEL_UNAVAILABLE):
+                hold(CLARIFICATION_LIMIT, "Report clarification exhausted. " + reason["message"], LIMIT_ACTION)
             hold(CORRECTION_LIMIT, f"{role.upper()} already reassessed this evidence. {reason['message']}", LIMIT_ACTION)
         recovery.update(action="ordinary reassessment", correction=last["turn_id"])
     return recovery

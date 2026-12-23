@@ -138,8 +138,15 @@ and its outcome. `stops` survives later progress. `continuation_requests`
 counts recorded continuation commands, not unique operators or updates.
 Archives and model reports remain private local evidence.
 
-A normalization progress event identifies the turn and form. An invalid
-result after completed work can prompt one authorized ordinary reassessment.
+A normalization event identifies the turn and form or ignored input echo.
+`DIRECTED_REPORT_DEFECT` with `eligibility=clarify` keeps the operation in
+IMPLEMENT. Progress labels each restricted turn and `pending_effect.recovery`
+identifies its attempt. The attempt and outcome remain in `rejections`.
+Each consumes a model turn. `DIRECTED_CLARIFICATION_EXHAUSTED` ends automatic
+correction. `DIRECTED_CLARIFICATION_UNSAFE` requires reconciliation.
+See [automatic report clarification](operation-results.md#automatic-report-clarification).
+
+Other invalid results after completed work can prompt one authorized ordinary reassessment.
 This can use shell tools, edit files in IMPLEMENT, consume turns and proceed
 through validation and delivery. `DIRECTED_CORRECTION_EXHAUSTED` blocks
 another unchanged attempt. A previous substantive rejection requires a

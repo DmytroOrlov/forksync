@@ -151,6 +151,11 @@ Omitting a pin during resume retains the original choice.
 - Instruction paths default to packaged copies (`directed/instructions/`);
   any override must be a regular file outside the product tree whose sha256
   equals the configured value.
+- New approvals freeze `report_clarification=true` in controller authority.
+  This introduces no configuration key, model or separate resource budget.
+  Keep historical approvals without the marker on their original recovery
+  path. Each clarification uses the selected IMPLEMENT binding under a
+  single deny-all session rule. See [report clarification](operation-results.md#automatic-report-clarification).
 - Optional explicit resource limits are positive when set; absent/null means measurement only (FR-016). Existing explicit numeric caps retain their meaning. `runtime.limits.wait_seconds` is an optional whole-turn cap, distinct from request and reconciliation bounds. The original prompt deadline (also limited by any remaining active-time cap) governs ordinary waiting for positively observed jobs/processes after terminal idle. A null deadline permits continued observation; `quiescence_seconds` bounds each fresh reconciliation, not the total lifetime of observed work. Startup, bounded recovery, stop/release and unknown evidence retain their bounded gates. No silent mutation of retained frozen config.
 - The required project-specific inputs are the governing knowledge/validation
   paths, one approved tracked recipe and sufficient applicable native evidence

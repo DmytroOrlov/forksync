@@ -578,6 +578,118 @@ PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 GIT_OPTIONAL_LOCKS=0 \
   .venv/bin/python -m unittest -v tests.directed.native_qualification
 ```
 
+## Bounded report clarification
+
+### Baseline and scope
+
+On 2026-12-23, before changing production code at `613e848`, we ran
+`directed init` and `directed run` on three disposable Git conflicts. Each IMPLEMENT
+edited `feature.txt` and declared readiness. Omitting `knowledge_proposals`,
+returning `{"keepers":["note"]}` there, or using `remaining_obligations:""`
+each gave `DIRECTED_RESULT_INCOMPLETE` after one turn, draft plus saved edit,
+zero validation runs and destination F0. The missing field produced the
+generic expected-fields list. Recovery required operator intervention and
+could send another writable turn even though the edit was already saved.
+
+The December 23 incident is operator-supplied evidence. Batch
+`b-1d29954778534565a99d2c20f7a5ddac` stopped after 2,989.5 seconds,
+report SHA256 `da1e6e49955c185236292673a0464afc6a909d2dcd67ef4668e3de3a37a9f4b0`,
+checkpoint `3c9312e639bd3fa86df0aa077bd79959e71dbc3b`, before shaping,
+readiness, validation or final review. The synthetic five-commit control
+with eleven assignments and an exact empty input echo already succeeded
+in three turns and one validation at baseline (`c44b51f` included).
+No historical journal or migration was opened or replayed.
+
+### Native boundary
+
+The local OpenCode source under `packages/core` separates Code Mode
+children from ordinary prompts. `src/tool/plugin/codemode-agents.ts` and
+`src/codemode/agents.ts` show bounded schema diagnostics, a single reminder,
+durable child history and tool-free generation for schema correction.
+The runner's `src/session/runner/{llm,step,publish-stream-event}.ts` and
+`test/{codemode-agents-e2e,session-runner}.test.ts` distinguish model
+attempts, visible output and interruption with outstanding work.
+The ordinary prompt in `packages/protocol/src/groups/session.ts` and
+`packages/server/src/handlers/session.ts` has no child `structured_output`
+or tool-choice switch. Transient generation lacks the recorded user
+message needed for lost-acknowledgement recovery. Use the ordinary
+attributable prompt and an isolated session with a deny-all permission
+snapshot. See the [report contract](contracts/operation-results.md#automatic-report-clarification).
+
+Before implementation, a loopback probe offered shell, edit, write, read,
+glob, grep and skill under ordinary permissions. With deny-all it offered
+no tools and rejected unsolicited background shell, write and execute.
+The supervised public CLI qualification repeated the comparison using
+`~/bin/opencode` version `0.0.0-dev-202612221049`, SHA256
+`bb11a7cce3b6b76b2ecd55ef9cbe4a7301a04cc0b349c9b74161643710415322`.
+It used disposable homes, profiles, databases, Git repositories, a scripted
+loopback provider and real fixture validation subprocesses.
+
+| Provider case | Requests | Charged turns | Checkpoints | Validations | Destination |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Fenced proposal array, fresh bare correction | 4 | 4 | 1 | 1 | `c03f65067e1cae6c436c832a1417857cc4530bc1` |
+| Unsolicited tool calls during clarification | 3 | 2 | 1 | 0 | unchanged F0 `16d962a282ad191b6e8661abc1cff6f98dcdf236` |
+
+Both cases started at that F0. Restricted requests advertised zero tools.
+The native export recorded all six calls (foreground and background
+shell, write, edit, subagent and execute) with `executed=false` and
+an unavailable-tool error. No probe files or edits appeared. OpenCode
+asked for another generation within that turn. ForkSync retained the
+tool events, stopped work and held with `DIRECTED_CLARIFICATION_UNSAFE`.
+The limit counts ForkSync dispatches. Physical provider requests can
+exceed that count. This verifies the selected runtime's permission
+boundary, without claiming OS containment or real model success rates.
+Python emitted ResourceWarning during detached supervisor launches. A
+post-test process check found none of the three reported PIDs remaining.
+
+### Public CLI results
+
+Git IDs below are abbreviated from disposable runs. A correction created
+no checkpoint. Each delivery required independent review and the exact
+validated destination. F0 denotes that fixture's original destination.
+
+| Scenario | Turns | Validations | Observed result |
+| --- | ---: | ---: | --- |
+| Five-commit reconstruction and subsequent update | 3 each | 1 each | `e8734bb034` then `e1bd800e26` |
+| Exact ownership echo | 3 | 1 | Original assignments retained, `75649864b8` |
+| Bare or fenced ordinary decisions | 3 each | 1 each | No extra dispatch |
+| Missing proposals, crash after reservation, wrong list type, valid report | 5 | 1 | Same message ID on restart, saved edit `939355f580`, destination `1ef654144f` |
+| Two reviews, mistyped ID, lost clarification acknowledgement | 7 | 1 | No duplicate POST, eleven findings independently closed, `ea5cf1c3ae` |
+| Two reviews sharing local F2, bare F2 claim | 4 | 0 | Both open, second edit retained, F0 |
+| Evidence-only follow-up | 5 | 1 | Original grep evidence and receipt reused, `fad7687712` |
+| Repair changes validated tree | 6 | 2 | New checkpoint `edadcb7e80`, new receipt, `163e704363` |
+| Two invalid corrections or two empty provider failures | 3 | 0 | Exhausted, F0, no writable fallback |
+| Interrupted before first correction POST | 3 charged, 2 sent | 0 | Abandoned reservation counted, F0 |
+| Interrupted after admission with no terminal answer | 2 | 0 | Single stop, read-only resume, checkpoint `8c55cd2160`, F0 |
+| Unknown key, malformed HOLD, contradiction, duplicate, open obligation or absent judgment | 1 each | 0 | No correction, F0 |
+| Changed summary or fresh veto during correction | 2 each | 0 | HOLD, F0 |
+| Prior approval, turn limit of one or permission drift | 1 each | 0 | Saved edit retained, F0 |
+| Unrelated Python fork, lost destination CAS acknowledgement | 3 | 1 | Actual project checks, reconciled `b432ec590a` |
+
+The final focused gate passed 27 methods. Two earlier selections passed
+15 and 9 with overlap, including stale references, missing evidence,
+same-tree ownership reassignment, older approvals, ordinary provider
+retry, equivalent representations and the unrelated fork. These were
+targeted checks. Full discovery was outside this gate. Reproduce the final gate from
+the source root with the isolated native fixture enabled.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+FORKSYNC_NATIVE_TEST="$HOME/bin/opencode" PYTHONPATH=src:. python3 -m unittest -v \
+  tests.directed.test_clarification \
+  tests.directed.test_result_grammar.ResultGrammar \
+  tests.directed.native_qualification.NativeQualification.test_clarification_permissions \
+  tests.directed.test_findings_loop.FindingsLoopTests.test_two_reviews_typo_then_short_refs_survive_lost_ack_and_final_recheck \
+  tests.directed.test_findings_loop.FindingsLoopTests.test_finding_refs_are_exact_unique_and_invocation_scoped \
+  tests.directed.test_recovery.RecoveryTests.test_session_create_and_runtime_launch_reconcile_exact_existing_instance \
+  tests.directed.test_series.SeriesTests.test_first_run_discovers_linear_fork_series_and_reuses_delivery \
+  tests.directed.test_series.SeriesTests.test_series_input_echo_preserves_assignments_and_original_report \
+  tests.directed.test_review_evidence.ReviewEvidenceTests.test_profile_omission_reopens_original_question_and_reuses_receipt \
+  tests.directed.test_decision_recovery.DecisionRecovery.test_existing_null_claim_cannot_supply_a_proposal_or_authorization \
+  tests.directed.test_decision_recovery.DecisionRecovery.test_provider_series_survives_crash_after_rejection
+```
+
 ## Real updates
 
 A real migration requires a separately approved target and scope. Use the

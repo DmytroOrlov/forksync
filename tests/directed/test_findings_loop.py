@@ -38,28 +38,34 @@ class FindingsLoopTests(unittest.TestCase):
                 ids[index] = ids[index][:16] + "bd" + ids[index][16:]
                 return implement(state, changes={"feature.txt": b"second repair\n"}, addressed=ids)
 
-            fixture.native.steps.extend([raise_findings, repair, raise_findings, typo])
-            code, held = fixture.command("run")
-            self.assertEqual(code, 3, held)
-            self.assertEqual(held["blocker"]["message"], "implementation cites unknown findings")
-            self.assertEqual(held["consumption"]["validation_runs"], 0)
-            self.assertEqual(fixture.destination(), fixture.f0)
-            self.assertEqual(fixture.repository.text("show", "HEAD:feature.txt"), "second repair")
-            prior = fixture.batch()["details"]
-            self.assertEqual(sum(f["status"] == "addressed" for f in prior["findings"].values()), 8)
-            self.assertEqual(len(prior["findings"]), 11)
-
             def correct(state):
-                self.assertEqual(state["current_checkpoint"], held["current_checkpoint"]["commit"])
+                self.assertEqual(fixture.repository.text("show", "HEAD:feature.txt"), "second repair")
+                prompt = fixture.native.calls[-1]["text"]
+                self.assertIn("findings_addressed: unknown references", prompt)
+                self.assertIn("Never guess", prompt)
+                for item in state["open_findings"]:
+                    self.assertIn(item["id"], prompt)
+                    self.assertIn(item["evidence"], prompt)
                 return implement(state, addressed=[item["ref"] for item in state["open_findings"]])
 
             def verify(state):
                 self.assertEqual(len(state["open_findings"]), 11)
                 return review(state, resolved_finding_ids=[item["ref"] for item in state["open_findings"]])
 
-            fixture.native.steps.extend([correct, verify, verify])
-            fixture.native.ack_loss = "admitted"
-            code, interrupted = fixture.command("resume")
+            def lose_correction_ack():
+                if len(fixture.native.calls) == 4:
+                    fixture.native.ack_loss = "admitted"
+
+            fixture.native.after_post = lose_correction_ack
+            fixture.native.steps.extend([raise_findings, repair, raise_findings, typo, correct, verify, verify])
+            code, interrupted = fixture.command("run")
+            prior = fixture.batch()["details"]
+            self.assertEqual(prior["turns"][-1]["rejection"]["classification"], "communication")
+            self.assertIsNone(prior["turns"][-1]["result"])
+            self.assertEqual(sum(f["status"] == "addressed" for f in prior["findings"].values()), 8)
+            self.assertEqual(len(prior["findings"]), 11)
+            self.assertEqual(interrupted["consumption"]["validation_runs"], 0)
+            self.assertEqual(fixture.destination(), fixture.f0)
             self.assertEqual(code, 3, interrupted)
             self.assertEqual(interrupted["pending_effect"]["kind"], "prompt")
             submitted = fixture.native.calls[-1]["id"]
@@ -75,7 +81,7 @@ class FindingsLoopTests(unittest.TestCase):
                                 for f in details["findings"].values()))
             for turn in details["turns"][4:]:
                 prompt = read_evidence(turn["prompt"]).decode()
-                self.assertIn("Choose status ready_for_acceptance" if turn["role"] == "implement"
+                self.assertIn("IMPLEMENT report clarification" if turn["role"] == "implement"
                               else "owner, evidence, required_outcome, decisive_verification and boolean blocking", prompt)
                 self.assertEqual(prompt.count("Current short IDs"), 1)
                 refs = turn["manifest"]["finding_refs"]
@@ -183,7 +189,7 @@ class FindingsLoopTests(unittest.TestCase):
             code, held = fixture.command("run")
             self.assertEqual(code, 3, held)
             self.assertEqual(held["blocker"]["code"], "DIRECTED_RESULT_INCOMPLETE")
-            self.assertEqual(held["blocker"]["message"], "implementation cites unknown findings")
+            self.assertIn('findings_addressed: unknown references ["self-reported repair"]', held["blocker"]["message"])
             self.assertIsNone(held["pending_effect"])
             self.assertEqual(held["consumption"]["validation_runs"], 0)
             self.assertEqual(fixture.destination(), fixture.f0)

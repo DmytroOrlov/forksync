@@ -45,8 +45,15 @@ def protected_paths(config, *, recipe_evolution=True):
             config["knowledge"]["contract"], "AGENTS.md", ".specify/memory/constitution.md"]
 
 
+def session_key(invocation):
+    # Same approved role and model, separate history and permission readback.
+    return "clarification" if (invocation.get("recovery") or {}).get("clarification") else invocation["role"]
+
+
 def permissions(runtime, role, protected):
     rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    if role == "clarification":
+        return rules
     rules.extend({"action": action, "resource": "**", "effect": "allow"}
                  for action in ("read", "grep", "glob", "skill", runtime.get("shell_action", "shell")))
     rules.extend({"action": "read", "resource": path, "effect": "deny"} for path in (".git", ".git/**"))
@@ -385,12 +392,12 @@ def interrupt_prompt(controller, effect, *, reconcile=False):
     launch = controller.store.latest_launch(controller.batch["batch_id"])["intent"]
     started = launch.get("reopen", launch)
     if (started.get("runtime") != record or started["binding"] != runtime_binding(controller.authority)
-            or session != controller.details["sessions"].get(role)
+            or session != controller.details["sessions"].get(session_key(intent["invocation"]))
             or session not in controller.details["session_history"]
             or binding != intent["invocation"]["manifest"]["binding"]
             or record["database"] != verify_profile(controller.config)["database"]):
         hold("DIRECTED_RUNTIME_IDENTITY_CHANGED", "stop target differs from the batch launch or role")
-    rules = permissions(controller.runtime, role, controller.protected_paths)
+    rules = permissions(controller.runtime, session_key(intent["invocation"]), controller.protected_paths)
 
     def authenticate():
         client = reattach(record, limits(controller.runtime))

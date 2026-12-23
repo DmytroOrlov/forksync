@@ -23,10 +23,10 @@ from .disk import describe_disk, observe_disk, require_disk
 from .gitsteps import (checked_tip, exact_workspace, git_authority, git_identity, git_matches, git_step,
                        ref, retirement_position)
 from .progress import Progress, recipe_notice, turn_label
-from .recovery import (MODEL_RETRY_DELAYS, MODEL_UNAVAILABLE, next_recovery, prior_rejection, rejection,
-                       rejection_history, resume_action)
+from .recovery import (CLARIFICATION_LIMIT, MODEL_RETRY_DELAYS, MODEL_UNAVAILABLE, REPORT_DEFECT,
+                       next_recovery, prior_rejection, rejection, rejection_history, resume_action)
 from .results import (build_invocation, check_locator, check_retry, focused_command_outcomes, new_observations,
-                      native_result, objections, publish_inputs, REVIEW_VERSIONS)
+                      clarified_sources, native_result, objections, publish_inputs, REVIEW_VERSIONS)
 from .series import verify_delivery
 from .state import DirectedStore, canonical, digest, hold, identity, read_evidence, unique_json
 from .validation import (applicable_references, check_validation_identity, execute_recipe, interrupted_validation_cleanup,
@@ -672,6 +672,8 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
                              for t in details["turns"]])
     if pending and pending["kind"] == "prompt":
         result["pending_effect"]["sent"] = pending["intent"]["sent"]
+        if recovery := pending["intent"]["invocation"].get("recovery"):
+            result["pending_effect"]["recovery"] = recovery
         result["pending_evidence"] = {key: value for key, value in pending["intent"].items()
                                       if key in {"initial_source", "initial_report", "terminal_observation",
                                                  "terminal_export", "conflicting_observation", "conflicting_export",
@@ -1012,6 +1014,8 @@ class Controller:
             if old != new:
                 self.details["amendments"].append(dict(role=role, old=old, new=new, at=time.time()))
                 self.details["sessions"].pop(role, None)
+                if role == "implement":
+                    self.details["sessions"].pop("clarification", None)
                 if role == "accept" and self.review_before_validation and self.batch["next_operation"] == "validation":
                     self.batch["next_operation"] = "accept"
         self.store.save(self.batch)
@@ -1148,7 +1152,7 @@ class Controller:
                 if not wait_for_stop:
                     self.check_stop()
 
-    def ensure_runtime(self, role, pending):
+    def ensure_runtime(self, role, pending, key):
         next_operation = self.batch["next_operation"]
         prior = self.details["runtime"]
         stopped = prior is not None and native.runtime_stopped(prior, self.details["session_history"])
@@ -1169,18 +1173,20 @@ class Controller:
             self.complete(pending, next_operation, record)
             pending = None
         client = self.connect()
-        if role in self.details["sessions"]:
+        if key in self.details["sessions"]:
+            if pending:
+                hold("DIRECTED_SESSION_ALIAS", "session creation overlaps an existing session")
             return
         self.check_stop()
         binding = self.binding(role)
         until = self.await_admission(creating_session=True)
-        rules = native.permissions(self.runtime, role, self.protected_paths)
+        rules = native.permissions(self.runtime, key, self.protected_paths)
         if pending is None:
             # A recovered launch may already have consumed the active budget.
             self.budget("turns")
             session_id = "ses_" + uuid4().hex
             pending = self.store.begin(self.batch, "session_create", dict(session_id=session_id, role=role,
-                                       binding=binding, permissions=rules, location=self.config["checkout"],
+                                       session_key=key, binding=binding, permissions=rules, location=self.config["checkout"],
                                        requested=False))
         intent = pending["intent"]
         session_id = intent["session_id"]
@@ -1207,7 +1213,7 @@ class Controller:
             session = native.create_directed_session(client, session_id, binding, self.repository.checkout, rules)
         if session_id in self.details["session_history"]:
             hold("DIRECTED_SESSION_ALIAS", "the role session duplicates a recorded session")
-        self.details["sessions"][role] = session_id
+        self.details["sessions"][key] = session_id
         self.details["session_history"].append(session_id)
         self.complete(pending, next_operation, session.as_dict())
         return until
@@ -1245,7 +1251,8 @@ class Controller:
                     or manifest["binding"] != self.binding(role) or manifest["authority_sha256"] != self.batch["authority_sha256"]
                     or manifest["checkpoint"] != self.details["current_checkpoint"]
                     or intent["anchor_commit"] != self.details["current_checkpoint"]["commit"]
-                    or prompt.session_id != self.details["sessions"][role] or prompt.session_id not in self.details["session_history"]
+                    or prompt.session_id != self.details["sessions"][native.session_key(invocation)]
+                    or prompt.session_id not in self.details["session_history"]
                     or prompt.attempt_id != invocation["turn_id"] or prompt.request_hash != digest(read_evidence(invocation["prompt"]))
                     or (ack.get("type"), ack.get("id"), ack.get("sessionID")) != ("user", prompt.prompt_message_id, prompt.session_id)
                     or not self.prompt_git_matches(intent)):
@@ -1436,7 +1443,7 @@ class Controller:
             boundary = self.boundary(turn)
             if current or closing:
                 native.verify_session(self.client, session, turn["manifest"]["binding"], self.repository.checkout,
-                                      native.permissions(self.runtime, turn["role"], self.protected_paths),
+                                      native.permissions(self.runtime, native.session_key(turn), self.protected_paths),
                                       deadline_seconds=self.read_seconds(until))
             messages = self.current_messages(turn, through=None if current or closing else boundary, until=until)
             settled = {}
@@ -1659,7 +1666,7 @@ class Controller:
                     return until if waited else None
                 session_id = intent["prompt"]["session_id"]
                 binding = intent["invocation"]["manifest"]["binding"]
-                rules = native.permissions(self.runtime, intent["invocation"]["role"], self.protected_paths)
+                rules = native.permissions(self.runtime, native.session_key(intent["invocation"]), self.protected_paths)
                 session = native.verify_session(self.client, session_id, binding, self.repository.checkout, rules,
                                                 deadline_seconds=self.read_seconds(until))
                 # Reused sessions were checked against their recorded boundaries
@@ -1695,9 +1702,14 @@ class Controller:
                     self.budget("validation_runs")
                 self.budget("turns")
                 self.check_disk()
-            next_recovery(self, role)
+            key = native.session_key(dict(role=role, recovery=next_recovery(self, role)))
             self.check_stop()
-            until = self.ensure_runtime(role, pending)
+            if (pending and pending["kind"] == "session_create"
+                    and pending["intent"].get("session_key", role) != key):
+                # New operator context superseded a pending clarification.
+                self.ensure_runtime(role, pending, pending["intent"].get("session_key", role))
+                return
+            until = self.ensure_runtime(role, pending, key)
             self.check_stop()
             self.budget("turns")
             until = self.await_admission(until=until)
@@ -1707,7 +1719,7 @@ class Controller:
             anchor = self.details["current_checkpoint"]
             base = exact_workspace(self.repository, self.details["work_branch"], anchor["commit"], anchor["tree"])
             invocation = build_invocation(self, role, uuid4().hex, self.binding(role))
-            session_id = self.details["sessions"][role]
+            session_id = self.details["sessions"][native.session_key(invocation)]
             prompt = prepare_prompt_intent(session_id=session_id, attempt_id=invocation["turn_id"],
                                            request_hash=invocation["prompt"]["sha256"])
             remaining = self.budget("turns")
@@ -1733,7 +1745,9 @@ class Controller:
             hold("DIRECTED_PROMPT_ROLE_CHANGED", "the pending prompt belongs to a different role")
         prompt = prepare_prompt_intent(**intent["prompt"])
         binding = invocation["manifest"]["binding"]
-        if (prompt.session_id != self.details["sessions"].get(role) or prompt.attempt_id != invocation["turn_id"]
+        if (prompt.session_id != self.details["sessions"].get(native.session_key(invocation))
+                or prompt.attempt_id != invocation["turn_id"]
+                or invocation.get("recovery") != invocation["manifest"].get("recovery")
                 or prompt.request_hash != digest(read_evidence(invocation["prompt"]))
                 or binding != self.binding(role) or identity(invocation["manifest"]) != invocation["manifest_sha256"]
                 or invocation["manifest"]["authority_sha256"] != self.batch["authority_sha256"]):
@@ -1752,8 +1766,9 @@ class Controller:
                 self.store.complete(self.batch, pending, {"sent": False}, abandoned=True)
                 hold("DIRECTED_PROMPT_NOT_DISPATCHED", "prompt was stopped before dispatch")
             if recovery := invocation.get("recovery"):
-                self.progress(f"{recovery['action']} | {role.upper()} | prior {recovery['code']} | "
-                              "ordinary shell access, model usage and possible edits or validation", permanent=True)
+                access = ("tools denied" if recovery.get("clarification") else
+                          "ordinary shell access, model usage and possible edits or validation")
+                self.progress.milestone(f"{recovery['action']} | {role.upper()} | prior {recovery['code']} | {access}")
             publish_inputs(self.repository, self.details["visible"], invocation["visible"])
             self.details["visible"] = invocation["visible"]
             self.store.save(self.batch)
@@ -1789,7 +1804,7 @@ class Controller:
             state = "acknowledged" if intent.get("acknowledgement") else "possibly sent"
             self.progress.milestone(f"{turn_label(invocation)} | checking {state} request without resending")
             from ..runtime.session import Quiescence
-            rules = native.permissions(self.runtime, role, self.protected_paths)
+            rules = native.permissions(self.runtime, native.session_key(invocation), self.protected_paths)
             session = native.verify_session(client, prompt.session_id, binding, self.repository.checkout, rules)
             value = intent.get("admission")
             try:
@@ -2081,12 +2096,16 @@ class Controller:
     def recent_evidence(self):
         """Look back through contiguous IMPLEMENT slices on this candidate and receipt only."""
         turns = self.details["turns"]
+        clarified = clarified_sources(turns)
         for index in reversed(range(len(turns))):
             turn = turns[index]
             if (turn["role"] != "implement" or turn["manifest"]["checkpoint"] != self.details["final_candidate"]
                     or turn["manifest"]["validation"] != self.details["validation_ref"]):
                 break
-            if turn["status"] == "succeeded" and turn.get("focused_commands"):
+            if not turn.get("focused_commands"):
+                continue
+            if turn["status"] == "succeeded" or (turn["turn_id"] in clarified
+                    and new_observations(turn, turns[:index], checkout=self.config["checkout"])):
                 yield turn, turns[:index]
 
     def active_inherited_red_review(self):
@@ -2237,6 +2256,10 @@ class Controller:
                       started_at=intent["started_at"], finished_at=time.time(),
                       active_seconds=max(0.0, time.time() - intent["started_at"]))
         self.details["turns"].append(record)
+        clarifying = (record.get("recovery") or {}).get("clarification")
+        if clarifying:
+            # Never reuse a restricted history for engineering or a different report.
+            self.details["sessions"].pop("clarification")
         self.details[f"previous_{'implementation' if role == 'implement' else 'review'}"] = report["path"]
         next_operation = role
         preserve_delta = False
@@ -2249,7 +2272,10 @@ class Controller:
                 hold("DIRECTED_GIT_CHANGED", "the native turn changed repository refs or local configuration")
             if any(event.status not in {"completed", "error"} for event in observation.tool_events):
                 hold("DIRECTED_WRITER_UNRECONCILED", "the terminal native turn contains unresolved tool work")
-            if role == "accept":
+            if clarifying:
+                if observation.tool_events or workspace.snapshot() != intent["before"]:
+                    hold("DIRECTED_CLARIFICATION_UNSAFE", "tool activity or workspace change during clarification")
+            elif role == "accept":
                 if workspace.snapshot() != intent["before"]:
                     hold("DIRECTED_REVIEW_EDITED", "ACCEPT did not preserve the exact candidate workspace",
                          "preserve unexpected work and reconcile the checkout before resuming")
@@ -2323,7 +2349,13 @@ class Controller:
             record["status"] = "incomplete"
             reason = record["rejection"] = rejection(record, blocker, delta=preserve_delta)
             reason["next_action"] = resume_action(self.batch, role, reason)
-            self.details["deferred_hold"] = dict(blocker, next_action=reason["next_action"])
+            if reason["eligibility"] == "clarify":
+                reason["charged_turns"] = self.details["consumption"]["turns"]
+            else:
+                if clarifying and reason["code"] in (REPORT_DEFECT, MODEL_UNAVAILABLE):
+                    blocker = dict(blocker, code=CLARIFICATION_LIMIT,
+                                   message="Report clarification exhausted. " + reason["message"])
+                self.details["deferred_hold"] = dict(blocker, next_action=reason["next_action"])
         if self.context_pending():
             self.details["final_review"] = None
             next_operation = "implement"
@@ -2332,8 +2364,9 @@ class Controller:
             next_operation = "checkpoint"
         self.complete(effect, next_operation, {"turn_id": turn_id, "observation": observed, "report": report,
                                                "export": native_export})
-        if decision and decision["representation"] != "fenced":
-            self.progress(f"{role.upper()} normalized {decision['representation']} JSON | {turn_id}", permanent=True)
+        if decision and (decision["representation"] != "fenced" or decision.get("ignored_input_echo")):
+            form = decision.get("ignored_input_echo") or decision["representation"] + " JSON"
+            self.progress.milestone(f"{role.upper()} normalized {form} | {turn_id}")
 
     def unchanged_findings(self, blocking_ids):
         """Keep verified repairs open for final closure without asking for the same edit twice."""

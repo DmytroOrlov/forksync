@@ -24,6 +24,7 @@ from .config import DirectedConfig, _load, tracked_text
 from .disk import describe_disk, require_disk
 from .gitsteps import checked_tip, git_identity, git_matches
 from .progress import recipe_notice
+from .recovery import MAX_CLARIFICATIONS
 from .settings import local_settings, propose_opencode
 from .state import canonical, digest, hold, identity, protected_bytes, read_evidence, unique_json, write_once
 from .validation import extract_archive, group_gone, read_emitted_archive
@@ -230,6 +231,7 @@ def confirm_plan(plan, *, approve, interrupted):
         f"  Local destination: {plan['destination_branch']}",
         f"  Roles: implement={plan['roles']['implement']} accept={plan['roles']['accept']}",
         f"  Limits: {plan['limits']}",
+        f"  Eligible IMPLEMENT report errors can use up to {MAX_CLARIFICATIONS} charged turns with tools denied.",
         f"  Runtime executable: {plan['runtime']['executable']}",
         f"  Runtime profile: {plan['runtime']['profile']}",
         f"  Configuration files: {plan['runtime']['config_dir']} {plan['runtime']['config_files']} "

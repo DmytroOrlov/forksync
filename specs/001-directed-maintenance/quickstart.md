@@ -356,8 +356,19 @@ and follow [stop and check release](#stop-and-check-release).
 
 #### Prompt and decision issues
 
+A local normalization costs no model turn. For new approvals, a correctable
+IMPLEMENT report can trigger **automatic report clarification** after the
+checkpoint. No action is needed while it runs. ForkSync sends the rejected
+claim and field guidance to the same model binding in a session with all
+tools denied. At most two turns are charged within the existing limits.
+A corrected claim still needs independent review. **Ordinary reassessment**
+is separate and has the usual role permissions. Check `rejections` and
+`pending_effect.recovery` before deciding whether to resume.
+
 | Observation | Next step |
 |---|---|
+| `DIRECTED_CLARIFICATION_EXHAUSTED` | The report allowance is spent. Inspect the preserved reports. Supply material new engineering context if justified or retire without acceptance. Restart and model changes grant no more attempts. |
+| `DIRECTED_CLARIFICATION_UNSAFE` or unexpected permission readback | Preserve the checkout and reconcile session permissions, tools and work before any new dispatch. |
 | `DIRECTED_WRITER_ACTIVE` with a pending prompt | Keep the checkout exclusive. Check [current ownership and release](#stop-and-check-release). A counted turn or a pending prompt alone cannot tell you whether OpenCode received it. Preserve the journal and private logs. [The December 22 case](../../docs/writer-admission-2026-12-22.md) stopped before sending. A later empty inventory cannot establish that fact for a different batch. |
 | Pending prompt or recorded stop | Preserve the original session and Git identity. [Reconcile that effect](#stop-and-check-release) before launching more work. Never resend the prompt manually. |
 | `DIRECTED_RESULT_INCOMPLETE`, no pending effect and work stopped | Check the rejection and report. Check that the clean work branch is at `current_checkpoint.commit` and the destination matches `destination_expected`. Ordinary resume authorizes one new judgment on the retained work. IMPLEMENT is writable. |
@@ -406,7 +417,7 @@ recorded release at each intervention. Check current activity too.
 
 New turns accept [three JSON forms](contracts/operation-results.md#representation-and-origin).
 One terminal object after a blank line needs no human action. A missing
-or ambiguous result after completed work is different. Both native profiles
+or ambiguous result after completed work is different. Both ordinary role sessions
 can run shell commands. Ordinary resume can spend model resources, change
 the checkout through engineering, run validation and advance the local
 destination. The single reassessment allowance survives a restart. The
@@ -422,7 +433,8 @@ attributed historical ACCEPT cannot authorize a new effect. Sufficient
 existing validation can still be reused. Leave the preserved `b-4ca084b1`
 specimen untouched.
 
-An empty terminal `provider.no-route` requires no assistant.
+During clarification, an empty provider failure uses the same two-turn allowance.
+For ordinary calls, an empty terminal `provider.no-route` requires no assistant.
 `provider.transport` permits at most one empty failed assistant. With
 no visible text, tools, interruption, unresolved writer or change to
 the checkout or Git state, the controller can retry immediately and after
@@ -431,9 +443,10 @@ the checkout or Git state, the controller can retry immediately and after
 with an authorized available `--replace-model 'role=provider/model#variant'`
 if appropriate. An ordinary unchanged resume cannot reset this series.
 
-For `implementation cites unknown findings`, the controller retains the
+For an unknown finding reference, the controller retains the
 original report and rejects the claim. IDs must match the [dispatched set](contracts/operation-results.md#finding-identities)
-exactly. Leave the report, journal and finding statuses intact. See the
+exactly. A single mistyped full or short ID can trigger a request for a fresh
+list. A bare local ID stays unresolved. Leave the report, journal and finding statuses intact. See the
 [observed recovery boundary](research.md#ac31884-finding-id-hold-2026-12-19).
 
 ### Releasing an unaccepted batch (only with explicit authorization)

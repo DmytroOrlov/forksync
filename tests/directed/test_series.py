@@ -366,7 +366,7 @@ class SeriesTests(unittest.TestCase):
     def test_first_run_discovers_linear_fork_series_and_reuses_delivery(self):
         with DirectedFixture(conflict=False) as f:
             refs = [f.f0]
-            for path in ("second.txt", "third.txt"):
+            for path in ("second.txt", "third.txt", "fourth.txt", "fifth.txt"):
                 f.repository.write(path, (path + "\n").encode())
                 refs.append(f.repository.commit("Add " + path))
             f.retain_settings()
@@ -389,6 +389,7 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual(code, 0, result)
             self.assertEqual(f.batch()["authority"]["config"]["reference_series"], delivered)
             self.assert_delivery(f, f.target, delivered, result["accepted_fork"])
+            self.assertEqual((len(f.native.calls), result["consumption"]["validation_runs"]), (6, 1))
 
     def test_first_run_discovers_one_reference_or_explicit_single(self):
         for options in ([], ["--series", "single"]):

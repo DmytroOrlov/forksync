@@ -168,6 +168,12 @@ For `run --target`, hold the repository lock from admission through execution. B
    observe the actual current turn via bounded requests; no whole-turn expiry unless explicitly configured. Preserve exact optional deadlines across restart. Terminal idle can precede a shell job/process exit. Keep observing positively identified activity under that same deadline, not a new whole-turn limit derived from quiescence_seconds. Bound each fresh inventory and keep unknown evidence and release fail-closed; do not export or checkpoint until the full writer gate passes.
    Checkpoint all completed attributable unprotected changes, including
    incomplete operation results; never attribute arbitrary dirty paths.
+   For an eligible rejection, use the same IMPLEMENT operation and prompt
+   journal with a separate deny-all session. Keep the origin, field diagnosis
+   and remaining allowance in the existing rejection and recovery records.
+   The [report contract](contracts/operation-results.md#automatic-report-clarification)
+   limits what a fresh decision can change. Ordinary engineering resumes only
+   on its own authority.
    Whole-update readiness goes to shaping; justified continuation (including new attributable evidence) stays in IMPLEMENT without full validation; HOLD
    preserves the checkpoint. Skip the first IMPLEMENT only for an explicitly
    requested clean draft, never after FINDINGS.

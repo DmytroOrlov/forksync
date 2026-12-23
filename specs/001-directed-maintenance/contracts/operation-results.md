@@ -2,6 +2,10 @@
 
 ## Dispatch text (exact composition)
 
+Ordinary engineering and review use the following composition.
+[Restricted clarification](#automatic-report-clarification) has its own
+report-only prompt and the same IMPLEMENT result schema.
+
 The [invocation builder](../../../src/forksync/directed/results.py) combines
 the frozen [instruction body](config.md#schema) with the following footer.
 The diagram shows the two possible identity lines. Each dispatch uses one.
@@ -195,10 +199,48 @@ A fresh turn assigns new references.
   verifying them. A new finding's `id` and the corresponding evidence-only
   entry in `missing_evidence` use that review's local ID.
 - With ACCEPT v6–v8, `open_findings` also shows the original candidate and latest addressing turn. Put trigger and consequence in `evidence`. Set optional boolean `runtime` true when an observation is required. If the source is now sound but the witness is missing, return FINDINGS with the existing short ref or full ID in `missing_evidence`, without creating a duplicate. The controller expands the reference and keeps the question open. New local IDs should be distinct from open references.
-- Unknown, stale and duplicate references reject the result with
-  `DIRECTED_RESULT_INCOMPLETE`, including a short and full ID for one item.
+- Unknown, stale and duplicate references reject the result, including a
+  short and full ID for one item. Only the narrow transcription case below
+  can request a fresh list automatically.
   The controller never infers an ID from its suffix or repairs a typo. See
   [the observed two-review case](../research.md#ac31884-finding-id-hold-2026-12-19).
+
+## Automatic report clarification
+
+1. Verify the native source, terminal boundaries, ordered permissions,
+   attribution and workspace as usual. Apply the existing JSON grammar and
+   exact input-echo rule first. Never search for another answer after a
+   parsing failure. Preserve every rejection with its own native evidence.
+2. On new approvals with independent readiness, consider only one decoded
+   IMPLEMENT object with explicit `ready_for_acceptance`, a nonblank summary,
+   no substantive blockers or remaining obligations, and no unexpected keys.
+   A missing schema tag, missing or wrongly typed empty list, or malformed
+   `knowledge_proposals` can qualify. A conflicting schema, unknown proposal
+   key, missing judgment, proposed runtime controls, non-object ownership map,
+   duplicate, split or competing decision, HOLD or evidence gap cannot.
+   A review verdict always requires independent ACCEPT with the actual
+   evidence. No review permission can be produced by a format turn.
+3. Require complete blocking claims or one mistyped full or short reference
+   in place of one blocking ID. A bare local ID, duplicate alias or omitted
+   claim fails. Send the original decision, original reference map, current
+   IDs and finding text, checkpoint, receipt ID if any, required shape and
+   field diagnostics as data in the prompt. Require the model to reissue
+   the full list explicitly or HOLD. Never select an ID from its suffix.
+   If the complete prompt exceeds the approved bound, stop before submission.
+4. Use the approved IMPLEMENT binding in a separate session with exactly
+   `[{"action":"*","resource":"*","effect":"deny"}]`. Check readback at
+   creation, admission, reconciliation, interruption and finality. Reject
+   tool events even on a native success. Require the exact prior workspace
+   and Git identity. A permission or writer failure stops the operation.
+5. Parse the fresh response from its own terminal part under ordinary rules.
+   Preserve the original summary, owners and optional finding claims. No
+   new runtime controls, changed decision or continuation. A new HOLD
+   remains a veto. Only the new valid report can propose knowledge or mark
+   findings addressed. Actual command evidence remains with its original
+   producer. Recheck unchanged premises, novelty when required, command
+   identity and outputs before use. Independent review alone closes findings.
+   A changed candidate requires fresh qualification, including history-only
+   changes. An unchanged one can reuse a verified full receipt.
 
 ## IMPLEMENT result (`forksync-implement-result/1`)
 ```json
@@ -209,7 +251,7 @@ A fresh turn assigns new references.
 Controller checks: schema exact, status enum, non-empty summary;
 `hold` requires reasons; `findings_addressed` entries must reference open
 findings. A `succeeded` native turn with no valid envelope, or `ready_for_acceptance`
-with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete* (HOLD), never acceptance. A repair claim is not closure; retain the finding until independent verification.
+with unaddressed open blocking findings or remaining mandatory obligations, is *incomplete*. HOLD unless eligible for the restricted clarification above. A repair claim is not closure; retain the finding until independent verification.
 Use `continue` for a useful partial slice with no blocker. List concrete
 `remaining_obligations`. Keep checkpoints and new observations available to
 the next IMPLEMENT turn. A continuation schedules neither ACCEPT nor the

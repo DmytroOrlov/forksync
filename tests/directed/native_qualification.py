@@ -183,6 +183,66 @@ class NativeQualification(unittest.TestCase):
                 self.assertIsNone(turns[2]["result"])
                 self.assertEqual(list(turns[3]["decision"]["command_indices"].values()), [[0]])
 
+    def test_clarification_permissions(self):
+        """The real server must refuse even unsolicited calls absent from its schema."""
+        for hostile in (False, True):
+            with self.subTest(hostile=hostile), DirectedFixture(conflict=False, real_native=True) as f:
+                requests = []
+                calls = (
+                    ToolCall("fg", "shell", dict(command="touch fired-fg", description="Probe")),
+                    ToolCall("bg", "shell", dict(command="touch fired-bg", description="Probe", background=True)),
+                    ToolCall("write", "write", dict(path="fired-write", content="probe")),
+                    ToolCall("edit", "edit", dict(path="feature.txt", oldString="fork", newString="edited")),
+                    ToolCall("worker", "subagent", dict(prompt="Touch fired-child", agent="build")),
+                    ToolCall("code", "execute", dict(code="return await tools.shell({command:'touch fired-code'})")),
+                )
+
+                def respond(request):
+                    state = json.loads((f.repository.path / LOCATOR).read_text())
+                    if state["role"] == "accept":
+                        return ProviderReply(fenced(readiness(state) if state["review_purpose"] == "readiness"
+                                                    else review(state)))
+                    value = implement(state)[0]
+                    if "IMPLEMENT report clarification" not in json.dumps(request):
+                        return ProviderReply(fenced(dict(value, knowledge_proposals={"keepers": ["note"]})))
+                    requests.append(request)
+                    if hostile and len(requests) == 1:
+                        return ProviderReply(tool_calls=calls)
+                    return ProviderReply(canonical(dict(value, knowledge_proposals={"keepers": "note"})))
+
+                with isolated(f, respond, supervised=True) as (_, api):
+                    f.write_config()
+                    self.assertEqual(f.command("init")[0], 1)
+                    code, result = f.command("run")
+                    self.assertEqual(code, 3 if hostile else 0, result.get("blocker"))
+                    details = f.batch()["details"]
+                    original, correction = details["turns"][:2]
+                    self.assertNotEqual(original["session_id"], correction["session_id"])
+                    self.assertEqual(len(requests), 2 if hostile else 1)
+                    ordinary = {t["function"]["name"] for t in api.requests[0]["tools"]}
+                    self.assertTrue({"shell", "write", "edit"} <= ordinary)
+                    self.assertTrue(all(not r.get("tools") for r in requests))
+                    exported = json.loads(read_evidence(correction["export"]))
+                    tools = [part for row in exported["messages"] if row["type"] == "assistant"
+                             for part in row["content"] if part["type"] == "tool"]
+                    self.assertEqual({p["id"] for p in tools}, {c.id for c in calls} if hostile else set())
+                    for part in tools:
+                        self.assertIs(part["executed"], False)
+                        self.assertEqual(part["state"]["status"], "error")
+                        self.assertIn("No tool named", part["state"]["error"]["message"])
+                    self.assertFalse(list(f.repository.path.glob("fired-*")))
+                    self.assertEqual((f.repository.path / "feature.txt").read_text(), "fork\n")
+                    self.assertEqual(len(details["checkpoints"]), 1)
+                    self.assertEqual(result["consumption"]["validation_runs"], 0 if hostile else 1)
+                    self.assertEqual(f.destination(), f.f0 if hostile else result["last_validation"]["candidate_commit"])
+                    self.assertEqual((len(api.requests), len(details["turns"])), (3, 2) if hostile else (4, 4))
+                    if hostile:
+                        self.assertEqual(result["blocker"]["code"], "DIRECTED_CLARIFICATION_UNSAFE")
+                        self.assertEqual(result["blocker"]["release"]["work"], "stopped")
+                    print("hostile", hostile, "requests", len(api.requests), "turns", len(details["turns"]),
+                          "checkpoints", len(details["checkpoints"]), "validation", result["consumption"]["validation_runs"],
+                          "F0", f.f0, "destination", f.destination(), flush=True)
+
     def test_boundary(self):
         value = implement({"open_findings": []})[0]
         with (DirectedFixture(conflict=False, real_native=True) as f,

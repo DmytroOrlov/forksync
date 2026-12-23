@@ -39,6 +39,8 @@ def recipe_notice(path, size):
 
 
 def turn_label(invocation):
+    if attempt := (invocation.get("recovery") or {}).get("clarification"):
+        return f"IMPLEMENT report clarification {attempt}"
     findings = invocation["manifest"].get("findings")
     if invocation["role"] == "implement":
         return "IMPLEMENT repair" if findings else "IMPLEMENT"
@@ -51,6 +53,8 @@ def turn_outcome(turn):
     label = turn_label(turn)
     if turn["status"] != "succeeded":
         rejection = turn["rejection"]
+        if rejection["eligibility"] == "clarify":
+            return f"{label} | automatic clarification needed | {rejection['message']}"
         outcome = "reported HOLD" if rejection["classification"] == "veto" else "incomplete"
         return f"{label} {outcome} | {rejection['code']}"
     result = turn["result"]

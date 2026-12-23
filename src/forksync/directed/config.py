@@ -57,8 +57,15 @@ def instruction_versions(role):
 
 def shape(value, required, optional=""):
     keys = set(required.split())
-    if not isinstance(value, dict) or not keys <= value.keys() or value.keys() - keys - set(optional.split()):
-        raise ValueError(f"expected fields {required!r}, optional {optional!r}")
+    if not isinstance(value, dict):
+        raise ValueError(f"expected a JSON object, got {type(value).__name__}")
+    issues = []
+    for label, names in (("missing", keys - value.keys()),
+                         ("unexpected", value.keys() - keys - set(optional.split()))):
+        if names:
+            issues.append(f"{label} fields " + canonical(sorted(names)[:8])[:240])
+    if issues:
+        raise ValueError(", ".join(issues))
     return value
 
 
@@ -80,9 +87,17 @@ def positive(value, *, integer=False):
 def strings(value):
     if not isinstance(value, list):
         raise ValueError("expected a list of strings")
-    names = [string(item) for item in value]
-    if len(names) != len(set(names)):
-        raise ValueError("expected unique names")
+    names = []
+    seen = set()
+    for index, item in enumerate(value):
+        try:
+            name = string(item)
+        except ValueError as exc:
+            raise ValueError(f"item [{index}] {exc}") from exc
+        if name in seen:
+            raise ValueError(f"duplicate entry [{index}] {canonical(name)[:120]}")
+        seen.add(name)
+        names.append(name)
     return names
 
 
@@ -456,7 +471,8 @@ def freeze(config, repository, path, *, store=None):
     # not by the permission flag alone. The final gate still requires an
     # applicable complete red reference and the exact independent assessment.
     authority = dict(config=values, documents=documents, sources=files_to_freeze, instructions=instructions,
-                     review_before_validation=True, recipe_evolution=True, recipe=recipe, recipe_metadata_sha256=identity(recipe),
+                     report_clarification=True, review_before_validation=True, recipe_evolution=True,
+                     recipe=recipe, recipe_metadata_sha256=identity(recipe),
                      runtime_files=runtime_files, references=references)
     if values.get("reference_series"):
         authority["series_projection"] = True

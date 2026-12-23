@@ -385,6 +385,20 @@ on session reuse. A response for another dispatch stays in
 `unmatched_exports` while the original request remains pending. A
 contradiction inside the same execution cannot be replaced by a later read.
 
+A new `DIRECTED_REPORT_DEFECT` can record `eligibility=clarify` and
+`charged_turns` at rejection. Persist that outcome before the checkpoint,
+then finish the checkpoint before admitting a correction. The session
+creation intent records its permission slot. Keep the session ID in
+`session_history` for finality even after releasing its slot. The prompt
+manifest binds `recovery.clarification` (1 or 2), the originating turn
+in `correction`, the immediately prior observation and a `report_anchor`
+digest for immutable claims. Count reservations since rejection against
+the two slots, including abandoned unsent prompts. A pending prompt keeps
+its own number. Neither resume nor model substitution refreshes the count.
+An empty provider failure inside clarification uses the remaining slot.
+A completed correction can reference original command facts by turn ID.
+The original status stays incomplete and its result stays null.
+
 Each `directed-recovery/1` dispatch links the previous effect, turn,
 observation digest, reason and material premise to the new attempt.
 Empty provider retries carry their prior count. Ordinary reassessment

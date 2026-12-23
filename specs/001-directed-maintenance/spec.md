@@ -29,6 +29,16 @@ Splitting an earlier claim across text parts of the same terminal assistant
 must never hide it from the competition check. Positive authority still
 requires one complete eligible part.
 
+For new approvals, distinguish equivalent spelling, report defects, missing
+engineering and unsafe claims. Normalize proven equivalents locally. After
+saving attributable edits, request a [restricted corrected report](contracts/operation-results.md#automatic-report-clarification)
+only for an explicit IMPLEMENT readiness claim with a correctable defect.
+Allow at most two charged attempts including empty failures and abandoned
+reservations. No ordinary writable fallback. Require a fresh complete
+decision, unchanged engineering claims and all ordinary independent gates.
+Retain historical decisions under the rules frozen for their dispatches.
+See [qualification results](testing.md#bounded-report-clarification).
+
 Allow another read after a transport failure, an unrelated response or a
 consistent fragment missing the current dispatch. Check the visible portion
 of each earlier decision even if pagination omitted its prompt. Preserve
