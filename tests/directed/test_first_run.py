@@ -1650,7 +1650,18 @@ sys.stdin.buffer.read()
                         cwd=clone, terminal=True, stdin_text=f"{f.executable}\nfixture/editor#max\ny\n", with_checkout=False)
                 self.assertEqual(code, 0, second)
                 self.assertEqual(second["accepted_upstream"], f.target)
-                self.assertEqual(f.repository.rev_parse(second["accepted_fork"] + "^"), f.target)
+                # Fresh product baseline includes both fork-only commits by default.
+                self.assertEqual(f.batch()["authority"]["config"]["reference_series"],
+                                 [first["accepted_fork"], product])
+                series = second["final_candidate"]["series"]
+                self.assertEqual(len(series), 2)
+                self.assertEqual(f.repository.rev_parse(series[0] + "^"), f.target)
+                self.assertEqual(f.repository.rev_parse(series[1] + "^"), series[0])
+                self.assertEqual(second["accepted_fork"], series[1])
+                for reference, delivered in zip([first["accepted_fork"], product], series, strict=True):
+                    original_raw = f.repository.git("cat-file", "commit", reference).stdout
+                    delivered_raw = f.repository.git("cat-file", "commit", delivered).stdout
+                    self.assertEqual(original_raw.split(b"\n\n", 1)[1], delivered_raw.split(b"\n\n", 1)[1])
                 self.assertEqual(second["f0_qualification"]["commit"], product)
                 self.assertEqual(second["f0_qualification"]["status"], "unmeasured")
                 self.assertEqual(second["consumption"]["validation_runs"], 1)

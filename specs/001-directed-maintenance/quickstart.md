@@ -111,47 +111,56 @@ receipts in the journal.
 
 ### Select the delivery history
 
-On a first update the default is one net commit. To select a series, add
-`--series` with the full local reference IDs separated by commas in the
-desired order. Each must have one parent. A single ID preserves that
-commit’s message and author. Use the top-level `reference_series` array
-with [explicit configuration](contracts/config.md#schema).
+On a first target update, ForkSync selects every commit in the linear fork-only
+interval U0..F0 automatically. Verify the ordered IDs in the approval plan.
+No manual series list or commit count is needed. If the history contains merges,
+select the intended single-parent reference commits explicitly or opt into one
+net commit with `--series single`. Neither merging nor an empty responsibility
+silently removes a selected slot. To choose a different series, add `--series`
+with the full local reference IDs separated by commas in delivery order. A single
+ID preserves that commit’s message and author. Use the top-level `reference_series`
+array with [explicit configuration](contracts/config.md#schema); omission in an
+explicit config still selects one net commit.
 
 For the next controlled OpenCode trial use a fresh, exclusive, prepared
 clone with this ForkSync build in a separate environment. Verify that the
 active fork tip, base and wanted endpoint still match the approved trial.
-These commands assume the [December series](../../docs/directed-roadmap.md#current-opencode-series)
-and proposed endpoint. A release tag can refer to a different commit.
+For the [December series](../../docs/directed-roadmap.md#current-opencode-series)
+trial against the proposed endpoint, start at the operator-approved clean
+`dev` tip in a fresh clone. Fetch it before checking the following pins.
+A release tag can refer to a different commit.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
-f0=6bf8b54212e22a5f171e639f1db08a9dec768323
-u0=9b31adad77abef9b98e00ac0453dd05cc91c4e41
+f0=$(git rev-parse --verify HEAD) &&
+test "$(git rev-parse --verify origin/dev)" = "$f0" &&
+u0=9b31adad77abef9b98e00ac0453dd05cc91c4e41 &&
 target=$(git rev-parse --verify 'e143468798^{commit}') &&
-test "$(git rev-parse HEAD)" = "$f0" &&
+test -z "$(git status --porcelain)" &&
 test "$(git rev-parse HEAD~5)" = "$u0" &&
 test "$(git merge-base --all HEAD "$target")" = "$u0" &&
 git log --reverse --format=fuller "$u0..$f0" &&
-series=$(git rev-list --reverse "$u0..$f0" | paste -sd, -) &&
 test "$(git rev-list --count "$u0..$f0")" = 5 &&
-forksync directed run --target "$target" --upstream "$u0" \
-  --destination forksync/series-trial --series "$series"
+forksync directed run --target "$target" --destination forksync/series-trial
 ```
 
 Check the five IDs in order, endpoint, destination, selected executable,
 model, behavioral scope and validation terms before approving. Include
 observer work with the appropriate responsibilities. Keep the final revert
-limited to its original purpose. The five-object selection is specific to
-this fork. Do not select operational checkpoints or use a prior PASS as
-proof of behavior.
+limited to its original purpose. The five responsibilities are specific to
+this fork; the automatic selection works with any linear series length. Do not select operational checkpoints
+or use a prior PASS as proof of behavior.
 
 ForkSync first migrates the net fork delta. It then uses Git path ownership
 and exact mixed-file transitions, requesting [IMPLEMENT decisions](contracts/operation-results.md#functional-series)
 for gaps. Repeated unresolved ownership or an empty slot can hold the
 update. Inspect `series_issue` and the retained reports. Resume under the
 original approval. Keep the work branch and controller refs intact.
-Independent ACCEPT reviews the reconstructed commits. Any change to the
-delivered history requires fresh qualification, even on an identical tree.
+Independent ACCEPT reviews each reconstructed commit against its reference
+and the project contract before full validation. An identical final tree
+does not establish correct ownership. Known wrong assignments must block
+readiness. Any change to the delivered history requires fresh qualification,
+even on an identical tree.
 
 ### When to expect the full run
 

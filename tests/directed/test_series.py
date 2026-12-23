@@ -178,6 +178,69 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual(code, 0, result)
             self.assert_delivery(f, f.endpoint, [f.f0], result["accepted_fork"])
 
+    def test_first_run_discovers_linear_fork_series_and_reuses_delivery(self):
+        with DirectedFixture(conflict=False) as f:
+            refs = [f.f0]
+            for path in ("second.txt", "third.txt"):
+                f.repository.write(path, (path + "\n").encode())
+                refs.append(f.repository.commit("Add " + path))
+            f.retain_settings()
+            f.native.steps.extend([implement, readiness, review])
+            code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination", "--yes")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(f.batch()["authority"]["config"]["reference_series"], refs)
+            delivered = self.assert_delivery(f, f.endpoint, refs, result["accepted_fork"])
+            self.assertEqual(f.repository.rev_parse("main"), refs[-1])
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertEqual(len(f.native.calls), 3)
+            implementation, ready, final = f.batch()["details"]["turns"]
+            for turn in (implementation, ready, final):
+                self.assertIn("frozen project contract's delivery-history policy", Path(turn["prompt"]["path"]).read_text())
+            self.assertIn("NOT hunk order", Path(implementation["prompt"]["path"]).read_text())
+            self.assertIn("blocking findings at readiness even if the final tree is correct",
+                          Path(ready["prompt"]["path"]).read_text())
+            f.native.steps.extend([implement, readiness, review])
+            code, result = command(f, "run", "--target", f.target, "--yes")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(f.batch()["authority"]["config"]["reference_series"], delivered)
+            self.assert_delivery(f, f.target, delivered, result["accepted_fork"])
+
+    def test_first_run_discovers_one_reference_or_explicit_single(self):
+        for options in ([], ["--series", "single"]):
+            with self.subTest(options=options), DirectedFixture(conflict=False) as f:
+                f.retain_settings()
+                f.native.steps.extend([implement, readiness, review])
+                code, result = command(f, "run", "--target", f.endpoint, "--destination", "destination", "--yes", *options)
+                self.assertEqual(code, 0, result)
+                if options:
+                    self.assertNotIn("series", result["final_candidate"])
+                    self.assertNotIn("reference_series", f.batch()["authority"]["config"])
+                else:
+                    self.assert_delivery(f, f.endpoint, [f.f0], result["accepted_fork"])
+
+    def test_first_run_nonlinear_history_requires_explicit_choice(self):
+        with DirectedFixture(conflict=False) as f:
+            repo = f.repository
+            repo.git("checkout", "-b", "side", f.u0)
+            repo.write("side.txt", b"side\n")
+            side = repo.commit("Side responsibility")
+            repo.git("checkout", "main")
+            repo.git("merge", "--no-ff", "-m", "Merge side", side)
+            fork = repo.rev_parse("HEAD")
+            f.retain_settings()
+            args = ["--target", f.endpoint, "--destination", "destination", "--yes"]
+            code, result = command(f, "run", *args)
+            self.assertEqual(code, 3, result)
+            self.assertIn("DIRECTED_SERIES_INVALID", str(result))
+            self.assertIn("--series single", str(result))
+            self.assertIsNone(f.batch())
+            self.assertFalse(f.native.calls)
+            self.assertEqual(repo.rev_parse("HEAD"), fork)
+            f.native.steps.extend([implement, readiness, review])
+            code, result = command(f, "run", *args, "--series", "single")
+            self.assertEqual(code, 0, result)
+            self.assertNotIn("series", result["final_candidate"])
+
     def opencode_references(self, repo):
         # Only the disposable repository is writable. Never check out or execute product code.
         objects = Path(os.environ["FORKSYNC_SERIES_OBJECTS"]).resolve(strict=True)

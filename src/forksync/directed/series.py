@@ -27,6 +27,22 @@ def select_series(repository, selection, previous=None):
     return ids
 
 
+def discover_series(repository, base, fork):
+    """Freeze every fork-only commit when the approved interval is linear."""
+    ids = repository.run(["rev-list", "--reverse", "--topo-order", base + ".." + fork]).stdout.decode("ascii").split()
+    parent = base
+    for commit, _, _ in repository.commit_objects(ids):
+        if commit.parents != (parent,):
+            hold("DIRECTED_SERIES_INVALID", "automatic history selection requires a linear fork-only series",
+                 "select ordered single-parent reference IDs with --series, or explicitly choose --series single")
+        parent = commit.commit
+    if not ids or parent != fork:
+        hold("DIRECTED_SERIES_INVALID", "automatic history selection did not identify the complete fork-only chain",
+             "inspect the fork history and select an explicit --series")
+    validate_series(repository, ids)
+    return ids
+
+
 def validate_series(repository, ids):
     if (not isinstance(ids, list) or not ids
             or any(not isinstance(oid, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) for oid in ids)

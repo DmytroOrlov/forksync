@@ -6,12 +6,13 @@ separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
 The current `directed` workflow targets a prepared OpenCode fork on macOS.
-It delivers one local commit by default. To preserve functional history,
-[select a reference series](specs/001-directed-maintenance/quickstart.md#select-the-delivery-history)
-with `--series OID,OID,...` in delivery order. The first commit starts at the
-selected endpoint. Repeat updates reuse the delivered series. The original
-source branch stays in place. Publishing the
-result and installing the application are separate operator decisions.
+It preserves the linear fork-only commit series by default, including each
+reference message and author. The approval plan lists the selected IDs.
+[Choose a different history](specs/001-directed-maintenance/quickstart.md#select-the-delivery-history)
+only when needed. The first delivered commit starts at the selected endpoint.
+Repeat updates reuse the delivered series. The original source branch stays
+in place. Publishing the result and installing the application are separate
+operator decisions.
 
 ## First update
 

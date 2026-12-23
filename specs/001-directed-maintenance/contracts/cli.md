@@ -59,7 +59,7 @@ Exit 0 with `evidence` returns the comparison alone. Exit 0 with `recommended` a
 
 ### Target admission
 
-`--series` takes one comma-separated list of distinct full local single-parent commit IDs, oldest first. The plan displays the exact ordered IDs. First use defaults to one net commit. Repeat defaults to the previous delivered series when present. Use `--series single` to choose one net commit or one ID to retain a particular message and author. The explicit config equivalent is `reference_series`. Resume cannot change the approved order or membership.
+`--series` takes one comma-separated list of distinct full local single-parent commit IDs, oldest first. The plan displays the exact ordered IDs. First use defaults to every commit in the linear fork-only interval U0..F0, in parent-to-child order. A nonlinear history requires explicit selection; it is never silently flattened. Repeat defaults to the previous delivered series when present and otherwise retains the previous single-commit mode. Use `--series single` to choose one net commit or one ID to retain a particular message and author. The explicit config equivalent is `reference_series`. Resume cannot change the approved order or membership.
 
 `--checkout` selects the Git repository that ForkSync can change. In the first-update path, the [Git admission check](../quickstart.md#if-there-is-no-plan) runs before settings selection. A repository-local `core.hooksPath` causes `GIT_UNSUPPORTED_CONFIG` even with a clean index. Select a suitable ordinary checkout and keep the developer's hooks. The `no directed batch` status includes both the target command and the explicit init flow. A first target run initializes itself.
 

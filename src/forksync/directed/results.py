@@ -1252,18 +1252,23 @@ def build_invocation(controller, role, turn_id, binding):
     if series:
         coverage_guidance += (
             "Inspect reference_series in order (1-based), using git show for each responsibility. "
-            "Keep fixes, tests and docs with their responsible feature. "
+            "Apply the frozen project contract's delivery-history policy. Otherwise preserve reference "
+            "responsibilities, including the existing placement of implementation, tests and documentation. "
         )
         if candidate:
             coverage_guidance += (
-                "Independently compare each final_candidate.series commit to its reference and E. "
-                "Check mixed changes, new files, scope and omissions. Return findings for wrong ownership.\n"
+                "Independently compare each parent-to-child diff in final_candidate.series with its reference "
+                "and the project policy, including automatically assigned paths. Verify the combined delta from E. "
+                "Check mixed changes, new files, scope, omissions and explanations for changed responsibilities. "
+                "Report misplaced changes as blocking findings at readiness even if the final tree is correct.\n"
             )
         else:
             coverage_guidance += (
-                "At ready_for_acceptance include owners for the entire resulting delta from E. "
-                "Omit automatic paths unless overriding: sole reference owner or exact mixed blob sequence. "
-                "Resolve needs_owners (values are hints), new files and series_issue. Recheck previous_owners. "
+                "At ready_for_acceptance supply owners for unresolved changes and retain applicable previous_owners. "
+                "Omit automatic sole-reference owners and matching mixed blob sequences unless an actual change "
+                "of responsibility requires an override under the project policy. Explain each override in summary. "
+                "Resolve new files and series_issue. Read the reference and endpoint diffs. "
+                "needs_owners lists possible historical slots, NOT hunk order. "
                 'Example: "owners":{"new.txt":2,"mixed.py":[1,2],"adjacent.py":[[1,2]]}. '
                 "Use one slot per path or a list per git diff --no-renames --no-color --no-ext-diff "
                 "--no-textconv -U0 E hunk in file order. A nested list assigns each deleted then added "

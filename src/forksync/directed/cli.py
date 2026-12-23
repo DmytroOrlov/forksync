@@ -46,7 +46,7 @@ def register(subparsers):
                                 help="local commit ID. On first use select OpenCode interactively without a config file")
             parser.add_argument("--engineering-context", metavar="PATH")
             parser.add_argument("--series", metavar="OID,...|single",
-                                help="ordered full reference commit IDs, or single for one net commit")
+                                help="default: preserve linear fork history; ordered full reference IDs or single for one net commit")
             parser.add_argument("--scope", help="authorize this update under the full fork contract, local delivery only")
             parser.add_argument("--destination", metavar="BRANCH", help="separate local destination branch")
             parser.add_argument("--upstream", metavar="COMMIT", help="explicit common base when the merge base is ambiguous")

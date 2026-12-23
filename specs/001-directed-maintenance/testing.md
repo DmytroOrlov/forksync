@@ -73,6 +73,25 @@ FORKSYNC_SERIES_OBJECTS="$HOME/git/opencode/.git/objects" PYTHONPATH=src:. \
   .venv/bin/python -m unittest -v tests.directed.test_series
 ```
 
+First-run tests exercise omitted `--series` for a complete three-commit
+linear history, automatic single-reference selection, explicit single
+delivery, and nonlinear history rejection before any model call followed by
+explicit single delivery. Verify the automatically selected order and the
+subsequent accepted pair. Fresh-product-baseline coverage checks the full
+two-commit delivery rather than requiring the tip's immediate parent to be E.
+
+23 December 2026 bounded qualification: the series suite and the first-run,
+repeat, Git evidence and result grammar suites passed 62 distinct scenarios
+(including one rerun after updating the expected delivery chain). Two
+optional complete OpenCode object tests were skipped. The live measurement
+interruption test failed waiting for its lane marker on both the published
+baseline and the changed code. Tests ran on Linux/Python 3.13 with a test-only
+macOS process/filesystem adapter, not the supported macOS runtime. Exact
+commit objects from the corrected OpenCode dev confirmed automatic discovery
+of all five ordered IDs without executing product code. No paid model, full
+product validation or real migration ran. The ownership counterexamples
+remain open as recorded in the [roadmap](../../docs/directed-roadmap.md#outstanding-ownership-qualification).
+
 Check raw author headers and full message bytes independently with
 `git cat-file`. Compare each parent and the checkpoint, validation, review
 and delivered tree and tip. Exercise interrupted object creation, lost

@@ -147,13 +147,13 @@ knowledge or satisfy an outstanding obligation.
 
 ### Functional series
 
-For a selected series, the invocation binds `reference_series` in delivery order. IMPLEMENT sees unresolved paths in `needs_owners` with 1-based reference slots as hints, any `series_issue` and `previous_owners`. On `ready_for_acceptance` it may supply an `owners` object keyed by repository-relative path. Supply all necessary overrides for the resulting E-to-checkpoint delta, including new files.
+For a selected series, the invocation binds `reference_series` in delivery order. IMPLEMENT sees unresolved paths in `needs_owners` with 1-based reference slots as hints, any `series_issue` and `previous_owners`. On `ready_for_acceptance` it may supply an `owners` object keyed by repository-relative path. Supply unresolved assignments and applicable previous explicit choices for the resulting E-to-checkpoint delta, including new files. The project's approval-bound history policy governs responsibility. The hint arrays list historical slots, not the order of hunks.
 
-- An integer assigns the entire path to one slot. Omit automatic sole owners and mixed paths whose reference transitions match exactly, unless overriding them.
+- An integer assigns the entire path to one slot. Keep automatic sole owners and exact mixed transitions unless an actual change of responsibility requires a justified override. Explain each exception in the IMPLEMENT summary. This is a review obligation, not a controller proof of semantic ownership.
 - `[1,2]` assigns two zero-context Git diff hunks to separate slots. Within a hunk use a nested list for each deleted then added line, e.g. `[[1,1,2]]` for one deletion and two additions. Regular text only. Assign binary changes as whole files.
 - `"reference"` explicitly keeps earlier mixed-path versions where the reference starts at the same mode and blob as E and transitions connect. The last reference owner takes the migrated version.
 
-Unassigned or invalid changes and empty slots return to IMPLEMENT before readiness. Repeating the same unresolved issue on the same tree holds. ACCEPT inspects each delivered diff in `final_candidate.series` against its reference and reports misplaced changes through ordinary findings. A correction that changes only ownership still requires fresh readiness, validation and final review on the new tip.
+Unassigned or invalid changes and empty slots return to IMPLEMENT before readiness. Repeating the same unresolved issue on the same tree holds. ACCEPT independently inspects each parent-to-child diff in `final_candidate.series`, including automatically assigned paths, against its reference and the project policy. Misplaced changes are blocking readiness findings even when the final tree matches. A correction that changes only ownership still requires fresh readiness, validation and final review on the new tip.
 
 ### Git navigation and candidate knowledge
 

@@ -839,8 +839,6 @@ def prepare_first_run(repository, store, lock, *, target, scope=None,
     if not observation.clean or observation.head is None:
         _invalid("DIRECTED_START_DIRTY", "the prepared fork checkout must be clean at its branch tip",
                  "commit or preserve your changes before starting the first update")
-    from .series import select_series
-    selection = select_series(repository, series)
     source_branch, fork = observation.branch, observation.head
     tree = observation.tree
     target = resolve_target_commit(repository, target)
@@ -879,6 +877,9 @@ def prepare_first_run(repository, store, lock, *, target, scope=None,
         verify_endpoint_interval(repository, base_upstream=base, endpoint=target, target=target)
     except ForksyncError as exc:
         hold("DIRECTED_PAIR_INVALID", exc.message, exc.next_action or "select a descendant endpoint")
+    from .series import discover_series, select_series
+    selection = (discover_series(repository, base, fork) if series is None
+                 else select_series(repository, series))
     destination = DEFAULT_DESTINATION if destination is None else destination
     _validate_destination(repository, destination, source_branch, fork)
     for path in (*KNOWLEDGE.values(), VALIDATION_AUTHORITY, CONSTITUTION):

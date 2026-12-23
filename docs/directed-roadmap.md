@@ -4,7 +4,7 @@
 
 **Goal.** Deliver the update the operator requested without human coordination after approval. Preserve required fork behavior, legitimate upstream changes and the selected Git history. Measure the entire update, including failed attempts and later repairs.
 
-**Status on 22 December 2026.** The supported workflow targets a prepared OpenCode fork on macOS. [FR-013](../specs/001-directed-maintenance/spec.md#functional-requirements) now supports [selected series delivery](../specs/001-directed-maintenance/quickstart.md#select-the-delivery-history) and the original single-commit default. Disposable tests exercise the history mechanism. A controlled real series migration and broader portability remain unqualified. No existing batch changes.
+**Status on 23 December 2026.** The supported workflow targets a prepared OpenCode fork on macOS. [FR-013](../specs/001-directed-maintenance/spec.md#functional-requirements) supports [automatic linear series selection](../specs/001-directed-maintenance/quickstart.md#select-the-delivery-history) and explicit single-commit delivery. Disposable tests exercise the history mechanism. The ownership regressions below, a controlled real series migration and broader portability remain open. Existing batch approvals remain unchanged.
 
 | Priority | Observable result |
 |---|---|
@@ -51,9 +51,9 @@ The [simplification candidates](../design-history/product-architecture-review-20
 
 ### 3A. Reconstruct functional commits
 
-**Implemented for the existing integration boundaries.** See the [disposable checks](../specs/001-directed-maintenance/testing.md#functional-series). Freeze the operator-selected reference series at approval. Its order, responsibilities, complete message bytes, author identities, dates and time zones govern delivery. Development commits and operational checkpoints do not determine the output count.
+**History reconstruction and automatic selection implemented; semantic ownership qualification remains open.** See the [disposable checks](../specs/001-directed-maintenance/testing.md#functional-series). Freeze the automatically discovered complete linear fork-only series or an explicit operator selection at approval. Require explicit intent for nonlinear histories. Its order, responsibilities, complete message bytes, author identities, dates and time zones govern delivery. Development commits and operational checkpoints do not determine the output count.
 
-Adapt the net delta directly to the endpoint. Reconstruct the series from the completed tree. Use Git evidence for clear ownership. IMPLEMENT resolves mixed hunks and new owners. Fold later fixes, tests and documentation into the responsible commits. Independent ACCEPT checks the assignments. The [629 sole-owner paths out of 671](v0.2-experiment/9b31adad-evidence.md#product-history-and-operator-evidence) are one historical observation.
+Adapt the net delta directly to the endpoint. Reconstruct the series from the completed tree. Use Git evidence for clear ownership. IMPLEMENT resolves mixed hunks and new owners. Follow the tracked project's delivery-history policy and the established reference responsibilities for fixes, tests and documentation. Preserve deterministic ownership unless a justified transfer is required. Independent ACCEPT checks every parent-to-child diff at readiness. The [629 sole-owner paths out of 671](v0.2-experiment/9b31adad-evidence.md#product-history-and-operator-evidence) are one historical observation.
 
 **Acceptance test.** Verify count, order, responsibilities, parent chain from E, original metadata and full message bytes including blank lines, trailers and final newlines. Require final tree equality including modes and binaries. Shape before readiness, validation and final ACCEPT. Promote the exact verified tip by local compare-and-swap. Interrupt and recover without losing the selected history.
 
@@ -73,7 +73,15 @@ The operator requires **exactly five commits** for the current fork. They cover 
 
 The later [starting fork](https://github.com/DmytroOrlov/opencode/commit/6bf8b54212e22a5f171e639f1db08a9dec768323) has the same five responsibilities in order at `3278477fe9`, `e15cf1c949`, `1209e2be80`, `07302d02b6` and `6bf8b54212`. The five messages returned by GitHub match the reference messages. Verify raw Git objects for byte equality when reconstructing the series.
 
-Keep the revert limited to its original purpose. Include subsequent observer changes in the appropriate commits above. They add no extra commits to the requested series.
+The corrected [starting fork](https://github.com/DmytroOrlov/opencode/commit/35da09bf207faae0124e794c4da0a8fb76ffb416) retains the same five responsibilities with references `a5f48f575a`, `555acd5386`, `5fc332a1b0`, `bf1bd4c752` and `35da09bf20`. The intended OpenCode policy places fork documentation, maintenance scaffolding and `script/n.py` in slot 1; product code, tests, fixtures and feature verification tools in their corresponding feature slots; and only the external-directory approval revert and its direct regression tests in slot 5. That policy belongs in the project's contract, not the generic migration skill or a ForkSync path rule.
+
+#### Outstanding ownership qualification
+
+The 23 December review compared real wrong reconstructions [6103092b25](https://github.com/DmytroOrlov/opencode/commit/6103092b259606a936a1087c626b3e91bc4cd6db) and [09702da476](https://github.com/DmytroOrlov/opencode/commit/09702da476804856bcf381d68b2b5254044299bf) with the corrected five-commit history above. Of 669 distinct changed paths in the corrected history, 640 have one reference owner and 29 have multiple owners. The wrong 610309 history places the TLS native matrix and two service smoke scripts in slot 1 rather than slot 2. The final tree is insufficient to detect this.
+
+Public controller fixture experiments accepted those three incorrect assignments, an unrelated TLS path assigned to the revert, a new documentation path in a feature commit, and wrong assignments of two independent hunks of `packages/ai/package.json` with scripted PASS. The latter's historical slot hints [3,4] differ from its actual migrated hunk order [4,3]. A real semantic review may catch these, but the current mechanical verification does not. Prompt clarification preserves the existing grammar and informs both roles; it does not eliminate the false-promotion class.
+
+**Next implementation outcome.** Protect mechanically attributable changes from silent reassignment; handle genuinely changed responsibilities and ambiguous hunks under the project's contract with existing IMPLEMENT/ACCEPT roles. Prefer deterministic Git evidence and fewer model decisions. Verify the original wrong and corrected intermediate histories and public run paths, including legitimate transfer on an unrelated fork, restart, single delivery and repeat. Previously approved batches retain their original authority. No OpenCode-specific rules in ForkSync, new role, or additional routine full validation. Only then qualify the real five-commit migration using an ordinary target run, without advance target-specific coaching. Retain its result regardless of success.
 
 ### 3B. Keep meaningful milestones visible
 
