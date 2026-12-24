@@ -40,7 +40,10 @@ object Rejections:
       case _ => if corrected then Exhausted else Reassess
 
   private def recovery(turn: Obj, kind: Kind): Recovery =
-    val fields = turn.field("recovery").asObject.getOrElse(Obj.empty)
+    val fields = turn.field("recovery") match
+      case Null => Obj.empty // Python records None when there was no recovery.
+      case obj: Obj => obj
+      case _ => throw InvalidEvidence("recovery")
     def count(key: String): BigDecimal = fields.get(key) match
       case None => BigDecimal.ZERO
       case Some(Num(n)) if n.scale == 0 && n.signum >= 0 => n

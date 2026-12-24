@@ -318,6 +318,29 @@ final class StatusContractTest extends AnyWordSpec:
       assert(!human.stderr.exists(_.startsWith("IMPLEMENT report:")))
     }
 
+    "reject stringified recovery records before recommending another turn" in repository { fork =>
+      fork.initialize()
+      val prior = Obj("turn_id" -> Str("prior"))
+      val cases = List(
+        ("DIRECTED_RESULT_INCOMPLETE", prior.add("correction", Str("prior")), "exhausted"),
+        ("DIRECTED_MODEL_UNAVAILABLE", prior.add("provider_attempt", Num(2)), "change model"))
+      for (code, recovery, expected) <- cases do
+        val blocker = fork.blocker(code)
+        def record(value: zio.json.ast.Json, id: String): Unit =
+          val turn = fork.turn("implement", "incomplete").updated("recovery" -> value, "reconciliation" -> Obj("blocker" -> blocker))
+          fork.batch("hold", "implement", Obj("turns" -> Arr(turn), "blocker" -> blocker), id)
+        record(recovery, code)
+        assert(fork.jsonStatus().records("rejections").head.text("eligibility") == expected)
+
+        record(Str(render(recovery)), code + "-string")
+        val before = fork.contents
+        val json = fork.jsonStatus()
+        val human = fork.status()
+        assert(json.field("exit_code") == Num(2) && !json.contains("next_action"))
+        assert(human.code == 2 && human.stderr.isEmpty && human.stdout.exists(_.contains("ValueError")))
+        assert(fork.contents == before)
+    }
+
     "distinguish omitted recovery counters from malformed ones" in repository { fork =>
       fork.initialize()
       val blocker = fork.blocker("DIRECTED_MODEL_UNAVAILABLE")
