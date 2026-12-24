@@ -36,13 +36,18 @@ enum RepositoryLock:
 enum BatchState:
   case Active, Hold, Accepted, Retired
 
+final case class Blocker(code: String, message: String, nextAction: Option[String], stopped: Boolean)
+
 final case class Batch(id: String, state: BatchState, operation: String, authority: Obj, details: Obj,
                        accepted: Option[Obj], pending: Option[Pending]):
   val config = authority.obj("config")
   val destination = config.text("destination_branch")
   val turns = details.records("turns")
   val checkpoints = details.records("checkpoints")
-  val blocker = details.field("blocker").asObject
+  val blocker = details.field("blocker").asObject.map { fields =>
+    Blocker(fields.text("code"), fields.text("message"), fields.field("next_action").asString,
+      fields.field("release").asObject.exists(_.field("work") == Str("stopped")))
+  }
   val checkpoint = details.field("current_checkpoint").asObject.flatMap(_.field("commit").asString)
 
   val retirementReason: Option[String] =
@@ -55,18 +60,17 @@ final case class Batch(id: String, state: BatchState, operation: String, authori
       case Some(warning) => NextStep(warning)
       case None if state == BatchState.Retired => NextStep("use directed init for a separately authorized batch")
       case None if retirementReason.isDefined => NextStep("retry directed retire with the same run ID and reason")
-      case None => continuation(rejection)
+      case None => continuation(rejection.flatMap(Rejections.guidance(this, _)))
 
-  private def continuation(rejection: Option[Obj]): NextStep =
-    val matching = rejection.filter(reason => blocker.exists(_.text("code") == reason.text("code")))
+  private def continuation(matching: Option[Rejections.Guidance]): NextStep =
     val preparing = pending.exists(_.effect == Effect.PreparingValidation)
     val action =
       if preparing then "Keep the checkout exclusive. Resume to verify shutdown and repeat admission before spending a validation run."
-      else matching.flatMap(Rejections.resumeAction(this, _))
-        .orElse(blocker.flatMap(_.field("next_action").asString)).getOrElse(operation)
+      else matching.flatMap(_.resume)
+        .orElse(blocker.flatMap(_.nextAction)).getOrElse(operation)
     val hint = blocker match
       case Some(problem) =>
-        val reason = matching.fold(problem.text("message"))(Rejections.summary)
+        val reason = matching.fold(problem.message)(_.summary)
         s"$reason → $action"
       case None if pending.nonEmpty && !preparing => "observe or reconcile the pending effect before resuming"
       case None => action

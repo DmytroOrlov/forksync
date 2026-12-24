@@ -30,11 +30,12 @@ object CliOutput:
     error match
       case GitError(d) => diagnostic(d, if d.code.startsWith("GIT_") then "git" else "directed")
       case SnapshotError.Hold(d) => diagnostic(d, "directed")
-      case SnapshotError.Unexpected(cause) =>
-        val detail = s"unexpected directed status failure (${cause.getClass.getSimpleName})"
-        emit(Obj("status" -> Str("fatal"), "detail" -> Str(detail)), json, 6, Nil)
       case SnapshotError.Unreadable(kind) =>
         emit(Obj("status" -> Str("failed"), "detail" -> Str(s"directed state or input could not be read ($kind)")), json, 2, Nil)
+
+  def fatal(cause: Throwable, json: Boolean): CliOutput =
+    val detail = s"unexpected directed status failure (${cause.getClass.getSimpleName})"
+    emit(Obj("status" -> Str("fatal"), "detail" -> Str(detail)), json, 6, Nil)
 
   private def emit(payload: Obj, json: Boolean, code: Int, notes: List[String]): CliOutput =
     val text = if json then render(payload.updated("command" -> Str("directed status"), "exit_code" -> Num(code)))

@@ -2,7 +2,6 @@ package forksync
 
 import java.nio.file.{Files, Path}
 import java.math.RoundingMode
-import scala.util.Try
 import zio.json.ast.Json
 import Json.*
 import JournalJson.*
@@ -27,10 +26,10 @@ object Disk:
       else s"${StatusReport.tenth(free.toDouble / GiB)} GiB free (reserve ${StatusReport.tenth(reserve.toDouble / GiB)} GiB)"
 
   def observe(repo: Checkout): Disk =
-    def space(path: Path) = Try {
+    def space(path: Path) = try
       val store = Files.getFileStore(path)
       Space(store.getTotalSpace, store.getUsableSpace)
-    }.getOrElse(Space(0, 0))
+    catch case _: java.io.IOException => Space(0, 0)
     Disk(space(repo.root), space(if Files.isDirectory(repo.journal) then repo.journal else repo.gitDir), System.currentTimeMillis / 1000.0)
 
 object StatusReport:
@@ -102,7 +101,7 @@ object StatusReport:
       Obj("validation_qualification" -> qualification)
     val implementation = for
       turn <- batch.turns.lastOption if batch.state == BatchState.Hold && batch.pending.isEmpty
-      if batch.blocker.exists(_.text("code") == "DIRECTED_IMPLEMENT_HOLD") && turn.text("role") == "implement"
+      if batch.blocker.exists(_.code == "DIRECTED_IMPLEMENT_HOLD") && turn.text("role") == "implement"
       result <- turn.field("result").asObject if result.field("status") == Str("hold")
       blockers <- result.field("blockers").asArray if blockers.nonEmpty
     yield Obj("implementation_hold" -> turn.select("turn_id", "report").add("reported_blockers", Arr(blockers)))

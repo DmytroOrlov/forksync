@@ -20,6 +20,10 @@ final class NativeReaderTest extends AnyWordSpec:
         exchange.sendResponseHeaders(200, 2)
         Using.resource(exchange.getResponseBody)(_.write("{}".getBytes(UTF_8)))
       })
+      server.createContext("/bad", exchange => {
+        exchange.sendResponseHeaders(200, 1)
+        Using.resource(exchange.getResponseBody)(_.write('{'))
+      })
       server.createContext("/stream", exchange => {
         exchange.sendResponseHeaders(200, 0)
         Using.resource(exchange.getResponseBody) { out =>
@@ -33,6 +37,7 @@ final class NativeReaderTest extends AnyWordSpec:
       try
         def request(path: String) = NativeReader.request[IO](server.getAddress.getPort, path, "dummy", 400.millis, 1024)
         assert(StatusFixture.run(request("/ok")) == Obj.empty)
+        assert(StatusFixture.run(request("/bad").either) == Left(ObservationFailure("RUNTIME_RESPONSE_MALFORMED")))
         val start = System.nanoTime()
         assert(StatusFixture.run(request("/stream").either) == Left(ObservationFailure("RUNTIME_HTTP_DEADLINE")))
         assert((System.nanoTime() - start).nanos < 2.seconds)
@@ -97,6 +102,12 @@ final class NativeReaderTest extends AnyWordSpec:
               assert(requests.size == 4 && requests.forall(_.startsWith("GET ")))
               assert(requests.last == "GET /api/session/session/message?limit=200&order=desc")
               assert(!activity.toString.contains("dummy"))
+
+              val defect = IllegalArgumentException("private")
+              val broken = new Observations[IO]:
+                override def process(pid: ProcessId): Option[ProcessIdentity] = throw defect
+              val failed = StatusFixture.run(PromptActivity.observe(batch, intent, broken).exit)
+              assert(failed.causeOption.exists(_.dieOption.contains(defect)))
 
               Files.writeString(credential, "changed")
               val rejected = StatusFixture.run(PromptActivity.observe(batch, intent, observations)).fields

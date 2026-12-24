@@ -30,7 +30,7 @@ object StatusFixture:
     try test(new StatusFixture(dir))
     finally Using.resource(Files.walk(dir))(_.iterator().asScala.toList.reverse.foreach(p => Files.delete(p)))
 
-  def run[A](task: Task[A]): A = Unsafe.unsafe { implicit unsafe =>
+  def run[A](task: IO[Any, A]): A = Unsafe.unsafe { implicit unsafe =>
     Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
   }
 
@@ -39,8 +39,8 @@ object StatusFixture:
 final class StatusFixture(val root: Path):
   val repo = Checkout(root)
   private val repository = new GitRepository[IO]
-  def git(args: String*): GitResult = StatusFixture.run(repository.git(repo, args*))
-  git("init", "-q", "--object-format=sha1", "-b", "fork").checked
+  def git(args: String*): GitResult = StatusFixture.run(repository.checked(repo, args*))
+  git("init", "-q", "--object-format=sha1", "-b", "fork")
   val db: Path = repo.journal.resolve("state.db")
 
   def status(flags: String*): CliOutput = StatusFixture.cli((Seq("--checkout", root.toString) ++ flags)*)
@@ -75,8 +75,8 @@ final class StatusFixture(val root: Path):
       "progress_log" -> Str("/logs/baseline"), "repository" -> Str(root.toString)).merge(fields))
 
   def commit(): String =
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "--allow-empty", "-m", "base").checked
-    git("rev-parse", "HEAD").checked.output
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "--allow-empty", "-m", "base")
+    git("rev-parse", "HEAD").output
 
   def runningMeasurement(): Unit =
     val pid = ProcessHandle.current().pid().toInt
@@ -88,11 +88,11 @@ final class StatusFixture(val root: Path):
     // Recreate the empty Git commit and local config observed by Python's
     // git_identity and GitRepository.observe().snapshot() for receipt.json.
     Files.writeString(repo.gitDir.resolve("config"), "[core]\n\tbare = false\n")
-    val tree = git("hash-object", "-w", "-t", "tree", "/dev/null").checked.output
+    val tree = git("hash-object", "-w", "-t", "tree", "/dev/null").output
     val author = "Fixture <fixture@example.org> 1700000000 +0000"
     val base = Files.writeString(repo.gitDir.resolve("base"), s"tree $tree\nauthor $author\ncommitter $author\n\nbase\n")
-    val head = git("hash-object", "-w", "-t", "commit", base.toString).checked.output
-    git("update-ref", "HEAD", head).checked
+    val head = git("hash-object", "-w", "-t", "commit", base.toString).output
+    git("update-ref", "HEAD", head)
     val receipt = parse(StatusFixture.receipt).add("observed_lane_groups", laneGroups)
     measurement("incomplete", Obj("process" -> Obj("pid" -> pid), "receipt" -> receipt))
 
@@ -198,7 +198,7 @@ final class StatusFixture(val root: Path):
 
   def createDestination(): String =
     val tip = commit()
-    git("branch", "delivery", tip).checked
+    git("branch", "delivery", tip)
     tip
 
   def changeAuthority(): Unit = sql("UPDATE batches SET authority_sha256='different'")

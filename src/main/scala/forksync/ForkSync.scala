@@ -5,19 +5,17 @@ import izumi.functional.bio.{BlockingIO2, F, IO2}
 import zio.json.ast.Json.Obj
 
 final case class Diagnostic(code: String, message: String, action: Option[String] = None, security: Boolean = false)
-    extends RuntimeException(message)
 final case class GitError(problem: Diagnostic)
 enum SnapshotError:
   case Hold(problem: Diagnostic)
   case Unreadable(kind: String)
-  case Unexpected(cause: Throwable)
 
 object SnapshotError:
   // Legacy evidence may be decoded lazily, even while rendering a diagnostic.
-  def fromEvidence(error: Throwable): SnapshotError = error match
-    case _: JournalJson.InvalidEvidence | _: java.nio.file.InvalidPathException => Unreadable("ValueError")
-    case _: java.io.IOException => Unreadable("OSError")
-    case other => Unexpected(other)
+  def fromEvidence[F[+_, +_]: IO2](error: Throwable): F[SnapshotError, Nothing] = error match
+    case _: JournalJson.InvalidEvidence | _: java.nio.file.InvalidPathException => F.fail(Unreadable("ValueError"))
+    case _: java.io.IOException => F.fail(Unreadable("OSError"))
+    case defect => F.terminate(defect)
 
 final case class Status(checkout: String, report: Obj)
 
@@ -49,10 +47,10 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
     yield result
 
   private def readLock(repo: Checkout): F[SnapshotError, RepositoryLock] =
-    BlockingIO2[F].syncBlocking(observations.lock(repo.gitDir)).leftMap(SnapshotError.fromEvidence)
+    BlockingIO2[F].syncBlocking(observations.lock(repo.gitDir)).catchAll(SnapshotError.fromEvidence[F])
 
   private def inspect(repo: Checkout, snapshot: Snapshot, lock: RepositoryLock): F[GitError | SnapshotError, Obj] =
-    val current = snapshot match
+    val current: F[Diagnostic | Throwable, Obj] = snapshot match
       case Snapshot.Missing => F.syncThrowable(StatusReport.beforeBatch(StatusReport.fresh, lock))
       case Snapshot.BeforeBatch(local) => Measurement.report(local, repo, observations, lock, git)
       case Snapshot.Latest(batch) =>
@@ -61,9 +59,9 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
           tip <- git.destination(repo, batch.destination)
           report <- F.syncThrowable(StatusReport.forBatch(batch, tip, lock, activity))
         yield report
-    current.flatMap(report => BlockingIO2[F].syncBlocking(StatusReport.withDisk(report, Disk.observe(repo)))).leftMap {
-      case problem: Diagnostic => GitError(problem)
-      case error => SnapshotError.fromEvidence(error)
+    current.flatMap(report => BlockingIO2[F].syncBlocking(StatusReport.withDisk(report, Disk.observe(repo)))).catchAll {
+      case problem: Diagnostic => F.fail(GitError(problem))
+      case error: Throwable => SnapshotError.fromEvidence[F](error)
     }
 
 object ForkSync:

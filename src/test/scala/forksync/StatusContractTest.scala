@@ -292,6 +292,43 @@ final class StatusContractTest extends AnyWordSpec:
       assert(!diagnostics.exists(s => s.contains('\n') || s.contains('\u001b')))
     }
 
+    "keep provider attempts exact and never turn an exhausted clarification into an automatic retry" in repository { fork =>
+      fork.initialize()
+      val blocker = fork.blocker("DIRECTED_MODEL_UNAVAILABLE")
+      def rejected(id: String, key: String, count: BigInt) =
+        fork.turn("accept", "incomplete").updated("turn_id" -> Str(id),
+          "reconciliation" -> Obj("blocker" -> blocker), "recovery" -> Obj("turn_id" -> Str("prior-" + id), key -> Num(count)))
+      val counts = List(BigInt(1), BigInt(2), BigInt(Int.MaxValue), BigInt(1) << 32, BigInt(Long.MaxValue))
+      val providers = counts.map(n => rejected(n.toString, "provider_attempt", n))
+      val clarifications = List(BigInt(1), BigInt(2), BigInt(1) << 32).map(n => rejected("c" + n, "clarification", n))
+      fork.batch("hold", "accept", Obj("turns" -> Arr((providers ++ clarifications)*), "blocker" -> blocker))
+      val before = fork.contents
+
+      val status = fork.jsonStatus()
+      val (attempts, restricted) = status.records("rejections").splitAt(counts.size)
+      assert(attempts.map(_.number("attempt").toBigIntegerExact) == counts.map(n => (n + 1).bigInteger))
+      assert(attempts.map(_.text("eligibility")) == List("automatic", "change model", "change model", "change model", "change model"))
+      assert(restricted.map(_.text("eligibility")) == List("clarify", "exhausted", "exhausted"))
+      assert(!restricted.exists(_.contains("attempt")))
+      assert(status.text("next_action") == "inspect evidence")
+      assert(fork.status().stderr.exists(_.endsWith("| exhausted")))
+      assert(fork.contents == before)
+    }
+
+    "use a saved rejection for guidance without rewriting its evidence or overriding a held lock" in repository { fork =>
+      fork.initialize()
+      val blocker = fork.blocker("DIRECTED_RESULT_INCOMPLETE")
+      val saved = blocker.updated("grammar" -> Str("legacy-fenced"), "classification" -> Str("invalid_result"),
+        "boundary" -> Str("terminal JSON"), "eligibility" -> Str("exhausted"), "extra" -> Obj("original" -> Bool(true)))
+      val turn = fork.turn("accept", "incomplete").add("rejection", saved.add("eligibility", Str("clarify")))
+      fork.batch("hold", "accept", Obj("turns" -> Arr(turn), "blocker" -> blocker, "rejections" -> Obj("turn" -> saved)))
+
+      val status = fork.jsonStatus()
+      assert(status.text("next_action").startsWith("No further unchanged reassessment"))
+      assert(status.records("rejections").head.field("extra") == saved.field("extra"))
+      assert(fork.withControllerLock("{}")(fork.jsonStatus()).text("next_action").contains("repository lock held"))
+    }
+
     "explain the cost of a fresh judgment for a stopped legacy rejection" in repository { fork =>
       fork.initialize()
       fork.batch("hold", "accept", Obj("turns" -> Arr(fork.turn("accept", "incomplete")),

@@ -1,22 +1,19 @@
 package forksync
 
 import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, Temporal2}
+import java.io.IOException
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, InvalidPathException, Path}
 import scala.concurrent.duration.*
-import scala.util.Try
 import zio.json.ast.Json.*
 import JournalJson.*
 
 private[forksync] final case class GitResult(args: Seq[String], code: Int, bytes: Array[Byte], error: String):
   def output: String = String(bytes, UTF_8).stripSuffix("\n")
-  def checked: GitResult =
-    if code != 0 then
-      val extra = if error.isEmpty then "" else s": $error"
-      throw Diagnostic("GIT_COMMAND_FAILED", s"Git command failed: ${args.mkString(" ")} (exit $code)$extra",
-        Some("inspect the recorded operation and repository state"))
-    this
-  def optional: Option[String] = if code == 1 then None else Some(checked.output)
+  def failure: Diagnostic =
+    val extra = if error.isEmpty then "" else s": $error"
+    Diagnostic("GIT_COMMAND_FAILED", s"Git command failed: ${args.mkString(" ")} (exit $code)$extra",
+      Some("inspect the recorded operation and repository state"))
 
 final case class Checkout(root: Path):
   val gitDir: Path = root.resolve(".git")
@@ -26,7 +23,7 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
   private val blocking = BlockingIO2[F]
 
   def open(checkout: Option[String]): F[GitError, Checkout] =
-    val validated = for
+    val validated: F[Diagnostic | Throwable, Checkout] = for
       supplied <- checkout match
         case Some(path) => F.syncThrowable {
           val home = System.getProperty("user.home")
@@ -37,16 +34,17 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
             Some("cd to the prepared fork checkout or pass --checkout PATH")))
           else F.syncThrowable(Path.of(result.output))
         }
-      repo <- blocking.syncBlocking {
-        val root = Try(supplied.toRealPath()).getOrElse(throw Diagnostic("GIT_CHECKOUT_UNAVAILABLE",
+      repo <- blocking.syncBlocking(Checkout(supplied.toRealPath())).catchAll {
+        case _: IOException => F.fail(Diagnostic("GIT_CHECKOUT_UNAVAILABLE",
           s"authorized checkout is unavailable: $supplied", Some("supply an existing authorized checkout")))
-        Checkout(root)
+        case defect => F.terminate(defect)
       }
       _ <- validate(repo)
     yield repo
-    validated.leftMap {
-      case d: Diagnostic => GitError(d)
-      case _ => GitError(Diagnostic("GIT_UNAVAILABLE", "Git executable is unavailable"))
+    validated.catchAll {
+      case d: Diagnostic => F.fail(GitError(d))
+      case _: IOException | _: InvalidPathException => F.fail(GitError(Diagnostic("GIT_UNAVAILABLE", "Git executable is unavailable")))
+      case defect: Throwable => F.terminate(defect)
     }
 
   private val unsupported =
@@ -55,49 +53,47 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
     """core\.pager$|pager\.|sequence\.editor$|core\.editor$|credential\.|gpg\.|""" +
     """commit\.gpgsign$|tag\.gpgsign$|submodule\.|include\.|includeif\.)"""
 
-  private def validate(repo: Checkout): F[Throwable, Unit] =
+  private def validate(repo: Checkout): F[Diagnostic | Throwable, Unit] =
     import repo.{root, gitDir}
-    def verify(flag: String)(check: String => Unit) =
-      checked(repo, "rev-parse", flag).flatMap(result => blocking.syncBlocking(check(result.output)))
+    def verify(flag: String, expected: Path, problem: Diagnostic) =
+      for
+        path <- checked(repo, "rev-parse", flag)
+        actual <- blocking.syncBlocking {
+          val reported = if flag == "--git-common-dir" then root.resolve(path.output) else Path.of(path.output)
+          reported.toRealPath()
+        }
+        _ <- F.ifThenFail(actual != expected)(problem)
+      yield ()
     for
-      _ <- blocking.syncBlocking {
+      _ <- blocking.shiftBlocking(F.fromEither {
         if !Files.isDirectory(root) then
-          throw Diagnostic("GIT_UNAUTHORIZED_CHECKOUT", s"authorized checkout is not a directory: $root", security = true)
-        if Files.isSymbolicLink(gitDir) || !Files.isDirectory(gitDir) then
-          throw Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT", "only an ordinary checkout with a real .git directory is supported",
-            Some("use the dedicated authorized checkout without linked worktrees"))
-        if Files.exists(gitDir.resolve("commondir")) then
-          throw Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT", "linked worktrees are not supported",
-            Some("use the dedicated authorized ordinary checkout"))
-      }
-      _ <- verify("--absolute-git-dir") { path =>
-        if Path.of(path).toRealPath() != gitDir then
-          throw Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT", "repository Git directory is not the authorized checkout .git directory")
-      }
-      _ <- verify("--git-common-dir") { path =>
-        if root.resolve(path).toRealPath() != gitDir then
-          throw Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT", "repository common directory differs from its Git directory")
-      }
-      _ <- verify("--show-toplevel") { path =>
-        if Path.of(path).toRealPath() != root then
-          throw Diagnostic("GIT_UNAUTHORIZED_CHECKOUT", "effective Git worktree root differs from the authorized checkout", security = true)
-      }
-      _ <- verify("--is-bare-repository") { bare =>
-        if bare != "false" then throw Diagnostic("GIT_UNSUPPORTED_REPOSITORY", "bare repositories are not supported")
-      }
-      _ <- verify("--show-object-format") { format =>
-        if !Set("sha1", "sha256")(format) then throw Diagnostic("GIT_UNSUPPORTED_OBJECT_FORMAT", s"unsupported Git object format: $format")
-      }
+          Left(Diagnostic("GIT_UNAUTHORIZED_CHECKOUT", s"authorized checkout is not a directory: $root", security = true))
+        else if Files.isSymbolicLink(gitDir) || !Files.isDirectory(gitDir) then
+          Left(Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT", "only an ordinary checkout with a real .git directory is supported",
+            Some("use the dedicated authorized checkout without linked worktrees")))
+        else if Files.exists(gitDir.resolve("commondir")) then
+          Left(Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT", "linked worktrees are not supported",
+            Some("use the dedicated authorized ordinary checkout")))
+        else Right(())
+      })
+      _ <- verify("--absolute-git-dir", gitDir, Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT",
+        "repository Git directory is not the authorized checkout .git directory"))
+      _ <- verify("--git-common-dir", gitDir, Diagnostic("GIT_UNSUPPORTED_WORKTREE_LAYOUT",
+        "repository common directory differs from its Git directory"))
+      _ <- verify("--show-toplevel", root, Diagnostic("GIT_UNAUTHORIZED_CHECKOUT",
+        "effective Git worktree root differs from the authorized checkout", security = true))
+      bare <- checked(repo, "rev-parse", "--is-bare-repository")
+      _ <- F.ifThenFail(bare.output != "false")(Diagnostic("GIT_UNSUPPORTED_REPOSITORY", "bare repositories are not supported"))
+      format <- checked(repo, "rev-parse", "--show-object-format").map(_.output)
+      _ <- F.ifThenFail(!Set("sha1", "sha256")(format))(Diagnostic("GIT_UNSUPPORTED_OBJECT_FORMAT", s"unsupported Git object format: $format"))
       config <- optional(repo, "config", "--local", "--name-only", "--get-regexp", unsupported)
-      _ <- F.syncThrowable {
-        val names = config.toList.flatMap(_.linesIterator).map(_.trim).filter(_.nonEmpty).sorted
-        if names.nonEmpty then throw Diagnostic("GIT_UNSUPPORTED_CONFIG",
-          "repository-local Git configuration is not authorized: " + names.take(10).mkString(", "),
-          Some("keep development settings intact and use a separate clean clone without these local settings. Preserve existing work and directed history"))
-      }
+      names = config.toList.flatMap(_.linesIterator).map(_.trim).filter(_.nonEmpty).sorted
+      _ <- F.ifThenFail(names.nonEmpty)(Diagnostic("GIT_UNSUPPORTED_CONFIG",
+        "repository-local Git configuration is not authorized: " + names.take(10).mkString(", "),
+        Some("keep development settings intact and use a separate clean clone without these local settings. Preserve existing work and directed history")))
     yield ()
 
-  def destination(repo: Checkout, branch: String): F[Throwable, Option[String]] =
+  def destination(repo: Checkout, branch: String): F[Diagnostic | IOException, Option[String]] =
     val ref = s"refs/heads/$branch"
     if ref.contains("..") || ref.contains("@{") || ref.endsWith(".") || ref.contains('\u0000') then
       F.fail(Diagnostic("GIT_REF_INVALID", "ref is not a supported full reference name", security = true))
@@ -112,14 +108,14 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
 
   // Only a clean workspace can qualify. Avoid reading changed file contents
   // or walking ignored dependency trees when the receipt already cannot match.
-  def cleanSnapshot(repo: Checkout): F[Throwable, Option[String]] =
+  def cleanSnapshot(repo: Checkout): F[Diagnostic | IOException, Option[String]] =
     val markers = List("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "sequencer", "index.lock")
     for
       branch <- optional(repo, "symbolic-ref", "--short", "-q", "HEAD")
       head <- checked(repo, "rev-parse", "HEAD").map(_.output)
       tree <- checked(repo, "rev-parse", s"$head^{tree}").map(_.output)
       status <- checked(repo, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=no", "--no-renames").map(_.bytes)
-      clean <- blocking.syncBlocking(status.isEmpty && !markers.exists(name => Files.exists(repo.gitDir.resolve(name))))
+      clean <- blocking.shiftBlocking(F.sync(status.isEmpty && !markers.exists(name => Files.exists(repo.gitDir.resolve(name)))))
       matches <- if clean then optional(repo, "diff-index", "--cached", "--quiet", "HEAD", "--").map(_.isDefined) else F.pure(false)
       snapshot <- if !matches then F.pure(None) else checked(repo, "ls-files", "--stage", "-z").map { index =>
         Some(identityHash(Obj("head" -> Str(head), "tree" -> Str(tree), "branch" -> branch.map(Str(_)).getOrElse(Null),
@@ -129,7 +125,7 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
       }
     yield snapshot
 
-  def matchesRefs(repo: Checkout, expected: Obj, released: Boolean): F[Throwable, Boolean] =
+  def matchesRefs(repo: Checkout, expected: Obj, released: Boolean): F[Diagnostic | IOException, Boolean] =
     for
       refs <- checked(repo, "for-each-ref", "--format=%(refname) %(objectname) %(symref)").map(_.bytes)
       config <- checked(repo, "config", "--local", "--null", "--list").map(_.bytes)
@@ -144,20 +140,27 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
         else expected.keys.toSet == keys + "non_remote_refs_sha256" &&
           expected.field("non_remote_refs_sha256") == Str(digest(local)) && (released || allMatch))
 
-  private def checked(repo: Checkout, args: String*): F[Throwable, GitResult] =
-    git(repo, args*).flatMap(result => F.syncThrowable(result.checked))
+  private[forksync] def checked(repo: Checkout, args: String*): F[Diagnostic | IOException, GitResult] =
+    git(repo, args*).flatMap(result => if result.code == 0 then F.pure(result) else F.fail(result.failure))
 
-  private def optional(repo: Checkout, args: String*): F[Throwable, Option[String]] =
-    git(repo, args*).flatMap(result => F.syncThrowable(result.optional))
-
-  private[forksync] def git(repo: Checkout, args: String*): F[Throwable, GitResult] =
-    val limit = 64 * 1024 * 1024
-    def timeout = Diagnostic("GIT_COMMAND_TIMEOUT", s"Git command or output capture timed out: ${args.mkString(" ")}",
-      Some("observe the repository state before retrying"))
-    ProcessOutput.run[F](command(repo.root, args), 120.seconds, timeout, limit + 1, 65536).flatMap { result =>
-      if result.stdout.length > limit then F.fail(Diagnostic("GIT_OUTPUT_TOO_LARGE", s"Git output exceeded $limit bytes: ${args.mkString(" ")}"))
-      else F.pure(GitResult(args, result.code, result.stdout, String(result.stderr.takeRight(2000), UTF_8).trim))
+  private def optional(repo: Checkout, args: String*): F[Diagnostic | IOException, Option[String]] =
+    git(repo, args*).flatMap { result =>
+      result.code match
+        case 0 => F.pure(Some(result.output))
+        case 1 => F.pure(None)
+        case _ => F.fail(result.failure)
     }
+
+  private def git(repo: Checkout, args: String*): F[Diagnostic | IOException, GitResult] =
+    val limit = 64 * 1024 * 1024
+    for
+      result <- ProcessOutput.run[F](command(repo.root, args), 120.seconds, limit + 1, 65536).catchAll {
+        case ProcessOutput.TimedOut => F.fail(Diagnostic("GIT_COMMAND_TIMEOUT", s"Git command or output capture timed out: ${args.mkString(" ")}",
+          Some("observe the repository state before retrying")))
+        case e: IOException => F.fail(e)
+      }
+      _ <- F.ifThenFail(result.stdout.length > limit)(Diagnostic("GIT_OUTPUT_TOO_LARGE", s"Git output exceeded $limit bytes: ${args.mkString(" ")}"))
+    yield GitResult(args, result.code, result.stdout, String(result.stderr.takeRight(2000), UTF_8).trim)
 
   private def command(root: Path, args: Seq[String]): ProcessBuilder =
     val options = List("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.autocrlf=false", "core.safecrlf=false",

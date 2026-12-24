@@ -92,9 +92,9 @@ object Measurement:
 
   private def workspaceProblems[F[+_, +_]: IO2](receipt: Obj, repo: Checkout, git: GitRepository[F],
                                                 issues: List[String]): F[Throwable, List[String]] =
-    def unavailable(problems: List[String])(error: Throwable): F[Throwable, List[String]] = error match
+    def unavailable(problems: List[String])(error: Diagnostic | java.io.IOException): F[java.io.IOException, List[String]] = error match
       case d: Diagnostic => F.pure(problems :+ s"workspace identity cannot be verified (${d.code})")
-      case other => F.fail(other)
+      case e: java.io.IOException => F.fail(e)
     git.cleanSnapshot(repo).redeem(unavailable(issues), { snapshot =>
       val clean = snapshot.exists(hash => receipt.field("workspace_after_sha256") == Str(hash))
       val problems = if clean then issues else issues :+ "checkout workspace differs from the stopped measurement snapshot"

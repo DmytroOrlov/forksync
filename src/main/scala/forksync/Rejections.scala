@@ -1,9 +1,49 @@
 package forksync
 
+import java.math.BigDecimal
 import zio.json.ast.Json.*
 import JournalJson.*
 
 object Rejections:
+  private enum Kind(val label: String):
+    case Communication extends Kind("communication")
+    case ProviderUnavailable extends Kind("provider_unavailable")
+    case Veto extends Kind("veto")
+    case NativeCompletion extends Kind("native_completion")
+    case Superseded extends Kind("superseded")
+    case EvidenceGap extends Kind("evidence_gap")
+    case InvalidResult extends Kind("invalid_result")
+    case Safety extends Kind("safety")
+
+  private enum Eligibility(val label: String):
+    case Clarify extends Eligibility("clarify")
+    case Exhausted extends Eligibility("exhausted")
+    case Automatic extends Eligibility("automatic")
+    case ChangeModel extends Eligibility("change model")
+    case Reconcile extends Eligibility("reconcile")
+    case Reassess extends Eligibility("ordinary reassessment")
+
+  import Eligibility.*
+  import Kind.*
+
+  private final case class Recovery(clarification: BigDecimal, priorAttempts: BigDecimal, corrected: Boolean):
+    // Journal counters can exceed Long. Add exactly only on the provider path.
+    lazy val providerAttempt: BigDecimal = priorAttempts.add(BigDecimal.ONE)
+
+    // A restricted prompt stays restricted even if the provider was unavailable.
+    def eligibility(kind: Kind): Eligibility = kind match
+      case Communication | ProviderUnavailable if clarification.signum != 0 =>
+        if clarification.compareTo(BigDecimal.TWO) < 0 then Clarify else Exhausted
+      case Communication if !corrected => Clarify
+      case ProviderUnavailable => if providerAttempt.compareTo(BigDecimal.TWO) <= 0 then Automatic else ChangeModel
+      case Safety => Reconcile
+      case _ => if corrected then Exhausted else Reassess
+
+  private def recovery(turn: Obj): Recovery =
+    val fields = turn.field("recovery").asObject.getOrElse(Obj.empty)
+    def count(key: String) = fields.field(key).asNumber.fold(BigDecimal.ZERO)(_.value)
+    Recovery(count("clarification"), count("provider_attempt"), fields.field("correction") != Null)
+
   def history(b: Batch): List[Obj] =
     val commits = b.checkpoints.map(c => c.field("source_turn_id") -> c.required("commit")).toMap
     val recoveries = b.turns.flatMap(t => t.field("recovery").asObject.map(_.required("turn_id") -> t)).toMap
@@ -38,11 +78,11 @@ object Rejections:
     val known = Set("DIRECTED_RESULT_INCOMPLETE", "DIRECTED_ACCEPT_HOLD", "DIRECTED_IMPLEMENT_HOLD",
       "DIRECTED_REVIEW_PURPOSE", "DIRECTED_REVIEW_STALE")
     b.blocker match
-      case Some(blocker) if b.turns.last.eq(t) && known(blocker.text("code")) =>
-        classify(t, blocker.select("code", "message"))
+      case Some(blocker) if b.turns.last.eq(t) && known(blocker.code) =>
+        classify(t, Obj("code" -> Str(blocker.code), "message" -> Str(blocker.message)))
       case _ => Obj("classification" -> Str("historical"), "code" -> Str("DIRECTED_HISTORICAL_INCOMPLETE"),
         "message" -> Str("Historical incomplete turn. No decision authority transfers."),
-        "eligibility" -> Str("ordinary reassessment"))
+        "eligibility" -> Str(Reassess.label))
 
   private val boundaries = Map("DIRECTED_REVIEW_PURPOSE" -> "purpose", "DIRECTED_REVIEW_STALE" -> "review_ref",
     "DIRECTED_VALIDATION_ASSESSMENT_MISSING" -> "validation_assessment", "DIRECTED_FINDINGS_OPEN" -> "resolved_finding_ids",
@@ -51,62 +91,64 @@ object Rejections:
   private def classify(t: Obj, blocker: Obj): Obj =
     val code = blocker.text("code")
     val kind = code match
-      case "DIRECTED_REPORT_DEFECT" => "communication"
-      case "DIRECTED_MODEL_UNAVAILABLE" => "provider_unavailable"
-      case "DIRECTED_IMPLEMENT_HOLD" | "DIRECTED_ACCEPT_HOLD" => "veto"
-      case "DIRECTED_TURN_INCOMPLETE" | "DIRECTED_SOURCE_INELIGIBLE" | "DIRECTED_INTERRUPTED" => "native_completion"
-      case "DIRECTED_DECISION_SUPERSEDED" => "superseded"
-      case "DIRECTED_NO_PROGRESS" => "evidence_gap"
-      case _ if boundaries.contains(code) => "invalid_result"
-      case _ => "safety"
-    val recovery = t.field("recovery").asObject.getOrElse(Obj.empty)
-    val retry = recovery.field("correction") != Null
-    val attempt = recovery.field("clarification").asNumber.fold(0)(_.value.intValue)
-    val reason = blocker.updated("classification" -> Str(kind), "boundary" -> Str(boundaries.getOrElse(code, kind)),
+      case "DIRECTED_REPORT_DEFECT" => Communication
+      case "DIRECTED_MODEL_UNAVAILABLE" => ProviderUnavailable
+      case "DIRECTED_IMPLEMENT_HOLD" | "DIRECTED_ACCEPT_HOLD" => Veto
+      case "DIRECTED_TURN_INCOMPLETE" | "DIRECTED_SOURCE_INELIGIBLE" | "DIRECTED_INTERRUPTED" => NativeCompletion
+      case "DIRECTED_DECISION_SUPERSEDED" => Superseded
+      case "DIRECTED_NO_PROGRESS" => EvidenceGap
+      case _ if boundaries.contains(code) => InvalidResult
+      case _ => Safety
+    val reason = blocker.updated("classification" -> Str(kind.label), "boundary" -> Str(boundaries.getOrElse(code, kind.label)),
       "grammar" -> t.get("representation_version").getOrElse(Str("legacy-fenced")),
       "contract" -> t.field("result_schema_version"), "requires_checkpoint" -> Bool(false))
-    val attributed = if kind != "veto" then reason else
+    val attributed = if kind != Veto then reason else
       val result = t.obj("result")
       val objections = List("blockers", "missing_evidence").map(result.field).find(_.asArray.exists(_.nonEmpty))
       reason.add("reported_objections", objections.getOrElse(Arr(result.field("validation_assessment"))))
-    def eligible(value: String) = attributed.add("eligibility", Str(value))
-    kind match
-      case "communication" | "provider_unavailable" if attempt > 0 => eligible(if attempt < 2 then "clarify" else "exhausted")
-      case "communication" if !retry => eligible("clarify")
-      case "provider_unavailable" =>
-        val count = recovery.field("provider_attempt").asNumber.fold(1)(_.value.intValue + 1)
-        eligible(if count <= 2 then "automatic" else "change model").add("attempt", Num(count))
-      case "safety" =>
+    val attempts = recovery(t)
+    val eligibility = attempts.eligibility(kind)
+    val eligible = attributed.add("eligibility", Str(eligibility.label))
+    eligibility match
+      case Automatic | ChangeModel => eligible.add("attempt", Num(attempts.providerAttempt))
+      case Reconcile =>
         val action = reason.field("next_action").asString.filterNot(_ == "reconcile the recorded evidence before resuming")
           .getOrElse("Keep the checkout exclusive. Compare the recorded Git and native evidence against the current checkout and resolve the discrepancy before new work.")
-        eligible("reconcile").add("next_action", Str(action))
-      case _ => eligible(if retry then "exhausted" else "ordinary reassessment")
+        eligible.add("next_action", Str(action))
+      case _ => eligible
 
-  def summary(r: Obj): String =
-    val seconds = StatusReport.tenth(r.number("seconds").doubleValue)
-    s"${r.text("role").toUpperCase(java.util.Locale.ROOT)} ${r.text("purpose")} ended after ${seconds}s | ${r.text("boundary")} | ${r.text("message")}"
+  // Older, unrelated history can lack the fields needed for a current diagnosis.
+  final case class Guidance(summary: String, resume: Option[String])
 
-  def resumeAction(b: Batch, reason: Obj): Option[String] =
-    val stopped = b.blocker.flatMap(_.field("release").asObject).exists(_.field("work") == Str("stopped"))
-    Option.when(stopped && b.pending.isEmpty && reason.field("grammar") == Str("legacy-fenced") &&
-      reason.field("classification") == Str("invalid_result")) {
-      val path = b.details.field("config_path").asString.orElse(
-        Option.when(b.authority.field("internal_config") != Bool(true) && b.authority.field("repeat_from") == Null)("PATH"))
-      val command = List("forksync", "directed", "resume", "--run-id", b.id, "--checkout", b.config.text("checkout")) ++
-        path.toList.flatMap(p => List("--config", p))
+  def guidance(b: Batch, reason: Obj): Option[Guidance] =
+    b.blocker.filter(_.code == reason.text("code")).map { blocker =>
+      val seconds = StatusReport.tenth(reason.number("seconds").doubleValue)
       val role = reason.text("role")
-      val permission = if role == "implement" then "writable IMPLEMENT" else "independent ACCEPT with shell access"
-      val eligibility = reason.text("eligibility")
-      eligibility match
-        case "exhausted" => "No further unchanged reassessment. Inspect the failed report and supply material evidence with --engineering-context PATH for engineering, or retire the batch without acceptance."
-        case "clarify" => "Continue automatic report clarification with tools denied. Run " + command.map(quote).mkString(" ")
-        case "reconcile" => reason.field("next_action").asString.getOrElse("Reconcile the original effect and checkout before any new work.")
-        case _ =>
-          val replace = eligibility == "change model"
-          val lead = if replace then "Provider attempts exhausted. Substitute an available authorized model" else "For a new judgment"
-          val args = if replace then command ++ List("--replace-model", role + "=PROVIDER/MODEL#VARIANT") else command
-          s"$lead, authorize ordinary $permission. This consumes model turns and may lead to edits and validation. Run " + args.map(quote).mkString(" ")
+      val summary = s"${role.toUpperCase(java.util.Locale.ROOT)} ${reason.text("purpose")} ended after ${seconds}s" +
+        s" | ${reason.text("boundary")} | ${reason.text("message")}"
+      val resume = Option.when(blocker.stopped && b.pending.isEmpty && reason.field("grammar") == Str("legacy-fenced") &&
+        reason.field("classification") == Str(InvalidResult.label)) {
+        val label = reason.text("eligibility")
+        resumeAction(b, role, Eligibility.values.find(_.label == label).getOrElse(Reassess), reason.field("next_action").asString)
+      }
+      Guidance(summary, resume)
     }
+
+  private def resumeAction(b: Batch, role: String, eligibility: Eligibility, nextAction: Option[String]): String =
+    val path = b.details.field("config_path").asString.orElse(
+      Option.when(b.authority.field("internal_config") != Bool(true) && b.authority.field("repeat_from") == Null)("PATH"))
+    val command = List("forksync", "directed", "resume", "--run-id", b.id, "--checkout", b.config.text("checkout")) ++
+      path.toList.flatMap(p => List("--config", p))
+    val permission = if role == "implement" then "writable IMPLEMENT" else "independent ACCEPT with shell access"
+    eligibility match
+      case Exhausted => "No further unchanged reassessment. Inspect the failed report and supply material evidence with --engineering-context PATH for engineering, or retire the batch without acceptance."
+      case Clarify => "Continue automatic report clarification with tools denied. Run " + command.map(quote).mkString(" ")
+      case Reconcile => nextAction.getOrElse("Reconcile the original effect and checkout before any new work.")
+      case _ =>
+        val replace = eligibility == ChangeModel
+        val lead = if replace then "Provider attempts exhausted. Substitute an available authorized model" else "For a new judgment"
+        val args = if replace then command ++ List("--replace-model", role + "=PROVIDER/MODEL#VARIANT") else command
+        s"$lead, authorize ordinary $permission. This consumes model turns and may lead to edits and validation. Run " + args.map(quote).mkString(" ")
 
   def quote(word: String): String =
     if word.matches("[a-zA-Z0-9_@%+=:,./-]+") then word else "'" + word.replace("'", "'\"'\"'") + "'"

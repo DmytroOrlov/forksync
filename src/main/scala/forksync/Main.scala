@@ -36,9 +36,11 @@ private[forksync] final case class StatusOptions(checkout: Option[String] = None
     // Malformed retained evidence can also fail while formatting human notes.
     val output = for
       result <- app.status(checkout)
-      rendered <- ZIO.attempt(CliOutput.status(result, json)).mapError(SnapshotError.fromEvidence)
+      rendered <- ZIO.attempt(CliOutput.status(result, json)).catchAll(SnapshotError.fromEvidence[IO])
     yield rendered
-    output.catchAll(error => ZIO.succeed(CliOutput.failure(error, json)))
+    output.catchAll(error => ZIO.succeed(CliOutput.failure(error, json))).catchSomeDefect {
+      case scala.util.control.NonFatal(cause) => ZIO.succeed(CliOutput.fatal(cause, json))
+    }
 
 private object StatusOptions:
   private val usage = "usage: forksync directed status [-h] [--checkout CHECKOUT] [--json]"

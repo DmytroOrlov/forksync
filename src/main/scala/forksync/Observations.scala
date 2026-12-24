@@ -1,9 +1,10 @@
 package forksync
 
 import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, Temporal2}
+import java.io.IOException
 import java.nio.charset.StandardCharsets.{ISO_8859_1, UTF_8}
-import java.nio.file.{Files, LinkOption, Path}
-import scala.util.{Try, Using}
+import java.nio.file.{Files, InvalidPathException, LinkOption, Path}
+import scala.util.Using
 import zio.json.ast.Json
 import Json.*
 import JournalJson.*
@@ -34,7 +35,8 @@ class Observations[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
     else
       // Read the write time first. A controller can refresh the file and
       // release the lock without changing a single journal row.
-      val written = Try(Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS)).toOption
+      val written = try Some(Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS))
+        catch case _: IOException => None
       NativeProcess.lockHeld(file) match
         case Some(false) if written.isDefined => Free(written)
         // The controller truncates the file before refreshing the owner hint.
@@ -47,9 +49,12 @@ class Observations[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
         val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(in.readAllBytes()))
         Some(parse(text.toString))
       }
-    catch case _: java.io.IOException | _: InvalidEvidence => None
+    catch case _: IOException | _: InvalidEvidence => None
 
-  def process(pid: ProcessId): Option[ProcessIdentity] = Try(NativeProcess.observe(pid.value)).toOption.flatten
+  def process(pid: ProcessId): Option[ProcessIdentity] =
+    try NativeProcess.observe(pid.value)
+    catch case _: IOException | _: InvalidPathException => None
+
   def groupAbsent(pid: ProcessId): Boolean = NativeProcess.groupAbsent(pid.value)
 
   def activity(root: Path, batch: Batch): F[Throwable, Activity] = batch.pending match
@@ -86,7 +91,8 @@ class Observations[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
     val event = if matched.isDefined then "recorded process observed" else "outcome unknown"
     val fields = Obj("polled_at" -> now, "process_observation" -> Str(observation))
     val withPid = pid.fold(fields)(id => fields.add("recorded_pid", Num(id.value)))
-    val log = Try(validationLog(root, batch, effect, intent)).getOrElse(Obj.empty)
+    val log = try validationLog(root, batch, effect, intent)
+      catch case _: IOException | _: InvalidPathException => Obj.empty
     Activity("native validation", event, withPid.merge(log))
 
   private val announcement =

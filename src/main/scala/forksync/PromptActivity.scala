@@ -3,7 +3,7 @@ package forksync
 import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, IO2, Temporal2}
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.NoSuchFileException
+import java.nio.file.{InvalidPathException, NoSuchFileException}
 import zio.json.ast.Json
 import Json.*
 import JournalJson.*
@@ -16,12 +16,9 @@ object PromptActivity:
     batch: Batch, intent: Obj, observations: Observations[F]
   ): F[Nothing, Activity] =
     def unknown(inventory: Obj)(error: Throwable) =
-      val reason = error match
-        case e: ObservationFailure => e.code
-        case _: NoSuchFileException => "FileNotFoundError"
-        case _: IllegalArgumentException => "ValueError"
-        case _ => "DIRECTED_RUNTIME_UNRECONCILED"
-      Activity("native messages", "unknown", inventory.updated("polled_at" -> now, "unavailable_reason" -> Str(reason)))
+      unavailable[F](error).map { reason =>
+        Activity("native messages", "unknown", inventory.updated("polled_at" -> now, "unavailable_reason" -> Str(reason)))
+      }
 
     val poll = for
       prompt <- F.syncThrowable(intent.obj("prompt"))
@@ -36,14 +33,21 @@ object PromptActivity:
           val observed = correlate(messages, prompt, runtime.text("shell_action"))
           observed.copy(observations = observed.observations.merge(inventory).add("polled_at", now))
         }
-      }.catchAll(error => F.pure(unknown(inventory)(error)))
+      }.catchAll(unknown(inventory))
     yield activity
-    poll.catchAll(error => F.pure(unknown(Obj.empty)(error)))
+    poll.catchAll(unknown(Obj.empty))
+
+  private def unavailable[F[+_, +_]: IO2](error: Throwable): F[Nothing, String] = error match
+    case e: ObservationFailure => F.pure(e.code)
+    case _: NoSuchFileException => F.pure("FileNotFoundError")
+    case _: InvalidEvidence | _: InvalidPathException => F.pure("ValueError")
+    case _: java.io.IOException => F.pure("DIRECTED_RUNTIME_UNRECONCILED")
+    case defect => F.terminate(defect)
 
   private def sessionInventory[F[+_, +_]: IO2](client: NativeReader[F], checkout: String, session: String): F[Nothing, Obj] =
     val jobs = client.get(s"/api/experimental/job?sessionID=${encoded(session)}&descendants=true&status=running").flatMap { result =>
       F.syncThrowable {
-        require(result.keys.toSet == Set("data"))
+        if result.keys.toSet != Set("data") then throw InvalidEvidence("jobs")
         Num(result.records("data").size)
       }
     }
@@ -51,7 +55,8 @@ object PromptActivity:
     def fetch(endpoint: String): F[Throwable, Json] =
       client.get("/api/shell" + endpoint).flatMap { result =>
         F.syncThrowable {
-          require(result.keys.toSet == Set("location", "data") && result.field("location") == Obj("directory" -> Str(checkout)))
+          if result.keys.toSet != Set("location", "data") || result.field("location") != Obj("directory" -> Str(checkout)) then
+            throw InvalidEvidence("shell location")
           result.required("data")
         }
       }
@@ -66,17 +71,18 @@ object PromptActivity:
         case None => F.pure(None)
         case Some(value) => fetch(s"/$value/output?$query&cursor=0&limit=1").flatMap { output =>
           F.syncThrowable {
-            val result = output.asObject.get
-            require(result.keys.toSet == Set("output", "size", "cursor", "truncated") &&
+            val result = output.asObject.getOrElse(throw InvalidEvidence("shell output"))
+            if !(result.keys.toSet == Set("output", "size", "cursor", "truncated") &&
               result.field("output").asString.isDefined && result.number("cursor").scale == 0 &&
-              result.field("truncated").asBoolean.isDefined && result.number("size").scale == 0 && result.number("size").signum >= 0)
+              result.field("truncated").asBoolean.isDefined && result.number("size").scale == 0 && result.number("size").signum >= 0) then
+              throw InvalidEvidence("shell output")
             Some(result.required("size"))
           }
         }
     yield size
     for
-      count <- jobs.attempt
-      bytes <- shell.attempt
+      count <- jobs.leftFlatMap(unavailable[F]).attempt
+      bytes <- shell.leftFlatMap(unavailable[F]).attempt
     yield
       val label = bytes match
         case Left(_) => "unknown"
@@ -91,7 +97,11 @@ object PromptActivity:
     val start = messages.lastIndexWhere(_.field("type") == Str("user"))
     val tail = messages.drop(start.max(0))
     def stamp(m: Obj): Option[Num] = m.field("time").asObject.flatMap { t =>
-      t.get("completed").orElse(t.get("created")).flatMap(_.asNumber).map(n => Num(n.value.doubleValue / 1000))
+      t.get("completed").orElse(t.get("created")).flatMap(_.asNumber).map { n =>
+        val millis = n.value.doubleValue
+        if !millis.isFinite then throw InvalidEvidence("message time")
+        Num(millis / 1000)
+      }
     }
     def observed(source: String, label: String, page: List[Obj]) =
       val last = page.reverseIterator.flatMap(stamp).nextOption()

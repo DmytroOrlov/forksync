@@ -1,15 +1,17 @@
 package forksync
 
 import izumi.functional.bio.{Async2, BlockingIO2, Concurrent2, Exit, F, Fork2, Temporal2}
-import java.io.{InputStream, OutputStream}
+import java.io.{IOException, InputStream, OutputStream}
 import scala.concurrent.duration.*
 
 private[forksync] final case class ProcessOutput(code: Int, stdout: Array[Byte], stderr: Array[Byte])
 
 private[forksync] object ProcessOutput:
+  case object TimedOut
+
   def run[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
-    builder: => ProcessBuilder, timeout: FiniteDuration, onTimeout: => Throwable, stdoutLimit: Int, stderrLimit: Int
-  ): F[Throwable, ProcessOutput] =
+    builder: => ProcessBuilder, timeout: FiniteDuration, stdoutLimit: Int, stderrLimit: Int
+  ): F[IOException | TimedOut.type, ProcessOutput] =
     val blocking = BlockingIO2[F]
     def drain(stream: InputStream, limit: Int) = blocking.syncBlocking {
       val bytes = stream.readNBytes(limit)
@@ -25,7 +27,7 @@ private[forksync] object ProcessOutput:
       readers <- Fork2[F].fork(Concurrent2[F].zipPar(stdout, stderr))
     yield (process, readers)
 
-    F.bracketCase(start) { (resource, exit: Exit[Throwable, ProcessOutput]) =>
+    F.bracketCase(start) { (resource, exit: Exit[Throwable | TimedOut.type, ProcessOutput]) =>
       val (process, readers) = resource
       val close = blocking.syncBlocking {
         if process.isAlive then process.destroyForcibly().waitFor()
@@ -41,7 +43,11 @@ private[forksync] object ProcessOutput:
     } { (process, readers) =>
       for
         _ <- blocking.syncBlocking(process.getOutputStream.close())
-        code <- Temporal2[F].timeoutFail(timeout)(onTimeout, blocking.syncInterruptibleBlocking(process.waitFor()))
-        pipes <- Temporal2[F].timeoutFail(1.second)(onTimeout, readers.join)
+        code <- Temporal2[F].timeoutFail(timeout)(TimedOut, blocking.syncInterruptibleBlocking(process.waitFor()))
+        pipes <- Temporal2[F].timeoutFail(1.second)(TimedOut, readers.join)
       yield ProcessOutput(code, pipes._1, pipes._2)
+    }.catchAll {
+      case TimedOut => F.fail(TimedOut)
+      case e: IOException => F.fail(e)
+      case defect: Throwable => F.terminate(defect)
     }

@@ -30,23 +30,22 @@ final class StatusTechnicalTest extends AnyWordSpec:
   "Subprocess observation" should {
     "drain both pipes past their capture limits without blocking the child" in {
       val command = new ProcessBuilder("sh", "-c", "head -c 262144 /dev/zero >&2 && head -c 262144 /dev/zero")
-      val result = StatusFixture.run(ProcessOutput.run[IO](command, 5.seconds, new RuntimeException("timeout"), 256, 64))
+      val result = StatusFixture.run(ProcessOutput.run[IO](command, 5.seconds, 256, 64))
       assert(result.code == 0 && result.stdout.length == 256 && result.stderr.length == 64)
     }
 
     "reap the child on timeout even while both readers are blocked" in repository { fork =>
       val pid = fork.root.resolve("child.pid")
       val command = new ProcessBuilder("sh", "-c", """echo $$ > "$1" && exec sleep 15""", "sh", pid.toString)
-      val timeout = new RuntimeException("timeout")
-      val result = StatusFixture.run(ProcessOutput.run[IO](command, 500.millis, timeout, 256, 64).either)
-      assert(result == Left(timeout))
+      val result = StatusFixture.run(ProcessOutput.run[IO](command, 500.millis, 256, 64).either)
+      assert(result == Left(ProcessOutput.TimedOut))
       assert(ProcessHandle.of(Files.readString(pid).trim.toLong).isEmpty)
     }
   }
 
   "Git admission" should {
     "reject local command configuration without invoking it or creating controller directories" in repository { fork =>
-      fork.git("config", "core.fsmonitor", "./untrusted").checked
+      fork.git("config", "core.fsmonitor", "./untrusted")
       val before = fork.contents
       val output = fork.status("--json")
       assert(output.code == 3)
@@ -159,6 +158,15 @@ final class StatusTechnicalTest extends AnyWordSpec:
       val failed = fork.statusWith(observations, json = true)
       assert(failed.code == 6 && parse(failed.stdout.get).text("status") == "fatal")
       assert(failed.stdout.exists(_.contains("IllegalStateException")) && !failed.toString.contains("private"))
+    }
+
+    "preserve interruption through status and CLI rendering" in repository { fork =>
+      fork.prepareValidation()
+      val interrupted = new Observations[IO]:
+        override def activity(root: Path, batch: Batch): Task[Activity] = ZIO.interrupt
+      val app = new ForkSync[IO](new GitRepository[IO], new Journal[IO], interrupted)
+      val result = StatusFixture.run(StatusOptions(Some(fork.root.toString), json = true).run(app).exit)
+      assert(result.causeOption.exists(_.isInterruptedOnly))
     }
 
     "read legacy journals without local settings or schema changes" in repository { fork =>
