@@ -194,6 +194,27 @@ final class StatusContractTest extends AnyWordSpec:
       assert(fork.contents == before)
     }
 
+    "show the writer hold once and keep the full evidence in JSON" in repository { fork =>
+      fork.initialize()
+      val original = "keep the checkout exclusive and check directed status and owned session and job inventory before resuming"
+      val release = Obj("work" -> Str("still running"), "runtime" -> Str("active"), "reason" -> Str("DIRECTED_WRITER_ACTIVE"))
+      val blocker = fork.blocker("DIRECTED_WRITER_ACTIVE").updated("release" -> release, "next_action" -> Str(original))
+      val commit = "a2e60d1c021d2f7ef8cd8c5b1ee2c2c2b0f60cee"
+      fork.batch("hold", "implement", Obj("blocker" -> blocker, "current_checkpoint" -> Obj("commit" -> Str(commit))))
+      fork.prompt(sent = false)
+      val before = fork.contents
+      val human = fork.status()
+      val json = fork.jsonStatus()
+      assert(human.stdout.exists(_.startsWith("ForkSync: hold — IMPLEMENT | checkpoint a2e60d1c021d | disk ")))
+      assert(human.stderr.count(_.contains("DIRECTED_WRITER_ACTIVE")) == 1)
+      assert(human.stderr.exists(_.contains("work still running, runtime active")))
+      assert(human.stderr.exists(_.startsWith("Next: Keep the checkout exclusive. Check owned session")))
+      assert(!human.stderr.exists(line => line.contains("directed status") || line.contains("effect_id") || line.contains(commit)))
+      assert(json.text("next_action") == original && json.text("detail").contains(commit))
+      assert(json.obj("pending_effect").text("effect_id") == "effect")
+      assert(fork.contents == before)
+    }
+
     "separate a failed live observation from the historical blocker of a possibly sent prompt" in repository { fork =>
       fork.initialize()
       fork.batch("hold", "implement", Obj("blocker" -> fork.blocker("DIRECTED_WRITER_ACTIVE")))
@@ -439,6 +460,7 @@ final class StatusContractTest extends AnyWordSpec:
       val qualification = status.obj("validation_qualification")
       assert(qualification.text("validation_authority_sha256") == "policy")
       assert(qualification.field("exit_code") == Num(1) && qualification.field("writers_reconciled") == Bool(false))
+      assert(fork.status().stdout.exists(_.contains("checkout return pending")))
     }
 
     "keep the original rejection, recovery outcome and stop history after final acceptance" in repository { fork =>

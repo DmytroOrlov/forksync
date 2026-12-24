@@ -726,6 +726,19 @@ def _status(repository, batch, accepted, pending, *, owner=None, activity=None):
     return result
 
 
+def activity_event(activity):
+    event = activity.get("unavailable_reason", activity["event"])
+    if inventory := activity.get("session_inventory"):
+        jobs = inventory["running_jobs"]
+        jobs = "unknown" if jobs is None else jobs
+        event += f"; native jobs listed={jobs}; {inventory['shell_observation']}"
+        if inventory["shell_output_bytes"] is not None:
+            event += f" ({inventory['shell_output_bytes']} bytes)"
+    if activity.get("last_recipe_notice"):
+        event += f"; last recipe: {activity['last_recipe_notice']}"
+    return event
+
+
 def status(checkout):
     repository = GitRepository.open(checkout)
     from .state import state_directory
@@ -848,18 +861,10 @@ def _read_status(checkout, repository):
                 next_step = f"{result['detail']} → {next_step}"
             elif pending and not preparing_validation(pending):
                 next_step = "observe or reconcile the pending effect before resuming"
-            event = activity.get("unavailable_reason", activity["event"])
+            event = activity_event(activity)
             if pending:
                 result["pending_effect_started_at"] = pending["created_at"]
             result["checkpoint_count"] = len(batch["details"]["checkpoints"])
-            if inventory := activity.get("session_inventory"):
-                jobs = inventory["running_jobs"]
-                jobs = "unknown" if jobs is None else jobs
-                event += f"; native jobs listed={jobs}; {inventory['shell_observation']}"
-                if inventory["shell_output_bytes"] is not None:
-                    event += f" ({inventory['shell_output_bytes']} bytes)"
-            if activity.get("last_recipe_notice"):
-                event += f"; last recipe: {activity['last_recipe_notice']}"
             if result["owner"] and pending:
                 result["next_action"] = next_step
             result["detail"] = (

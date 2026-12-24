@@ -10,10 +10,10 @@ object Main extends ZIOAppDefault:
       args <- getArgs
       output <- dispatch(args.toList)
       _ <- ZIO.succeed {
-        output.stderr.foreach(line => System.err.write((line + "\n").getBytes(UTF_8)))
-        System.err.flush()
         output.stdout.foreach(line => System.out.write((line + "\n").getBytes(UTF_8)))
         System.out.flush()
+        output.stderr.foreach(line => System.err.write((line + "\n").getBytes(UTF_8)))
+        System.err.flush()
       }
       _ <- ZIO.when(output.code != 0)(exit(ExitCode(output.code)))
     yield ()
@@ -37,7 +37,7 @@ private[forksync] final case class StatusOptions(checkout: Option[String] = None
     // Malformed retained evidence can also fail while formatting human notes.
     val output = for
       result <- app.status(checkout)
-      rendered <- ZIO.attempt(CliOutput.status(result, json)).catchAll(SnapshotError.fromEvidence[IO])
+      rendered <- ZIO.attempt(CliOutput.status(result, json, checkout)).catchAll(SnapshotError.fromEvidence[IO])
     yield rendered
     output.catchAll(error => ZIO.succeed(CliOutput.failure(error, json))).catchSomeDefect {
       case scala.util.control.NonFatal(cause) => ZIO.succeed(CliOutput.fatal(cause, json))

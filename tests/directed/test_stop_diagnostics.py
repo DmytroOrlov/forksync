@@ -1,10 +1,13 @@
 """Focused checks of stopped native evidence and human-facing diagnostics."""
 
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 import shlex
 import unittest
+from unittest.mock import patch
 
+from forksync import cli
 from forksync.directed.cli import _print_hold_diagnostics
 from forksync.directed.gitsteps import git_matches
 from forksync.directed.validation import _paired_stop, check_validation_identity
@@ -61,6 +64,35 @@ class StopDiagnosticsTests(unittest.TestCase):
             self.assertEqual(held.exception.code, "DIRECTED_VALIDATION_DRIFT")
             self.assertIn(expected, str(held.exception))
             self.assertNotIn(absent, str(held.exception))
+
+    def test_status_summarizes_an_unsent_prompt_without_rewriting_json(self):
+        code = "DIRECTED_WRITER_ACTIVE"
+        action = "keep the checkout exclusive and check directed status and owned session and job inventory before resuming"
+        commit = "a2e60d1c021d2f7ef8cd8c5b1ee2c2c2b0f60cee"
+        space = dict(available_bytes=8 << 30, reserve_bytes=1 << 30)
+        payload = dict(status="hold", operation="implement", batch_id="batch", detail="original " + commit,
+                       consumption=dict(turns=1), current_checkpoint=dict(commit=commit), next_action=action,
+                       activity=dict(source="journal", event="awaiting dispatch"),
+                       pending_effect=dict(kind="prompt", effect_id="effect", sent=False),
+                       disk=dict(state="ok", locations=dict(checkout=space, journal=space)),
+                       blocker=dict(code=code, message="active sessions or running jobs",
+                                    release=dict(work="still running", runtime="active", reason=code)))
+        with patch("forksync.directed.cli.status", return_value=payload):
+            with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as notes:
+                self.assertEqual(cli.main(["status", "--checkout", "."]), 0)
+            self.assertEqual(out.getvalue(), "ForkSync: hold — IMPLEMENT | checkpoint a2e60d1c021d | disk ok\n")
+            text = notes.getvalue()
+            self.assertEqual(text.count(code), 1)
+            self.assertIn("work still running, runtime active", text)
+            self.assertIn("Prompt not sent. One turn is reserved.", text)
+            self.assertIn("Next: Keep the checkout exclusive. Check owned session", text)
+            self.assertIn("Details: forksync status --json", text)
+            for hidden in (commit, "effect_id", "directed status", "--checkout"):
+                self.assertNotIn(hidden, text)
+            with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as notes:
+                self.assertEqual(cli.main(["status", "--checkout", ".", "--json"]), 0)
+            self.assertEqual(json.loads(out.getvalue()), dict(payload, command="directed status", exit_code=0))
+            self.assertEqual(notes.getvalue(), "")
 
     def test_diagnostics_show_retained_evidence_and_safe_status_command(self):
         output = StringIO()

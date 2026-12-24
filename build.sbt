@@ -19,6 +19,9 @@ lazy val `forksync-scala` = project.in(file("."))
     GraalVMNativeImage / target := baseDirectory.value / "target" / "native",
     graalVMNativeImageGraalVersion := None,
     graalVMNativeImageOptions ++= Seq(
+      // GraalVM 25 freezes the builder's Unsafe warning policy into the image.
+      // Older Scala dependencies still use LazyVals.objectFieldOffset.
+      "-J--sun-misc-unsafe-memory-access=allow",
       "--enable-http",
       "--enable-native-access=ALL-UNNAMED",
       "-Ob",

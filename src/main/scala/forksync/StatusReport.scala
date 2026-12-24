@@ -8,6 +8,7 @@ import JournalJson.*
 
 final case class Disk(checkout: Disk.Space, journal: Disk.Space, observedAt: Double):
   val state = List("low", "unknown", "warning", "ok").find(s => s == checkout.state || s == journal.state).get
+  def description: String = s"disk $state | checkout: ${checkout.description}; journal: ${journal.description}"
   def fields: Obj = Obj("state" -> Str(state), "observed_at" -> Num(observedAt),
     "locations" -> Obj("checkout" -> checkout.fields, "journal" -> journal.fields))
 
@@ -45,10 +46,6 @@ object StatusReport:
     case Some(warning) =>
       report.updated("owner" -> lock.owner.getOrElse(Null), "next_action" -> Str(warning),
         "detail" -> Str(report.text("detail") + " | " + warning))
-
-  def withDisk(report: Obj, disk: Disk): Obj =
-    val summary = s"disk ${disk.state} | checkout: ${disk.checkout.description}; journal: ${disk.journal.description}"
-    report.updated("disk" -> disk.fields, "detail" -> Str(report.text("detail") + " | " + summary))
 
   def forBatch(batch: Batch, tip: Option[String], lock: RepositoryLock, activity: Activity): Obj =
     val details = batch.details
@@ -141,14 +138,13 @@ object StatusReport:
         val usage = batch.details.obj("consumption")
         val checkpoint = batch.checkpoint.getOrElse("none")
         val kind = batch.pending.fold("none")(_.effect.kind)
-        val detail = s"${batch.operation} | ${activity.source}: ${event(activity)} | checkpoint $checkpoint | pending $kind | " +
+        val detail = s"${batch.operation} | ${activity.source}: ${event(activity.fields)} | checkpoint $checkpoint | pending $kind | " +
           s"${usage.number("turns")} turns, ${usage.number("validation_runs")} validations, " +
           s"${tenth(usage.number("active_seconds").doubleValue)}s recorded | next ${next.hint}"
         fields.add("detail", Str(detail))
 
-  private def event(activity: Activity): String =
-    val fields = activity.observations
-    val label = fields.field("unavailable_reason").asString.getOrElse(activity.event)
+  def event(fields: Obj): String =
+    val label = fields.field("unavailable_reason").asString.getOrElse(fields.text("event"))
     val inventory = fields.field("session_inventory").asObject.fold("") { i =>
       val jobs = i.field("running_jobs").asNumber.fold("unknown")(_.value.toString)
       val size = i.field("shell_output_bytes").asNumber.fold("")(n => s" (${n.value} bytes)")

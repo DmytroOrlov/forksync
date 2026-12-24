@@ -191,7 +191,10 @@ Add `--json` for structured output or `--checkout PATH` to inspect another
 checkout. Both commands also accept `directed status` for existing scripts.
 Python's `status --project-id ID` reads the legacy store.
 
-By default you get a summary on stdout and recovery guidance on stderr.
+The first line shows the current operation and a short checkpoint ID when
+available. On hold, stderr explains the blocker, any pending prompt and
+the next action. Use `status --json` for full commit IDs, recorded evidence,
+resource usage and disk measurements.
 A successful read exits 0 even when the update is on hold. See the
 [status fields](specs/001-directed-maintenance/contracts/cli.md#status-payload-minimum-keys).
 

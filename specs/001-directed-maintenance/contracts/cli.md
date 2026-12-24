@@ -322,8 +322,9 @@ become a clean shutdown receipt.
 
 `forksync status` includes `disk` (timestamp, overall state and separate
 `checkout` / `journal` observations: available, total, warning and reserve bytes).
-Its text reports the current headroom; two paths can be on the same filesystem
-and must not be added. Sampling uses the local filesystem capacity API, not a
+The terminal summary shows `disk ok` at normal capacity. For low, warning
+or unknown capacity it reports headroom for both paths. The paths can be
+on the same filesystem, so never add their capacities. Sampling uses the local filesystem capacity API, not a
 recursive directory scan. For each filesystem the warning is the smaller of
 40 GiB and 20% of its capacity; the reserve is the smaller of 25 GiB and 10%.
 Below the warning, new work may proceed with a warning. Below the reserve

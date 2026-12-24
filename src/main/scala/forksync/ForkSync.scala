@@ -17,19 +17,16 @@ object SnapshotError:
     case _: java.io.IOException => F.fail(Unreadable("OSError"))
     case defect => F.terminate(defect)
 
-final case class Status(checkout: Option[String], report: Obj)
+final case class Status(report: Obj, disk: Disk)
 
 final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal: Journal[F], observations: Observations[F]):
   def status(checkout: Option[String]): F[GitError | SnapshotError, Status] =
-    for
-      repo   <- git.open(checkout)
-      report <- observe(repo, allowRefresh = true)
-    yield Status(checkout, report)
+    git.open(checkout).flatMap(repo => observe(repo, allowRefresh = true))
 
   // A controller can acquire, commit and release between two free lock
   // samples. Re-read the decision evidence inside the ownership checks.
   // Never keep a transaction or a lock open across Git or runtime calls.
-  private def observe(repo: Checkout, allowRefresh: Boolean): F[GitError | SnapshotError, Obj] =
+  private def observe(repo: Checkout, allowRefresh: Boolean): F[GitError | SnapshotError, Status] =
     for
       lock      <- readLock(repo)
       snapshot  <- journal.read(repo)
@@ -49,7 +46,7 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
   private def readLock(repo: Checkout): F[SnapshotError, RepositoryLock] =
     BlockingIO2[F].syncBlocking(observations.lock(repo.gitDir)).catchAll(SnapshotError.fromEvidence[F])
 
-  private def inspect(repo: Checkout, snapshot: Snapshot, lock: RepositoryLock): F[GitError | SnapshotError, Obj] =
+  private def inspect(repo: Checkout, snapshot: Snapshot, lock: RepositoryLock): F[GitError | SnapshotError, Status] =
     val current: F[Diagnostic | Throwable, Obj] = snapshot match
       case Snapshot.Missing => F.syncThrowable(StatusReport.beforeBatch(StatusReport.fresh, lock))
       case Snapshot.BeforeBatch(local) => Measurement.report(local, repo, observations, lock, git)
@@ -59,7 +56,7 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
           tip <- git.destination(repo, batch.destination)
           report <- F.syncThrowable(StatusReport.forBatch(batch, tip, lock, activity))
         yield report
-    current.flatMap(report => BlockingIO2[F].syncBlocking(StatusReport.withDisk(report, Disk.observe(repo)))).catchAll {
+    current.flatMap(report => BlockingIO2[F].syncBlocking(Status(report, Disk.observe(repo)))).catchAll {
       case problem: Diagnostic => F.fail(GitError(problem))
       case error: Throwable => SnapshotError.fromEvidence[F](error)
     }
