@@ -19,5 +19,10 @@ lazy val `forksync-probe` = project.in(file("."))
     Universal / target := baseDirectory.value / "target" / "universal",
     GraalVMNativeImage / target := baseDirectory.value / "target" / "native",
     graalVMNativeImageGraalVersion := None,
-    graalVMNativeImageOptions ++= Seq("-J--sun-misc-unsafe-memory-access=allow", "--enable-url-protocols=http", "--enable-native-access=ALL-UNNAMED", "-Ob", "-H:+ReportExceptionStackTraces")
+    // Keep Scala LazyVals warnings out of CLI stderr. SQLite and Darwin
+    // process observation both need native access.
+    graalVMNativeImageOptions ++= Seq(
+      "-J--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED",
+      "--enable-url-protocols=http", "-Ob", "-H:+ReportExceptionStackTraces"
+    )
   )
