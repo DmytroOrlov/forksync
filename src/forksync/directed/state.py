@@ -55,7 +55,7 @@ def refuse_directed_owner(lock):
             if store.batch() is None:
                 return
         hold("DIRECTED_REPOSITORY_OWNED", "this repository is owned by directed maintenance",
-             "use forksync directed status or resume")
+             "use forksync status or forksync directed resume")
 
 
 def protected_bytes(path):

@@ -16,7 +16,8 @@ final class StatusTechnicalTest extends AnyWordSpec:
       assert(output.code == 0 && output.stderr.isEmpty)
       assert(parse(output.stdout.get).text("command") == "directed status")
       assert(cli("-h") == cli("--help"))
-      assert(cli("--help").stdout.exists(_.contains("--checkout CHECKOUT")))
+      assert(cli("--help").stdout.exists(_.startsWith("usage: forksync-scala status ")))
+      assert(cli("--help") == StatusFixture.run(Main.dispatch(List("directed", "status", "--help"))))
     }
 
     "reject missing values and unknown options before running Git or emitting JSON" in {

@@ -75,7 +75,7 @@ object CliOutput:
   private def evidencePath(record: Obj, key: String): Option[String] =
     record.field(key).asObject.flatMap(_.field("path").asString)
 
-  private def diagnostics(p: Obj, checkout: String): List[String] =
+  private def diagnostics(p: Obj, checkout: Option[String]): List[String] =
     val lines = List.newBuilder[String]
     val blocker = p.field("blocker").asObject
     val rejections = p.field("rejections").asArray.toList.flatten.flatMap(_.asObject)
@@ -89,7 +89,9 @@ object CliOutput:
       p.field("last_validation").asObject.foreach(receipt => lines ++= receiptNotes(receipt))
       for activity <- p.field("activity").asObject; path <- activity.get("stderr_path") do
         lines += "Pending validation stderr: " + quoted(path)
-      if p.contains("batch_id") then lines += s"Read-only status: forksync directed status --checkout ${Rejections.quote(checkout)} --json"
+      if p.contains("batch_id") then
+        val target = checkout.filterNot(_ == ".").fold("")(path => s" --checkout ${Rejections.quote(path)}")
+        lines += s"Read-only status: forksync-scala status$target --json"
       for report <- p.field("implementation_hold").asObject do
         lines += "IMPLEMENT reported (not independently verified):"
         val blockers = report.required("reported_blockers").asArray.get

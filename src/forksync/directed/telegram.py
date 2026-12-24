@@ -59,7 +59,7 @@ def _message(command, payload, run_id, elapsed):
     if release.get("runtime") in {"idle", "stopped", "active", "unknown"}:
         lines.append(f"Private runtime: {release['runtime']}")
     if not accepted:
-        lines.append("Inspect forksync directed status before resuming.")
+        lines.append("Run forksync status before resuming.")
     return "\n".join(lines)
 
 

@@ -517,11 +517,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--evidence-dir", default=None,
                      help="private directory for native session exports")
 
-    status = sub.add_parser("status", help="report actionable run state")
+    status = sub.add_parser("status", help="show the current checkout's status")
     add_json(status)
+    target = status.add_mutually_exclusive_group()
+    target.add_argument("--checkout", help="repository checkout (default: current Git checkout root)")
+    target.add_argument("--project-id", help="read a legacy project from the operational store")
     add_state(status)
-    status.add_argument("--project-id", required=True)
-    status.add_argument("--limit", type=int, default=5, help="max runs to report")
+    status.add_argument("--limit", type=int, help="max legacy runs to report (default: 5)")
 
     interrupt = sub.add_parser("interrupt",
                                help="signal the verified active controller")
@@ -565,6 +567,13 @@ _COMMANDS = {
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "status":
+        if args.project_id is None:
+            if args.state is not None or args.limit is not None:
+                parser.error("--state and --limit require --project-id")
+            args.command, args.directed_command = "directed", "status"
+        elif args.limit is None:
+            args.limit = 5
     # Each subcommand defines --json; normalise it for the handlers.
     args.json = getattr(args, "json_output", False)
     handler = _COMMANDS.get(args.command)

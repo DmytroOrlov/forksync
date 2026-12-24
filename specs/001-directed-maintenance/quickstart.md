@@ -34,7 +34,7 @@ below. Check the clone before starting work.
 source "$HOME/git/forksync/.venv/bin/activate" &&
 cd "$HOME/git/forksync-opencode" &&
 git --no-optional-locks status --short --branch &&
-forksync directed status --json
+forksync status --json
 ```
 
 - Use a clean, ordinary clone on the committed fork branch. If you need to
@@ -255,7 +255,7 @@ Inspect the comparison and the actual tradeoff. A useful early checkpoint should
 
 ### If there is no plan
 
-Check `forksync directed status` in the maintenance clone first. Resolve any existing measurement or batch before starting another update.
+Check `forksync status` in the maintenance clone first. Resolve any existing measurement or batch before starting another update.
 
 | Observation | Action |
 |---|---|
@@ -282,7 +282,7 @@ writer. Ordinary OpenCode work can continue in other projects.
 | `work stopped` and `private runtime idle` | Release was verified at the last HOLD. The private server was retained. Only `private runtime stopped` reports verified shutdown. |
 | `Accepted` | [Verify the destination and receipt](#verify-the-result). |
 
-Use `forksync directed status --json` from another terminal. Look for
+Use `forksync status --json` from another terminal. Look for
 `checkpoint_count` (including the draft), `pending_effect_started_at` and
 the latest observed activity. A shell may still be listed when the jobs
 endpoint lists zero running jobs. During validation, check the latest recipe
@@ -306,13 +306,13 @@ Watch the foreground `run` or `resume` terminal. The elapsed clock starts with t
 
 - **Cancelled before approval** means the foreground command returned `DIRECTED_INTERRUPTED`. No new maintenance work or batch was started. Retry the same target command when ready. An older accepted batch can still appear in status.
 - **Work stopped** means the controller verified release within its observation boundary. Check the separate runtime field for shutdown or a retained idle runtime. Inspect the pending effect and next action. Use the [same batch ID](#resume-a-held-update) when ready. A missing terminal record can still HOLD.
-- **Still running or unknown** means keep the checkout exclusive. Use `directed status` and the batch progress log. Inspect the owned session and descendant job inventory or the recipe's retained stderr, exit and lane cleanup evidence. Preserve unknown work and the checkout. For a recorded pending prompt stop, use ordinary `directed resume --run-id <batch-id>` to finish the same scoped stop; it returns HOLD with the observed release, without starting engineering or repeating attempted cancellation requests. If the runtime really is stopped, a further ordinary resume can reconcile the prompt. Once the controller exits, `directed interrupt` cannot reach detached work. Leave your other OpenCode sessions and service running.
+- **Still running or unknown** means keep the checkout exclusive. Use `forksync status` and the batch progress log. Inspect the owned session and descendant job inventory or the recipe's retained stderr, exit and lane cleanup evidence. Preserve unknown work and the checkout. For a recorded pending prompt stop, use ordinary `directed resume --run-id <batch-id>` to finish the same scoped stop; it returns HOLD with the observed release, without starting engineering or repeating attempted cancellation requests. If the runtime really is stopped, a further ordinary resume can reconcile the prompt. Once the controller exits, `directed interrupt` cannot reach detached work. Leave your other OpenCode sessions and service running.
 
 A stop does not retire a batch. A completed destination update remains accepted even when checkout return needs resume. See the [release fields](contracts/cli.md#foreground-run-and-resume) and [disposable measurements](research.md#t031-disposable-foreground-verification-2026-12-16).
 
 ### Pre-batch measurement recovery versus batch resume
 
-Use `forksync directed status --json` for the exact state, log path, next action and batch ID where applicable. A successful status command only means the state was read.
+Use `forksync status --json` for the exact state, log path, next action and batch ID where applicable. A successful status command only means the state was read.
 
 | Observation | Action |
 |---|---|
@@ -344,7 +344,7 @@ Run these checks from the **original maintenance checkout**. A clone or
 pushed Git branch alone cannot restore the controller journal or receipts.
 
 ```sh
-forksync directed status --json
+forksync status --json
 git --no-optional-locks status --short --branch
 git rev-parse HEAD
 ```
@@ -412,7 +412,7 @@ and promote an eligible result. For a batch initialized with `--config`,
 use the [original configuration](#running-and-recovering-a-batch).
 
 ```sh
-printf 'Batch ID from directed status: ' && read -r batch_id &&
+printf 'Batch ID from forksync status: ' && read -r batch_id &&
 forksync directed resume --run-id "${batch_id:?}"
 ```
 
@@ -456,7 +456,7 @@ list. A bare local ID stays unresolved. Leave the report, journal and finding st
 
 ### Releasing an unaccepted batch (only with explicit authorization)
 
-Run `forksync directed status --json` in the original clone. Confirm the
+Run `forksync status --json` in the original clone. Confirm the
 exact current ID, unchanged destination and clean work checkpoint. Resolve
 any pending operation through its original recovery path. Leave other
 OpenCode services running. Supply the confirmed `batch_id` and a nonempty
@@ -473,7 +473,7 @@ If retirement is pending, reconcile the reported blocker and repeat that exact c
 ### Verify the result
 
 ```sh
-forksync directed status --json
+forksync status --json
 git --no-optional-locks status --short --branch
 git show -s --format='%H %T %P' HEAD
 ```
@@ -646,7 +646,7 @@ forksync directed run --config "$DIRECTED_CONFIG" --checkout "$FORK_CHECKOUT" --
 For an existing batch, observe without dispatching work.
 
 ```sh
-forksync directed status --checkout "$FORK_CHECKOUT" --json
+forksync status --checkout "$FORK_CHECKOUT" --json
 ```
 
 To continue the same authorized update after reconciliation, use the original configuration.

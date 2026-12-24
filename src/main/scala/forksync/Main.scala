@@ -19,7 +19,8 @@ object Main extends ZIOAppDefault:
     yield ()
 
   private[forksync] def dispatch(args: List[String]): UIO[CliOutput] = args match
-    case "directed" :: "status" :: flags =>
+    case "directed" :: "status" :: flags => dispatch("status" :: flags)
+    case "status" :: flags =>
       StatusOptions.parse(flags) match
         case Left(output) => ZIO.succeed(output)
         case Right(options) =>
@@ -29,7 +30,7 @@ object Main extends ZIOAppDefault:
     case List("--help") => ZIO.succeed(CliOutput.line(usage))
     case _ => ZIO.succeed(CliOutput.error(usage, 64))
 
-  private val usage = "Usage: forksync-scala directed status [--checkout CHECKOUT] [--json]"
+  private val usage = "Usage: forksync-scala status [--checkout CHECKOUT] [--json]"
 
 private[forksync] final case class StatusOptions(checkout: Option[String] = None, json: Boolean = false):
   def run(app: ForkSync[IO]): UIO[CliOutput] =
@@ -43,7 +44,7 @@ private[forksync] final case class StatusOptions(checkout: Option[String] = None
     }
 
 private object StatusOptions:
-  private val usage = "usage: forksync directed status [-h] [--checkout CHECKOUT] [--json]"
+  private val usage = "usage: forksync-scala status [-h] [--checkout CHECKOUT] [--json]"
   private val help = usage + """
 
 options:
@@ -53,11 +54,10 @@ options:
   --json"""
 
   def parse(args: List[String]): Either[CliOutput, StatusOptions] =
-    def invalid(msg: String) = Left(CliOutput.error(s"$usage\nforksync directed status: error: $msg"))
+    def invalid(msg: String) = Left(CliOutput.error(s"$usage\nforksync-scala status: error: $msg"))
     def loop(rest: List[String], options: StatusOptions, unknown: List[String]): Either[CliOutput, StatusOptions] = rest match
       case Nil if unknown.isEmpty => Right(options)
-      case Nil => Left(CliOutput.error("usage: forksync [-h]\n                {onboard,run,status,interrupt,resume,recover,directed} ...\n" +
-        "forksync: error: unrecognized arguments: " + unknown.reverse.mkString(" ")))
+      case Nil => invalid("unrecognized arguments: " + unknown.reverse.mkString(" "))
       case flag :: tail =>
         val key = flag.takeWhile(_ != '=')
         val value = Option.when(flag.contains('='))(flag.drop(key.length + 1))

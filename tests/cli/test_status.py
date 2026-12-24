@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 import json
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from forksync import cli
@@ -75,6 +75,23 @@ class CliStatusTests(unittest.TestCase):
         self.assertIsNone(evidence["accepted_checkpoint"])
         self.assertIsNone(evidence["pending_effect"])
         self.assertIn("next_action", evidence)
+
+    def test_status_defaults_to_the_current_checkout(self) -> None:
+        subdir = self.checkout / "nested"
+        subdir.mkdir()
+        with chdir(subdir):
+            code, current = _run_cli(["status", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(current["command"], "directed status")
+        self.assertEqual(current["status"], "hold")
+        self.assertIn("no directed batch", current["detail"])
+        self.assertFalse((self.checkout / ".git" / "forksync-directed").exists())
+
+    def test_status_rejects_ambiguous_store_selection(self) -> None:
+        for flags in (["--project-id", "prj_cli", "--checkout", "."], ["--state", "db"], ["--limit", "2"]):
+            with self.subTest(flags=flags), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                cli.main(["status", *flags])
+            self.assertEqual(error.exception.code, 2)
 
     def test_status_reports_checkpoint_after_acceptance(self) -> None:
         run = self.store.create_run(

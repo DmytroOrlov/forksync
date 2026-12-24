@@ -6,7 +6,7 @@ separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
 - [Python CLI](#python-cli) runs, resumes and validates updates.
-- [Scala CLI](#scala-cli) reads directed status from an existing checkout.
+- [Scala CLI](#scala-cli) reads status from an existing checkout.
 
 ## Python CLI
 
@@ -86,7 +86,7 @@ exclusive to ForkSync during the update.
 ```sh
 cd "$HOME/git/forksync-opencode" &&
 git --no-optional-locks status --short --branch &&
-forksync directed status --json
+forksync status --json
 ```
 
 On a fresh clone, expect a clean fork branch and `no directed batch`.
@@ -119,7 +119,7 @@ Run these read-only checks in the original maintenance clone. Keep its
 journal, checkout, selected executable and OpenCode database intact.
 
 ```sh
-forksync directed status --json
+forksync status
 git --no-optional-locks status --short --branch
 ```
 
@@ -178,16 +178,21 @@ sbt test
 sbt GraalVMNativeImage/packageBin
 ```
 
-To verify the native SQLite reader, point it at a maintenance checkout
-with an existing directed journal.
+Run either command from the maintenance clone or any subdirectory.
+The example assumes the Python environment is active.
 
 ```sh
-./target/native/forksync-scala directed status --checkout "$HOME/git/forksync-opencode" --json
+cd "$HOME/git/forksync-opencode"
+forksync status
+"$HOME/git/forksync/target/native/forksync-scala" status
 ```
 
-Omit `--checkout` to inspect the current Git checkout. Omit `--json` for
-a summary on stdout and recovery guidance on stderr. A successful read
-exits 0 even when the update is on hold. See the
+Add `--json` for structured output or `--checkout PATH` to inspect another
+checkout. Both commands also accept `directed status` for existing scripts.
+Python's `status --project-id ID` reads the legacy store.
+
+By default you get a summary on stdout and recovery guidance on stderr.
+A successful read exits 0 even when the update is on hold. See the
 [status fields](specs/001-directed-maintenance/contracts/cli.md#status-payload-minimum-keys).
 
 Status reads the existing journal without initializing or migrating it. It

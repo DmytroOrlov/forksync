@@ -17,14 +17,14 @@ object SnapshotError:
     case _: java.io.IOException => F.fail(Unreadable("OSError"))
     case defect => F.terminate(defect)
 
-final case class Status(checkout: String, report: Obj)
+final case class Status(checkout: Option[String], report: Obj)
 
 final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal: Journal[F], observations: Observations[F]):
   def status(checkout: Option[String]): F[GitError | SnapshotError, Status] =
     for
       repo   <- git.open(checkout)
       report <- observe(repo, allowRefresh = true)
-    yield Status(checkout.getOrElse(repo.root.toString), report)
+    yield Status(checkout, report)
 
   // A controller can acquire, commit and release between two free lock
   // samples. Re-read the decision evidence inside the ownership checks.

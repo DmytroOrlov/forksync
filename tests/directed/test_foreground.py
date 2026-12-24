@@ -209,7 +209,7 @@ class ForegroundTests(unittest.TestCase):
             until(b"Stopping | checking release")
             ack = time.monotonic() - start
             until(b"work stopped")
-            until(b"forksync directed status --json")
+            until(b"forksync status --json")
             history = scrollback(output)
             self.assertLess(history.index("request acknowledged"), history.index("Stopping | checking release"))
             self.assertLess(history.index("child reaped"), history.index("HOLD | work stopped | private runtime stopped"))

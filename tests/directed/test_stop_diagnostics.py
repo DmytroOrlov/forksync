@@ -78,5 +78,9 @@ class StopDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("\x1b", text)
         command = next(line.removeprefix("Read-only status: ") for line in text.splitlines()
                        if line.startswith("Read-only status: "))
-        self.assertEqual(shlex.split(command), ["forksync", "directed", "status", "--checkout", checkout, "--json"])
+        self.assertEqual(shlex.split(command), ["forksync", "status", "--checkout", checkout, "--json"])
+        for local in (None, "."):
+            with redirect_stderr(StringIO()) as output:
+                _print_hold_diagnostics(payload, local)
+            self.assertIn("Read-only status: forksync status --json\n", output.getvalue())
         self.assertNotIn("directed resume", text)

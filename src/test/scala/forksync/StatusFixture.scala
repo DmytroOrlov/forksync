@@ -34,7 +34,7 @@ object StatusFixture:
     Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
   }
 
-  def cli(flags: String*): CliOutput = run(Main.dispatch(List("directed", "status") ++ flags))
+  def cli(flags: String*): CliOutput = run(Main.dispatch("status" :: flags.toList))
 
 final class StatusFixture(val root: Path):
   val repo = Checkout(root)

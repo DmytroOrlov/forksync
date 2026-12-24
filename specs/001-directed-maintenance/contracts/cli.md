@@ -2,9 +2,14 @@
 
 [Documentation index](../../../docs/README.md) · [Operator guide](../quickstart.md) · [Configuration](config.md) · [Status fields](#status-payload-minimum-keys)
 
-Use `forksync directed` for this workflow. Once durable directed state
-exists, legacy mutating commands refuse the repository under the same
-canonical lock. Read-only legacy commands remain available. Directed
+Use `forksync status` or `forksync-scala status` to inspect the current
+checkout. Both accept `--checkout PATH`, `--json` and the original
+`directed status` spelling. The JSON command remains `directed status`.
+Python's `forksync status --project-id ID` selects the legacy store.
+Only this form accepts `--state` and `--limit`.
+
+Once durable directed state exists, legacy mutating commands refuse the
+repository under the same canonical lock. Read-only legacy commands remain available. Directed
 maintenance uses its own journal and never imports the legacy database.
 
 ## Commands
@@ -24,9 +29,9 @@ All directed commands accept `--checkout <path>`. Omitting it selects the curren
 | `retire --run-id ID --reason TEXT` | Return from a clean, activated checkpoint to unchanged F0 after verified release. Preserve refs and history. Success is `retired/done` without acceptance. |
 | `probe --config PATH` | Optional diagnostics in a scratch repository. Retain shutdown evidence. This grants no authority to run a batch. |
 
-Prefix each row with `forksync directed`. Every command also accepts
-`--json` for structured output. Run `forksync directed COMMAND --help`
-for the complete syntax and aliases.
+Use `forksync status` for the read-only check. Prefix the other rows with
+`forksync directed`. Append `--json` for structured output or `--help` for
+the complete syntax and aliases.
 
 **Target runs** accept `--series OID,...`, `--destination BRANCH`, `--upstream COMMIT`,
 `--scope TEXT`, `--mandatory-repair TEXT`, `--engineering-context PATH`
@@ -193,7 +198,7 @@ The startup line gives the operation, Ctrl+C and batch. On a terminal, milestone
 
 Read the upstream interval as U0..E. Delivery size comes from the frozen selection. The draft conflict count is historical. Separate checkpoint lines identify saved work and reconstructed tips. The batch summary counts charged turns, journaled outcomes (including incomplete ones) and charged validation runs across invocations. A reservation can remain unsent. A request acknowledgement identifies the native user message, without establishing provider usage or completion. A lost acknowledgement leaves the request possibly sent.
 
-IMPLEMENT reports repairs. ACCEPT can reconsider them. A recorded PASS can still fail a later gate. Validation start requires a launched child. Receipt reuse identifies evidence supplied again for review and preserves its actual exit. A completed local promotion can precede a HOLD during checkout return. Look for the final release line and check the [status fields](#status-payload-minimum-keys) if interrupted. On HOLD, run `forksync directed status --json` in the maintained checkout. Keep it exclusive while work is unknown or active. Evidence lives under `<git-common-dir>/forksync-directed/receipts/<batch-id>/`. Protect the journal, receipts and logs as private data.
+IMPLEMENT reports repairs. ACCEPT can reconsider them. A recorded PASS can still fail a later gate. Validation start requires a launched child. Receipt reuse identifies evidence supplied again for review and preserves its actual exit. A completed local promotion can precede a HOLD during checkout return. Look for the final release line and check the [status fields](#status-payload-minimum-keys) if interrupted. On HOLD, run `forksync status --json` in the maintained checkout. Keep it exclusive while work is unknown or active. Evidence lives under `<git-common-dir>/forksync-directed/receipts/<batch-id>/`. Protect the journal, receipts and logs as private data.
 
 Status and foreground progress use the session-scoped message listing. The exact prompt ID and both correlation fields are required to attribute progress. A missing embedded sessionID is allowed on that listing, as in terminal attribution; a conflicting sessionID is rejected. Unavailable observations include their typed reason. Both initial measurement and candidate validation show the latest complete recognized recipe command announcement from bounded stderr, with an explicit fallback if no command has been reported. These notices do not establish test success or writer quiescence.
 
@@ -315,7 +320,7 @@ become a clean shutdown receipt.
 
 ### Local disk headroom
 
-`directed status` includes `disk` (timestamp, overall state and separate
+`forksync status` includes `disk` (timestamp, overall state and separate
 `checkout` / `journal` observations: available, total, warning and reserve bytes).
 Its text reports the current headroom; two paths can be on the same filesystem
 and must not be added. Sampling uses the local filesystem capacity API, not a

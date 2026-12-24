@@ -188,7 +188,7 @@ class Progress:
         blocker = result["blocker"]
         if not blocker:
             self.milestone("Accepted | work stopped | private runtime stopped" if result["operation"] == "done"
-                           else "Bounded recovery finished | check directed status")
+                           else "Bounded recovery finished | check forksync status")
             return
         release = blocker["release"]
         self.milestone(f"HOLD | work {release['work']} | private runtime {release['runtime']} | {blocker['code']}")
@@ -209,8 +209,8 @@ class Progress:
             code = receipt.get("exit_code") if receipt.get("receipt_id") == pending["effect_id"] else None
             self.milestone(f"Validation unresolved | exit {code if code is not None else 'unknown'} | check cleanup")
         if release["work"] != "stopped":
-            self.milestone("Keep checkout exclusive. Inspect directed status and private logs.")
-        self.milestone("Next in the maintained checkout: forksync directed status --json")
+            self.milestone("Keep checkout exclusive. Inspect private logs.")
+        self.milestone("Next in the maintained checkout: forksync status --json")
 
     def refresh(self):
         # A slow HTTP read must not delay acknowledgement. Never touch the

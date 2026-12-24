@@ -67,7 +67,7 @@ class MilestoneTests(unittest.TestCase):
             self.assertIn("Request possibly sent", history)
             self.assertIn("Retained checkpoint " + held["current_checkpoint"]["commit"][:10], history)
             self.assertIn("forksync-directed/receipts/" + held["batch_id"], history)
-            self.assertIn("forksync directed status --json", history)
+            self.assertIn("forksync status --json", history)
             self.assertNotIn("request acknowledged", history)
             self.assertNotIn("directed resume", history)
             original, = f.native.calls

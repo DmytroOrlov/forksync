@@ -171,7 +171,8 @@ def _print_hold_diagnostics(payload, checkout):
     if path := (payload.get("activity") or {}).get("stderr_path"):
         line("Pending validation stderr: " + json.dumps(path))
     if payload.get("batch_id"):
-        line("Read-only status: " + shlex.join(["forksync", "directed", "status", "--checkout", checkout, "--json"]))
+        target = [] if checkout in (None, ".") else ["--checkout", checkout]
+        line("Read-only status: " + shlex.join(["forksync", "status", *target, "--json"]))
 
 
 def _handle(args, interrupted=None, *, emit):
@@ -180,7 +181,8 @@ def _handle(args, interrupted=None, *, emit):
     name = args.directed_command
     command = f"directed {name}"
     try:
-        args.checkout = _checkout(args.checkout)
+        requested_checkout = args.checkout
+        args.checkout = _checkout(requested_checkout)
         if name == "recommend":
             from ..store import RepositoryLock
             from .recommend import recommend
@@ -243,7 +245,7 @@ def _handle(args, interrupted=None, *, emit):
         if (not args.json and payload.get("next_action")
                 and payload.get("status") in {"hold", "failed", "security_failure"}):
             try:
-                _print_hold_diagnostics(payload, args.checkout)
+                _print_hold_diagnostics(payload, requested_checkout)
                 if reported := payload.get("implementation_hold"):
                     print("IMPLEMENT reported (not independently verified):", file=sys.stderr, flush=True)
                     for blocker in reported["reported_blockers"][:3]:
