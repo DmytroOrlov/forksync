@@ -39,11 +39,17 @@ object StatusReport:
   val fresh: Obj = Obj("status" -> Str("hold"), "detail" -> Str("no directed batch"),
     "next_action" -> Str("run forksync directed run --target COMMIT or use directed init --config PATH"))
 
+  def beforeBatch(report: Obj, lock: RepositoryLock): Obj = lock.warning match
+    case None => report
+    case Some(warning) =>
+      report.updated("owner" -> lock.owner.getOrElse(Null), "next_action" -> Str(warning),
+        "detail" -> Str(report.text("detail") + " | " + warning))
+
   def withDisk(report: Obj, disk: Disk): Obj =
     val summary = s"disk ${disk.state} | checkout: ${disk.checkout.description}; journal: ${disk.journal.description}"
     report.updated("disk" -> disk.fields, "detail" -> Str(report.text("detail") + " | " + summary))
 
-  def forBatch(batch: Batch, tip: Option[String], owner: Option[Obj], activity: Activity): Obj =
+  def forBatch(batch: Batch, tip: Option[String], lock: RepositoryLock, activity: Activity): Obj =
     val details = batch.details
     val config = batch.config
     val accepted = batch.accepted.getOrElse(config)
@@ -54,12 +60,13 @@ object StatusReport:
         "model" -> t.obj("manifest").required("binding"), "contract" -> t.field("result_schema_version"),
         "seconds" -> t.required("active_seconds"))
     }
-    val open = details.obj("findings").values.count(_.asObject.get.text("status") != "closed")
+    val open = details.obj("findings").values.count(_.asObject.getOrElse(throw InvalidEvidence("findings")).text("status") != "closed")
     val base = Obj(
       "batch_id" -> Str(batch.id), "operation" -> Str(batch.operation), "role" -> role.getOrElse(Null),
       "status" -> Str(batch.state.toString.toLowerCase(java.util.Locale.ROOT)), "activity" -> activity.fields,
-      "owner" -> owner.getOrElse(Null), "destination_tip" -> tip.map(Str(_)).getOrElse(Null),
+      "owner" -> lock.owner.getOrElse(Null), "destination_tip" -> tip.map(Str(_)).getOrElse(Null),
       "destination_expected" -> details.field("destination_expected"), "work_branch" -> details.field("work_branch"),
+      "checkpoint_count" -> Num(batch.checkpoints.size),
       "current_checkpoint" -> details.field("current_checkpoint"), "final_candidate" -> details.field("final_candidate"),
       "blocker" -> details.field("blocker"), "consumption" -> details.required("consumption"), "open_findings" -> Num(open),
       "last_validation" -> details.field("last_validation"), "rejections" -> Arr(rejections*), "decisions" -> Arr(decisions*),
@@ -70,7 +77,7 @@ object StatusReport:
       "endpoint" -> config.required("endpoint"), "ultimate_target" -> config.required("ultimate_target"),
       "destination_branch" -> Str(batch.destination))
     val evidence = qualifications(batch).merge(pendingEvidence(batch))
-    val progress = guidance(batch, activity, owner.isDefined, rejections.lastOption)
+    val progress = guidance(batch, activity, batch.nextStep(lock, rejections.lastOption))
     base.merge(evidence).merge(progress)
 
   private def qualifications(batch: Batch): Obj =
@@ -110,39 +117,33 @@ object StatusReport:
           val recovery = intent.obj("invocation").field("recovery").asObject.filter(_.nonEmpty)
           val prompt = summary.add("sent", Bool(sent))
           recovery.fold(prompt)(v => prompt.add("recovery", v))
+        case Effect.PreparingValidation =>
+          summary.updated("phase" -> Str("preparing"), "launch_possible" -> Bool(false))
         case Effect.Validation(intent) =>
-          summary.updated("phase" -> intent.get("phase").getOrElse(Str("legacy")), "launch_possible" -> Bool(!p.effect.preparing))
+          summary.updated("phase" -> intent.get("phase").getOrElse(Str("legacy")), "launch_possible" -> Bool(true))
         case _ => summary
     }
     val evidence = batch.pending.map(_.effect) match
       case Some(Effect.Prompt(_, intent)) => Some(intent.filterKeys(publicKeys).merge(conflict.getOrElse(Obj.empty)))
       case _ => conflict
     val fields = Obj("pending_effect" -> pending.getOrElse(Null))
-    evidence.fold(fields)(v => fields.add("pending_evidence", v))
+    val timed = batch.pending.fold(fields)(p => fields.add("pending_effect_started_at", Num(p.created)))
+    evidence.fold(timed)(v => timed.add("pending_evidence", v))
 
-  private def guidance(batch: Batch, activity: Activity, locked: Boolean, last: Option[Obj]): Obj =
-    def retirement(reason: String, action: String, detail: String) =
-      Obj("retirement_reason" -> Str(reason), "next_action" -> Str(action), "detail" -> Str(detail))
-    if batch.state == BatchState.Retired then
-      val reason = batch.details.text("retirement_reason")
-      val action = "use directed init for a separately authorized batch"
-      return retirement(reason, action, s"retired without acceptance ($reason). $action")
-    val pending = batch.pending.map(_.effect)
-    pending match
-      case Some(Effect.Retire(reason)) =>
-        val retry = "retry directed retire with the same run ID and reason"
-        return retirement(reason, retry, s"retirement pending. $retry")
-      case _ => ()
-
-    val next = batch.nextStep(locked, last)
-    val usage = batch.details.obj("consumption")
-    val checkpoint = batch.checkpoint.getOrElse("none")
-    val kind = pending.fold("none")(_.kind)
-    val detail = s"${batch.operation} | ${activity.source}: ${event(activity)} | checkpoint $checkpoint | pending $kind | " +
-      s"${usage.number("turns")} turns, ${usage.number("validation_runs")} validations, " +
-      s"${tenth(usage.number("active_seconds").doubleValue)}s recorded | next ${next.hint}"
-    val fields = Obj("detail" -> Str(detail), "next_action" -> Str(next.action), "checkpoint_count" -> Num(batch.checkpoints.size))
-    batch.pending.fold(fields)(p => fields.add("pending_effect_started_at", p.created))
+  private def guidance(batch: Batch, activity: Activity, next: NextStep): Obj =
+    val fields = Obj("next_action" -> Str(next.action))
+    batch.retirementReason match
+      case Some(reason) =>
+        val outcome = if batch.state == BatchState.Retired then s"retired without acceptance ($reason)" else "retirement pending"
+        fields.updated("retirement_reason" -> Str(reason), "detail" -> Str(s"$outcome. ${next.hint}"))
+      case None =>
+        val usage = batch.details.obj("consumption")
+        val checkpoint = batch.checkpoint.getOrElse("none")
+        val kind = batch.pending.fold("none")(_.effect.kind)
+        val detail = s"${batch.operation} | ${activity.source}: ${event(activity)} | checkpoint $checkpoint | pending $kind | " +
+          s"${usage.number("turns")} turns, ${usage.number("validation_runs")} validations, " +
+          s"${tenth(usage.number("active_seconds").doubleValue)}s recorded | next ${next.hint}"
+        fields.add("detail", Str(detail))
 
   private def event(activity: Activity): String =
     val fields = activity.observations

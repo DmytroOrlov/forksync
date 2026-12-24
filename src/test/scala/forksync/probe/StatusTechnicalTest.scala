@@ -80,6 +80,23 @@ final class StatusTechnicalTest extends AnyWordSpec:
       assert(fork.jsonStatus().text("detail").endsWith("(DatabaseError)"))
     }
 
+    "distinguish malformed evidence from a programming defect without exposing exception messages" in repository { fork =>
+      fork.initialize()
+      fork.batch("active", "implement")
+      fork.sql("UPDATE batches SET details_json='{}'")
+      val malformed = fork.status("--json")
+      assert(malformed.code == 2 && parse(malformed.stdout.get).text("detail").endsWith("(ValueError)"))
+
+      fork.sql("DELETE FROM batches")
+
+      val observations = new Observations:
+        override def lock(gitDir: java.nio.file.Path): RepositoryLock = throw IllegalStateException("private")
+      val app = new ForkSync[zio.IO](new GitRepository, new SnapshotJournal, observations, new LocalCheck(new SnapshotJournal))
+      val failed = StatusFixture.run(StatusOptions(Some(fork.root.toString), json = true).run(app))
+      assert(failed.code == 6 && parse(failed.stdout.get).text("status") == "fatal")
+      assert(failed.stdout.exists(_.contains("IllegalStateException")) && !failed.toString.contains("private"))
+    }
+
     "read legacy journals without local settings or schema changes" in repository { fork =>
       fork.initialize()
       fork.sql("DROP TABLE local_state")
@@ -122,6 +139,9 @@ final class StatusTechnicalTest extends AnyWordSpec:
     }
 
     "match the frozen ASCII authority digest and reject duplicate or trailing JSON" in {
+      val python = parse(authority)
+      assert(render(python, compact = true) == authority)
+      assert(identityHash(python) == authorityHash)
       val value = Obj("z" -> Num(30.0), "unicode" -> Str("⚡😊\n"), "a" -> Bool(true))
       assert(identityHash(value) == "769e56d1117786360ec387dae7c104777acc32a4f8418be53c90202a1c2cc260")
       intercept[IllegalArgumentException](parse("""{"a":{"key":1,"key":2}}"""))
@@ -130,6 +150,35 @@ final class StatusTechnicalTest extends AnyWordSpec:
   }
 
   "Live observation" should {
+    "refuse unsafe lock paths and never treat stale metadata as a held lock" in repository { fork =>
+      fork.prepareValidation()
+      val file = Files.createDirectories(fork.repo.gitDir.resolve("forksync")).resolve("controller.lock")
+      Files.createSymbolicLink(file, fork.db)
+      val unknown = fork.jsonStatus()
+      assert(unknown.text("next_action") == "repository lock state unknown; do not start another controller")
+      assert(unknown.field("owner") == Null)
+      Files.delete(file)
+
+      val partial = fork.withControllerLock("""{"pid":""")(fork.jsonStatus())
+      assert(partial.field("owner") == Null && partial.text("next_action").contains("repository lock held"))
+      Files.writeString(file, """{"pid":123}""")
+      val free = fork.jsonStatus()
+      assert(free.field("owner") == Null && free.text("next_action").contains("repeat admission"))
+    }
+
+    "reject non-integer, non-positive and out-of-range process IDs before any OS probe" in {
+      for value <- List(Null, Bool(true), Str("999999"), Num(0), Num(-1), Num(999999.0), Num(1.5), Num(2147483648L)) do
+        assert(ProcessId.decode(value).isEmpty)
+      assert(ProcessId.decode(Num(999999)).exists(_.value == 999999))
+    }
+
+    "retain the distinction between integers and exponent notation without editing quoted data" in {
+      val record = parse("""{"pid":999999e0,"groups":[1.2E+1,123],"note":"\"999999e0, $1"}""")
+      assert(ProcessId.decode(record.field("pid")).isEmpty)
+      assert(record.field("groups").asArray.get.flatMap(ProcessId.decode).map(_.value).toList == List(123))
+      assert(record.text("note") == "\"999999e0, $1")
+    }
+
     "require session, prompt, attempt and request hash and redact tool details" in {
       val prompt = Obj("session_id" -> Str("session"), "prompt_message_id" -> Str("id"),
         "attempt_id" -> Str("attempt"), "request_hash" -> Str("hash"))
@@ -163,16 +212,16 @@ final class StatusTechnicalTest extends AnyWordSpec:
     "treat contradictory preparation records as possible launches" in {
       val preparing = Obj("phase" -> Str("preparing"))
       for field <- List("streams", "process", "validation_receipt", "validation_observation") do
-        assert(!Effect.Validation(preparing.add(field, Null)).preparing)
+        assert(Effect.validation(preparing.add(field, Null)) != Effect.PreparingValidation)
     }
 
     "observe the kernel process generation and reject impossible groups on macOS" in {
       if System.getProperty("os.name") == "Mac OS X" then
         val observations = new Observations
-        val process = observations.process(ProcessHandle.current().pid().toInt).get
+        val process = observations.process(processId(ProcessHandle.current().pid().toInt)).get
         assert(process.start.matches("[0-9]+[.][0-9]{6}"))
-        assert(!observations.groupAbsent(process.group))
-        assert(observations.groupAbsent(999999))
+        assert(!observations.groupAbsent(processId(process.group)))
+        assert(observations.groupAbsent(processId(999999)))
     }
 
     "scale disk thresholds per volume and report the more severe state" in {

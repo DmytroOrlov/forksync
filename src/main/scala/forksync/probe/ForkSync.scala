@@ -10,6 +10,14 @@ final case class GitError(problem: Diagnostic)
 enum SnapshotError:
   case Hold(problem: Diagnostic)
   case Unreadable(kind: String)
+  case Unexpected(cause: Throwable)
+
+object SnapshotError:
+  // Legacy evidence may be decoded lazily, even while rendering a diagnostic.
+  def fromEvidence(error: Throwable): SnapshotError = error match
+    case _: JournalJson.InvalidEvidence | _: java.nio.file.InvalidPathException => Unreadable("ValueError")
+    case _: java.io.IOException => Unreadable("OSError")
+    case other => Unexpected(other)
 
 enum CheckError:
   case SnapshotMismatch
@@ -25,20 +33,19 @@ final class ForkSync[F[+_, +_]: Error2: BlockingIO2](git: GitRepository[F], jour
       repo     <- git.open(checkout)
       snapshot <- journal.read(repo.gitDir)
       report   <- BlockingIO2[F].syncInterruptibleBlocking {
+        def lock = observations.lock(repo.gitDir)
         val current = snapshot match
-          case Snapshot.Missing => StatusReport.fresh
+          case Snapshot.Missing => StatusReport.beforeBatch(StatusReport.fresh, lock)
           case Snapshot.BeforeBatch(local) =>
-            Measurement.report(local, repo, observations)
+            Measurement.report(local, repo, observations, lock)
           case Snapshot.Latest(batch) =>
             val activity = observations.activity(repo.journal, batch)
-            val owner = observations.owner(repo.gitDir)
             val tip = repo.destination(batch.destination)
-            StatusReport.forBatch(batch, tip, owner, activity)
+            StatusReport.forBatch(batch, tip, lock, activity)
         StatusReport.withDisk(current, Disk.observe(repo))
       }.leftMap {
         case problem: Diagnostic => GitError(problem)
-        case _: java.io.IOException => SnapshotError.Unreadable("OSError")
-        case _ => SnapshotError.Unreadable("ValueError")
+        case error => SnapshotError.fromEvidence(error)
       }
     yield Status(checkout.getOrElse(repo.root.toString), report)
 

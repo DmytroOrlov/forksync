@@ -253,13 +253,19 @@ and `detail` beginning with `no directed batch`, with no batch fields.
 Pre-batch [measurement](#measurement-before-a-batch) has its own payload.
 For an active batch `status` reports `partial` with `batch_status=active`.
 
+A held repository lock takes priority over recovery and retirement advice,
+even while the controller rewrites its owner metadata. A missing `owner`
+does not prove release. If status cannot check the lock, keep the checkout
+exclusive until ownership is verified.
+
 | Batch fields | How to read them |
 |---|---|
 | `batch_id`, `status`, `operation`, `role`, `activity`, `owner` | The current batch, recorded next step and available activity or lock observations. |
 | `accepted_upstream`, `accepted_fork`, `endpoint`, `ultimate_target` | The accepted pair, or starting pair before first delivery, and this batch's E and T. |
 | `destination_branch`, `destination_tip`, `destination_expected`, `work_branch` | Observed destination and expected prior tip for compare-and-swap (CAS). |
 | `reference_series`, `series_issue` | When selected, the frozen IDs and any unresolved ownership problem. `final_candidate.series` gives the resulting chain. |
-| `current_checkpoint`, `checkpoint_count`, `final_candidate`, `open_findings` | Retained progress and shaped commit, tree and parent when available. |
+| `current_checkpoint`, `checkpoint_count`, `final_candidate`, `open_findings` | Retained progress and shaped commit, tree and parent when available. The checkpoint count includes the draft and survives retirement. |
+| `pending_effect_started_at` | Journaled start time for any pending effect, including retirement. Omitted when no effect is pending. |
 | `pending_effect`, `blocker`, `next_action` | Pending kind and effect ID, last recorded problem and proposed next action. Validation adds `phase` and `launch_possible`. |
 | `last_validation`, `validation_qualification` | When available, inspect `exit_code`, `execution_complete`, `writers_reconciled` and exact candidate identity. Raw file references live under `last_validation.archive`, `stdout` and `stderr`. |
 | `consumption`, `decisions`, `rejections`, `stops` | Cumulative turns, validation runs and active seconds, with [decision and recovery history](#decision-diagnostics). |

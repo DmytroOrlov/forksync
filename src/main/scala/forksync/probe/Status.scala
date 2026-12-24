@@ -11,6 +11,19 @@ enum Snapshot:
 
 final case class LocalState(settingsRetained: Boolean, evidenceRecords: Int, measurement: Option[Obj])
 
+enum RepositoryLock:
+  case Free, Unknown
+  case Held(metadata: Option[Obj])
+
+  def owner: Option[Obj] = this match
+    case Held(metadata) => metadata
+    case _ => None
+
+  def warning: Option[String] = this match
+    case Free => None
+    case Held(_) => Some("repository lock held; do not start another controller")
+    case Unknown => Some("repository lock state unknown; do not start another controller")
+
 enum BatchState:
   case Active, Hold, Accepted, Retired
 
@@ -23,15 +36,21 @@ final case class Batch(id: String, state: BatchState, operation: String, authori
   val blocker = details.field("blocker").asObject
   val checkpoint = details.field("current_checkpoint").asObject.flatMap(_.field("commit").asString)
 
-  def nextStep(locked: Boolean, rejection: Option[Obj]): NextStep =
-    // An inherited descriptor may still hold the lock after controller exit.
-    // Do not present a historical retry suggestion as permission to start.
-    if locked && pending.isDefined then
-      val warning = "repository lock held; do not start another controller"
-      return NextStep(warning, warning)
+  val retirementReason: Option[String] =
+    if state == BatchState.Retired then Some(details.text("retirement_reason"))
+    else pending.collect { case Pending(_, _, Effect.Retire(reason)) => reason }
 
+  def nextStep(lock: RepositoryLock, rejection: Option[Obj]): NextStep =
+    // A child can inherit the descriptor and outlive the recorded controller.
+    lock.warning match
+      case Some(warning) => NextStep(warning)
+      case None if state == BatchState.Retired => NextStep("use directed init for a separately authorized batch")
+      case None if retirementReason.isDefined => NextStep("retry directed retire with the same run ID and reason")
+      case None => continuation(rejection)
+
+  private def continuation(rejection: Option[Obj]): NextStep =
     val matching = rejection.filter(reason => blocker.exists(_.text("code") == reason.text("code")))
-    val preparing = pending.exists(_.effect.preparing)
+    val preparing = pending.exists(_.effect == Effect.PreparingValidation)
     val action =
       if preparing then "Keep the checkout exclusive. Resume to verify shutdown and repeat admission before spending a validation run."
       else matching.flatMap(Rejections.resumeAction(this, _))
@@ -46,21 +65,25 @@ final case class Batch(id: String, state: BatchState, operation: String, authori
 
 final case class NextStep(action: String, hint: String)
 
-final case class Pending(id: String, created: Json, effect: Effect)
+object NextStep:
+  def apply(action: String): NextStep = NextStep(action, action)
+
+final case class Pending(id: String, created: Double, effect: Effect)
 
 enum Effect(val kind: String):
   case Prompt(sent: Boolean, intent: Obj) extends Effect("prompt")
+  case PreparingValidation extends Effect("validation")
   case Validation(intent: Obj) extends Effect("validation")
   case Retire(reason: String) extends Effect("retire")
   case Other(name: String) extends Effect(name)
 
+object Effect:
   // Charging a run and replacing 'preparing' happen in the same journal commit.
   // Older intents and contradictory launch evidence cannot prove non-dispatch.
-  def preparing: Boolean = this match
-    case Validation(intent) =>
-      intent.field("phase") == Str("preparing") &&
-        !List("process", "streams", "validation_observation", "validation_receipt").exists(intent.contains)
-    case _ => false
+  def validation(intent: Obj): Effect =
+    val launchEvidence = List("process", "streams", "validation_observation", "validation_receipt")
+    if intent.field("phase") == Str("preparing") && !launchEvidence.exists(intent.contains) then PreparingValidation
+    else Validation(intent)
 
 final case class Activity(source: String, event: String, observations: Obj = Obj.empty):
   def fields: Obj = observations.updated("source" -> Str(source), "event" -> Str(event))

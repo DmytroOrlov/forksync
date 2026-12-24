@@ -35,7 +35,7 @@ final class LocalCheck[F[+_, +_]: IO2: BlockingIO2](journal: Journal[F]):
   private val details = Obj("turns" -> Arr(), "checkpoints" -> Arr())
   private val prompt = Obj("sent" -> Bool(false))
   private val expected = Snapshot.Latest(Batch("fixture", BatchState.Hold, "implement", authority, details, None,
-    Some(Pending("e1", Num(1.0), Effect.Prompt(false, prompt)))))
+    Some(Pending("e1", 1.0, Effect.Prompt(false, prompt)))))
 
   // Close the fixture writer before reopening through the same reader as status.
   private def writeFixture(root: Path): Unit =

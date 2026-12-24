@@ -83,9 +83,10 @@ object NativeReader:
     val entries = limits.number("max_message_entries").intValueExact
     if entries < 200 then throw ObservationFailure("LIMIT_CONTRADICTORY")
     verifyLaunch(record, batch.authority)
-    val pid = record.number("pid").intValueExact
+    val id = ProcessId.decode(record.field("pid")).getOrElse(throw ObservationFailure("RUNTIME_PROCESS_UNVERIFIED"))
+    val pid = id.value
     val port = record.number("port").intValueExact
-    val process = observations.process(pid).getOrElse(throw ObservationFailure("RUNTIME_PROCESS_UNVERIFIED"))
+    val process = observations.process(id).getOrElse(throw ObservationFailure("RUNTIME_PROCESS_UNVERIFIED"))
     if !process.matches(record) || record.text("executable_realpath") != process.executable then
       throw ObservationFailure("DIRECTED_RUNTIME_IDENTITY_CHANGED")
     val addresses = lsof(pid, "-iTCP", "-sTCP:LISTEN", "-Fn").filter(_.endsWith(s":$port"))
@@ -98,7 +99,7 @@ object NativeReader:
     if limit <= 0 || limit == Int.MaxValue then throw ObservationFailure("RUNTIME_RESPONSE_BOUND")
     val client = new NativeReader(port, password, timeout, limit, entries)
     val info = client.get("/api/info", timeout)
-    if !info.field("pid").asNumber.exists(n => n.value.scale == 0 && n.value.signum > 0) ||
+    if ProcessId.decode(info.field("pid")).isEmpty ||
         !info.field("version").asString.exists(_.nonEmpty) then throw ObservationFailure("RUNTIME_INFO_MALFORMED")
     if info.field("tlsCaMode") != Str("bundled") then throw ObservationFailure("RUNTIME_CA_ATTESTATION")
     if info.get("urls").exists(v => !v.asArray.exists(_.forall(_.asString.isDefined))) ||

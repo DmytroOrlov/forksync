@@ -39,7 +39,7 @@ final class NativeReaderTest extends AnyWordSpec:
             server.start()
             try
               val observations = new Observations
-              val process = observations.process(pid).get
+              val process = observations.process(StatusFixture.processId(pid)).get
               val root = profile.root
               val dir = Files.createDirectory(root.resolve("launch"))
               val credential = Files.writeString(root.resolve("password"), "dummy")
@@ -49,7 +49,7 @@ final class NativeReaderTest extends AnyWordSpec:
                 "max_message_entries" -> Num(200), "max_message_pages" -> Num(1))
               val runtime = Obj("profile" -> paths, "executable" -> Obj("version" -> Str("fixture")),
                 "limits" -> limits, "shell_action" -> Str("sh"))
-              val authority = fork.authority.merge(Obj("config" -> Obj("runtime" -> runtime)))
+              val authority = parse(StatusFixture.authority).merge(Obj("config" -> Obj("checkout" -> Str(fork.root.toString), "runtime" -> runtime)))
               val launch = Obj("authority" -> authority, "authority_sha256" -> Str(identityHash(authority)),
                 "instance_root" -> Str(root.toString))
               Files.writeString(dir.resolve("launch.json"), render(launch, compact = true))

@@ -45,6 +45,17 @@ final class StatusContractTest extends AnyWordSpec:
       assert(!status.contains("batch_id"))
     }
 
+    "recognize a starting measurement while the lock owner record is empty" in repository { fork =>
+      fork.initialize()
+      fork.measurement("pending")
+
+      val status = fork.withControllerLock("")(fork.jsonStatus())
+
+      assert(status.obj("measurement").text("state") == "starting")
+      assert(status.text("detail").contains("repository lock held"))
+      assert(status.text("next_action").contains("wait for the foreground measurement"))
+    }
+
     "keep a lost measurement on hold without authorizing replay or replacement" in repository { fork =>
       fork.initialize()
       fork.measurement("pending")
@@ -58,7 +69,7 @@ final class StatusContractTest extends AnyWordSpec:
       assert(!status.contains("batch_id"))
     }
 
-    "offer explicit recovery only while the stopped measurement still matches the released checkout" in repository { fork =>
+    "honor a stopped Python measurement receipt only while the released checkout still matches" in repository { fork =>
       fork.initialize()
       fork.stoppedMeasurement()
 
@@ -71,6 +82,32 @@ final class StatusContractTest extends AnyWordSpec:
       assert(changed.obj("measurement").text("state") == "unknown_incomplete")
       assert(changed.obj("measurement").field("recoverable") == Bool(false))
       assert(changed.text("detail").contains("workspace differs"))
+    }
+
+    "withhold recovery when a process or lane group ID is recorded as a decimal" in repository { fork =>
+      fork.initialize()
+      fork.stoppedMeasurement(pid = Num(999999.0))
+      val invalidWriter = fork.jsonStatus()
+
+      fork.stoppedMeasurement(laneGroups = Arr(Num(999999.0)))
+      val invalidLane = fork.jsonStatus()
+
+      for status <- List(invalidWriter, invalidLane) do
+        assert(status.obj("measurement").text("state") == "unknown_incomplete")
+        assert(status.obj("measurement").field("recoverable") == Bool(false))
+        assert(status.obj("blocker").text("code") == "DIRECTED_MEASUREMENT_UNRESOLVED")
+        assert(!status.toString.contains("--recover-measurement"))
+    }
+
+    "withhold measurement recovery while another controller owns the checkout" in repository { fork =>
+      fork.initialize()
+      fork.stoppedMeasurement()
+
+      val status = fork.withControllerLock("")(fork.jsonStatus())
+
+      assert(status.obj("measurement").field("recoverable") == Bool(false))
+      assert(status.text("detail").contains("repository lock held"))
+      assert(!status.toString.contains("--recover-measurement"))
     }
 
     "report active work as partial and show the real destination independently of its expected tip" in repository { fork =>
@@ -123,15 +160,40 @@ final class StatusContractTest extends AnyWordSpec:
     }
 
     "distinguish validation preparation from a possible recipe launch" in repository { fork =>
-      fork.initialize()
-      fork.batch("active", "validation")
-      fork.pending("validation", Obj("phase" -> Str("preparing")))
+      fork.prepareValidation()
 
       val status = fork.jsonStatus()
 
       assert(status.obj("pending_effect").field("launch_possible") == Bool(false))
       assert(status.obj("activity").text("process_observation") == "not launched")
       assert(status.text("next_action").contains("repeat admission"))
+    }
+
+    "keep the lock warning while the controller is rewriting its owner metadata" in repository { fork =>
+      fork.prepareValidation()
+
+      fork.withControllerLock("") {
+        val before = fork.contents
+        val status = fork.jsonStatus()
+
+        assert(status.field("owner") == Null)
+        assert(status.text("next_action") == "repository lock held; do not start another controller")
+        assert(fork.status().stdout.exists(_.contains("repository lock held")))
+        assert(fork.contents == before)
+      }
+      assert(fork.jsonStatus().text("next_action").contains("repeat admission"))
+    }
+
+    "show the validation charge and possible launch together, only after the writer commits" in repository { fork =>
+      fork.prepareValidation()
+
+      val during = fork.duringValidationLaunch(fork.jsonStatus())
+      val after = fork.jsonStatus()
+
+      assert(during.obj("consumption").field("validation_runs") == Num(1))
+      assert(during.obj("pending_effect").field("launch_possible") == Bool(false))
+      assert(after.obj("consumption").field("validation_runs") == Num(2))
+      assert(after.obj("pending_effect").field("launch_possible") == Bool(true))
     }
 
     "show the pending validation instead of a prior review and never infer exit from a vanished process" in repository { fork =>
@@ -211,14 +273,29 @@ final class StatusContractTest extends AnyWordSpec:
       assert(fork.status().stderr.exists(_.startsWith("First rejection DIRECTED_ACCEPT_HOLD")))
     }
 
+    "give a held lock priority over retrying retirement without hiding the request" in repository { fork =>
+      fork.pendingRetirement()
+
+      fork.withControllerLock("""{"pid":123}""") {
+        val status = fork.jsonStatus()
+
+        assert(status.obj("owner").field("pid") == Num(123))
+        assert(status.text("retirement_reason") == "obsolete")
+        assert(status.field("pending_effect_started_at") == Num(123.5))
+        assert(status.text("next_action") == "repository lock held; do not start another controller")
+        assert(!status.text("detail").contains("retry"))
+        assert(fork.status().stderr.contains("Next: repository lock held; do not start another controller"))
+      }
+    }
+
     "recommend only the same retirement request while retirement is pending" in repository { fork =>
-      fork.initialize()
-      fork.batch("hold", "implement")
-      fork.pending("retire", Obj("reason" -> Str("obsolete")))
+      fork.pendingRetirement()
 
       val status = fork.jsonStatus()
 
       assert(status.text("retirement_reason") == "obsolete")
+      assert(status.field("checkpoint_count") == Num(1))
+      assert(status.field("pending_effect_started_at") == Num(123.5))
       assert(status.text("next_action") == "retry directed retire with the same run ID and reason")
     }
 
@@ -228,9 +305,21 @@ final class StatusContractTest extends AnyWordSpec:
 
       val status = fork.jsonStatus()
 
+      assert(status.field("checkpoint_count") == Num(1))
+      assert(!status.contains("pending_effect_started_at"))
       assert(status.text("detail").contains("retired without acceptance"))
       assert(status.text("next_action").contains("directed init"))
       assert(status.text("accepted_fork") == "fork")
+    }
+
+    "recognize a Python authority with Unicode keys outside the basic multilingual plane" in repository { fork =>
+      fork.initialize()
+      fork.batch("accepted", "done")
+
+      val status = fork.jsonStatus()
+
+      assert(status.text("status") == "accepted")
+      assert(status.text("destination_branch") == "delivery")
     }
 
     "refuse changed authority before reporting any batch as accepted" in repository { fork =>

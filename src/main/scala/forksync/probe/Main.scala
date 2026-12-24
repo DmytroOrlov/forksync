@@ -41,7 +41,7 @@ private[probe] final case class StatusOptions(checkout: Option[String] = None, j
     // Malformed retained evidence can also fail while formatting human notes.
     val output = for
       result <- app.status(checkout)
-      rendered <- ZIO.attempt(CliOutput.status(result, json)).mapError(_ => SnapshotError.Unreadable("ValueError"))
+      rendered <- ZIO.attempt(CliOutput.status(result, json)).mapError(SnapshotError.fromEvidence)
     yield rendered
     output.catchAll(error => ZIO.succeed(CliOutput.failure(error, json)))
 

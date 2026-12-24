@@ -8,7 +8,7 @@ import JournalJson.*
 object Measurement:
   private enum State(val label: String):
     case Starting extends State("starting")
-    case Live(pid: Int) extends State("live")
+    case Live(pid: ProcessId) extends State("live")
     case Unresolved(name: String, reason: String) extends State(name)
     case Stopped extends State("stopped_incomplete")
     case Recorded(name: String) extends State(name)
@@ -18,43 +18,55 @@ object Measurement:
   private val retained = empty.updated("detail" -> Str("confirmed local settings retained; no directed batch"),
     "next_action" -> Str("run forksync directed run --target <commit>"))
 
-  def report(local: LocalState, repo: Checkout, observations: Observations): Obj =
+  def report(local: LocalState, repo: Checkout, observations: Observations, lock: RepositoryLock): Obj =
     val settings = Obj("settings_retained" -> Bool(local.settingsRetained), "evidence_records" -> Num(local.evidenceRecords))
     local.measurement match
-      case None if local.settingsRetained => retained.merge(settings)
-      case None => empty
+      case None =>
+        val report = if local.settingsRetained then retained.merge(settings) else empty
+        StatusReport.beforeBatch(report, lock)
       case Some(record) =>
-        val owner = observations.owner(repo.gitDir)
-        val state = classify(record, owner.isDefined, observations, repo)
-        describe(record, owner, state).merge(settings)
+        val state = classify(record, lock, observations, repo)
+        describe(record, lock, state).merge(settings)
 
-  private def classify(record: Obj, locked: Boolean, observations: Observations, repo: Checkout): State =
+  private enum Writer:
+    case Live(pid: ProcessId)
+    case Gone
+    case Unknown(reason: String)
+
+  private def writer(process: Option[Obj], pid: Option[ProcessId], observations: Observations): Writer =
+    pid match
+      case None => Writer.Unknown("measurement process identity is unavailable")
+      case Some(id) =>
+        val current = observations.process(id)
+        if current.exists(identity => process.exists(identity.matches)) then Writer.Live(id)
+        else if observations.groupAbsent(id) then Writer.Gone
+        else if current.isEmpty then Writer.Unknown("process identity unavailable (RUNTIME_PROCESS_UNVERIFIED); process group may remain")
+        else Writer.Unknown("recorded PID is reused or its identity differs while its process group remains")
+
+  private def classify(record: Obj, lock: RepositoryLock, observations: Observations, repo: Checkout): State =
     import State.*
+    val process = record.field("process").asObject
+    val pid = process.flatMap(p => ProcessId.decode(p.field("pid")))
     record.field("status").asString match
       case Some("completed" | "not_started") => Recorded(record.text("status"))
-      case Some("pending") if locked => Starting
-      case Some("pending") => Unresolved("lost", "measurement launch intent has no observed process or receipt")
-      case Some("running" | "incomplete") =>
-        val process = record.field("process").asObject
-        val pid = process.flatMap(_.field("pid").asNumber).map(_.value.intValueExact)
-        val current = pid.flatMap(observations.process)
-        val live = current.exists(identity => process.exists(identity.matches))
-        val gone = !live && pid.exists(observations.groupAbsent)
-        val issue =
-          if live then s"recorded measurement process is still live (pid ${pid.get})"
-          else if pid.isEmpty then "measurement process identity is unavailable"
-          else if gone then "measurement process ended without a durable receipt or exit observation"
-          else if current.isEmpty then "process identity unavailable (RUNTIME_PROCESS_UNVERIFIED); process group may remain"
-          else "recorded PID is reused or its identity differs while its process group remains"
-        if record.text("status") == "incomplete" then
-          val reasons = releaseProblems(record, repo, observations, Option.unless(gone)(issue), pid)
-          if reasons.isEmpty then Stopped else Unresolved("unknown_incomplete", reasons.mkString("; "))
-        else if live then Live(pid.get)
-        else Unresolved(if gone then "lost" else "unknown_writer", issue)
+      case Some("pending") => lock match
+        case RepositoryLock.Held(_) => Starting
+        case _ => Unresolved("lost", "measurement launch intent has no observed process or receipt")
+      case Some("running") => writer(process, pid, observations) match
+        case Writer.Live(id) => Live(id)
+        case Writer.Gone => Unresolved("lost", "measurement process ended without a durable receipt or exit observation")
+        case Writer.Unknown(reason) => Unresolved("unknown_writer", reason)
+      case Some("incomplete") =>
+        val issue = writer(process, pid, observations) match
+          case Writer.Live(id) => Some(s"recorded measurement process is still live (pid ${id.value})")
+          case Writer.Gone => None
+          case Writer.Unknown(reason) => Some(reason)
+        val reasons = releaseProblems(record, repo, observations, issue, pid) ++ lock.warning
+        if reasons.isEmpty then Stopped else Unresolved("unknown_incomplete", reasons.mkString("; "))
       case other => Unresolved("unknown_incomplete", "unrecognized measurement state " + other.fold("None")(v => s"'$v'"))
 
   private def releaseProblems(record: Obj, repo: Checkout, observations: Observations, processIssue: Option[String],
-                              pid: Option[Int]): List[String] =
+                              pid: Option[ProcessId]): List[String] =
     val receipt = record.field("receipt").asObject.getOrElse(Obj.empty)
     val problems = scala.collection.mutable.ListBuffer.from(processIssue)
     if receipt.field("exit_observed") != Bool(true) || !receipt.field("exit_code").asNumber.exists(_.value.scale == 0) then
@@ -64,9 +76,9 @@ object Measurement:
     receipt.field("observed_lane_groups").asArray match
       case None => problems += "observed lane groups were not retained"
       case Some(groups) =>
-        for group <- groups if !group.asNumber.exists(n => observations.groupAbsent(n.value.intValueExact)) do
-          problems += s"observed lane group $group is still present or unknown"
-    for group <- pid if !observations.groupAbsent(group) do problems += s"measurement process group $group is still present"
+        for group <- groups if !ProcessId.decode(group).exists(observations.groupAbsent) do
+          problems += s"observed lane group ${render(group)} is still present or unknown"
+    for group <- pid if !observations.groupAbsent(group) do problems += s"measurement process group ${group.value} is still present"
     try
       if !repo.cleanSnapshot.exists(hash => receipt.field("workspace_after_sha256") == Str(hash)) then
         problems += "checkout workspace differs from the stopped measurement snapshot"
@@ -75,13 +87,13 @@ object Measurement:
     catch case d: Diagnostic => problems += s"workspace identity cannot be verified (${d.code})"
     problems.distinct.toList
 
-  private def describe(record: Obj, owner: Option[Obj], state: State): Obj =
+  private def describe(record: Obj, lock: RepositoryLock, state: State): Obj =
     val log = record.field("progress_log").asString.orElse(record.field("streams").asString.map(p => Path.of(p, "progress.log").toString))
     val path = log.getOrElse("None")
     val logPath = log.map(Str(_)).getOrElse(Null)
     val summary = record.select("status", "effect_id", "commit", "tree", "recipe_sha256", "target").updated(
       "state" -> Str(state.label), "log_path" -> logPath, "recoverable" -> Bool(state == State.Stopped))
-    val base = empty.updated("measurement" -> summary, "operation" -> Str("measurement"), "owner" -> owner.getOrElse(Null))
+    val base = empty.updated("measurement" -> summary, "operation" -> Str("measurement"), "owner" -> lock.owner.getOrElse(Null))
     val activity = Obj("source" -> Str("native measurement"), "log_path" -> logPath)
     def poll = Num(System.currentTimeMillis / 1000.0)
     def blocked(code: String, message: String, action: String, observed: Obj) =
@@ -89,21 +101,23 @@ object Measurement:
       base.updated("activity" -> observed, "blocker" -> blocker, "detail" -> Str(message), "next_action" -> Str(action))
     state match
       case State.Recorded(name) =>
-        retained.updated("measurement" -> summary, "activity" -> activity.updated("source" -> Str("last recorded measurement"),
+        val recorded = retained.updated("measurement" -> summary, "activity" -> activity.updated("source" -> Str("last recorded measurement"),
           "event" -> Str(name), "observed_at" -> record.field("finished_at")))
+        StatusReport.beforeBatch(recorded, lock)
       case State.Starting | State.Live(_) =>
         val pid = state match
-          case State.Live(id) => Num(id)
+          case State.Live(id) => Num(id.value)
           case _ => Null
         val event = if state == State.Starting then "starting" else "running"
-        base.updated("status" -> Str("active"), "detail" -> Str(s"F0 measurement ${state.label} | log $path"),
+        val warning = lock.warning.fold("")(" | " + _)
+        base.updated("status" -> Str("active"), "detail" -> Str(s"F0 measurement ${state.label} | log $path$warning"),
           "activity" -> activity.updated("event" -> Str(event), "pid" -> pid, "started_at" -> record.field("started_at"), "polled_at" -> poll),
           "next_action" -> Str("wait for the foreground measurement to finish, or press Ctrl+C once in the foreground run"))
       case State.Unresolved(name, reason) =>
         val action = if name == "unknown_incomplete" then
           s"keep the checkout exclusive and inspect retained logs at $path; no fresh attempt or replacement --f0-evidence is accepted until process, lane cleanup and workspace release are positively established"
         else s"keep the checkout exclusive; inspect directed status and retained logs at $path; the ambiguous launch is not replayed and no replacement evidence or fresh attempt is accepted"
-        blocked("DIRECTED_MEASUREMENT_UNRESOLVED", s"an F0 measurement is unresolved: $reason", action,
+        blocked("DIRECTED_MEASUREMENT_UNRESOLVED", s"an F0 measurement is unresolved: $reason", lock.warning.getOrElse(action),
           activity.updated("event" -> Str("unknown"), "unavailable_reason" -> Str(name), "polled_at" -> poll))
       case State.Stopped =>
         def option(key: String, flag: String) = record.field(key).asString.filter(_.nonEmpty).fold("")(s => s" $flag ${Rejections.quote(s)}")

@@ -1,5 +1,7 @@
 package forksync.probe
 
+import java.lang.foreign.{Arena, FunctionDescriptor, Linker, MemoryLayout}
+import java.lang.foreign.ValueLayout.{ADDRESS, JAVA_INT}
 import java.nio.file.{Files, Path}
 import java.sql.Connection
 import org.sqlite.SQLiteConfig
@@ -11,6 +13,17 @@ import Json.*
 import JournalJson.*
 
 object StatusFixture:
+  // Frozen with forksync.directed.state.canonical and identity. The nested
+  // U+E000 and U+1F60A keys distinguish Python ordering from UTF-16 ordering.
+  private def evidence(name: String): String =
+    Using.resource(scala.io.Source.fromResource(s"python/$name.json", getClass.getClassLoader))(_.mkString.trim)
+
+  val authority = evidence("authority")
+  val authorityHash = "4082bfb51e2b834fbda9bd8e5a2704904a636162cfdd91e31d5d14ff334ecea9"
+  val receipt = evidence("receipt")
+
+  def processId(pid: Int): ProcessId = ProcessId.decode(Num(pid)).get
+
   def repository[A](test: StatusFixture => A): A =
     val dir = Files.createTempDirectory("fork status ").toRealPath()
     try test(new StatusFixture(dir))
@@ -24,7 +37,7 @@ object StatusFixture:
 
 final class StatusFixture(val root: Path):
   val repo = Checkout(root)
-  repo.git("init", "-q", "-b", "fork").checked
+  repo.git("init", "-q", "--object-format=sha1", "-b", "fork").checked
   val db: Path = repo.journal.resolve("state.db")
 
   def status(flags: String*): CliOutput = StatusFixture.cli((Seq("--checkout", root.toString) ++ flags)*)
@@ -64,32 +77,68 @@ final class StatusFixture(val root: Path):
 
   def runningMeasurement(): Unit =
     val pid = ProcessHandle.current().pid().toInt
-    val current = new Observations().process(pid).get
+    val current = new Observations().process(StatusFixture.processId(pid)).get
     measurement("running", Obj("process" -> Obj("pid" -> Num(pid), "owner_uid" -> Num(current.uid),
       "process_start" -> Str(current.start))))
 
-  def stoppedMeasurement(): Unit =
-    commit()
-    val refs = repo.git("for-each-ref", "--format=%(refname) %(objectname) %(symref)").checked.bytes
-    val config = repo.git("config", "--local", "--null", "--list").checked.bytes
-    val git = Obj("refs_sha256" -> Str(digest(refs)), "local_config_sha256" -> Str(digest(config)))
-    val receipt = Obj("exit_observed" -> Bool(true), "exit_code" -> Num(-2), "safe_release" -> Bool(true),
-      "observed_lane_groups" -> Arr(), "workspace_after_sha256" -> Str(repo.cleanSnapshot.get), "git_after" -> git)
-    measurement("incomplete", Obj("process" -> Obj("pid" -> Num(999999)), "receipt" -> receipt))
+  def stoppedMeasurement(pid: Json = Num(999999), laneGroups: Arr = Arr()): Unit =
+    // Recreate the empty Git commit and local config observed by Python's
+    // git_identity and GitRepository.observe().snapshot() for receipt.json.
+    Files.writeString(repo.gitDir.resolve("config"), "[core]\n\tbare = false\n")
+    val tree = repo.git("hash-object", "-w", "-t", "tree", "/dev/null").checked.output
+    val author = "Fixture <fixture@example.org> 1700000000 +0000"
+    val base = Files.writeString(repo.gitDir.resolve("base"), s"tree $tree\nauthor $author\ncommitter $author\n\nbase\n")
+    val head = repo.git("hash-object", "-w", "-t", "commit", base.toString).checked.output
+    repo.git("update-ref", "HEAD", head).checked
+    val receipt = parse(StatusFixture.receipt).add("observed_lane_groups", laneGroups)
+    measurement("incomplete", Obj("process" -> Obj("pid" -> pid), "receipt" -> receipt))
+
+  def prepareValidation(): Unit =
+    initialize()
+    batch("active", "validation")
+    pending("validation", Obj("phase" -> Str("preparing")))
+
+  def pendingRetirement(): Unit =
+    initialize()
+    batch("hold", "implement")
+    pending("retire", Obj("reason" -> Str("obsolete")))
+
+  def duringValidationLaunch[A](read: => A): A = connection { conn =>
+    Using.resource(conn.createStatement()) { sql =>
+      Using.resource(sql.executeQuery("PRAGMA journal_mode=WAL"))(r => require(r.next() && r.getString(1) == "wal"))
+      conn.setAutoCommit(false)
+      sql.executeUpdate("""UPDATE batches SET details_json=json_set(details_json,'$.consumption.validation_runs',2)""")
+      sql.executeUpdate("""UPDATE effects SET intent_json='{"phase":"launch_possible"}'""")
+      val result = read
+      conn.commit()
+      result
+    }
+  }
+
+  // FileChannel locks do not contend with the controller's BSD flock.
+  def withControllerLock[A](metadata: String)(read: => A): A = Using.resource(Arena.ofConfined()) { arena =>
+    val file = Files.createDirectories(repo.gitDir.resolve("forksync")).resolve("controller.lock")
+    Files.writeString(file, metadata)
+    val linker = Linker.nativeLinker()
+    def call(name: String, args: MemoryLayout*) =
+      linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), FunctionDescriptor.of(JAVA_INT, args*))
+    val fd: Int = call("open", ADDRESS, JAVA_INT).invokeExact(arena.allocateFrom(file.toString), 0).asInstanceOf[Int]
+    require(fd >= 0)
+    try
+      val result: Int = call("flock", JAVA_INT, JAVA_INT).invokeExact(fd, 2 | 4).asInstanceOf[Int]
+      require(result == 0)
+      read
+    finally
+      val closed: Int = call("close", JAVA_INT).invokeExact(fd).asInstanceOf[Int]
+      require(closed == 0)
+  }
 
   val checkpoint = Obj("commit" -> Str("draft"), "source_turn_id" -> Null)
   val usage = Obj("turns" -> Num(2), "validation_runs" -> Num(1), "active_seconds" -> Num(1.25))
-  val authority = Obj("config" -> Obj("checkout" -> Str(root.toString), "destination_branch" -> Str("delivery"),
-    "endpoint" -> Str("endpoint"), "ultimate_target" -> Str("target"), "accepted_upstream" -> Str("upstream"),
-    "accepted_fork" -> Str("fork"), "reference_series" -> Arr(Str("first"), Str("second")),
-    "runtime" -> Obj("executable" -> Obj("sha256" -> Str("runtime")), "limits" -> Obj.empty)),
-    "documents" -> Obj("validation-authority.md" -> Obj("sha256" -> Str("policy"))),
-    "f0_qualification" -> Obj("status" -> Str("unmeasured")))
-
   def batch(state: String, operation: String, details: Obj = Obj.empty, id: String = "batch"): Unit =
     val data = Obj("destination_expected" -> Str("fork"), "work_branch" -> Str("work"), "current_checkpoint" -> checkpoint,
       "checkpoints" -> Arr(checkpoint), "findings" -> Obj.empty, "turns" -> Arr(), "consumption" -> usage).merge(details)
-    sql(s"INSERT INTO batches VALUES('$id','project','$state',${literal(authority)},'${identityHash(authority)}','$operation',${literal(data)})")
+    sql(s"INSERT INTO batches VALUES('$id','project','$state','${StatusFixture.authority}','${StatusFixture.authorityHash}','$operation',${literal(data)})")
 
   def pending(kind: String, intent: Obj): Unit =
     sql(s"INSERT INTO effects VALUES('effect','batch','$kind','pending',${literal(intent)},NULL,123.5,NULL)")

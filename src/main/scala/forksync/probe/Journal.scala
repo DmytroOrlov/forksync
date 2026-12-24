@@ -1,7 +1,7 @@
 package forksync.probe
 
 import izumi.functional.bio.{BlockingIO2, Error2}
-import java.nio.file.{Files, LinkOption, Path}
+import java.nio.file.{Files, LinkOption, NoSuchFileException, Path}
 import java.nio.file.attribute.BasicFileAttributes
 import java.sql.{Connection, ResultSet, SQLException}
 import org.sqlite.{SQLiteConfig, SQLiteException}
@@ -18,8 +18,7 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
       case d: Diagnostic => SnapshotError.Hold(d)
       case e: SQLiteException if Set(11, 26).contains(e.getErrorCode) => SnapshotError.Unreadable("DatabaseError")
       case _: SQLException => SnapshotError.Unreadable("OperationalError")
-      case _: java.io.IOException => SnapshotError.Unreadable("OSError")
-      case _ => SnapshotError.Unreadable("ValueError")
+      case error => SnapshotError.fromEvidence(error)
     }
 
   private def hold(code: String, message: String): Nothing =
@@ -41,20 +40,29 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
 
   // SQLite may create WAL sidecars or change shared reader marks even in
   // mode=ro. Let SQLite rebuild that transient index only in a private copy.
-  // Reject a concurrent checkpoint or append rather than mix two generations.
+  // A concurrent append or checkpoint invalidates the entire copy. Bound
+  // retries so a continuously busy writer cannot keep this CLI alive.
   private def readWal(db: Path): Snapshot =
     val files = List(db, db.resolveSibling("state.db-wal"))
     def versions = files.filterNot(p => Files.notExists(p, LinkOption.NOFOLLOW_LINKS)).map { path =>
       val attr = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
-      require(attr.isRegularFile)
+      if !attr.isRegularFile then hold("DIRECTED_STATE_UNTRUSTED", "journal changed during read")
       (path, Option(attr.fileKey()), attr.lastModifiedTime(), attr.size())
     }
-    val before = versions
     val copy = Files.createTempDirectory("forksync-status-")
+    def copyStableGeneration(): Boolean =
+      try
+        val before = versions
+        for (path, _, _, _) <- before do
+          Using.resource(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS))(in => Files.copy(in, copy.resolve(path.getFileName)))
+        versions == before
+      catch case _: NoSuchFileException => false // Last writer closed and removed the WAL.
     try
-      for (path, _, _, _) <- before do
-        Using.resource(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS))(in => Files.copy(in, copy.resolve(path.getFileName)))
-      if versions != before then throw SQLException("journal changed during read")
+      val stable = (1 to 4).exists { _ =>
+        files.foreach(path => Files.deleteIfExists(copy.resolve(path.getFileName)))
+        copyStableGeneration()
+      }
+      if !stable then throw SQLException("journal changed during read")
       query(copy.resolve("state.db"))
     finally
       for suffix <- List("-shm", "-wal", "") do Files.deleteIfExists(copy.resolve("state.db" + suffix))
@@ -77,7 +85,7 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
     }.get
 
   private def string(row: ResultSet, name: String): String =
-    Option(row.getString(name)).getOrElse(throw IllegalArgumentException(name))
+    Option(row.getString(name)).getOrElse(throw InvalidEvidence(name))
 
   private def local(conn: Connection): LocalState =
     val entries = Using.resource(conn.createStatement()) { sql =>
@@ -97,7 +105,12 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
     if identityHash(authority) != string(row, "authority_sha256") then
       hold("DIRECTED_AUTHORITY_CHANGED", "frozen authority does not match its digest")
     val id = string(row, "batch_id")
-    val state = BatchState.valueOf(string(row, "status").capitalize)
+    val state = string(row, "status") match
+      case "active" => BatchState.Active
+      case "hold" => BatchState.Hold
+      case "accepted" => BatchState.Accepted
+      case "retired" => BatchState.Retired
+      case _ => throw InvalidEvidence("status")
     val accepted = Using.resource(conn.prepareStatement("SELECT value_json FROM accepted_state WHERE project_id=?")) { query =>
       query.setString(1, string(row, "project_id"))
       Using.resource(query.executeQuery())(r => Option.when(r.next())(parse(string(r, "value_json"))))
@@ -109,17 +122,17 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
       val sql = use(conn.createStatement())
       val row = use(sql.executeQuery("SELECT * FROM effects WHERE status='pending' LIMIT 2"))
       Option.when(row.next()) {
-        require(string(row, "batch_id") == batchId)
+        if string(row, "batch_id") != batchId then throw InvalidEvidence("pending batch")
         val intent = parse(string(row, "intent_json"))
         val effect = string(row, "kind") match
-          case "prompt" => Effect.Prompt(intent.required("sent").asBoolean.getOrElse(throw IllegalArgumentException("sent")), intent)
-          case "validation" => Effect.Validation(intent)
+          case "prompt" => Effect.Prompt(intent.required("sent").asBoolean.getOrElse(throw InvalidEvidence("sent")), intent)
+          case "validation" => Effect.validation(intent)
           case "retire" => Effect.Retire(intent.text("reason"))
           case kind => Effect.Other(kind)
         val created = row.getDouble("created_at")
-        require(!row.wasNull())
-        val result = Pending(string(row, "effect_id"), Num(created), effect)
-        require(!row.next(), "multiple pending effects")
+        if row.wasNull() || !created.isFinite then throw InvalidEvidence("created_at")
+        val result = Pending(string(row, "effect_id"), created, effect)
+        if row.next() then throw InvalidEvidence("multiple pending effects")
         result
       }
     }.get

@@ -18,7 +18,7 @@ final class StatusTest extends SpecZIO with AssertZIO {
       pluginConfig = PluginConfig.const(Seq(Fixtures)),
       moduleOverrides = super.config.moduleOverrides ++ new ModuleDef {
         make[Observations].fromValue(new Observations {
-          override def owner(gitDir: Path): Option[Obj] = Some(Obj("pid" -> Num(123)))
+          override def lock(gitDir: Path): RepositoryLock = RepositoryLock.Held(Some(Obj("pid" -> Num(123))))
         })
       }
     )
