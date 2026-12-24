@@ -5,3 +5,4 @@
 - In Scala, prefer `for` unless `flatMap` reads more naturally.
 - Model domain decisions with immutable case classes and enums. Decode external data at the boundary. Keep raw JSON for opaque evidence and serialization.
 - Use BIO typed errors for expected failures. Translate exceptions at interoperability boundaries. Preserve unexpected defects and interruption.
+- Use Izumi BIO (`Concurrent2`, `Fork2`, `Temporal2`, `Primitives2`) for Scala concurrency. Do not use Java concurrency primitives. Use ZIO STM only when BIO primitives cannot coordinate the required atomic in-memory updates. Keep I/O outside transactions.

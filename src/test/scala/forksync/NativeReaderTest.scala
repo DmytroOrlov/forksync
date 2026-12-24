@@ -4,15 +4,41 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
-import java.util.concurrent.ConcurrentLinkedQueue
+import izumi.functional.bio.{Primitives2, Temporal2}
 import org.scalatest.wordspec.AnyWordSpec
-import scala.jdk.CollectionConverters.*
+import scala.concurrent.duration.*
+import zio.IO
 import scala.util.Using
 import zio.json.ast.Json.*
 import JournalJson.*
 
 final class NativeReaderTest extends AnyWordSpec:
   "The retained runtime reader" should {
+    "enforce one deadline even when the response keeps streaming" in {
+      val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
+      server.createContext("/ok", exchange => {
+        exchange.sendResponseHeaders(200, 2)
+        Using.resource(exchange.getResponseBody)(_.write("{}".getBytes(UTF_8)))
+      })
+      server.createContext("/stream", exchange => {
+        exchange.sendResponseHeaders(200, 0)
+        Using.resource(exchange.getResponseBody) { out =>
+          for _ <- 1 to 100 do
+            out.write(' ')
+            out.flush()
+            StatusFixture.run(Temporal2[IO].sleep(40.millis))
+        }
+      })
+      server.start()
+      try
+        def request(path: String) = NativeReader.request[IO](server.getAddress.getPort, path, "dummy", 400.millis, 1024)
+        assert(StatusFixture.run(request("/ok")) == Obj.empty)
+        val start = System.nanoTime()
+        assert(StatusFixture.run(request("/stream").either) == Left(ObservationFailure("RUNTIME_HTTP_DEADLINE")))
+        assert((System.nanoTime() - start).nanos < 2.seconds)
+      finally server.stop(0)
+    }
+
     "check launch and process identity before authenticated GETs and keep inventory independent of attribution" in {
       assume(System.getProperty("os.name") == "Mac OS X")
       StatusFixture.repository { fork =>
@@ -20,11 +46,11 @@ final class NativeReaderTest extends AnyWordSpec:
           val database = Files.createFile(profile.root.resolve("opencode.db"))
           Using.resource(Files.newInputStream(database)) { _ =>
             val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
-            val calls = new ConcurrentLinkedQueue[String]()
+            val calls = StatusFixture.run(Primitives2[IO].mkRef(Vector.empty[String]))
             val pid = ProcessHandle.current().pid().toInt
             server.createContext("/", exchange => {
               val uri = exchange.getRequestURI
-              calls.add(exchange.getRequestMethod + " " + uri)
+              StatusFixture.run(calls.update(_ :+ (exchange.getRequestMethod + " " + uri)))
               val response = uri.getPath match
                 case "/api/info" => Obj("version" -> Str("fixture"), "pid" -> Num(pid), "tlsCaMode" -> Str("bundled"))
                 case "/api/experimental/job" => Obj("data" -> Arr(Obj.empty))
@@ -38,7 +64,7 @@ final class NativeReaderTest extends AnyWordSpec:
             })
             server.start()
             try
-              val observations = new Observations
+              val observations = new Observations[IO]
               val process = observations.process(StatusFixture.processId(pid)).get
               val root = profile.root
               val dir = Files.createDirectory(root.resolve("launch"))
@@ -63,18 +89,19 @@ final class NativeReaderTest extends AnyWordSpec:
               val details = Obj("turns" -> Arr(), "checkpoints" -> Arr(), "runtime" -> record)
               val batch = Batch("batch", BatchState.Active, "implement", authority, details, None, None)
 
-              val activity = PromptActivity.observe(batch, intent, observations).fields
+              val activity = StatusFixture.run(PromptActivity.observe(batch, intent, observations)).fields
               assert(activity.text("unavailable_reason") == "AUTH_CURRENT_TURN_MISSING")
               assert(activity.obj("session_inventory").field("running_jobs") == Num(1))
               assert(activity.obj("session_inventory").text("shell_observation") == "no matching shell listed")
-              assert(calls.size == 4 && calls.asScala.forall(_.startsWith("GET ")))
-              assert(calls.asScala.last == "GET /api/session/session/message?limit=200&order=desc")
+              val requests = StatusFixture.run(calls.get)
+              assert(requests.size == 4 && requests.forall(_.startsWith("GET ")))
+              assert(requests.last == "GET /api/session/session/message?limit=200&order=desc")
               assert(!activity.toString.contains("dummy"))
 
               Files.writeString(credential, "changed")
-              val rejected = PromptActivity.observe(batch, intent, observations).fields
+              val rejected = StatusFixture.run(PromptActivity.observe(batch, intent, observations)).fields
               assert(rejected.text("unavailable_reason") == "DIRECTED_EVIDENCE_CHANGED")
-              assert(calls.size == 4)
+              assert(StatusFixture.run(calls.get) == requests)
             finally server.stop(0)
           }
         }

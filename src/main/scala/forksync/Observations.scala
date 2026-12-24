@@ -1,5 +1,6 @@
 package forksync
 
+import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, Temporal2}
 import java.nio.charset.StandardCharsets.{ISO_8859_1, UTF_8}
 import java.nio.file.{Files, LinkOption, Path}
 import scala.util.{Try, Using}
@@ -22,7 +23,7 @@ final case class ProcessIdentity(start: String, uid: Int, group: Int, executable
   def matches(record: Obj): Boolean =
     record.field("process_start") == Str(start) && record.field("owner_uid") == Num(uid)
 
-class Observations:
+class Observations[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
   def lock(gitDir: Path): RepositoryLock =
     import RepositoryLock.*
     val directory = gitDir.resolve("forksync")
@@ -51,9 +52,12 @@ class Observations:
   def process(pid: ProcessId): Option[ProcessIdentity] = Try(NativeProcess.observe(pid.value)).toOption.flatten
   def groupAbsent(pid: ProcessId): Boolean = NativeProcess.groupAbsent(pid.value)
 
-  def activity(root: Path, batch: Batch): Activity = batch.pending match
-    case Some(Pending(_, _, Effect.Prompt(false, _))) => Activity("journal", "awaiting dispatch")
+  def activity(root: Path, batch: Batch): F[Throwable, Activity] = batch.pending match
     case Some(Pending(_, _, Effect.Prompt(true, intent))) => PromptActivity.observe(batch, intent, this)
+    case _ => BlockingIO2[F].syncBlocking(localActivity(root, batch))
+
+  private def localActivity(root: Path, batch: Batch): Activity = batch.pending match
+    case Some(Pending(_, _, Effect.Prompt(false, _))) => Activity("journal", "awaiting dispatch")
     case Some(Pending(_, _, Effect.PreparingValidation)) =>
       Activity("native validation", "preparing, recipe not launched",
         Obj("polled_at" -> now, "process_observation" -> Str("not launched")))

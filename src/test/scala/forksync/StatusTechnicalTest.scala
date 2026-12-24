@@ -2,7 +2,9 @@ package forksync
 
 import java.nio.file.{Files, Path}
 import org.scalatest.wordspec.AnyWordSpec
+import scala.concurrent.duration.*
 import scala.util.Using
+import zio.{IO, Task, ZIO}
 import zio.json.ast.Json.*
 import JournalJson.*
 import StatusFixture.*
@@ -25,9 +27,26 @@ final class StatusTechnicalTest extends AnyWordSpec:
     }
   }
 
+  "Subprocess observation" should {
+    "drain both pipes past their capture limits without blocking the child" in {
+      val command = new ProcessBuilder("sh", "-c", "head -c 262144 /dev/zero >&2 && head -c 262144 /dev/zero")
+      val result = StatusFixture.run(ProcessOutput.run[IO](command, 5.seconds, new RuntimeException("timeout"), 256, 64))
+      assert(result.code == 0 && result.stdout.length == 256 && result.stderr.length == 64)
+    }
+
+    "reap the child on timeout even while both readers are blocked" in repository { fork =>
+      val pid = fork.root.resolve("child.pid")
+      val command = new ProcessBuilder("sh", "-c", """echo $$ > "$1" && exec sleep 15""", "sh", pid.toString)
+      val timeout = new RuntimeException("timeout")
+      val result = StatusFixture.run(ProcessOutput.run[IO](command, 500.millis, timeout, 256, 64).either)
+      assert(result == Left(timeout))
+      assert(ProcessHandle.of(Files.readString(pid).trim.toLong).isEmpty)
+    }
+  }
+
   "Git admission" should {
     "reject local command configuration without invoking it or creating controller directories" in repository { fork =>
-      fork.repo.git("config", "core.fsmonitor", "./untrusted").checked
+      fork.git("config", "core.fsmonitor", "./untrusted").checked
       val before = fork.contents
       val output = fork.status("--json")
       assert(output.code == 3)
@@ -92,11 +111,9 @@ final class StatusTechnicalTest extends AnyWordSpec:
 
     "stop after one refresh when the validation decision keeps changing" in repository { fork =>
       fork.prepareValidation()
-      val changes = new Observations:
-        override def activity(root: Path, batch: Batch): Activity =
-          val observed = super.activity(root, batch)
-          fork.sql("UPDATE effects SET created_at=created_at+1")
-          observed
+      val changes = new Observations[IO]:
+        override def activity(root: Path, batch: Batch): Task[Activity] =
+          super.activity(root, batch).tap(_ => ZIO.attemptBlocking(fork.sql("UPDATE effects SET created_at=created_at+1")))
 
       val result = fork.statusWith(changes, json = true)
       val human = fork.statusWith(changes, json = false)
@@ -137,7 +154,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
 
       fork.sql("DELETE FROM batches")
 
-      val observations = new Observations:
+      val observations = new Observations[IO]:
         override def lock(gitDir: Path): RepositoryLock = throw IllegalStateException("private")
       val failed = fork.statusWith(observations, json = true)
       assert(failed.code == 6 && parse(failed.stdout.get).text("status") == "fatal")
@@ -217,7 +234,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.withLockFile() { controller =>
         val file = fork.repo.gitDir.resolve("forksync/controller.lock")
         Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1000))
-        val observations = new Observations:
+        val observations = new Observations[IO]:
           private var acquired = false
           private var released = false
 
@@ -250,12 +267,12 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.batch("active", "implement")
       fork.prompt(sent = true)
       var polls = 0
-      val observations = new Observations:
-        override def activity(root: Path, batch: Batch): Activity =
-          polls += 1
-          val observed = super.activity(root, batch)
-          fork.sql("UPDATE effects SET created_at=456")
-          observed
+      val observations = new Observations[IO]:
+        override def activity(root: Path, batch: Batch): Task[Activity] =
+          super.activity(root, batch).tap(_ => ZIO.attemptBlocking {
+            polls += 1
+            fork.sql("UPDATE effects SET created_at=456")
+          })
 
       val result = fork.statusWith(observations, json = true)
       assert(polls == 1 && result.code == 3)
@@ -329,7 +346,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
 
     "observe the kernel process generation and reject impossible groups on macOS" in {
       if System.getProperty("os.name") == "Mac OS X" then
-        val observations = new Observations
+        val observations = new Observations[IO]
         val process = observations.process(processId(ProcessHandle.current().pid().toInt)).get
         assert(process.start.matches("[0-9]+[.][0-9]{6}"))
         assert(!observations.groupAbsent(processId(process.group)))

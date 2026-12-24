@@ -1,0 +1,47 @@
+package forksync
+
+import izumi.functional.bio.{Async2, BlockingIO2, Concurrent2, Exit, F, Fork2, Temporal2}
+import java.io.{InputStream, OutputStream}
+import scala.concurrent.duration.*
+
+private[forksync] final case class ProcessOutput(code: Int, stdout: Array[Byte], stderr: Array[Byte])
+
+private[forksync] object ProcessOutput:
+  def run[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
+    builder: => ProcessBuilder, timeout: FiniteDuration, onTimeout: => Throwable, stdoutLimit: Int, stderrLimit: Int
+  ): F[Throwable, ProcessOutput] =
+    val blocking = BlockingIO2[F]
+    def drain(stream: InputStream, limit: Int) = blocking.syncBlocking {
+      val bytes = stream.readNBytes(limit)
+      stream.transferTo(OutputStream.nullOutputStream())
+      bytes
+    }
+
+    // Drain both pipes while the child runs, even after reaching the capture limits.
+    val start = for
+      process <- blocking.syncBlocking(builder.start())
+      stdout = drain(process.getInputStream, stdoutLimit)
+      stderr = drain(process.getErrorStream, stderrLimit)
+      readers <- Fork2[F].fork(Concurrent2[F].zipPar(stdout, stderr))
+    yield (process, readers)
+
+    F.bracketCase(start) { (resource, exit: Exit[Throwable, ProcessOutput]) =>
+      val (process, readers) = resource
+      val close = blocking.syncBlocking {
+        if process.isAlive then process.destroyForcibly().waitFor()
+        process.getInputStream.close()
+        process.getErrorStream.close()
+      }
+      // A descendant can inherit the pipes. Close our handles and signal
+      // cancellation without joining a blocked OS read past the deadline.
+      val cancel = exit match
+        case Exit.Success(_) => F.unit
+        case _ => Fork2[F].fork(readers.interrupt).void
+      F.guarantee(F.orTerminate(close), cancel)
+    } { (process, readers) =>
+      for
+        _ <- blocking.syncBlocking(process.getOutputStream.close())
+        code <- Temporal2[F].timeoutFail(timeout)(onTimeout, blocking.syncInterruptibleBlocking(process.waitFor()))
+        pipes <- Temporal2[F].timeoutFail(1.second)(onTimeout, readers.join)
+      yield ProcessOutput(code, pipes._1, pipes._2)
+    }

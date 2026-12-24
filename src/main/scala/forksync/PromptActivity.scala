@@ -1,10 +1,9 @@
 package forksync
 
+import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, IO2, Temporal2}
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.NoSuchFileException
-import scala.util.Try
-import scala.util.control.NonFatal
 import zio.json.ast.Json
 import Json.*
 import JournalJson.*
@@ -13,53 +12,78 @@ object PromptActivity:
   private def now: Num = Num(System.currentTimeMillis / 1000.0)
   private def encoded(s: String): String = URLEncoder.encode(s, UTF_8).replace("+", "%20")
 
-  def observe(batch: Batch, intent: Obj, observations: Observations): Activity =
-    var inventory = Obj.empty
-    def unknown(reason: String) = Activity("native messages", "unknown",
-      inventory.updated("polled_at" -> now, "unavailable_reason" -> Str(reason)))
-    try
-      val prompt = intent.obj("prompt")
-      val session = prompt.text("session_id")
-      val runtime = batch.config.obj("runtime")
-      val client = NativeReader.verified(batch, observations)
-      val listing = sessionInventory(client, batch.config.text("checkout"), session)
-      inventory = Obj("session_inventory" -> listing)
-      val messages = client.messages(encoded(session))
-      val observed = correlate(messages, prompt, runtime.text("shell_action"))
-      observed.copy(observations = observed.observations.merge(inventory).add("polled_at", now))
-    catch
-      case e: ObservationFailure => unknown(e.code)
-      case _: NoSuchFileException => unknown("FileNotFoundError")
-      case _: IllegalArgumentException => unknown("ValueError")
-      case NonFatal(_) => unknown("DIRECTED_RUNTIME_UNRECONCILED")
+  def observe[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
+    batch: Batch, intent: Obj, observations: Observations[F]
+  ): F[Nothing, Activity] =
+    def unknown(inventory: Obj)(error: Throwable) =
+      val reason = error match
+        case e: ObservationFailure => e.code
+        case _: NoSuchFileException => "FileNotFoundError"
+        case _: IllegalArgumentException => "ValueError"
+        case _ => "DIRECTED_RUNTIME_UNRECONCILED"
+      Activity("native messages", "unknown", inventory.updated("polled_at" -> now, "unavailable_reason" -> Str(reason)))
 
-  private def sessionInventory(client: NativeReader, checkout: String, session: String): Obj =
-    val jobs = Try {
-      val result = client.get(s"/api/experimental/job?sessionID=${encoded(session)}&descendants=true&status=running")
-      require(result.keys.toSet == Set("data"))
-      Num(result.records("data").size)
-    }.toOption
-    val shell = Try {
-      val query = "location%5Bdirectory%5D=" + URLEncoder.encode(checkout, UTF_8)
-      def fetch(endpoint: String): Json =
-        val result = client.get("/api/shell" + endpoint)
-        require(result.keys.toSet == Set("location", "data") && result.field("location") == Obj("directory" -> Str(checkout)))
-        result.required("data")
-      val shells = Obj("shells" -> fetch("?" + query)).records("shells")
-      shells.find(s => s.text("status") == "running" && s.obj("metadata").field("sessionID") == Str(session)).map { s =>
-        val result = fetch(s"/${encoded(s.text("id"))}/output?$query&cursor=0&limit=1").asObject.get
-        require(result.keys.toSet == Set("output", "size", "cursor", "truncated") &&
-          result.field("output").asString.isDefined && result.number("cursor").scale == 0 &&
-          result.field("truncated").asBoolean.isDefined && result.number("size").scale == 0 && result.number("size").signum >= 0)
-        result.required("size")
+    val poll = for
+      prompt <- F.syncThrowable(intent.obj("prompt"))
+      session <- F.syncThrowable(prompt.text("session_id"))
+      runtime <- F.syncThrowable(batch.config.obj("runtime"))
+      client <- NativeReader.verified(batch, observations)
+      checkout <- F.syncThrowable(batch.config.text("checkout"))
+      listing <- sessionInventory(client, checkout, session)
+      inventory = Obj("session_inventory" -> listing)
+      activity <- client.messages(encoded(session)).flatMap { messages =>
+        F.syncThrowable {
+          val observed = correlate(messages, prompt, runtime.text("shell_action"))
+          observed.copy(observations = observed.observations.merge(inventory).add("polled_at", now))
+        }
+      }.catchAll(error => F.pure(unknown(inventory)(error)))
+    yield activity
+    poll.catchAll(error => F.pure(unknown(Obj.empty)(error)))
+
+  private def sessionInventory[F[+_, +_]: IO2](client: NativeReader[F], checkout: String, session: String): F[Nothing, Obj] =
+    val jobs = client.get(s"/api/experimental/job?sessionID=${encoded(session)}&descendants=true&status=running").flatMap { result =>
+      F.syncThrowable {
+        require(result.keys.toSet == Set("data"))
+        Num(result.records("data").size)
       }
-    }.toOption
-    val label = shell match
-      case None => "unknown"
-      case Some(None) => "no matching shell listed"
-      case Some(Some(_)) => "matching shell listed"
-    Obj("source" -> Str("native session inventory"), "running_jobs" -> jobs.getOrElse(Null),
-      "shell_observation" -> Str(label), "shell_output_bytes" -> shell.flatten.getOrElse(Null), "polled_at" -> now)
+    }
+    val query = "location%5Bdirectory%5D=" + URLEncoder.encode(checkout, UTF_8)
+    def fetch(endpoint: String): F[Throwable, Json] =
+      client.get("/api/shell" + endpoint).flatMap { result =>
+        F.syncThrowable {
+          require(result.keys.toSet == Set("location", "data") && result.field("location") == Obj("directory" -> Str(checkout)))
+          result.required("data")
+        }
+      }
+    val shell = for
+      data <- fetch("?" + query)
+      id <- F.syncThrowable {
+        Obj("shells" -> data).records("shells")
+          .find(s => s.text("status") == "running" && s.obj("metadata").field("sessionID") == Str(session))
+          .map(s => encoded(s.text("id")))
+      }
+      size <- id match
+        case None => F.pure(None)
+        case Some(value) => fetch(s"/$value/output?$query&cursor=0&limit=1").flatMap { output =>
+          F.syncThrowable {
+            val result = output.asObject.get
+            require(result.keys.toSet == Set("output", "size", "cursor", "truncated") &&
+              result.field("output").asString.isDefined && result.number("cursor").scale == 0 &&
+              result.field("truncated").asBoolean.isDefined && result.number("size").scale == 0 && result.number("size").signum >= 0)
+            Some(result.required("size"))
+          }
+        }
+    yield size
+    for
+      count <- jobs.attempt
+      bytes <- shell.attempt
+    yield
+      val label = bytes match
+        case Left(_) => "unknown"
+        case Right(None) => "no matching shell listed"
+        case Right(Some(_)) => "matching shell listed"
+      Obj("source" -> Str("native session inventory"), "running_jobs" -> count.getOrElse(Null),
+        "shell_observation" -> Str(label), "shell_output_bytes" -> bytes.toOption.flatten.getOrElse(Null), "polled_at" -> now)
 
   // A later user message ends attribution. Never take a tool label, text,
   // command, or result from another prompt, even in the same session.

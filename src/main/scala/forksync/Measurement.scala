@@ -1,5 +1,6 @@
 package forksync
 
+import izumi.functional.bio.{BlockingIO2, F, IO2}
 import java.nio.file.Path
 import zio.json.ast.Json
 import Json.*
@@ -18,22 +19,25 @@ object Measurement:
   private val retained = empty.updated("detail" -> Str("confirmed local settings retained; no directed batch"),
     "next_action" -> Str("run forksync directed run --target <commit>"))
 
-  def report(local: LocalState, repo: Checkout, observations: Observations, lock: RepositoryLock): Obj =
+  def report[F[+_, +_]: IO2: BlockingIO2](local: LocalState, repo: Checkout, observations: Observations[F],
+                                           lock: RepositoryLock, git: GitRepository[F]): F[Throwable, Obj] =
     val settings = Obj("settings_retained" -> Bool(local.settingsRetained), "evidence_records" -> Num(local.evidenceRecords))
     local.measurement match
       case None =>
         val report = if local.settingsRetained then retained.merge(settings) else empty
-        StatusReport.beforeBatch(report, lock)
+        F.syncThrowable(StatusReport.beforeBatch(report, lock))
       case Some(record) =>
-        val state = classify(record, lock, observations, repo)
-        describe(record, lock, state).merge(settings)
+        for
+          state <- classify(record, lock, observations, repo, git)
+          report <- F.syncThrowable(describe(record, lock, state).merge(settings))
+        yield report
 
   private enum Writer:
     case Live(pid: ProcessId)
     case Gone
     case Unknown(reason: String)
 
-  private def writer(process: Option[Obj], pid: Option[ProcessId], observations: Observations): Writer =
+  private def writer(process: Option[Obj], pid: Option[ProcessId], observations: Observations[?]): Writer =
     pid match
       case None => Writer.Unknown("measurement process identity is unavailable")
       case Some(id) =>
@@ -43,31 +47,36 @@ object Measurement:
         else if current.isEmpty then Writer.Unknown("process identity unavailable (RUNTIME_PROCESS_UNVERIFIED); process group may remain")
         else Writer.Unknown("recorded PID is reused or its identity differs while its process group remains")
 
-  private def classify(record: Obj, lock: RepositoryLock, observations: Observations, repo: Checkout): State =
+  private def classify[F[+_, +_]: IO2: BlockingIO2](record: Obj, lock: RepositoryLock, observations: Observations[F],
+                                                    repo: Checkout, git: GitRepository[F]): F[Throwable, State] =
     import State.*
     val process = record.field("process").asObject
     val pid = process.flatMap(p => ProcessId.decode(p.field("pid")))
     record.field("status").asString match
-      case Some("completed" | "not_started") => Recorded(record.text("status"))
+      case Some(name @ ("completed" | "not_started")) => F.pure(Recorded(name))
       case Some("pending") => lock match
-        case RepositoryLock.Held(_) => Starting
-        case _ => Unresolved("lost", "measurement launch intent has no observed process or receipt")
-      case Some("running") => writer(process, pid, observations) match
+        case RepositoryLock.Held(_) => F.pure(Starting)
+        case _ => F.pure(Unresolved("lost", "measurement launch intent has no observed process or receipt"))
+      case Some("running") => BlockingIO2[F].syncBlocking(writer(process, pid, observations)).map {
         case Writer.Live(id) => Live(id)
         case Writer.Gone => Unresolved("lost", "measurement process ended without a durable receipt or exit observation")
         case Writer.Unknown(reason) => Unresolved("unknown_writer", reason)
+      }
       case Some("incomplete") =>
-        val issue = writer(process, pid, observations) match
-          case Writer.Live(id) => Some(s"recorded measurement process is still live (pid ${id.value})")
-          case Writer.Gone => None
-          case Writer.Unknown(reason) => Some(reason)
-        val reasons = releaseProblems(record, repo, observations, issue, pid) ++ lock.warning
-        if reasons.isEmpty then Stopped else Unresolved("unknown_incomplete", reasons.mkString("; "))
-      case other => Unresolved("unknown_incomplete", "unrecognized measurement state " + other.fold("None")(v => s"'$v'"))
+        val receipt = record.field("receipt").asObject.getOrElse(Obj.empty)
+        for
+          issues <- BlockingIO2[F].syncBlocking(releaseProblems(receipt, writer(process, pid, observations), pid, observations))
+          problems <- workspaceProblems(receipt, repo, git, issues)
+        yield
+          val reasons = problems ++ lock.warning
+          if reasons.isEmpty then Stopped else Unresolved("unknown_incomplete", reasons.mkString("; "))
+      case other => F.pure(Unresolved("unknown_incomplete", "unrecognized measurement state " + other.fold("None")(v => s"'$v'")))
 
-  private def releaseProblems(record: Obj, repo: Checkout, observations: Observations, processIssue: Option[String],
-                              pid: Option[ProcessId]): List[String] =
-    val receipt = record.field("receipt").asObject.getOrElse(Obj.empty)
+  private def releaseProblems(receipt: Obj, writer: Writer, pid: Option[ProcessId], observations: Observations[?]): List[String] =
+    val processIssue = writer match
+      case Writer.Live(id) => Some(s"recorded measurement process is still live (pid ${id.value})")
+      case Writer.Gone => None
+      case Writer.Unknown(reason) => Some(reason)
     val problems = scala.collection.mutable.ListBuffer.from(processIssue)
     if receipt.field("exit_observed") != Bool(true) || !receipt.field("exit_code").asNumber.exists(_.value.scale == 0) then
       problems += "measurement exit was not durably observed"
@@ -79,13 +88,22 @@ object Measurement:
         for group <- groups if !ProcessId.decode(group).exists(observations.groupAbsent) do
           problems += s"observed lane group ${render(group)} is still present or unknown"
     for group <- pid if !observations.groupAbsent(group) do problems += s"measurement process group ${group.value} is still present"
-    try
-      if !repo.cleanSnapshot.exists(hash => receipt.field("workspace_after_sha256") == Str(hash)) then
-        problems += "checkout workspace differs from the stopped measurement snapshot"
-      if !receipt.field("git_after").asObject.exists(repo.matchesRefs(_, released = problems.isEmpty)) then
-        problems += "repository refs or local configuration differ from the stopped measurement"
-    catch case d: Diagnostic => problems += s"workspace identity cannot be verified (${d.code})"
     problems.distinct.toList
+
+  private def workspaceProblems[F[+_, +_]: IO2](receipt: Obj, repo: Checkout, git: GitRepository[F],
+                                                issues: List[String]): F[Throwable, List[String]] =
+    def unavailable(problems: List[String])(error: Throwable): F[Throwable, List[String]] = error match
+      case d: Diagnostic => F.pure(problems :+ s"workspace identity cannot be verified (${d.code})")
+      case other => F.fail(other)
+    git.cleanSnapshot(repo).redeem(unavailable(issues), { snapshot =>
+      val clean = snapshot.exists(hash => receipt.field("workspace_after_sha256") == Str(hash))
+      val problems = if clean then issues else issues :+ "checkout workspace differs from the stopped measurement snapshot"
+      val matches = receipt.field("git_after").asObject match
+        case Some(expected) => git.matchesRefs(repo, expected, released = problems.isEmpty)
+        case None => F.pure(false)
+      matches.map(ok => if ok then problems else problems :+ "repository refs or local configuration differ from the stopped measurement")
+        .catchAll(unavailable(problems))
+    })
 
   private def describe(record: Obj, lock: RepositoryLock, state: State): Obj =
     val log = record.field("progress_log").asString.orElse(record.field("streams").asString.map(p => Path.of(p, "progress.log").toString))
