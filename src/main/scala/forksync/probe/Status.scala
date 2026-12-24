@@ -9,10 +9,19 @@ enum Snapshot:
   case BeforeBatch(local: LocalState)
   case Latest(batch: Batch)
 
+  // A status invocation may poll a dispatched prompt only once.
+  def hasDispatchedPrompt: Boolean = this match
+    case Latest(batch) => batch.pending.exists {
+      case Pending(_, _, Effect.Prompt(true, _)) => true
+      case _ => false
+    }
+    case _ => false
+
 final case class LocalState(settingsRetained: Boolean, evidenceRecords: Int, measurement: Option[Obj])
 
 enum RepositoryLock:
-  case Free, Unknown
+  case Free(lastOwnerWrite: Option[java.nio.file.attribute.FileTime])
+  case Unknown
   case Held(metadata: Option[Obj])
 
   def owner: Option[Obj] = this match
@@ -20,7 +29,7 @@ enum RepositoryLock:
     case _ => None
 
   def warning: Option[String] = this match
-    case Free => None
+    case Free(_) => None
     case Held(_) => Some("repository lock held; do not start another controller")
     case Unknown => Some("repository lock state unknown; do not start another controller")
 

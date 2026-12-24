@@ -34,7 +34,9 @@ object Disk:
     Disk(space(repo.root), space(if Files.isDirectory(repo.journal) then repo.journal else repo.gitDir), System.currentTimeMillis / 1000.0)
 
 object StatusReport:
-  def tenth(value: Double): String = new java.math.BigDecimal(value).setScale(1, RoundingMode.HALF_EVEN).toPlainString
+  def tenth(value: Double): String =
+    if !value.isFinite then throw InvalidEvidence("non-finite number")
+    new java.math.BigDecimal(value).setScale(1, RoundingMode.HALF_EVEN).toPlainString
 
   val fresh: Obj = Obj("status" -> Str("hold"), "detail" -> Str("no directed batch"),
     "next_action" -> Str("run forksync directed run --target COMMIT or use directed init --config PATH"))

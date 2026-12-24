@@ -1,6 +1,6 @@
 package forksync.probe
 
-import java.nio.file.Files
+import java.nio.file.{Files, Path}
 import org.scalatest.wordspec.AnyWordSpec
 import scala.util.Using
 import zio.json.ast.Json.*
@@ -80,6 +80,54 @@ final class StatusTechnicalTest extends AnyWordSpec:
       assert(fork.jsonStatus().text("detail").endsWith("(DatabaseError)"))
     }
 
+    "notice a replacement that changes only the JSON type of the recorded PID" in repository { fork =>
+      fork.initialize()
+      fork.stoppedMeasurement()
+
+      val status = fork.statusDuring {
+        fork.sql("""UPDATE local_state SET value_json=replace(value_json,'"pid":999999','"pid":999999.0')""")
+      }
+      assert(status.obj("measurement").field("recoverable") == Bool(false))
+    }
+
+    "stop after one refresh when the validation decision keeps changing" in repository { fork =>
+      fork.prepareValidation()
+      val changes = new Observations:
+        override def activity(root: Path, batch: Batch): Activity =
+          val observed = super.activity(root, batch)
+          fork.sql("UPDATE effects SET created_at=created_at+1")
+          observed
+
+      val result = fork.statusWith(changes, json = true)
+      val human = fork.statusWith(changes, json = false)
+      assert(result.code == 3 && human.code == 3)
+      assert(parse(result.stdout.get).obj("blocker").text("code") == "DIRECTED_STATUS_CHANGED")
+      assert(human.stderr.exists(_.contains("retry status")))
+      assert(!List(result, human).exists(_.toString.contains("repeat admission")))
+    }
+
+    "reject nonnumeric SQLite timestamps before JDBC can coerce a prefix to a number" in repository { fork =>
+      fork.pendingRetirement()
+      for value <- List("'invalid'", "'123abc'", "NULL", "x'313233'", "1e400") do
+        fork.sql(s"UPDATE effects SET created_at=$value")
+        val result = fork.status("--json")
+        assert(result.code == 2 && result.stderr.isEmpty)
+        assert(!parse(result.stdout.get).contains("pending_effect_started_at"))
+      fork.sql("UPDATE effects SET created_at=0")
+      assert(fork.jsonStatus().field("pending_effect_started_at") == Num(0.0))
+    }
+
+    "classify an overflowing duration as unreadable evidence in both CLI formats" in repository { fork =>
+      fork.initialize()
+      fork.batch("hold", "validation")
+      fork.sql("""UPDATE batches SET details_json=replace(details_json,'"active_seconds":1.25','"active_seconds":1e400')""")
+
+      val result = fork.status("--json")
+      assert(result.code == 2 && parse(result.stdout.get).text("status") == "failed")
+      assert(parse(result.stdout.get).text("detail").endsWith("(ValueError)"))
+      assert(fork.status().code == 2)
+    }
+
     "distinguish malformed evidence from a programming defect without exposing exception messages" in repository { fork =>
       fork.initialize()
       fork.batch("active", "implement")
@@ -90,9 +138,8 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.sql("DELETE FROM batches")
 
       val observations = new Observations:
-        override def lock(gitDir: java.nio.file.Path): RepositoryLock = throw IllegalStateException("private")
-      val app = new ForkSync[zio.IO](new GitRepository, new SnapshotJournal, observations, new LocalCheck(new SnapshotJournal))
-      val failed = StatusFixture.run(StatusOptions(Some(fork.root.toString), json = true).run(app))
+        override def lock(gitDir: Path): RepositoryLock = throw IllegalStateException("private")
+      val failed = fork.statusWith(observations, json = true)
       assert(failed.code == 6 && parse(failed.stdout.get).text("status") == "fatal")
       assert(failed.stdout.exists(_.contains("IllegalStateException")) && !failed.toString.contains("private"))
     }
@@ -138,6 +185,18 @@ final class StatusTechnicalTest extends AnyWordSpec:
       assert(fork.contents == closed)
     }
 
+    "preserve the sign of a Python authority zero without confusing it with quoted text" in repository { fork =>
+      fork.initialize()
+      fork.batch("active", "validation")
+      val signed = authority.replace(""""extra":{""", """"extra":{"zero":[-0.0,0.0,"-0.0"],""")
+      val expected = "d811b096fd564fe9b16f795c82bffdbba0a99288854c93b93d6f11021d6a9dbb"
+      fork.sql(s"UPDATE batches SET authority_json='$signed',authority_sha256='$expected'")
+      assert(fork.status("--json").code == 0)
+
+      fork.sql("UPDATE batches SET authority_json=replace(authority_json,'[-0.0','[0.0')")
+      assert(fork.jsonStatus().obj("blocker").text("code") == "DIRECTED_AUTHORITY_CHANGED")
+    }
+
     "match the frozen ASCII authority digest and reject duplicate or trailing JSON" in {
       val python = parse(authority)
       assert(render(python, compact = true) == authority)
@@ -150,6 +209,59 @@ final class StatusTechnicalTest extends AnyWordSpec:
   }
 
   "Live observation" should {
+    "notice a complete controller cycle even when the journal stays unchanged" in repository { fork =>
+      fork.initialize()
+      fork.stoppedMeasurement()
+      fork.dirtyCheckout()
+
+      fork.withLockFile() { controller =>
+        val file = fork.repo.gitDir.resolve("forksync/controller.lock")
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1000))
+        val observations = new Observations:
+          private var acquired = false
+          private var released = false
+
+          override def groupAbsent(pid: ProcessId): Boolean =
+            if !acquired then
+              controller.acquire()
+              acquired = true
+              Files.writeString(file, """{"token":"new owner"}""")
+              fork.restoreCheckout()
+            super.groupAbsent(pid)
+
+          override def lock(gitDir: Path): RepositoryLock =
+            // The checkout is clean only while locked. Recreate the change
+            // just before the second lock sample, leaving the receipt alone.
+            if acquired && !released then
+              fork.dirtyCheckout()
+              controller.release()
+              released = true
+            super.lock(gitDir)
+
+        val result = fork.statusWith(observations, json = false)
+        assert(result.code == 0)
+        assert(result.stdout.exists(_.contains("workspace differs")))
+        assert(!result.stderr.exists(_.contains("--recover-measurement")))
+      }
+    }
+
+    "avoid a second runtime poll if a dispatched prompt changes during status" in repository { fork =>
+      fork.initialize()
+      fork.batch("active", "implement")
+      fork.prompt(sent = true)
+      var polls = 0
+      val observations = new Observations:
+        override def activity(root: Path, batch: Batch): Activity =
+          polls += 1
+          val observed = super.activity(root, batch)
+          fork.sql("UPDATE effects SET created_at=456")
+          observed
+
+      val result = fork.statusWith(observations, json = true)
+      assert(polls == 1 && result.code == 3)
+      assert(parse(result.stdout.get).text("next_action").contains("retry status"))
+    }
+
     "refuse unsafe lock paths and never treat stale metadata as a held lock" in repository { fork =>
       fork.prepareValidation()
       val file = Files.createDirectories(fork.repo.gitDir.resolve("forksync")).resolve("controller.lock")

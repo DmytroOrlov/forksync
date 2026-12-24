@@ -28,13 +28,17 @@ class Observations:
     val directory = gitDir.resolve("forksync")
     val file = directory.resolve("controller.lock")
     if Files.isSymbolicLink(directory) || Files.isRegularFile(directory) then Unknown
-    else if Files.notExists(file, LinkOption.NOFOLLOW_LINKS) then Free
+    else if Files.notExists(file, LinkOption.NOFOLLOW_LINKS) then Free(None)
     else if !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) then Unknown
-    else NativeProcess.lockHeld(file) match
-      case None => Unknown
-      case Some(false) => Free
-      // The controller truncates the file before refreshing the owner hint.
-      case Some(true) => Held(readOwner(file))
+    else
+      // Read the write time first. A controller can refresh the file and
+      // release the lock without changing a single journal row.
+      val written = Try(Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS)).toOption
+      NativeProcess.lockHeld(file) match
+        case Some(false) if written.isDefined => Free(written)
+        // The controller truncates the file before refreshing the owner hint.
+        case Some(true) => Held(readOwner(file))
+        case _ => Unknown
 
   private def readOwner(file: Path): Option[Obj] =
     try

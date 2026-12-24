@@ -110,6 +110,44 @@ final class StatusContractTest extends AnyWordSpec:
       assert(!status.toString.contains("--recover-measurement"))
     }
 
+    "withhold recovery when a controller takes the lock before restoring the checkout" in repository { fork =>
+      fork.initialize()
+      fork.stoppedMeasurement()
+      fork.dirtyCheckout()
+
+      fork.withLockFile() { lock =>
+        val status = fork.statusDuring {
+          lock.acquire()
+          fork.restoreCheckout()
+        }
+
+        assert(status.obj("measurement").field("recoverable") == Bool(false))
+        assert(status.text("next_action").contains("repository lock held"))
+        assert(!status.toString.contains("--recover-measurement"))
+      }
+      assert(fork.jsonStatus().obj("measurement").field("recoverable") == Bool(true))
+    }
+
+    "discard the old receipt when a new launch replaces it between two free lock observations" in repository { fork =>
+      fork.initialize()
+      fork.stoppedMeasurement()
+      fork.dirtyCheckout()
+
+      val status = fork.withLockFile() { lock =>
+        fork.statusDuring {
+          lock.acquire()
+          fork.measurement("pending", Obj("effect_id" -> Str("replacement")))
+          fork.restoreCheckout()
+          lock.release()
+        }
+      }
+
+      assert(status.obj("measurement").text("effect_id") == "replacement")
+      assert(status.obj("measurement").text("state") == "lost")
+      assert(status.obj("measurement").field("recoverable") == Bool(false))
+      assert(!status.toString.contains("--recover-measurement"))
+    }
+
     "report active work as partial and show the real destination independently of its expected tip" in repository { fork =>
       fork.initialize()
       val tip = fork.createDestination()
@@ -194,6 +232,23 @@ final class StatusContractTest extends AnyWordSpec:
       assert(during.obj("pending_effect").field("launch_possible") == Bool(false))
       assert(after.obj("consumption").field("validation_runs") == Num(2))
       assert(after.obj("pending_effect").field("launch_possible") == Bool(true))
+    }
+
+    "refresh the launch permission and charge when validation starts and the controller releases the lock during status" in repository { fork =>
+      fork.prepareValidation()
+
+      val status = fork.withLockFile() { lock =>
+        lock.acquire()
+        fork.statusDuring {
+          fork.authorizeValidationLaunch()
+          lock.release()
+        }
+      }
+
+      assert(status.obj("pending_effect").text("phase") == "launch_possible")
+      assert(status.obj("pending_effect").field("launch_possible") == Bool(true))
+      assert(status.obj("consumption").field("validation_runs") == Num(2))
+      assert(!status.toString.contains("repeat admission"))
     }
 
     "show the pending validation instead of a prior review and never infer exit from a vanished process" in repository { fork =>

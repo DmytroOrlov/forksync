@@ -7,7 +7,7 @@ import java.sql.Connection
 import org.sqlite.SQLiteConfig
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
-import zio.{Runtime, UIO, Unsafe}
+import zio.{IO, Runtime, UIO, Unsafe}
 import zio.json.ast.Json
 import Json.*
 import JournalJson.*
@@ -103,6 +103,8 @@ final class StatusFixture(val root: Path):
     batch("hold", "implement")
     pending("retire", Obj("reason" -> Str("obsolete")))
 
+  def authorizeValidationLaunch(): Unit = duringValidationLaunch(())
+
   def duringValidationLaunch[A](read: => A): A = connection { conn =>
     Using.resource(conn.createStatement()) { sql =>
       Using.resource(sql.executeQuery("PRAGMA journal_mode=WAL"))(r => require(r.next() && r.getString(1) == "wal"))
@@ -115,8 +117,54 @@ final class StatusFixture(val root: Path):
     }
   }
 
+  // Pause after the first live probe, with the journal snapshot already in
+  // hand. The writer runs synchronously here so the schedule needs no sleeps.
+  def statusDuring(change: => Unit): Obj =
+    val observations = new Observations:
+      private var changed = false
+      private def transition(): Unit =
+        if !changed then
+          changed = true
+          change
+
+      override def groupAbsent(pid: ProcessId): Boolean =
+        val absent = super.groupAbsent(pid)
+        transition()
+        absent
+
+      override def activity(root: Path, batch: Batch): Activity =
+        val observed = super.activity(root, batch)
+        transition()
+        observed
+
+    parse(statusWith(observations, json = true).stdout.get)
+
+  def statusWith(observations: Observations, json: Boolean): CliOutput =
+    val journal = new SnapshotJournal[IO]
+    val app = new ForkSync[IO](new GitRepository, journal, observations, new LocalCheck(journal))
+    StatusFixture.run(StatusOptions(Some(root.toString), json).run(app))
+
+  def dirtyCheckout(): Unit = Files.createFile(root.resolve("temporary-work"))
+  def restoreCheckout(): Unit = Files.delete(root.resolve("temporary-work"))
+
+  def withControllerLock[A](metadata: String)(read: => A): A =
+    withLockFile(metadata) { lock =>
+      lock.acquire()
+      read
+    }
+
   // FileChannel locks do not contend with the controller's BSD flock.
-  def withControllerLock[A](metadata: String)(read: => A): A = Using.resource(Arena.ofConfined()) { arena =>
+  final class ControllerLock(fd: Int):
+    private val linker = Linker.nativeLinker()
+    private val flock = linker.downcallHandle(linker.defaultLookup().find("flock").orElseThrow(),
+      FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
+    private def change(operation: Int): Unit =
+      val result: Int = flock.invokeExact(fd, operation).asInstanceOf[Int]
+      require(result == 0)
+    def acquire(): Unit = change(2 | 4)
+    def release(): Unit = change(8)
+
+  def withLockFile[A](metadata: String = "")(test: ControllerLock => A): A = Using.resource(Arena.ofConfined()) { arena =>
     val file = Files.createDirectories(repo.gitDir.resolve("forksync")).resolve("controller.lock")
     Files.writeString(file, metadata)
     val linker = Linker.nativeLinker()
@@ -124,10 +172,7 @@ final class StatusFixture(val root: Path):
       linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), FunctionDescriptor.of(JAVA_INT, args*))
     val fd: Int = call("open", ADDRESS, JAVA_INT).invokeExact(arena.allocateFrom(file.toString), 0).asInstanceOf[Int]
     require(fd >= 0)
-    try
-      val result: Int = call("flock", JAVA_INT, JAVA_INT).invokeExact(fd, 2 | 4).asInstanceOf[Int]
-      require(result == 0)
-      read
+    try test(new ControllerLock(fd))
     finally
       val closed: Int = call("close", JAVA_INT).invokeExact(fd).asInstanceOf[Int]
       require(closed == 0)

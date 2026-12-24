@@ -40,6 +40,21 @@ object JournalJson:
       }
     )
 
+  // BigDecimal erases the sign of zero. Keep a distinct node for the
+  // Python float -0.0 so sorting object keys cannot move its sign.
+  private val negativeZero = Num(new java.math.BigDecimal("0.0"))
+
+  private def restoreZeroSigns(text: String, value: Obj): Obj =
+    val numbers = token.findAllIn(text).filterNot(_.startsWith("\""))
+    def restore(json: Json): Json = json match
+      case obj: Obj => obj.mapValues(restore)
+      case Arr(items) => Arr(items.map(restore))
+      case Num(n) =>
+        val raw = numbers.next()
+        if n.signum == 0 && n.scale != 0 && raw.startsWith("-") then negativeZero else json
+      case _ => json
+    value.mapValues(restore)
+
   def parse(text: String): Obj =
     val value = document.decodeJson(preserveFloatTypes(text)).fold(msg => throw InvalidEvidence(msg), identity)
     def check(json: Json): Unit = json match
@@ -49,7 +64,7 @@ object JournalJson:
       case Arr(items) => items.foreach(check)
       case _ => ()
     check(value)
-    value
+    if text.contains("-0.") then restoreZeroSigns(text, value) else value
 
   extension (o: Obj)
     def field(key: String): Json = o.get(key).getOrElse(Null)
@@ -90,6 +105,7 @@ object JournalJson:
         val fields = if sorted then obj.fields.sortBy(_._1)(using keyOrder) else obj.fields
         fields.iterator.map((key, v) => quoted(key) + colon + write(v)).mkString("{", comma, "}")
       case Arr(items) => items.iterator.map(write).mkString("[", comma, "]")
+      case number: Num if number eq negativeZero => "-0.0"
       case Num(n) if n.scale != 0 =>
         val exponent = n.precision - n.scale - 1
         if exponent < -4 || exponent >= 16 then

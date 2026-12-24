@@ -258,6 +258,13 @@ even while the controller rewrites its owner metadata. A missing `owner`
 does not prove release. If status cannot check the lock, keep the checkout
 exclusive until ownership is verified.
 
+Scala status checks ownership and journal evidence on both sides of its
+live observations. If they change, it refreshes once unless that would
+repeat a dispatched prompt poll. If it cannot confirm the result, it returns
+`DIRECTED_STATUS_CHANGED` (exit 3). Retry status before acting. A successful
+read does not reserve the checkout. The controller must acquire the lock
+and verify admission again before changing anything.
+
 | Batch fields | How to read them |
 |---|---|
 | `batch_id`, `status`, `operation`, `role`, `activity`, `owner` | The current batch, recorded next step and available activity or lock observations. |

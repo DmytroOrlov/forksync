@@ -120,7 +120,8 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
   private def pending(conn: Connection, batchId: String): Option[Pending] =
     Using.Manager { use =>
       val sql = use(conn.createStatement())
-      val row = use(sql.executeQuery("SELECT * FROM effects WHERE status='pending' LIMIT 2"))
+      val row = use(sql.executeQuery("""SELECT effect_id, batch_id, kind, intent_json, created_at, typeof(created_at) AS created_type
+        FROM effects WHERE status='pending' LIMIT 2"""))
       Option.when(row.next()) {
         if string(row, "batch_id") != batchId then throw InvalidEvidence("pending batch")
         val intent = parse(string(row, "intent_json"))
@@ -129,8 +130,10 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
           case "validation" => Effect.validation(intent)
           case "retire" => Effect.Retire(intent.text("reason"))
           case kind => Effect.Other(kind)
+        // JDBC getDouble would silently accept a numeric prefix of a TEXT value.
+        if !Set("integer", "real")(string(row, "created_type")) then throw InvalidEvidence("created_at")
         val created = row.getDouble("created_at")
-        if row.wasNull() || !created.isFinite then throw InvalidEvidence("created_at")
+        if !created.isFinite then throw InvalidEvidence("created_at")
         val result = Pending(string(row, "effect_id"), created, effect)
         if row.next() then throw InvalidEvidence("multiple pending effects")
         result
