@@ -140,6 +140,16 @@ def exercise(work, programs):
     db.write_bytes(b"not a database")
     check("reject a corrupt database", error=True)
 
+    # The self-check must work even when status cannot open the checkout's DB.
+    before = snapshot(common)
+    for kind in programs:
+        output, _ = run(kind, "self-check", "--json")
+        expected = {"runtime": kind, "head": head, "sqlite": "ok", "pty": "ok",
+                    "signal": "SIGINT", "child_exit": 42}
+        if json.loads(output) != expected or snapshot(common) != before:
+            raise RuntimeError(f"{kind} self-check failed or changed the checkout: {output!r}")
+        print(f"PASS {kind} isolated SQLite and PTY interrupt", flush=True)
+
 
 if __name__ == "__main__":
     programs = {"jvm": JVM}

@@ -16,8 +16,8 @@ operator decisions.
 
 ## Scala build
 
-Run the sbt build from the repository root. The Scala prototype implements a
-read-only subset of directed status. The Python CLI still handles updates.
+Run the sbt build from the repository root. The Scala CLI supports read-only
+directed status and a local SQLite and PTY check. The Python CLI still handles updates.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID

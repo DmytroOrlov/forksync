@@ -16,7 +16,7 @@ object Fixtures extends PluginDef {
       require(commonDir == Path.of("fake"))
       "null"
   })
-  make[Status]
+  make[ForkSync]
 }
 
 final class StatusTest extends Spec1[Identity] {
@@ -25,9 +25,30 @@ final class StatusTest extends Spec1[Identity] {
 
   "Status" should {
     "use the injected Git and journal implementations" in {
-      (status: Status) =>
+      (app: ForkSync) =>
         val expected = "a" * 40
-        assert(status.render() == s"""{"head":"$expected","batch":null}""")
+        assert(app.status() == s"""{"head":"$expected","batch":null}""")
+    }
+  }
+
+  "Self-check" should {
+    "read a real SQLite snapshot and interrupt its own PTY shell" in {
+      (repo: Repository) =>
+        val result = new ForkSync(repo, new SnapshotJournal).selfCheck()
+        assert(result == s"""{"runtime":"jvm","head":"${repo.head}","sqlite":"ok","pty":"ok","signal":"SIGINT","child_exit":42}""")
+    }
+
+    "fail and clean up if the snapshot reader misses the pending effect" in {
+      (repo: Repository) =>
+        var fixture = Option.empty[Path]
+        val empty = new Journal {
+          def latestJson(commonDir: Path): String =
+            fixture = Some(commonDir)
+            "null"
+        }
+        val result = scala.util.Try(new ForkSync(repo, empty).selfCheck())
+        assert(result.failed.get.getMessage.contains("pending prompt"))
+        assert(java.nio.file.Files.notExists(fixture.get))
     }
   }
 }
