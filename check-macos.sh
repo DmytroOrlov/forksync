@@ -2,10 +2,10 @@
 set -euo pipefail
 unset TELEGRAM TELEGRAM_CHAT_ID
 umask 077
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 root=$PWD
-mkdir -p reports
-report=$(mktemp -d "$root/reports/run.XXXXXXXX")
+mkdir -p native-probe/reports
+report=$(mktemp -d "$root/native-probe/reports/run.XXXXXXXX")
 log="$report/check.log"
 echo "Log: $log"
 
@@ -29,7 +29,7 @@ main() {
     native-image --version
     echo "== JVM, ScalaTest and distage =="
     sbt -batch 'show sbtVersion' 'show scalaVersion' test stage
-    python3 -I -B check.py
+    python3 -I -B native-probe/check.py
     echo "== Build local GraalVM image =="
     image="$root/target/native/forksync-probe"
     rm -f "$image"
@@ -44,7 +44,7 @@ main() {
     fi
     shasum -a 256 "$image"
     echo "== Python / JVM / Native Image =="
-    python3 -I -B check.py --native
+    python3 -I -B native-probe/check.py --native
     echo "PASS: ForkSync probe on macOS arm64"
     echo "Binary: $image"
 }

@@ -1,6 +1,6 @@
 # ForkSync native probe for Apple Silicon
 
-From the repository root, run `./native-probe/check-macos.sh` in a native arm64 terminal. The script uses the installed sbt runner and the GraalVM JDK 25 selected by `java` on PATH. It derives JAVA_HOME for the check and uses that JDK's `native-image`. sbt resolves the declared project version and dependencies through its usual caches and repositories.
+Run `sbt test` from the repository root to test the Scala project. For the full comparison, run `./native-probe/check-macos.sh` in a native arm64 terminal. The script uses the installed sbt runner and the GraalVM JDK 25 selected by `java` on PATH. It derives JAVA_HOME for the check and uses that JDK's `native-image`. sbt resolves the declared project version and dependencies through its usual caches and repositories.
 
 You also need Xcode Command Line Tools, Git and Python 3.9+ with sqlite3 for the reference reader. Use `xcode-select --install` if the command line tools are missing.
 
@@ -14,6 +14,6 @@ You also need Xcode Command Line Tools, Git and Python 3.9+ with sqlite3 for the
 
 ## Results and limitations
 
-Only the final `PASS: ForkSync probe on macOS arm64` means the entire run passed. The script exits on failure. Look in the printed `reports/run.*/check.log` and, after linking, `libraries.txt`. Review local paths in the log before sharing it.
+Only the final `PASS: ForkSync probe on macOS arm64` means the entire run passed. The script exits on failure. Look in the printed `native-probe/reports/run.*/check.log` and, after linking, `libraries.txt`. Review local paths in the log before sharing it.
 
-The binary stays at `native-probe/target/native/forksync-probe`. Its only operations are `--runtime` and `directed status --json` in the current Git working directory. Use disposable offline snapshots only. The SQLite reader assumes an immutable, self-contained file. This projection omits authority validation, ownership, disk checks, recovery and promotion. It cannot replace Python ForkSync or authorize an update. This experiment makes no claims about PTYs, signals, OpenCode or concurrent writers.
+The binary stays at `target/native/forksync-probe`. Its only operations are `--runtime` and `directed status --json` in the current Git working directory. Use disposable offline snapshots only. The SQLite reader assumes an immutable, self-contained file. This projection omits authority validation, ownership, disk checks, recovery and promotion. It cannot replace Python ForkSync or authorize an update. This experiment makes no claims about PTYs, signals, OpenCode or concurrent writers.

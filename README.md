@@ -14,6 +14,19 @@ Repeat updates reuse the delivered series. The original source branch stays
 in place. Publishing the result and installing the application are separate
 operator decisions.
 
+## Scala build
+
+Run the sbt build from the repository root. The Scala prototype implements a
+read-only subset of directed status. The Python CLI still handles updates.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+sbt test
+```
+
+On Apple Silicon, run `./native-probe/check-macos.sh` for the
+[JVM and native comparison](native-probe/README.md). It includes `sbt test`.
+
 ## Install ForkSync
 
 Use macOS, Python 3.15+ and Git 2.40+ with `git merge-tree --write-tree --merge-base`.

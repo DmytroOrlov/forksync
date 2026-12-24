@@ -12,8 +12,8 @@ import tempfile
 import time
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent / "src"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
 from forksync.directed import state
 
 JVM = ROOT / "target/universal/stage/bin/forksync-probe"
