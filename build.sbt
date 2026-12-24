@@ -6,6 +6,7 @@ lazy val probe = project.in(file("."))
     version := "0.1.0-SNAPSHOT",
     scalaVersion := "3.9.0",
     scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
+    Test / exportJars := false,
     Compile / mainClass := Some("forksync.probe.Main"),
     libraryDependencies ++= Seq(
       "io.7mind.izumi" %% "distage-core" % "1.2.25",
