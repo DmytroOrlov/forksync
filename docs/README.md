@@ -38,6 +38,7 @@ defines the current scope and success criteria.
 | [Operation results](../specs/001-directed-maintenance/contracts/operation-results.md) | How IMPLEMENT and independent ACCEPT report decisions and resolve findings |
 | [Validation](../specs/001-directed-maintenance/contracts/validation-receipt.md) | What establishes execution, cleanup, retry eligibility and permission to assess a nonzero exit |
 | [Data model](../specs/001-directed-maintenance/data-model.md) | What the journal stores and how writes survive interruption |
+| [Scala development](scala-development.md) | How the proposed Scala workflow builds on the Python trials, from read-only status to a recoverable update |
 | [Implementation plan](../specs/001-directed-maintenance/plan.md) · [Tasks](../specs/001-directed-maintenance/tasks.md) | Where the code lives and which engineering and product checks remain open |
 | [Contributor instructions](../AGENTS.md) · [Testing](../specs/001-directed-maintenance/testing.md) | How to exercise the public workflow and separate scripted tests from native evidence |
 

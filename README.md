@@ -212,3 +212,6 @@ exercise the CLI against disposable Git checkouts and SQLite journals.
 distage. [ForkSync](src/main/scala/forksync/ForkSync.scala) coordinates
 the read using the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless)
 style. The status result is `F[GitError | SnapshotError, Status]`.
+
+The [Scala development proposal](docs/scala-development.md) explains which
+lessons from Python guide the work on `run` and `resume`.
