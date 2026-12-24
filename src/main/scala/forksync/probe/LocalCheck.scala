@@ -4,6 +4,7 @@ import izumi.functional.bio.{BlockingIO2, F, IO2}
 import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import org.sqlite.SQLiteConfig
+import zio.json.ast.Json.*
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -24,13 +25,17 @@ final class LocalCheck[F[+_, +_]: IO2: BlockingIO2](journal: Journal[F]):
     F.bracket[SnapshotError | CheckError, Path, Int](temporaryDir)(cleanup) { root =>
       for
         _      <- blocking(writeFixture(root))
-        actual <- journal.latest(root)
-        _      <- F.ifThenFail(!actual.contains(expected))(CheckError.SnapshotMismatch)
+        actual <- journal.read(root)
+        _      <- F.ifThenFail(actual != expected)(CheckError.SnapshotMismatch)
         code   <- BlockingIO2[F].syncInterruptibleBlocking(interruptTerminal(root)).leftMap(CheckError.Failed.apply)
       yield code
     }
 
-  private val expected = Batch("fixture", "hold", "implement", Some(PendingEffect("e1", "prompt")))
+  private val authority = Obj("config" -> Obj("destination_branch" -> Str("maintenance")))
+  private val details = Obj("turns" -> Arr(), "checkpoints" -> Arr())
+  private val prompt = Obj("sent" -> Bool(false))
+  private val expected = Snapshot.Latest(Batch("fixture", BatchState.Hold, "implement", authority, details, None,
+    Some(Pending("e1", Num(1.0), Effect.Prompt(false, prompt)))))
 
   // Close the fixture writer before reopening through the same reader as status.
   private def writeFixture(root: Path): Unit =
@@ -38,10 +43,12 @@ final class LocalCheck[F[+_, +_]: IO2: BlockingIO2](journal: Journal[F]):
     Using.Manager { use =>
       val conn = use(new SQLiteConfig().createConnection("jdbc:sqlite:" + db.toUri.toASCIIString))
       val sql = use(conn.createStatement())
-      sql.executeUpdate("""CREATE TABLE batches AS SELECT 'fixture' AS batch_id,
-        'hold' AS status, 'implement' AS next_operation""")
-      sql.executeUpdate("""CREATE TABLE effects AS SELECT 'e1' AS effect_id, 'fixture' AS batch_id,
-        'prompt' AS kind, 'pending' AS status""")
+      sql.executeUpdate(s"""CREATE TABLE batches AS SELECT 'fixture' AS batch_id, 'project' AS project_id,
+        'hold' AS status, 'implement' AS next_operation, '$authority' AS authority_json,
+        '${JournalJson.identityHash(authority)}' AS authority_sha256, '$details' AS details_json""")
+      sql.executeUpdate("CREATE TABLE accepted_state(project_id TEXT, value_json TEXT)")
+      sql.executeUpdate(s"""CREATE TABLE effects AS SELECT 'e1' AS effect_id, 'fixture' AS batch_id,
+        'prompt' AS kind, 'pending' AS status, '$prompt' AS intent_json, 1.0 AS created_at""")
     }.get
 
   // The terminal driver converts ETX into SIGINT for the foreground shell.

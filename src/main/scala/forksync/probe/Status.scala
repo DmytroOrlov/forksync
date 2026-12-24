@@ -1,94 +1,66 @@
 package forksync.probe
 
-import izumi.functional.bio.{BlockingIO2, Error2, F}
-import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, LinkOption, Path}
-import java.util.concurrent.TimeUnit
-import org.sqlite.SQLiteConfig
-import scala.util.Using
+import zio.json.ast.Json
+import Json.*
+import JournalJson.*
 
-final class GitRepository[F[+_, +_]: Error2: BlockingIO2] extends Repository[F]:
-  private def git(args: String*): F[GitError, String] =
-    BlockingIO2[F].syncInterruptibleBlocking(read(args*))
-      .leftMap(GitError.Io.apply)
-      .flatMap(F.fromEither)
+enum Snapshot:
+  case Missing
+  case BeforeBatch(local: LocalState)
+  case Latest(batch: Batch)
 
-  private def read(args: String*): Either[GitError, String] =
-    val command = Seq("git", "--no-optional-locks", "--no-replace-objects", "rev-parse") ++ args
-    val proc = new ProcessBuilder(command*).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-    try
-      proc.getOutputStream.close()
-      // Only a single object ID or a single directory name can be returned here.
-      if !proc.waitFor(10, TimeUnit.SECONDS) then Left(GitError.TimedOut)
-      else if proc.exitValue() != 0 then Left(GitError.CommandFailed(proc.exitValue()))
-      else Right(new String(proc.getInputStream.readAllBytes(), UTF_8).stripSuffix("\n"))
-    finally
-      if proc.isAlive then proc.destroyForcibly()
-      proc.getInputStream.close()
+final case class LocalState(settingsRetained: Boolean, evidenceRecords: Int, measurement: Option[Obj])
 
-  def head: F[GitError, String] =
-    for
-      id <- git("--verify", "HEAD^{commit}")
-      _  <- F.ifThenFail(!id.matches("[0-9a-f]{40}|[0-9a-f]{64}"))(GitError.InvalidHead)
-    yield id
+enum BatchState:
+  case Active, Hold, Accepted, Retired
 
-  def commonDir: F[GitError, Path] =
-    for
-      path <- git("--path-format=absolute", "--git-common-dir")
-      dir  <- F.fromAttempt(Path.of(path)).leftMap(GitError.Io.apply)
-    yield dir
+final case class Batch(id: String, state: BatchState, operation: String, authority: Obj, details: Obj,
+                       accepted: Option[Obj], pending: Option[Pending]):
+  val config = authority.obj("config")
+  val destination = config.text("destination_branch")
+  val turns = details.records("turns")
+  val checkpoints = details.records("checkpoints")
+  val blocker = details.field("blocker").asObject
+  val checkpoint = details.field("current_checkpoint").asObject.flatMap(_.field("commit").asString)
 
-final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
-  // Never initialize, migrate or reconcile a journal.
-  private val sql =
-    """SELECT b.batch_id, b.status, b.next_operation, e.effect_id, e.kind,
-      |       e.batch_id IS NOT NULL AS has_pending
-      |FROM batches b LEFT JOIN effects e ON e.batch_id=b.batch_id AND e.status='pending'
-      |ORDER BY b.rowid DESC LIMIT 1""".stripMargin
+  def nextStep(locked: Boolean, rejection: Option[Obj]): NextStep =
+    // An inherited descriptor may still hold the lock after controller exit.
+    // Do not present a historical retry suggestion as permission to start.
+    if locked && pending.isDefined then
+      val warning = "repository lock held; do not start another controller"
+      return NextStep(warning, warning)
 
-  def latest(commonDir: Path): F[SnapshotError, Option[Batch]] =
-    BlockingIO2[F].syncBlocking(read(commonDir))
-      .leftMap(SnapshotError.ReadFailed.apply)
-      .flatMap(F.fromEither)
+    val matching = rejection.filter(reason => blocker.exists(_.text("code") == reason.text("code")))
+    val preparing = pending.exists(_.effect.preparing)
+    val action =
+      if preparing then "Keep the checkout exclusive. Resume to verify shutdown and repeat admission before spending a validation run."
+      else matching.flatMap(Rejections.resumeAction(this, _))
+        .orElse(blocker.flatMap(_.field("next_action").asString)).getOrElse(operation)
+    val hint = blocker match
+      case Some(problem) =>
+        val reason = matching.fold(problem.text("message"))(Rejections.summary)
+        s"$reason → $action"
+      case None if pending.nonEmpty && !preparing => "observe or reconcile the pending effect before resuming"
+      case None => action
+    NextStep(action, hint)
 
-  private def read(commonDir: Path): Either[SnapshotError, Option[Batch]] =
-    val dir = commonDir.resolve("forksync-directed")
-    val db = dir.resolve("state.db")
-    if Files.isSymbolicLink(dir) || Files.isSymbolicLink(db) then return Left(SnapshotError.Symlink)
-    val sidecars = List("state.db-wal", "state.db-shm", "state.db-journal")
-    sidecars.find(name => !Files.notExists(dir.resolve(name), LinkOption.NOFOLLOW_LINKS)) match
-      case Some(name) => Left(SnapshotError.Sidecar(name))
-      case None if Files.notExists(db, LinkOption.NOFOLLOW_LINKS) => Right(None)
-      case None if !Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS) => Left(SnapshotError.InvalidFile)
-      case None => query(db)
+final case class NextStep(action: String, hint: String)
 
-  private def query(db: Path): Either[SnapshotError, Option[Batch]] =
-    val cfg = new SQLiteConfig()
-    cfg.setReadOnly(true)
-    val url = "jdbc:sqlite:" + db.toUri.toASCIIString + "?mode=ro&immutable=1"
-    Using.Manager { use =>
-      val conn = use(cfg.createConnection(url))
-      val statement = use(conn.createStatement())
-      statement.execute("PRAGMA query_only=ON")
-      val rows = use(statement.executeQuery(sql))
-      def required(column: String): Either[SnapshotError, String] =
-        Option(rows.getString(column)).toRight(SnapshotError.NullField(column))
+final case class Pending(id: String, created: Json, effect: Effect)
 
-      // Only an unmatched LEFT JOIN means there is no pending effect.
-      def pending: Either[SnapshotError, Option[PendingEffect]] =
-        if !rows.getBoolean("has_pending") then Right(None)
-        else
-          for
-            id   <- required("effect_id")
-            kind <- required("kind")
-          yield Some(PendingEffect(id, kind))
+enum Effect(val kind: String):
+  case Prompt(sent: Boolean, intent: Obj) extends Effect("prompt")
+  case Validation(intent: Obj) extends Effect("validation")
+  case Retire(reason: String) extends Effect("retire")
+  case Other(name: String) extends Effect(name)
 
-      if !rows.next() then Right(None)
-      else
-        for
-          id        <- required("batch_id")
-          status    <- required("status")
-          operation <- required("next_operation")
-          effect    <- pending
-        yield Some(Batch(id, status, operation, effect))
-    }.get
+  // Charging a run and replacing 'preparing' happen in the same journal commit.
+  // Older intents and contradictory launch evidence cannot prove non-dispatch.
+  def preparing: Boolean = this match
+    case Validation(intent) =>
+      intent.field("phase") == Str("preparing") &&
+        !List("process", "streams", "validation_observation", "validation_receipt").exists(intent.contains)
+    case _ => false
+
+final case class Activity(source: String, event: String, observations: Obj = Obj.empty):
+  def fields: Obj = observations.updated("source" -> Str(source), "event" -> Str(event))

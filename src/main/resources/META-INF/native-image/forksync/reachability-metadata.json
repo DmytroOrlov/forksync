@@ -1,0 +1,11 @@
+{
+  "foreign": {
+    "downcalls": [
+      { "returnType": "int", "parameterTypes": ["int", "int", "long long", "void*", "int"] },
+      { "returnType": "int", "parameterTypes": ["int", "void*", "int"] },
+      { "returnType": "int", "parameterTypes": ["int", "int"], "options": { "captureCallState": true } },
+      { "returnType": "int", "parameterTypes": ["void*", "int"] },
+      { "returnType": "int", "parameterTypes": ["int"] }
+    ]
+  }
+}

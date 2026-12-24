@@ -1,0 +1,125 @@
+package forksync.probe
+
+import izumi.functional.bio.{BlockingIO2, Error2}
+import java.nio.file.{Files, LinkOption, Path}
+import java.nio.file.attribute.BasicFileAttributes
+import java.sql.{Connection, ResultSet, SQLException}
+import org.sqlite.{SQLiteConfig, SQLiteException}
+import scala.util.Using
+import zio.json.ast.Json.*
+import JournalJson.*
+
+trait Journal[F[_, _]]:
+  def read(gitDir: Path): F[SnapshotError, Snapshot]
+
+final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
+  def read(gitDir: Path): F[SnapshotError, Snapshot] =
+    BlockingIO2[F].syncBlocking(load(gitDir.resolve("forksync-directed"))).leftMap {
+      case d: Diagnostic => SnapshotError.Hold(d)
+      case e: SQLiteException if Set(11, 26).contains(e.getErrorCode) => SnapshotError.Unreadable("DatabaseError")
+      case _: SQLException => SnapshotError.Unreadable("OperationalError")
+      case _: java.io.IOException => SnapshotError.Unreadable("OSError")
+      case _ => SnapshotError.Unreadable("ValueError")
+    }
+
+  private def hold(code: String, message: String): Nothing =
+    throw Diagnostic(code, message, Some("reconcile the recorded evidence before resuming"))
+
+  private def load(root: Path): Snapshot =
+    val db = root.resolve("state.db")
+    if Files.isSymbolicLink(root) then hold("DIRECTED_STATE_UNTRUSTED", "directed state directory is a symlink")
+    if Files.isSymbolicLink(db) then hold("DIRECTED_STATE_UNTRUSTED", "directed state database is a symlink")
+    if Files.notExists(db, LinkOption.NOFOLLOW_LINKS) then return Snapshot.Missing
+    if !Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS) then throw SQLException("invalid database")
+    for suffix <- List("-wal", "-shm", "-journal") do
+      val path = root.resolve("state.db" + suffix)
+      if !Files.notExists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) then
+        hold("DIRECTED_STATE_UNTRUSTED", "directed state sidecar is not a regular file")
+
+    val header = Using.resource(Files.newInputStream(db, LinkOption.NOFOLLOW_LINKS))(_.readNBytes(20))
+    if header.lift(18).contains(2.toByte) then readWal(db) else query(db)
+
+  // SQLite may create WAL sidecars or change shared reader marks even in
+  // mode=ro. Let SQLite rebuild that transient index only in a private copy.
+  // Reject a concurrent checkpoint or append rather than mix two generations.
+  private def readWal(db: Path): Snapshot =
+    val files = List(db, db.resolveSibling("state.db-wal"))
+    def versions = files.filterNot(p => Files.notExists(p, LinkOption.NOFOLLOW_LINKS)).map { path =>
+      val attr = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      require(attr.isRegularFile)
+      (path, Option(attr.fileKey()), attr.lastModifiedTime(), attr.size())
+    }
+    val before = versions
+    val copy = Files.createTempDirectory("forksync-status-")
+    try
+      for (path, _, _, _) <- before do
+        Using.resource(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS))(in => Files.copy(in, copy.resolve(path.getFileName)))
+      if versions != before then throw SQLException("journal changed during read")
+      query(copy.resolve("state.db"))
+    finally
+      for suffix <- List("-shm", "-wal", "") do Files.deleteIfExists(copy.resolve("state.db" + suffix))
+      Files.delete(copy)
+
+  private def query(db: Path): Snapshot =
+    val config = new SQLiteConfig()
+    config.setReadOnly(true)
+    // Hold one read transaction across all tables. Close it before polling
+    // Git or the native server. immutable=1 would ignore committed WAL frames.
+    Using.Manager { use =>
+      val conn = use(config.createConnection("jdbc:sqlite:" + db.toUri.toASCIIString + "?mode=ro"))
+      val statement = use(conn.createStatement())
+      statement.execute("PRAGMA query_only=ON")
+      statement.execute("PRAGMA trusted_schema=OFF")
+      statement.execute("BEGIN")
+      val latest = use(statement.executeQuery("SELECT * FROM batches ORDER BY rowid DESC LIMIT 1"))
+      if latest.next() then Snapshot.Latest(batch(conn, latest))
+      else Snapshot.BeforeBatch(local(conn))
+    }.get
+
+  private def string(row: ResultSet, name: String): String =
+    Option(row.getString(name)).getOrElse(throw IllegalArgumentException(name))
+
+  private def local(conn: Connection): LocalState =
+    val entries = Using.resource(conn.createStatement()) { sql =>
+      val exists = Using.resource(sql.executeQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_state'"))(_.next())
+      if !exists then Map.empty[String, Obj]
+      else Using.resource(sql.executeQuery("SELECT key,value_json FROM local_state WHERE key IN ('settings','measurement','evidence')")) { rows =>
+        Iterator.continually(rows.next()).takeWhile(identity).map { _ =>
+          string(rows, "key") -> parse(string(rows, "value_json"))
+        }.toMap
+      }
+    }
+    val count = entries.get("evidence").flatMap(_.field("records").asArray).fold(0)(_.size)
+    LocalState(entries.contains("settings"), count, entries.get("measurement"))
+
+  private def batch(conn: Connection, row: ResultSet): Batch =
+    val authority = parse(string(row, "authority_json"))
+    if identityHash(authority) != string(row, "authority_sha256") then
+      hold("DIRECTED_AUTHORITY_CHANGED", "frozen authority does not match its digest")
+    val id = string(row, "batch_id")
+    val state = BatchState.valueOf(string(row, "status").capitalize)
+    val accepted = Using.resource(conn.prepareStatement("SELECT value_json FROM accepted_state WHERE project_id=?")) { query =>
+      query.setString(1, string(row, "project_id"))
+      Using.resource(query.executeQuery())(r => Option.when(r.next())(parse(string(r, "value_json"))))
+    }
+    Batch(id, state, string(row, "next_operation"), authority, parse(string(row, "details_json")), accepted, pending(conn, id))
+
+  private def pending(conn: Connection, batchId: String): Option[Pending] =
+    Using.Manager { use =>
+      val sql = use(conn.createStatement())
+      val row = use(sql.executeQuery("SELECT * FROM effects WHERE status='pending' LIMIT 2"))
+      Option.when(row.next()) {
+        require(string(row, "batch_id") == batchId)
+        val intent = parse(string(row, "intent_json"))
+        val effect = string(row, "kind") match
+          case "prompt" => Effect.Prompt(intent.required("sent").asBoolean.getOrElse(throw IllegalArgumentException("sent")), intent)
+          case "validation" => Effect.Validation(intent)
+          case "retire" => Effect.Retire(intent.text("reason"))
+          case kind => Effect.Other(kind)
+        val created = row.getDouble("created_at")
+        require(!row.wasNull())
+        val result = Pending(string(row, "effect_id"), Num(created), effect)
+        require(!row.next(), "multiple pending effects")
+        result
+      }
+    }.get

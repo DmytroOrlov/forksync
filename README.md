@@ -6,7 +6,7 @@ separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
 - [Python CLI](#python-cli) runs, resumes and validates updates.
-- [Scala CLI](#scala-cli) reads an offline snapshot and checks the native binary.
+- [Scala CLI](#scala-cli) reports directed status and checks the native binary.
 
 ## Python CLI
 
@@ -170,7 +170,7 @@ preserve the evidence behind past decisions.
 
 ### Scala build
 
-From the repository root, with sbt and GraalVM's `native-image` on PATH, run
+On macOS arm64, use GraalVM 25 with sbt and `native-image` on PATH. From the repository root run
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -179,11 +179,11 @@ sbt test
 ```
 
 The script builds `target/native/forksync-probe` and runs the self-check.
-To run either command without rebuilding, use
+To check the binary or inspect a maintenance clone without rebuilding, use
 
 ```sh
 ./target/native/forksync-probe self-check --json
-./target/native/forksync-probe directed status --json
+./target/native/forksync-probe directed status --checkout "$HOME/git/forksync-opencode" --json
 ```
 
 ### What the commands check
@@ -198,20 +198,22 @@ exits with code 0. The native binary reports `"runtime":"native"`.
 This checks interrupt delivery inside the PTY only. It leaves the checkout's
 journal alone and never starts OpenCode.
 
-**Directed status** reads HEAD and a subset of the latest batch in the current
-checkout. Use an offline snapshot without SQLite sidecar files. A missing
-journal gives `Status(head, None)` and JSON `"batch":null`. A missing required
-ID gives `SnapshotError.NullField`. Neither command can apply updates.
+**Directed status** accepts `--checkout PATH` and `--json`. Omit the path
+to discover the current checkout. Omit `--json` for a summary on stdout and
+recovery guidance on stderr. A successful read exits 0 even when the update
+is on hold. See the [status fields](specs/001-directed-maintenance/contracts/cli.md#status-payload-minimum-keys).
 
-### How the application fits together
+Status reads the existing journal without initializing or migrating it. It
+closes the read transaction before checking live activity. A dispatched
+prompt can trigger bounded GETs to the verified local runtime. Status never
+launches OpenCode, dispatches a prompt, runs validation or advances a ref.
+Continue to use the Python CLI for commands that change the checkout.
 
-[Main](src/main/scala/forksync/probe/Main.scala) runs a single command with
-`zio.IO` and distage. [CliOutput](src/main/scala/forksync/probe/CliOutput.scala)
-formats JSON and errors. There are no background services.
+### Where to start reading
 
-[ForkSync](src/main/scala/forksync/probe/ForkSync.scala) and its distage module
-follow the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless).
-In `ForkSync[F[+_, +_]]`, the first parameter of `F` holds the error type and
-the second holds the result. Status returns `F[GitError | SnapshotError, Status]`.
-A WAL file gives `SnapshotError.Sidecar("state.db-wal")`. Only `self-check`
-adds `CheckError` to the union.
+The [product contracts](src/test/scala/forksync/probe/StatusContractTest.scala)
+exercise the CLI against disposable Git checkouts and SQLite journals.
+[Main](src/main/scala/forksync/probe/Main.scala) runs one command with ZIO and
+distage. [ForkSync](src/main/scala/forksync/probe/ForkSync.scala) coordinates
+the read using the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless)
+style. The status result is `F[GitError | SnapshotError, Status]`.
