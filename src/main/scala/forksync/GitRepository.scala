@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import izumi.functional.bio.{BlockingIO2, Error2}
 import java.nio.charset.StandardCharsets.UTF_8
@@ -9,7 +9,13 @@ import zio.json.ast.Json.*
 import JournalJson.*
 
 final class GitRepository[F[+_, +_]: Error2: BlockingIO2]:
-  def open(checkout: Option[String]): F[GitError, Checkout] = inspect {
+  def open(checkout: Option[String]): F[GitError, Checkout] =
+    BlockingIO2[F].syncInterruptibleBlocking(resolve(checkout)).leftMap {
+      case d: Diagnostic => GitError(d)
+      case _ => GitError(Diagnostic("GIT_UNAVAILABLE", "Git executable is unavailable"))
+    }
+
+  private def resolve(checkout: Option[String]): Checkout =
     val supplied = checkout match
       case Some("~") => Path.of(System.getProperty("user.home"))
       case Some(path) if path.startsWith("~/") => Path.of(System.getProperty("user.home") + path.drop(1))
@@ -24,19 +30,8 @@ final class GitRepository[F[+_, +_]: Error2: BlockingIO2]:
     val repo = Checkout(root)
     repo.validate()
     repo
-  }
 
-  def head: F[GitError, String] = inspect {
-    Checkout(Path.of(".")).git("rev-parse", "--verify", "HEAD^{commit}").checked.output
-  }
-
-  private def inspect[A](body: => A): F[GitError, A] =
-    BlockingIO2[F].syncInterruptibleBlocking(body).leftMap {
-      case d: Diagnostic => GitError(d)
-      case _ => GitError(Diagnostic("GIT_UNAVAILABLE", "Git executable is unavailable"))
-    }
-
-private[probe] final case class GitResult(args: Seq[String], code: Int, bytes: Array[Byte], error: String):
+private[forksync] final case class GitResult(args: Seq[String], code: Int, bytes: Array[Byte], error: String):
   def output: String = String(bytes, UTF_8).stripSuffix("\n")
   def checked: GitResult =
     if code != 0 then
@@ -122,7 +117,7 @@ final case class Checkout(root: Path):
       else expected.keys.toSet == keys + "non_remote_refs_sha256" &&
         expected.field("non_remote_refs_sha256") == Str(digest(local)) && (released || allMatch))
 
-  private[probe] def git(args: String*): GitResult =
+  private[forksync] def git(args: String*): GitResult =
     val options = List("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.autocrlf=false", "core.safecrlf=false",
       "credential.helper=", "diff.external=", "gc.auto=0", "maintenance.auto=false").flatMap(v => List("-c", v))
     val command = List("git", "--literal-pathspecs", "--no-optional-locks", "--no-replace-objects") ++ options ++ args

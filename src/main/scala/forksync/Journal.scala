@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import izumi.functional.bio.{BlockingIO2, Error2}
 import java.nio.file.{Files, LinkOption, NoSuchFileException, Path}
@@ -9,12 +9,9 @@ import scala.util.Using
 import zio.json.ast.Json.*
 import JournalJson.*
 
-trait Journal[F[_, _]]:
-  def read(gitDir: Path): F[SnapshotError, Snapshot]
-
-final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
-  def read(gitDir: Path): F[SnapshotError, Snapshot] =
-    BlockingIO2[F].syncBlocking(load(gitDir.resolve("forksync-directed"))).leftMap {
+final class Journal[F[+_, +_]: Error2: BlockingIO2]:
+  def read(repo: Checkout): F[SnapshotError, Snapshot] =
+    BlockingIO2[F].syncBlocking(load(repo.journal)).leftMap {
       case d: Diagnostic => SnapshotError.Hold(d)
       case e: SQLiteException if Set(11, 26).contains(e.getErrorCode) => SnapshotError.Unreadable("DatabaseError")
       case _: SQLException => SnapshotError.Unreadable("OperationalError")

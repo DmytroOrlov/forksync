@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import org.scalatest.wordspec.AnyWordSpec
 import zio.json.ast.Json.*
@@ -160,6 +160,17 @@ final class StatusContractTest extends AnyWordSpec:
       assert(status.text("destination_tip") == tip && status.text("destination_expected") == "fork")
       assert(status.field("reference_series") == Arr(Str("first"), Str("second")))
       assert(status.obj("f0_qualification").text("status") == "unmeasured")
+    }
+
+    "respect a held lock even if the owner PID recorded before prompt dispatch is stale" in repository { fork =>
+      fork.initialize()
+      fork.batch("hold", "implement")
+      fork.prompt(sent = false)
+
+      val status = fork.withControllerLock("""{"pid":999999}""")(fork.jsonStatus())
+
+      assert(status.obj("owner").field("pid") == Num(999999))
+      assert(status.text("next_action") == "repository lock held; do not start another controller")
     }
 
     "preserve the checkpoint and reserved turn after interruption before dispatch" in repository { fork =>

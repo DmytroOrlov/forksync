@@ -6,7 +6,7 @@ separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
 - [Python CLI](#python-cli) runs, resumes and validates updates.
-- [Scala CLI](#scala-cli) reports directed status and checks the native binary.
+- [Scala CLI](#scala-cli) reads directed status from an existing checkout.
 
 ## Python CLI
 
@@ -168,40 +168,27 @@ preserve the evidence behind past decisions.
 
 ## Scala CLI
 
-### Scala build
-
-On macOS arm64, use GraalVM 25 with sbt and `native-image` on PATH. From the repository root run
+The Scala executable is named `forksync-scala` so it can run alongside the
+Python `forksync` command. On macOS arm64, use GraalVM 25 with sbt and
+`native-image` on PATH. From the ForkSync repository root, run
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
 sbt test
-./check-macos.sh
+sbt GraalVMNativeImage/packageBin
 ```
 
-The script builds `target/native/forksync-probe` and runs the self-check.
-To check the binary or inspect a maintenance clone without rebuilding, use
+To verify the native SQLite reader, point it at a maintenance checkout
+with an existing directed journal.
 
 ```sh
-./target/native/forksync-probe self-check --json
-./target/native/forksync-probe directed status --checkout "$HOME/git/forksync-opencode" --json
+./target/native/forksync-scala directed status --checkout "$HOME/git/forksync-opencode" --json
 ```
 
-### What the commands check
-
-**Self-check** reads Git HEAD, writes a pending prompt to a temporary SQLite
-database, closes the writer and reopens the snapshot through the status reader.
-It starts a shell in a PTY with `/usr/bin/script` and sends Ctrl+C once the
-shell is ready. Success requires a SIGINT acknowledgement and shell exit code
-42. The CLI checks that the shell has exited, removes the temporary files and
-exits with code 0. The native binary reports `"runtime":"native"`.
-
-This checks interrupt delivery inside the PTY only. It leaves the checkout's
-journal alone and never starts OpenCode.
-
-**Directed status** accepts `--checkout PATH` and `--json`. Omit the path
-to discover the current checkout. Omit `--json` for a summary on stdout and
-recovery guidance on stderr. A successful read exits 0 even when the update
-is on hold. See the [status fields](specs/001-directed-maintenance/contracts/cli.md#status-payload-minimum-keys).
+Omit `--checkout` to inspect the current Git checkout. Omit `--json` for
+a summary on stdout and recovery guidance on stderr. A successful read
+exits 0 even when the update is on hold. See the
+[status fields](specs/001-directed-maintenance/contracts/cli.md#status-payload-minimum-keys).
 
 Status reads the existing journal without initializing or migrating it. It
 closes the read transaction before checking live activity. A dispatched
@@ -211,9 +198,9 @@ Continue to use the Python CLI for commands that change the checkout.
 
 ### Where to start reading
 
-The [product contracts](src/test/scala/forksync/probe/StatusContractTest.scala)
+The [product contracts](src/test/scala/forksync/StatusContractTest.scala)
 exercise the CLI against disposable Git checkouts and SQLite journals.
-[Main](src/main/scala/forksync/probe/Main.scala) runs one command with ZIO and
-distage. [ForkSync](src/main/scala/forksync/probe/ForkSync.scala) coordinates
+[Main](src/main/scala/forksync/Main.scala) runs one command with ZIO and
+distage. [ForkSync](src/main/scala/forksync/ForkSync.scala) coordinates
 the read using the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless)
 style. The status result is `F[GitError | SnapshotError, Status]`.

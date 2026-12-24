@@ -1,5 +1,6 @@
-package forksync.probe
+package forksync
 
+import distage.{Injector, ModuleDef}
 import java.lang.foreign.{Arena, FunctionDescriptor, Linker, MemoryLayout}
 import java.lang.foreign.ValueLayout.{ADDRESS, JAVA_INT}
 import java.nio.file.{Files, Path}
@@ -7,7 +8,7 @@ import java.sql.Connection
 import org.sqlite.SQLiteConfig
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
-import zio.{IO, Runtime, UIO, Unsafe}
+import zio.{IO, Runtime, Task, Unsafe}
 import zio.json.ast.Json
 import Json.*
 import JournalJson.*
@@ -29,7 +30,7 @@ object StatusFixture:
     try test(new StatusFixture(dir))
     finally Using.resource(Files.walk(dir))(_.iterator().asScala.toList.reverse.foreach(p => Files.delete(p)))
 
-  def run[A](task: UIO[A]): A = Unsafe.unsafe { implicit unsafe =>
+  def run[A](task: Task[A]): A = Unsafe.unsafe { implicit unsafe =>
     Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
   }
 
@@ -140,9 +141,12 @@ final class StatusFixture(val root: Path):
     parse(statusWith(observations, json = true).stdout.get)
 
   def statusWith(observations: Observations, json: Boolean): CliOutput =
-    val journal = new SnapshotJournal[IO]
-    val app = new ForkSync[IO](new GitRepository, journal, observations, new LocalCheck(journal))
-    StatusFixture.run(StatusOptions(Some(root.toString), json).run(app))
+    val module = ForkSync.module[IO].overriddenBy(new ModuleDef {
+      make[Observations].fromValue(observations)
+    })
+    StatusFixture.run(Injector[Task]().produceRun(module) { (app: ForkSync[IO]) =>
+      StatusOptions(Some(root.toString), json).run(app)
+    })
 
   def dirtyCheckout(): Unit = Files.createFile(root.resolve("temporary-work"))
   def restoreCheckout(): Unit = Files.delete(root.resolve("temporary-work"))

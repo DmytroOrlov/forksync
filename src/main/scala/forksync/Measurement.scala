@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import java.nio.file.Path
 import zio.json.ast.Json

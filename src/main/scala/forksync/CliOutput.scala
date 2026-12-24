@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import zio.json.ast.Json
 import Json.*
@@ -9,11 +9,6 @@ final case class CliOutput(code: Int, stdout: Option[String], stderr: List[Strin
 object CliOutput:
   def line(text: String): CliOutput = CliOutput(0, Some(text), Nil)
   def error(text: String, code: Int = 2): CliOutput = CliOutput(code, None, List(text))
-
-  def selfCheck(result: CheckResult): CliOutput =
-    val runtime = if System.getProperty("org.graalvm.nativeimage.imagecode", "jvm") == "runtime" then "native" else "jvm"
-    line(render(Obj("runtime" -> Str(runtime), "head" -> Str(result.head), "sqlite" -> Str("ok"), "pty" -> Str("ok"),
-      "signal" -> Str("SIGINT"), "child_exit" -> Num(result.childExit)), compact = true, sorted = false))
 
   def status(result: Status, json: Boolean): CliOutput =
     val report = result.report

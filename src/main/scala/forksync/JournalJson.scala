@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
@@ -22,41 +22,30 @@ object JournalJson:
       if next >= 0 then throw InvalidEvidence("trailing JSON")
       value
 
-  // BigDecimal loses the float marker in 12e0 and 1.2e1. Preserve it
-  // before decoding, or a floating-point process ID could authorize recovery.
-  // Skip entire JSON strings, including escaped quotes, when scanning numbers.
-  private val exponent = """[0-9][eE][+-]?[0-9]++(?=[,}\]\s])""".r
-  private val token = """"(?:[^"\\]++|\\.)*+"|-?[0-9]++(?:\.[0-9]++)?(?:[eE][+-]?[0-9]++)?""".r
-
-  private def preserveFloatTypes(text: String): String =
-    if exponent.findFirstIn(text).isEmpty then text
-    else token.replaceSomeIn(text, m =>
-      val raw = text.substring(m.start, m.end)
-      val e = raw.indexWhere(c => c == 'e' || c == 'E')
-      val point = raw.indexOf('.')
-      val decimals = if point < 0 then 0 else e - point - 1
-      Option.when(raw.head != '"' && e > 0 && raw.drop(e + 1).toIntOption.contains(decimals)) {
-        raw.take(e) + (if point < 0 then ".0" else "0") + raw.drop(e)
-      }
-    )
-
-  // BigDecimal erases the sign of zero. Keep a distinct node for the
-  // Python float -0.0 so sorting object keys cannot move its sign.
+  // BigDecimal erases the sign of -0.0 (part of the authority digest)
+  // and can turn 12e0 into an integer (unsafe as process evidence).
+  // Only revisit number tokens when decoding can lose that distinction.
+  private val ambiguousNumber = """-0\.|[0-9][eE][+-]?[0-9]++(?=[,}\]\s])""".r
+  private val stringOrNumber = """"(?:[^"\\]++|\\.)*+"|-?[0-9]++(?:\.[0-9]++)?(?:[eE][+-]?[0-9]++)?""".r
   private val negativeZero = Num(new java.math.BigDecimal("0.0"))
 
-  private def restoreZeroSigns(text: String, value: Obj): Obj =
-    val numbers = token.findAllIn(text).filterNot(_.startsWith("\""))
+  private def restoreNumbers(text: String, value: Obj): Obj =
+    // Walk the decoded fields in source order, before sorting for hashing.
+    val numbers = stringOrNumber.findAllIn(text).filterNot(_.startsWith("\""))
     def restore(json: Json): Json = json match
       case obj: Obj => obj.mapValues(restore)
       case Arr(items) => Arr(items.map(restore))
       case Num(n) =>
         val raw = numbers.next()
-        if n.signum == 0 && n.scale != 0 && raw.startsWith("-") then negativeZero else json
+        val hasExponent = raw.contains('e') || raw.contains('E')
+        if n.signum == 0 && raw.startsWith("-") && (n.scale != 0 || hasExponent) then negativeZero
+        else if n.scale == 0 && hasExponent then Num(n.setScale(1))
+        else json
       case _ => json
     value.mapValues(restore)
 
   def parse(text: String): Obj =
-    val value = document.decodeJson(preserveFloatTypes(text)).fold(msg => throw InvalidEvidence(msg), identity)
+    val value = document.decodeJson(text).fold(msg => throw InvalidEvidence(msg), identity)
     def check(json: Json): Unit = json match
       case obj: Obj =>
         if obj.keys.distinct.size != obj.fields.size then throw InvalidEvidence("duplicate JSON key")
@@ -64,7 +53,7 @@ object JournalJson:
       case Arr(items) => items.foreach(check)
       case _ => ()
     check(value)
-    if text.contains("-0.") then restoreZeroSigns(text, value) else value
+    if ambiguousNumber.findFirstIn(text).isDefined then restoreNumbers(text, value) else value
 
   extension (o: Obj)
     def field(key: String): Json = o.get(key).getOrElse(Null)

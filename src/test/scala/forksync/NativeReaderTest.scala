@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress

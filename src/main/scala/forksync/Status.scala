@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import zio.json.ast.Json
 import Json.*
