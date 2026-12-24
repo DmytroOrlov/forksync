@@ -71,9 +71,13 @@ final class LocalCheck[F[+_, +_]: IO2: BlockingIO2](journal: Journal[F]):
     try
       val deadline = 5.seconds.fromNow
       val ready = """READY ([0-9]+)\r?\n""".r
-      def readPid = ready.findFirstMatchIn(Files.readString(output)).flatMap { m =>
-        Option(m.group(1)).flatMap(_.toLongOption)
-      }
+      def readPid: Option[Long] =
+        for
+          readyLine <- ready.findFirstMatchIn(Files.readString(output))
+          digits    <- Option(readyLine.group(1))
+          pid       <- digits.toLongOption
+        yield pid
+
       var pid = readPid
       while pid.isEmpty && proc.isAlive && deadline.hasTimeLeft() do
         Thread.sleep(10)

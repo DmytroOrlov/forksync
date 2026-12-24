@@ -5,7 +5,12 @@ import zio.{Console, ExitCode, IO, Task, ZIO, ZIOAppDefault}
 
 object Main extends ZIOAppDefault:
   def run =
-    getArgs.flatMap(args => dispatch(args.toList)).foldZIO(
+    val result = for
+      args <- getArgs
+      line <- dispatch(args.toList)
+    yield line
+
+    result.foldZIO(
       error => Console.printLineError(error.message).orDie *> exit(ExitCode(error.code)),
       CliOutput.writeLine
     )

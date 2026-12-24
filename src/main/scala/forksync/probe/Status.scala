@@ -9,9 +9,10 @@ import scala.util.Using
 
 final class GitRepository[F[+_, +_]: Error2: BlockingIO2] extends Repository[F]:
   private def git(args: String*): F[GitError, String] =
-    BlockingIO2[F].syncInterruptibleBlocking(read(args*))
-      .leftMap(GitError.Io.apply)
-      .flatMap(result => F.fromEither(result))
+    for
+      result <- BlockingIO2[F].syncInterruptibleBlocking(read(args*)).leftMap(GitError.Io.apply)
+      output <- F.fromEither(result)
+    yield output
 
   private def read(args: String*): Either[GitError, String] =
     val command = Seq("git", "--no-optional-locks", "--no-replace-objects", "rev-parse") ++ args
@@ -27,15 +28,16 @@ final class GitRepository[F[+_, +_]: Error2: BlockingIO2] extends Repository[F]:
       proc.getInputStream.close()
 
   def head: F[GitError, String] =
-    git("--verify", "HEAD^{commit}").flatMap { id =>
-      if id.matches("[0-9a-f]{40}|[0-9a-f]{64}") then F.pure(id)
-      else F.fail(GitError.InvalidHead)
-    }
+    for
+      id <- git("--verify", "HEAD^{commit}")
+      _  <- F.ifThenFail(!id.matches("[0-9a-f]{40}|[0-9a-f]{64}"))(GitError.InvalidHead)
+    yield id
 
   def commonDir: F[GitError, Path] =
-    git("--path-format=absolute", "--git-common-dir").flatMap { path =>
-      F.fromAttempt(Path.of(path)).leftMap(GitError.Io.apply)
-    }
+    for
+      path <- git("--path-format=absolute", "--git-common-dir")
+      dir  <- F.fromAttempt(Path.of(path)).leftMap(GitError.Io.apply)
+    yield dir
 
 final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
   // Never initialize, migrate or reconcile a journal.
@@ -46,9 +48,10 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
       |ORDER BY b.rowid DESC LIMIT 1""".stripMargin
 
   def latest(commonDir: Path): F[SnapshotError, Option[Batch]] =
-    BlockingIO2[F].syncBlocking(read(commonDir))
-      .leftMap(SnapshotError.ReadFailed.apply)
-      .flatMap(result => F.fromEither(result))
+    for
+      result <- BlockingIO2[F].syncBlocking(read(commonDir)).leftMap(SnapshotError.ReadFailed.apply)
+      batch  <- F.fromEither(result)
+    yield batch
 
   private def read(commonDir: Path): Either[SnapshotError, Option[Batch]] =
     val dir = commonDir.resolve("forksync-directed")
