@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import java.nio.charset.StandardCharsets.{ISO_8859_1, UTF_8}
 import java.nio.file.{Files, LinkOption, Path}

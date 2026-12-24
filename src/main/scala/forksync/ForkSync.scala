@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import distage.{ModuleDef, TagKK}
 import izumi.functional.bio.{BlockingIO2, Error2, F}
@@ -19,15 +19,9 @@ object SnapshotError:
     case _: java.io.IOException => Unreadable("OSError")
     case other => Unexpected(other)
 
-enum CheckError:
-  case SnapshotMismatch
-  case Failed(cause: Throwable)
-
-final case class CheckResult(head: String, childExit: Int)
 final case class Status(checkout: String, report: Obj)
 
-final class ForkSync[F[+_, +_]: Error2: BlockingIO2](git: GitRepository[F], journal: Journal[F],
-                                                   observations: Observations, check: LocalCheck[F]):
+final class ForkSync[F[+_, +_]: Error2: BlockingIO2](git: GitRepository[F], journal: Journal[F], observations: Observations):
   def status(checkout: Option[String]): F[GitError | SnapshotError, Status] =
     for
       repo   <- git.open(checkout)
@@ -40,9 +34,9 @@ final class ForkSync[F[+_, +_]: Error2: BlockingIO2](git: GitRepository[F], jour
   private def observe(repo: Checkout, allowRefresh: Boolean): F[GitError | SnapshotError, Obj] =
     for
       lock      <- readLock(repo)
-      snapshot  <- journal.read(repo.gitDir)
+      snapshot  <- journal.read(repo)
       report    <- inspect(repo, snapshot, lock)
-      latest    <- journal.read(repo.gitDir)
+      latest    <- journal.read(repo)
       finalLock <- readLock(repo)
       result    <-
         if snapshot == latest && lock == finalLock then F.pure(report)
@@ -72,17 +66,10 @@ final class ForkSync[F[+_, +_]: Error2: BlockingIO2](git: GitRepository[F], jour
       case error => SnapshotError.fromEvidence(error)
     }
 
-  def selfCheck: F[GitError | SnapshotError | CheckError, CheckResult] =
-    for
-      id   <- git.head
-      code <- check.run
-    yield CheckResult(id, code)
-
 object ForkSync:
   def module[F[+_, +_]: TagKK]: ModuleDef = new ModuleDef {
     make[GitRepository[F]]
-    make[Journal[F]].from[SnapshotJournal[F]]
+    make[Journal[F]]
     make[Observations]
-    make[LocalCheck[F]]
     make[ForkSync[F]]
   }

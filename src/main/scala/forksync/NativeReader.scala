@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import java.net.{HttpURLConnection, Proxy, URI, SocketTimeoutException}
 import java.nio.charset.StandardCharsets.UTF_8

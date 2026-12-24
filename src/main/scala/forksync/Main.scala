@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import distage.Injector
 import java.nio.charset.StandardCharsets.UTF_8
@@ -18,25 +18,20 @@ object Main extends ZIOAppDefault:
       _ <- ZIO.when(output.code != 0)(exit(ExitCode(output.code)))
     yield ()
 
-  private[probe] def dispatch(args: List[String]): UIO[CliOutput] = args match
+  private[forksync] def dispatch(args: List[String]): UIO[CliOutput] = args match
     case "directed" :: "status" :: flags =>
       StatusOptions.parse(flags) match
         case Left(output) => ZIO.succeed(output)
-        case Right(options) => execute(options.run)
-    case List("self-check", "--json") => execute(_.selfCheck.fold(
-      error => CliOutput.error(s"Self-check: $error"), CliOutput.selfCheck))
-    case List("--runtime") => ZIO.succeed(CliOutput.line(System.getProperty("org.graalvm.nativeimage.imagecode", "jvm")))
+        case Right(options) =>
+          Injector[Task]().produceRun(ForkSync.module[IO]) { (app: ForkSync[IO]) =>
+            options.run(app)
+          }.catchAll(e => ZIO.succeed(CliOutput.error(s"distage: ${e.getMessage}")))
     case List("--help") => ZIO.succeed(CliOutput.line(usage))
     case _ => ZIO.succeed(CliOutput.error(usage, 64))
 
-  private val usage = "Usage: forksync-probe directed status [--checkout CHECKOUT] [--json] | self-check --json | --runtime"
+  private val usage = "Usage: forksync-scala directed status [--checkout CHECKOUT] [--json]"
 
-  private def execute(command: ForkSync[IO] => UIO[CliOutput]): UIO[CliOutput] =
-    Injector[Task]().produceRun(ForkSync.module[IO]) { (app: ForkSync[IO]) =>
-      command(app)
-    }.catchAll(e => ZIO.succeed(CliOutput.error(s"distage: ${e.getMessage}")))
-
-private[probe] final case class StatusOptions(checkout: Option[String] = None, json: Boolean = false):
+private[forksync] final case class StatusOptions(checkout: Option[String] = None, json: Boolean = false):
   def run(app: ForkSync[IO]): UIO[CliOutput] =
     // Malformed retained evidence can also fail while formatting human notes.
     val output = for

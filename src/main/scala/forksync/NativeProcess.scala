@@ -1,4 +1,4 @@
-package forksync.probe
+package forksync
 
 import java.lang.foreign.{Arena, FunctionDescriptor, Linker, MemoryLayout}
 import java.lang.foreign.ValueLayout.{ADDRESS, JAVA_INT, JAVA_LONG}

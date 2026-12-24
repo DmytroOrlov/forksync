@@ -3,3 +3,5 @@
 - Run `unset TELEGRAM TELEGRAM_CHAT_ID` in each shell before any development command, including tests and CLI checks. Use dummy values only with a stubbed transport.
 - Never pass or return `null` in Scala. Use `Option` for absence.
 - In Scala, prefer `for` unless `flatMap` reads more naturally.
+- Model domain decisions with immutable case classes and enums. Decode external data at the boundary. Keep raw JSON for opaque evidence and serialization.
+- Use BIO typed errors for expected failures. Translate exceptions at interoperability boundaries. Preserve unexpected defects and interruption.
