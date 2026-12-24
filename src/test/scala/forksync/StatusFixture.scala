@@ -38,7 +38,9 @@ object StatusFixture:
 
 final class StatusFixture(val root: Path):
   val repo = Checkout(root)
-  repo.git("init", "-q", "--object-format=sha1", "-b", "fork").checked
+  private val repository = new GitRepository[IO]
+  def git(args: String*): GitResult = StatusFixture.run(repository.git(repo, args*))
+  git("init", "-q", "--object-format=sha1", "-b", "fork").checked
   val db: Path = repo.journal.resolve("state.db")
 
   def status(flags: String*): CliOutput = StatusFixture.cli((Seq("--checkout", root.toString) ++ flags)*)
@@ -73,12 +75,12 @@ final class StatusFixture(val root: Path):
       "progress_log" -> Str("/logs/baseline"), "repository" -> Str(root.toString)).merge(fields))
 
   def commit(): String =
-    repo.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "--allow-empty", "-m", "base").checked
-    repo.git("rev-parse", "HEAD").checked.output
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "--allow-empty", "-m", "base").checked
+    git("rev-parse", "HEAD").checked.output
 
   def runningMeasurement(): Unit =
     val pid = ProcessHandle.current().pid().toInt
-    val current = new Observations().process(StatusFixture.processId(pid)).get
+    val current = new Observations[IO]().process(StatusFixture.processId(pid)).get
     measurement("running", Obj("process" -> Obj("pid" -> Num(pid), "owner_uid" -> Num(current.uid),
       "process_start" -> Str(current.start))))
 
@@ -86,11 +88,11 @@ final class StatusFixture(val root: Path):
     // Recreate the empty Git commit and local config observed by Python's
     // git_identity and GitRepository.observe().snapshot() for receipt.json.
     Files.writeString(repo.gitDir.resolve("config"), "[core]\n\tbare = false\n")
-    val tree = repo.git("hash-object", "-w", "-t", "tree", "/dev/null").checked.output
+    val tree = git("hash-object", "-w", "-t", "tree", "/dev/null").checked.output
     val author = "Fixture <fixture@example.org> 1700000000 +0000"
     val base = Files.writeString(repo.gitDir.resolve("base"), s"tree $tree\nauthor $author\ncommitter $author\n\nbase\n")
-    val head = repo.git("hash-object", "-w", "-t", "commit", base.toString).checked.output
-    repo.git("update-ref", "HEAD", head).checked
+    val head = git("hash-object", "-w", "-t", "commit", base.toString).checked.output
+    git("update-ref", "HEAD", head).checked
     val receipt = parse(StatusFixture.receipt).add("observed_lane_groups", laneGroups)
     measurement("incomplete", Obj("process" -> Obj("pid" -> pid), "receipt" -> receipt))
 
@@ -121,7 +123,7 @@ final class StatusFixture(val root: Path):
   // Pause after the first live probe, with the journal snapshot already in
   // hand. The writer runs synchronously here so the schedule needs no sleeps.
   def statusDuring(change: => Unit): Obj =
-    val observations = new Observations:
+    val observations = new Observations[IO]:
       private var changed = false
       private def transition(): Unit =
         if !changed then
@@ -133,16 +135,14 @@ final class StatusFixture(val root: Path):
         transition()
         absent
 
-      override def activity(root: Path, batch: Batch): Activity =
-        val observed = super.activity(root, batch)
-        transition()
-        observed
+      override def activity(root: Path, batch: Batch): Task[Activity] =
+        super.activity(root, batch).tap(_ => zio.ZIO.attemptBlocking(transition()))
 
     parse(statusWith(observations, json = true).stdout.get)
 
-  def statusWith(observations: Observations, json: Boolean): CliOutput =
+  def statusWith(observations: Observations[IO], json: Boolean): CliOutput =
     val module = ForkSync.module[IO].overriddenBy(new ModuleDef {
-      make[Observations].fromValue(observations)
+      make[Observations[IO]].fromValue(observations)
     })
     StatusFixture.run(Injector[Task]().produceRun(module) { (app: ForkSync[IO]) =>
       StatusOptions(Some(root.toString), json).run(app)
@@ -198,7 +198,7 @@ final class StatusFixture(val root: Path):
 
   def createDestination(): String =
     val tip = commit()
-    repo.git("branch", "delivery", tip).checked
+    git("branch", "delivery", tip).checked
     tip
 
   def changeAuthority(): Unit = sql("UPDATE batches SET authority_sha256='different'")

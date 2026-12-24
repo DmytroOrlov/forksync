@@ -1,7 +1,7 @@
 package forksync
 
 import distage.{ModuleDef, TagKK}
-import izumi.functional.bio.{BlockingIO2, Error2, F}
+import izumi.functional.bio.{BlockingIO2, F, IO2}
 import zio.json.ast.Json.Obj
 
 final case class Diagnostic(code: String, message: String, action: Option[String] = None, security: Boolean = false)
@@ -21,7 +21,7 @@ object SnapshotError:
 
 final case class Status(checkout: String, report: Obj)
 
-final class ForkSync[F[+_, +_]: Error2: BlockingIO2](git: GitRepository[F], journal: Journal[F], observations: Observations):
+final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal: Journal[F], observations: Observations[F]):
   def status(checkout: Option[String]): F[GitError | SnapshotError, Status] =
     for
       repo   <- git.open(checkout)
@@ -52,16 +52,16 @@ final class ForkSync[F[+_, +_]: Error2: BlockingIO2](git: GitRepository[F], jour
     BlockingIO2[F].syncBlocking(observations.lock(repo.gitDir)).leftMap(SnapshotError.fromEvidence)
 
   private def inspect(repo: Checkout, snapshot: Snapshot, lock: RepositoryLock): F[GitError | SnapshotError, Obj] =
-    BlockingIO2[F].syncInterruptibleBlocking {
-      val current = snapshot match
-        case Snapshot.Missing => StatusReport.beforeBatch(StatusReport.fresh, lock)
-        case Snapshot.BeforeBatch(local) => Measurement.report(local, repo, observations, lock)
-        case Snapshot.Latest(batch) =>
-          val activity = observations.activity(repo.journal, batch)
-          val tip = repo.destination(batch.destination)
-          StatusReport.forBatch(batch, tip, lock, activity)
-      StatusReport.withDisk(current, Disk.observe(repo))
-    }.leftMap {
+    val current = snapshot match
+      case Snapshot.Missing => F.syncThrowable(StatusReport.beforeBatch(StatusReport.fresh, lock))
+      case Snapshot.BeforeBatch(local) => Measurement.report(local, repo, observations, lock, git)
+      case Snapshot.Latest(batch) =>
+        for
+          activity <- observations.activity(repo.journal, batch)
+          tip <- git.destination(repo, batch.destination)
+          report <- F.syncThrowable(StatusReport.forBatch(batch, tip, lock, activity))
+        yield report
+    current.flatMap(report => BlockingIO2[F].syncBlocking(StatusReport.withDisk(report, Disk.observe(repo)))).leftMap {
       case problem: Diagnostic => GitError(problem)
       case error => SnapshotError.fromEvidence(error)
     }
@@ -70,6 +70,6 @@ object ForkSync:
   def module[F[+_, +_]: TagKK]: ModuleDef = new ModuleDef {
     make[GitRepository[F]]
     make[Journal[F]]
-    make[Observations]
+    make[Observations[F]]
     make[ForkSync[F]]
   }
