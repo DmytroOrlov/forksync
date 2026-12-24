@@ -5,6 +5,8 @@ import izumi.distage.plugins.{PluginConfig, PluginDef}
 import izumi.distage.testkit.model.TestConfig
 import izumi.distage.testkit.scalatest.{AssertZIO, SpecZIO}
 import java.nio.file.{Files, Path}
+import org.sqlite.SQLiteConfig
+import scala.util.Using
 import zio.{IO, Ref, ZIO}
 
 object Fixtures extends PluginDef {
@@ -29,7 +31,46 @@ final class StatusTest extends SpecZIO with AssertZIO {
         for
           status <- app.status
           _      <- assertIO(status == Status("a" * 40, None))
+          _      <- assertIO(CliOutput.status(status) == s"""{"head":"${status.head}","batch":null}""")
         yield ()
+    }
+
+    "distinguish a completed effect from a missing ID in the latest snapshot" in {
+      (journal: Journal[IO]) =>
+        def cleanup(root: Path) = ZIO.attemptBlocking {
+          val dir = root.resolve("forksync-directed")
+          Files.deleteIfExists(dir.resolve("state.db"))
+          Files.deleteIfExists(dir)
+          Files.delete(root)
+        }.orDie
+
+        ZIO.acquireReleaseWith(ZIO.attemptBlocking(Files.createTempDirectory("status-")))(cleanup) { root =>
+          def write(statements: String*) = ZIO.attemptBlocking {
+            val db = Files.createDirectories(root.resolve("forksync-directed")).resolve("state.db")
+            Using.Manager { use =>
+              val connection = use(new SQLiteConfig().createConnection("jdbc:sqlite:" + db.toUri.toASCIIString))
+              val sql = use(connection.createStatement())
+              statements.foreach(s => sql.executeUpdate(s))
+            }.get
+          }
+
+          for
+            _ <- write(
+              "CREATE TABLE batches(batch_id TEXT PRIMARY KEY, status TEXT, next_operation TEXT)",
+              "CREATE TABLE effects(effect_id TEXT PRIMARY KEY, batch_id TEXT, kind TEXT, status TEXT)",
+              "INSERT INTO batches VALUES ('z', 'hold', 'implement'), ('b', 'accepted', 'done')",
+              "INSERT INTO effects VALUES ('e', 'b', 'prompt', 'completed')"
+            )
+            latest <- journal.latest(root)
+            _      <- assertIO(latest == Some(Batch("b", "accepted", "done", None)))
+            _      <- write("UPDATE effects SET effect_id=NULL, status='pending'")
+            effect <- journal.latest(root).either
+            _      <- assertIO(effect == Left(SnapshotError.NullField("effect_id")))
+            _      <- write("UPDATE batches SET batch_id=NULL WHERE batch_id='b'")
+            batch  <- journal.latest(root).either
+            _      <- assertIO(batch == Left(SnapshotError.NullField("batch_id")))
+          yield ()
+        }
     }
 
     "preserve both error types and stop at the first failure" in {

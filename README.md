@@ -5,6 +5,11 @@ It works in a dedicated local clone. OpenCode implements the update and a
 separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
+- [Python CLI](#python-cli) runs, resumes and validates updates.
+- [Scala CLI](#scala-cli) reads an offline snapshot and checks the native binary.
+
+## Python CLI
+
 The current `directed` workflow targets a prepared OpenCode fork on macOS.
 It preserves the linear fork-only commit series by default, including each
 reference message and author. The approval plan lists the selected IDs.
@@ -14,19 +19,7 @@ Repeat updates reuse the delivered series. The original source branch stays
 in place. Publishing the result and installing the application are separate
 operator decisions.
 
-## Scala build
-
-Run the sbt build from the repository root. The Scala CLI supports read-only
-directed status and a local SQLite and PTY check. The Python CLI still handles updates.
-
-```sh
-unset TELEGRAM TELEGRAM_CHAT_ID
-sbt test
-```
-
-Run `./check-macos.sh` from the root to [build and run the native probe](native-probe/README.md).
-
-## Install ForkSync
+### Install ForkSync
 
 Use macOS, Python 3.15+ and Git 2.40+ with `git merge-tree --write-tree --merge-base`.
 The examples use `python3.15`. If `python3 --version` reports 3.15 or later,
@@ -40,7 +33,7 @@ mkdir -p "$HOME/git" &&
 git clone https://github.com/DmytroOrlov/forksync.git "$HOME/git/forksync"
 ```
 
-### Create the environment
+#### Create the environment
 
 Git does not include `.venv`. If `source` reports `no such file or directory`
 for `.venv/bin/activate`, run this block from any directory. It installs
@@ -68,7 +61,7 @@ You can also use `"$HOME/git/forksync/.venv/bin/forksync"` directly.
 Recreating the CLI environment leaves an existing maintenance clone and
 its batch history intact.
 
-## First update
+### First update
 
 Use a prepared fork with the [tracked inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input)
 and the tools its validation recipe needs. Have a trusted OpenCode executable
@@ -120,7 +113,7 @@ Readiness PASS permits the controller to run the full profile. Final ACCEPT
 reviews the actual result before the destination can advance.
 [Check the delivered commit and receipt](specs/001-directed-maintenance/quickstart.md#verify-the-result).
 
-## Check progress or resume
+### Check progress or resume
 
 Run these read-only checks in the original maintenance clone. Keep its
 journal, checkout, selected executable and OpenCode database intact.
@@ -137,13 +130,13 @@ git --no-optional-locks status --short --branch
 | HOLD with a batch ID or pending checkout return | [Read the blocker and reconcile the same batch](specs/001-directed-maintenance/quickstart.md#resume-a-held-update). Ordinary resume can edit files, spend model turns, run validation and advance the destination. |
 | `accepted` and `done` | [Repeat from the accepted tip](specs/001-directed-maintenance/quickstart.md#repeat-maintenance) or [start from new product commits](specs/001-directed-maintenance/quickstart.md#next-update-after-product-commits). |
 
-### Automatic Telegram completion notifications
+#### Automatic Telegram completion notifications
 
 If both `TELEGRAM` and `TELEGRAM_CHAT_ID` are set, `run` and `resume`
 attempt a completion notification, including on HOLD. Unset either to opt
 out. [Notification details and development precautions](specs/001-directed-maintenance/contracts/cli.md#completion-notifications).
 
-## Compare endpoints before an update
+### Compare endpoints before an update
 
 Use `forksync directed recommend --target "$target" --evidence-only` for a
 local Git comparison. Omit `--evidence-only` to request one OpenCode
@@ -151,14 +144,14 @@ recommendation. Review what the provider receives in the
 [example](specs/001-directed-maintenance/quickstart.md#try-endpoint-advice).
 Selecting and approving the update remains a separate step.
 
-## Current design
+### Current design
 
 Start with the [documentation index](docs/README.md) for operator guides,
 [CLI reference](specs/001-directed-maintenance/contracts/cli.md),
 [requirements](specs/001-directed-maintenance/spec.md), implementation
 contracts, tests and design history.
 
-## Trial evidence
+### Trial evidence
 
 The [trial index](specs/001-directed-maintenance/research.md#trial-index)
 distinguishes assisted deliveries, independent runs and held attempts.
@@ -168,7 +161,57 @@ attempts needed help. The review identified missing behavioral checks, a
 reported typecheck failure and lessons missing from the delivered fork.
 Unattended reliability remains unproven.
 
-## Design history
+### Design history
 
 [Earlier designs and experiments](docs/README.md#experiments-and-archives)
 preserve the evidence behind past decisions.
+
+## Scala CLI
+
+### Scala build
+
+From the repository root, with sbt and GraalVM's `native-image` on PATH, run
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+sbt test
+./check-macos.sh
+```
+
+The script builds `target/native/forksync-probe` and runs the self-check.
+To run either command without rebuilding, use
+
+```sh
+./target/native/forksync-probe self-check --json
+./target/native/forksync-probe directed status --json
+```
+
+### What the commands check
+
+**Self-check** reads Git HEAD, writes a pending prompt to a temporary SQLite
+database, closes the writer and reopens the snapshot through the status reader.
+It starts a shell in a PTY with `/usr/bin/script` and sends Ctrl+C once the
+shell is ready. Success requires a SIGINT acknowledgement and shell exit code
+42. The CLI checks that the shell has exited, removes the temporary files and
+exits with code 0. The native binary reports `"runtime":"native"`.
+
+This checks interrupt delivery inside the PTY only. It leaves the checkout's
+journal alone and never starts OpenCode.
+
+**Directed status** reads HEAD and a subset of the latest batch in the current
+checkout. Use an offline snapshot without SQLite sidecar files. A missing
+journal gives `Status(head, None)` and JSON `"batch":null`. A missing required
+ID gives `SnapshotError.NullField`. Neither command can apply updates.
+
+### How the application fits together
+
+[Main](src/main/scala/forksync/probe/Main.scala) runs a single command with
+`zio.IO` and distage. [CliOutput](src/main/scala/forksync/probe/CliOutput.scala)
+formats JSON and errors. There are no background services.
+
+[ForkSync](src/main/scala/forksync/probe/ForkSync.scala) and its distage module
+follow the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless).
+In `ForkSync[F[+_, +_]]`, the first parameter of `F` holds the error type and
+the second holds the result. Status returns `F[GitError | SnapshotError, Status]`.
+A WAL file gives `SnapshotError.Sidecar("state.db-wal")`. Only `self-check`
+adds `CheckError` to the union.
