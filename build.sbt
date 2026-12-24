@@ -1,11 +1,10 @@
-lazy val probe = project.in(file("."))
+lazy val `forksync-probe` = project.in(file("."))
   .enablePlugins(GraalVMNativeImagePlugin)
   .settings(
-    name := "forksync-probe",
     organization := "io.github.dmytroorlov",
     version := "0.1.0-SNAPSHOT",
     scalaVersion := "3.9.0",
-    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
+    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Yexplicit-nulls"),
     Test / exportJars := false,
     Compile / mainClass := Some("forksync.probe.Main"),
     libraryDependencies ++= Seq(

@@ -12,6 +12,7 @@ enum GitError:
 enum SnapshotError:
   case Symlink, InvalidFile
   case Sidecar(name: String)
+  case NullField(column: String)
   case ReadFailed(cause: Throwable)
 
 enum CheckError:

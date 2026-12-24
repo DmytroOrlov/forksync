@@ -13,11 +13,3 @@ dist/
 *.db-wal
 *.db-shm
 *.db.backup-*
-
-# sbt and Scala tooling
-/target/
-/project/target/
-/project/project/
-/.bsp/
-/.bloop/
-/.metals/

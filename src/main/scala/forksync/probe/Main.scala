@@ -25,23 +25,27 @@ object Main extends ZIOAppDefault:
   private type CommandError = GitError | SnapshotError | CheckError
   private final case class CliError(message: String, code: Int = 2)
 
+  private def detail(error: Throwable): String =
+    Option(error.getMessage).getOrElse(error.getClass.getName)
+
   private def describe(error: CommandError): String = error match
     case GitError.TimedOut            => "Git timed out"
     case GitError.InvalidHead         => "Git returned an invalid commit ID"
     case GitError.CommandFailed(code) => s"Git could not inspect the checkout (exit $code)"
-    case GitError.Io(cause)           => s"Git: ${cause.getMessage}"
+    case GitError.Io(cause)           => s"Git: ${detail(cause)}"
     case SnapshotError.Symlink        => "Refusing journal symlink"
     case SnapshotError.InvalidFile    => "Invalid journal file"
     case SnapshotError.Sidecar(name)  => s"Use an offline snapshot without SQLite sidecars ($name)"
-    case SnapshotError.ReadFailed(e)  => s"SQLite snapshot: ${e.getMessage}"
+    case SnapshotError.NullField(col) => s"SQLite snapshot: unexpected NULL in $col"
+    case SnapshotError.ReadFailed(e)  => s"SQLite snapshot: ${detail(e)}"
     case CheckError.SnapshotMismatch  => "SQLite snapshot did not preserve the pending prompt"
-    case CheckError.Failed(cause)     => s"Self-check: ${cause.getMessage}"
+    case CheckError.Failed(cause)     => s"Self-check: ${detail(cause)}"
 
   private def execute(command: ForkSync[IO] => IO[CommandError, String]): IO[CliError, String] =
     // distage provisions in Task. Keep command errors separate from wiring failures.
     Injector[Task]().produceRun(ForkSync.module[IO]) { (app: ForkSync[IO]) =>
       command(app).mapError(e => CliError(describe(e))).either
-    }.mapError(e => CliError(s"distage: ${e.getMessage}")).absolve
+    }.mapError(e => CliError(s"distage: ${detail(e)}")).absolve
 
   private def dispatch(args: List[String]): IO[CliError, String] = args match
     case List("directed", "status", "--json") => execute(_.status.map(_.toJson))

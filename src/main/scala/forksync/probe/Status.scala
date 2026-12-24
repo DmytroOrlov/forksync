@@ -40,7 +40,8 @@ final class GitRepository[F[+_, +_]: Error2: BlockingIO2] extends Repository[F]:
 final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
   // Never initialize, migrate or reconcile a journal.
   private val sql =
-    """SELECT b.batch_id, b.status, b.next_operation, e.effect_id, e.kind
+    """SELECT b.batch_id, b.status, b.next_operation, e.effect_id, e.kind,
+      |       e.batch_id IS NOT NULL AS has_pending
       |FROM batches b LEFT JOIN effects e ON e.batch_id=b.batch_id AND e.status='pending'
       |ORDER BY b.rowid DESC LIMIT 1""".stripMargin
 
@@ -58,9 +59,9 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
       case Some(name) => Left(SnapshotError.Sidecar(name))
       case None if Files.notExists(db, LinkOption.NOFOLLOW_LINKS) => Right(None)
       case None if !Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS) => Left(SnapshotError.InvalidFile)
-      case None => Right(query(db))
+      case None => query(db)
 
-  private def query(db: Path): Option[Batch] =
+  private def query(db: Path): Either[SnapshotError, Option[Batch]] =
     val cfg = new SQLiteConfig()
     cfg.setReadOnly(true)
     val url = "jdbc:sqlite:" + db.toUri.toASCIIString + "?mode=ro&immutable=1"
@@ -69,8 +70,24 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
       val statement = use(conn.createStatement())
       statement.execute("PRAGMA query_only=ON")
       val rows = use(statement.executeQuery(sql))
-      if !rows.next() then None
+      def required(column: String): Either[SnapshotError, String] =
+        Option(rows.getString(column)).toRight(SnapshotError.NullField(column))
+
+      // Only an unmatched LEFT JOIN means there is no pending effect.
+      def pending: Either[SnapshotError, Option[PendingEffect]] =
+        if !rows.getBoolean("has_pending") then Right(None)
+        else
+          for
+            id   <- required("effect_id")
+            kind <- required("kind")
+          yield Some(PendingEffect(id, kind))
+
+      if !rows.next() then Right(None)
       else
-        val pending = Option(rows.getString(4)).map(id => PendingEffect(id, rows.getString(5)))
-        Some(Batch(rows.getString(1), rows.getString(2), rows.getString(3), pending))
+        for
+          id        <- required("batch_id")
+          status    <- required("status")
+          operation <- required("next_operation")
+          effect    <- pending
+        yield Some(Batch(id, status, operation, effect))
     }.get

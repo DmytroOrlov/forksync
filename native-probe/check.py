@@ -78,7 +78,7 @@ def exercise(work, programs):
     journal = common / "forksync-directed"
     db = journal / "state.db"
 
-    def run(kind, *args, exit_code=0):
+    def run(kind, *args, exit_code=0, errors=()):
         child = env.copy()
         if kind == "jvm":
             child["JAVA_HOME"] = os.environ["JAVA_HOME"]
@@ -91,8 +91,7 @@ def exercise(work, programs):
         if result.returncode != exit_code or (exit_code and result.stdout):
             raise RuntimeError(f"{kind} {args} exit {result.returncode}, expected {exit_code}\n"
                                f"stdout={result.stdout!r}\nstderr={result.stderr}")
-        if exit_code == 2 and not any(marker in result.stderr for marker in
-                                      ("offline snapshot", "SQLITE_NOTADB", "not a database")):
+        if errors and not any(marker in result.stderr for marker in errors):
             raise RuntimeError(f"Unexpected rejection from {kind}: {result.stderr}")
         if result.stderr and not exit_code:
             print(result.stderr, file=sys.stderr, end="")
@@ -100,14 +99,14 @@ def exercise(work, programs):
 
     status = ("directed", "status", "--json")
 
-    def check(label, error=False, repeats=1):
+    def check(label, errors=(), repeats=1):
         before = snapshot(common)
-        expected = None if error else projection(common, head)
+        expected = None if errors else projection(common, head)
         for kind in programs:
             samples = []
             for _ in range(repeats):
-                output, elapsed = run(kind, *status, exit_code=2 if error else 0)
-                if not error and json.loads(output) != expected:
+                output, elapsed = run(kind, *status, exit_code=2 if errors else 0, errors=errors)
+                if not errors and json.loads(output) != expected:
                     raise RuntimeError(f"{kind} {label}: {output!r} != {expected!r}")
                 if snapshot(common) != before:
                     raise RuntimeError(f"{kind} changed Git or SQLite files during {label}")
@@ -123,22 +122,31 @@ def exercise(work, programs):
         run(kind, "directed", "run", exit_code=64)
         print(f"PASS {kind} runtime and refusal of mutating command", flush=True)
 
+    def update_fixture(*statements):
+        con = sqlite3.connect(db)
+        with con:
+            for statement in statements:
+                con.execute(statement)
+        con.close()
+
     check("fresh checkout without a journal")
     journal.mkdir()
     seed(db)
     check("newest batch and pending prompt", repeats=5)
-    con = sqlite3.connect(db)
-    with con:
-        con.execute("UPDATE effects SET status='completed', observed_json='{}', completed_at=1")
-        con.execute("UPDATE batches SET status='accepted', next_operation='done' WHERE status='hold'")
-    con.close()
+    # SQLite permits NULL in a TEXT PRIMARY KEY on a rowid table.
+    update_fixture("UPDATE effects SET effect_id=NULL")
+    check("reject a pending effect without an ID", errors=("unexpected NULL in effect_id",))
+    update_fixture("UPDATE effects SET effect_id='e-1', status='completed', observed_json='{}', completed_at=1",
+                   "UPDATE batches SET status='accepted', next_operation='done' WHERE status='hold'")
     check("accepted after restart")
     wal = journal / "state.db-wal"
     wal.touch()
-    check("reject a WAL sidecar", error=True)
+    check("reject a WAL sidecar", errors=("offline snapshot",))
     wal.unlink()
+    update_fixture("DELETE FROM effects", "UPDATE batches SET batch_id=NULL WHERE rowid=(SELECT max(rowid) FROM batches)")
+    check("reject a batch without an ID", errors=("unexpected NULL in batch_id",))
     db.write_bytes(b"not a database")
-    check("reject a corrupt database", error=True)
+    check("reject a corrupt database", errors=("SQLITE_NOTADB", "not a database"))
 
     # The self-check must work even when status cannot open the checkout's DB.
     before = snapshot(common)

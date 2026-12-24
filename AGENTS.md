@@ -1,3 +1,4 @@
 - Follow the [Constitution](.specify/memory/constitution.md). Keep each subtask tied to the requested outcome. If your approach creates new problems, try simplifying it first.
 - Test the original user scenario and required guarantees. Explain critical invariants and write ordering.
 - Run `unset TELEGRAM TELEGRAM_CHAT_ID` in each shell before any development command, including tests and CLI checks. Use dummy values only with a stubbed transport.
+- Never pass or return `null` in Scala. Use `Option` for absence.
