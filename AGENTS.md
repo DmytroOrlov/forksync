@@ -2,4 +2,4 @@
 - Test the original user scenario and required guarantees. Explain critical invariants and write ordering.
 - Run `unset TELEGRAM TELEGRAM_CHAT_ID` in each shell before any development command, including tests and CLI checks. Use dummy values only with a stubbed transport.
 - Never pass or return `null` in Scala. Use `Option` for absence.
-- In Scala, use `for` instead of explicit `flatMap`.
+- In Scala, prefer `for` unless `flatMap` reads more naturally.

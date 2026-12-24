@@ -9,10 +9,9 @@ import scala.util.Using
 
 final class GitRepository[F[+_, +_]: Error2: BlockingIO2] extends Repository[F]:
   private def git(args: String*): F[GitError, String] =
-    for
-      result <- BlockingIO2[F].syncInterruptibleBlocking(read(args*)).leftMap(GitError.Io.apply)
-      output <- F.fromEither(result)
-    yield output
+    BlockingIO2[F].syncInterruptibleBlocking(read(args*))
+      .leftMap(GitError.Io.apply)
+      .flatMap(F.fromEither)
 
   private def read(args: String*): Either[GitError, String] =
     val command = Seq("git", "--no-optional-locks", "--no-replace-objects", "rev-parse") ++ args
@@ -48,10 +47,9 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
       |ORDER BY b.rowid DESC LIMIT 1""".stripMargin
 
   def latest(commonDir: Path): F[SnapshotError, Option[Batch]] =
-    for
-      result <- BlockingIO2[F].syncBlocking(read(commonDir)).leftMap(SnapshotError.ReadFailed.apply)
-      batch  <- F.fromEither(result)
-    yield batch
+    BlockingIO2[F].syncBlocking(read(commonDir))
+      .leftMap(SnapshotError.ReadFailed.apply)
+      .flatMap(F.fromEither)
 
   private def read(commonDir: Path): Either[SnapshotError, Option[Batch]] =
     val dir = commonDir.resolve("forksync-directed")
