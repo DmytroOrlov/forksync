@@ -292,6 +292,64 @@ final class StatusContractTest extends AnyWordSpec:
       assert(!diagnostics.exists(s => s.contains('\n') || s.contains('\u001b')))
     }
 
+    "keep lock and retirement guidance when the blocker message is missing" in repository { fork =>
+      fork.initialize()
+      val details = Obj("blocker" -> Obj("code" -> Str("DIRECTED_RESULT_INCOMPLETE")))
+      fork.batch("hold", "implement", details)
+      val locked = fork.withControllerLock("{}")(fork.jsonStatus())
+      assert(locked.text("next_action").contains("repository lock held"))
+      assert(fork.status("--json").code == 2) // The ordinary hold needs a reason.
+      fork.batch("retired", "done", details.add("retirement_reason", Str("replaced")), id = "retired")
+      val retired = fork.jsonStatus()
+      assert(retired.text("status") == "retired" && retired.text("next_action").contains("directed init"))
+    }
+
+    "show IMPLEMENT objections in both formats without a report reference" in repository { fork =>
+      fork.initialize()
+      val objections = Arr(Str("supply evidence"))
+      val turn = fork.turn("implement", "succeeded").filterKeys(_ != "report")
+        .add("result", Obj("status" -> Str("hold"), "blockers" -> objections))
+      fork.batch("hold", "implement", Obj("turns" -> Arr(turn), "blocker" -> fork.blocker("DIRECTED_IMPLEMENT_HOLD")))
+
+      val json = fork.jsonStatus()
+      val human = fork.status()
+      assert(json.text("status") == "hold" && json.obj("implementation_hold").field("reported_blockers") == objections)
+      assert(human.code == 0 && human.stderr.exists(_.contains("supply evidence")))
+      assert(!human.stderr.exists(_.startsWith("IMPLEMENT report:")))
+    }
+
+    "distinguish omitted recovery counters from malformed ones" in repository { fork =>
+      fork.initialize()
+      val blocker = fork.blocker("DIRECTED_MODEL_UNAVAILABLE")
+      def record(id: String, recovery: Obj): Unit =
+        val turn = fork.turn("implement", "incomplete").updated("recovery" -> recovery,
+          "reconciliation" -> Obj("blocker" -> blocker))
+        fork.batch("hold", "implement", Obj("turns" -> Arr(turn), "blocker" -> blocker), id)
+      val prior = Obj("turn_id" -> Str("prior"))
+      record("absent", prior)
+      assert(fork.jsonStatus().records("rejections").head.field("attempt") == Num(1))
+      for key <- List("provider_attempt", "clarification")
+          (value, index) <- List(Str("2"), Null, Bool(true), Num(-1), Num(1.5)).zipWithIndex do
+        record(key + index, prior.add(key, value))
+        val json = fork.jsonStatus()
+        assert(json.field("exit_code") == Num(2) && !json.contains("next_action"))
+    }
+
+    "preserve unknown eligibility without recommending a writable resume" in repository { fork =>
+      fork.initialize()
+      val blocker = fork.blocker("DIRECTED_RESULT_INCOMPLETE")
+      val rejection = blocker.updated("grammar" -> Str("legacy-fenced"), "classification" -> Str("invalid_result"),
+        "boundary" -> Str("format"), "eligibility" -> Str("unrecognized"))
+      val turn = fork.turn("implement", "incomplete").add("rejection", rejection)
+      fork.batch("hold", "implement", Obj("turns" -> Arr(turn), "blocker" -> blocker))
+      val before = fork.contents
+      val json = fork.jsonStatus()
+      assert(json.records("rejections").head.text("eligibility") == "unrecognized")
+      assert(json.text("next_action").contains("inspect the recorded rejection"))
+      assert(!fork.status().stderr.exists(line => line.contains("writable") || line.contains("directed resume")))
+      assert(fork.contents == before)
+    }
+
     "keep provider attempts exact and never turn an exhausted clarification into an automatic retry" in repository { fork =>
       fork.initialize()
       val blocker = fork.blocker("DIRECTED_MODEL_UNAVAILABLE")

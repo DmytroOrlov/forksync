@@ -39,10 +39,16 @@ object Rejections:
       case Safety => Reconcile
       case _ => if corrected then Exhausted else Reassess
 
-  private def recovery(turn: Obj): Recovery =
+  private def recovery(turn: Obj, kind: Kind): Recovery =
     val fields = turn.field("recovery").asObject.getOrElse(Obj.empty)
-    def count(key: String) = fields.field(key).asNumber.fold(BigDecimal.ZERO)(_.value)
-    Recovery(count("clarification"), count("provider_attempt"), fields.field("correction") != Null)
+    def count(key: String): BigDecimal = fields.get(key) match
+      case None => BigDecimal.ZERO
+      case Some(Num(n)) if n.scale == 0 && n.signum >= 0 => n
+      case _ => throw InvalidEvidence(key)
+    // Only the counters used by this decision have to be readable.
+    val clarification = if kind == Communication || kind == ProviderUnavailable then count("clarification") else BigDecimal.ZERO
+    val attempts = if kind == ProviderUnavailable && clarification.signum == 0 then count("provider_attempt") else BigDecimal.ZERO
+    Recovery(clarification, attempts, fields.field("correction") != Null)
 
   def history(b: Batch): List[Obj] =
     val commits = b.checkpoints.map(c => c.field("source_turn_id") -> c.required("commit")).toMap
@@ -78,8 +84,8 @@ object Rejections:
     val known = Set("DIRECTED_RESULT_INCOMPLETE", "DIRECTED_ACCEPT_HOLD", "DIRECTED_IMPLEMENT_HOLD",
       "DIRECTED_REVIEW_PURPOSE", "DIRECTED_REVIEW_STALE")
     b.blocker match
-      case Some(blocker) if b.turns.last.eq(t) && known(blocker.code) =>
-        classify(t, Obj("code" -> Str(blocker.code), "message" -> Str(blocker.message)))
+      case Some(Blocker(code, Some(message), _, _)) if b.turns.last.eq(t) && known(code) =>
+        classify(t, Obj("code" -> Str(code), "message" -> Str(message)))
       case _ => Obj("classification" -> Str("historical"), "code" -> Str("DIRECTED_HISTORICAL_INCOMPLETE"),
         "message" -> Str("Historical incomplete turn. No decision authority transfers."),
         "eligibility" -> Str(Reassess.label))
@@ -106,7 +112,7 @@ object Rejections:
       val result = t.obj("result")
       val objections = List("blockers", "missing_evidence").map(result.field).find(_.asArray.exists(_.nonEmpty))
       reason.add("reported_objections", objections.getOrElse(Arr(result.field("validation_assessment"))))
-    val attempts = recovery(t)
+    val attempts = recovery(t, kind)
     val eligibility = attempts.eligibility(kind)
     val eligible = attributed.add("eligibility", Str(eligibility.label))
     eligibility match
@@ -129,7 +135,9 @@ object Rejections:
       val resume = Option.when(blocker.stopped && b.pending.isEmpty && reason.field("grammar") == Str("legacy-fenced") &&
         reason.field("classification") == Str(InvalidResult.label)) {
         val label = reason.text("eligibility")
-        resumeAction(b, role, Eligibility.values.find(_.label == label).getOrElse(Reassess), reason.field("next_action").asString)
+        Eligibility.values.find(_.label == label) match
+          case Some(eligibility) => resumeAction(b, role, eligibility, reason.field("next_action").asString)
+          case None => "Unknown recovery eligibility. Keep the checkout exclusive and inspect the recorded rejection before taking action."
       }
       Guidance(summary, resume)
     }

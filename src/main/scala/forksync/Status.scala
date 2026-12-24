@@ -36,7 +36,7 @@ enum RepositoryLock:
 enum BatchState:
   case Active, Hold, Accepted, Retired
 
-final case class Blocker(code: String, message: String, nextAction: Option[String], stopped: Boolean)
+final case class Blocker(code: String, message: Option[String], nextAction: Option[String], stopped: Boolean)
 
 final case class Batch(id: String, state: BatchState, operation: String, authority: Obj, details: Obj,
                        accepted: Option[Obj], pending: Option[Pending]):
@@ -45,7 +45,7 @@ final case class Batch(id: String, state: BatchState, operation: String, authori
   val turns = details.records("turns")
   val checkpoints = details.records("checkpoints")
   val blocker = details.field("blocker").asObject.map { fields =>
-    Blocker(fields.text("code"), fields.text("message"), fields.field("next_action").asString,
+    Blocker(fields.text("code"), fields.field("message").asString, fields.field("next_action").asString,
       fields.field("release").asObject.exists(_.field("work") == Str("stopped")))
   }
   val checkpoint = details.field("current_checkpoint").asObject.flatMap(_.field("commit").asString)
@@ -70,7 +70,7 @@ final case class Batch(id: String, state: BatchState, operation: String, authori
         .orElse(blocker.flatMap(_.nextAction)).getOrElse(operation)
     val hint = blocker match
       case Some(problem) =>
-        val reason = matching.fold(problem.message)(_.summary)
+        val reason = matching.map(_.summary).orElse(problem.message).getOrElse(throw InvalidEvidence("blocker.message"))
         s"$reason → $action"
       case None if pending.nonEmpty && !preparing => "observe or reconcile the pending effect before resuming"
       case None => action

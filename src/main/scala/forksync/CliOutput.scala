@@ -72,6 +72,9 @@ object CliOutput:
     val s = quoted(value)
     if s.length <= 800 then s else s.take(800) + " [truncated]"
 
+  private def evidencePath(record: Obj, key: String): Option[String] =
+    record.field(key).asObject.flatMap(_.field("path").asString)
+
   private def diagnostics(p: Obj, checkout: String): List[String] =
     val lines = List.newBuilder[String]
     val blocker = p.field("blocker").asObject
@@ -92,11 +95,12 @@ object CliOutput:
         val blockers = report.required("reported_blockers").asArray.get
         blockers.take(3).foreach(b => lines += "  - " + bounded(b))
         if blockers.size > 3 then lines += "  More reported blockers in the retained report."
-        lines += "IMPLEMENT report: " + quoted(report.obj("report").field("path"))
+        evidencePath(report, "report").foreach(path => lines += "IMPLEMENT report: " + quoted(Str(path)))
       p.field("next_action").asString.foreach(next => lines += "Next: " + next)
     if blocker.isEmpty then
       for r <- rejections.headOption do
-        lines += s"First rejection ${r.text("code")} | ${r.text("message")} | report ${r.obj("report").text("path")} | full history in status --json"
+        val report = evidencePath(r, "report").fold("")(path => s" | report $path")
+        lines += s"First rejection ${r.text("code")} | ${r.text("message")}$report | full history in status --json"
     lines.result()
 
   private def checkpointNotes(p: Obj, blocker: Option[Obj], rejection: Option[Obj]): List[String] =
@@ -116,7 +120,8 @@ object CliOutput:
       lines += s"Last rejected ${r.text("role").toUpperCase(java.util.Locale.ROOT)} ${r.text("purpose")} (${StatusReport.tenth(r.number("seconds").doubleValue)}s) " +
         s"${r.text("code")} | ${quoted(r.field("message"))} | ${r.text("eligibility")}"
       lines += s"  Checkpoint ${display(r.field("checkpoint"))} | new changes retained=${display(r.field("retained_change"))}"
-      for key <- List("report", "observation", "export") do lines += s"  $key: " + quoted(r.obj(key).field("path"))
+      for key <- List("report", "observation", "export"); path <- evidencePath(r, key) do
+        lines += s"  $key: " + quoted(Str(path))
       if r.text("role") == "accept" && r.field("reported_objections").asArray.exists(_.nonEmpty) then
         lines += "  ACCEPT reported " + quoted(r.field("reported_objections")).take(800)
     for evidence <- p.field("pending_evidence").asObject; (name, ref) <- evidence.fields; obj <- ref.asObject do
