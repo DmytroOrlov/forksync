@@ -345,12 +345,12 @@ final class StatusTechnicalTest extends AnyWordSpec:
     }
 
     "observe the kernel process generation and reject impossible groups on macOS" in {
-      if System.getProperty("os.name") == "Mac OS X" then
-        val observations = new Observations[IO]
-        val process = observations.process(processId(ProcessHandle.current().pid().toInt)).get
-        assert(process.start.matches("[0-9]+[.][0-9]{6}"))
-        assert(!observations.groupAbsent(processId(process.group)))
-        assert(observations.groupAbsent(processId(999999)))
+      assume(System.getProperty("os.name") == "Mac OS X")
+      val observations = new Observations[IO]
+      val process = observations.process(processId(ProcessHandle.current().pid().toInt)).get
+      assert(process.start.matches("[0-9]+[.][0-9]{6}"))
+      assert(!observations.groupAbsent(processId(process.group)))
+      assert(observations.groupAbsent(processId(999999)))
     }
 
     "scale disk thresholds per volume and report the more severe state" in {
