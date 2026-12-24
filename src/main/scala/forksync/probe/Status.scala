@@ -1,6 +1,6 @@
 package forksync.probe
 
-import izumi.functional.bio.{BlockingIO2, Error2}
+import izumi.functional.bio.{BlockingIO2, Error2, F}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, LinkOption, Path}
 import java.util.concurrent.TimeUnit
@@ -8,31 +8,34 @@ import org.sqlite.SQLiteConfig
 import scala.util.Using
 
 final class GitRepository[F[+_, +_]: Error2: BlockingIO2] extends Repository[F]:
-  private def git[A](op: => A): F[Failure.Git, A] =
-    BlockingIO2[F].syncInterruptibleBlocking(op).leftMap(Failure.Git.apply)
+  private def git(args: String*): F[GitError, String] =
+    BlockingIO2[F].syncInterruptibleBlocking(read(args*))
+      .leftMap(GitError.Io.apply)
+      .flatMap(result => F.fromEither(result))
 
-  private def read(args: String*): String =
+  private def read(args: String*): Either[GitError, String] =
     val command = Seq("git", "--no-optional-locks", "--no-replace-objects", "rev-parse") ++ args
     val proc = new ProcessBuilder(command*).redirectError(ProcessBuilder.Redirect.INHERIT).start()
     try
       proc.getOutputStream.close()
       // Only a single object ID or a single directory name can be returned here.
-      if !proc.waitFor(10, TimeUnit.SECONDS) then throw new IllegalStateException("Git timed out")
-      if proc.exitValue() != 0 then throw new IllegalStateException("Cannot inspect Git checkout")
-      new String(proc.getInputStream.readAllBytes(), UTF_8).stripSuffix("\n")
+      if !proc.waitFor(10, TimeUnit.SECONDS) then Left(GitError.TimedOut)
+      else if proc.exitValue() != 0 then Left(GitError.CommandFailed(proc.exitValue()))
+      else Right(new String(proc.getInputStream.readAllBytes(), UTF_8).stripSuffix("\n"))
     finally
       if proc.isAlive then proc.destroyForcibly()
       proc.getInputStream.close()
 
-  def head: F[Failure.Git, String] = git {
-    val id = read("--verify", "HEAD^{commit}")
-    require(id.matches("[0-9a-f]{40}|[0-9a-f]{64}"), "Invalid commit ID")
-    id
-  }
+  def head: F[GitError, String] =
+    git("--verify", "HEAD^{commit}").flatMap { id =>
+      if id.matches("[0-9a-f]{40}|[0-9a-f]{64}") then F.pure(id)
+      else F.fail(GitError.InvalidHead)
+    }
 
-  def commonDir: F[Failure.Git, Path] = git {
-    Path.of(read("--path-format=absolute", "--git-common-dir"))
-  }
+  def commonDir: F[GitError, Path] =
+    git("--path-format=absolute", "--git-common-dir").flatMap { path =>
+      F.fromAttempt(Path.of(path)).leftMap(GitError.Io.apply)
+    }
 
 final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
   // Never initialize, migrate or reconcile a journal.
@@ -41,18 +44,23 @@ final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
       |FROM batches b LEFT JOIN effects e ON e.batch_id=b.batch_id AND e.status='pending'
       |ORDER BY b.rowid DESC LIMIT 1""".stripMargin
 
-  def latest(commonDir: Path): F[Failure.Snapshot, Option[Batch]] =
-    BlockingIO2[F].syncBlocking(read(commonDir)).leftMap(Failure.Snapshot.apply)
+  def latest(commonDir: Path): F[SnapshotError, Option[Batch]] =
+    BlockingIO2[F].syncBlocking(read(commonDir))
+      .leftMap(SnapshotError.ReadFailed.apply)
+      .flatMap(result => F.fromEither(result))
 
-  private def read(commonDir: Path): Option[Batch] =
+  private def read(commonDir: Path): Either[SnapshotError, Option[Batch]] =
     val dir = commonDir.resolve("forksync-directed")
     val db = dir.resolve("state.db")
-    require(!Files.isSymbolicLink(dir) && !Files.isSymbolicLink(db), "Refusing journal symlink")
-    for suffix <- Seq("-wal", "-shm", "-journal") do
-      require(Files.notExists(dir.resolve("state.db" + suffix), LinkOption.NOFOLLOW_LINKS),
-        "Use an offline snapshot without SQLite sidecars")
-    if Files.notExists(db, LinkOption.NOFOLLOW_LINKS) then return None
-    require(Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS), "Invalid journal file")
+    if Files.isSymbolicLink(dir) || Files.isSymbolicLink(db) then return Left(SnapshotError.Symlink)
+    val sidecars = List("state.db-wal", "state.db-shm", "state.db-journal")
+    sidecars.find(name => !Files.notExists(dir.resolve(name), LinkOption.NOFOLLOW_LINKS)) match
+      case Some(name) => Left(SnapshotError.Sidecar(name))
+      case None if Files.notExists(db, LinkOption.NOFOLLOW_LINKS) => Right(None)
+      case None if !Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS) => Left(SnapshotError.InvalidFile)
+      case None => Right(query(db))
+
+  private def query(db: Path): Option[Batch] =
     val cfg = new SQLiteConfig()
     cfg.setReadOnly(true)
     val url = "jdbc:sqlite:" + db.toUri.toASCIIString + "?mode=ro&immutable=1"

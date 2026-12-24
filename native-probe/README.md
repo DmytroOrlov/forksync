@@ -11,6 +11,11 @@ This is a one-shot ZIO application. The command and adapters follow the
 The distage module is generic in `F`. `Main` selects `zio.IO`, encodes the
 results with zio-json and exits. It starts no services.
 
+The [status command](../src/main/scala/forksync/probe/ForkSync.scala) returns
+`F[GitError | SnapshotError, Status]`. A missing journal succeeds with
+`batch = None`. A WAL file produces `SnapshotError.Sidecar("state.db-wal")`.
+Only `self-check` adds `CheckError` to the union.
+
 The check reads Git HEAD and writes a pending prompt to a temporary SQLite
 database. It closes the writer before reopening the snapshot through the
 status reader. It then uses `/usr/bin/script` to run a fixed shell in a PTY,

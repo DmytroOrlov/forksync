@@ -32,15 +32,23 @@ final class StatusTest extends SpecZIO with AssertZIO {
         yield ()
     }
 
-    "preserve a snapshot failure in the error channel" in {
+    "preserve both error types and stop at the first failure" in {
       (repo: Repository[IO], check: LocalCheck[IO]) =>
-        val failure = Failure.Snapshot(new IllegalArgumentException("offline snapshot required"))
-        val broken = new Journal[IO] {
-          def latest(commonDir: Path) = ZIO.fail(failure)
+        val timeout = new Repository[IO] {
+          def head = ZIO.fail(GitError.TimedOut)
+          def commonDir = ZIO.dieMessage("must stop after the Git timeout")
         }
+        val busy = new Journal[IO] {
+          def latest(commonDir: Path) = ZIO.fail(SnapshotError.Sidecar("state.db-wal"))
+        }
+        def status(r: Repository[IO]): IO[GitError | SnapshotError, Status] =
+          new ForkSync[IO](r, busy, check).status
+
         for
-          result <- new ForkSync[IO](repo, broken, check).status.either
-          _      <- assertIO(result == Left(failure))
+          gitResult      <- status(timeout).either
+          snapshotResult <- status(repo).either
+          _              <- assertIO(gitResult == Left(GitError.TimedOut))
+          _              <- assertIO(snapshotResult == Left(SnapshotError.Sidecar("state.db-wal")))
         yield ()
     }
   }
@@ -62,7 +70,7 @@ final class StatusTest extends SpecZIO with AssertZIO {
         }
         result <- new LocalCheck[IO](empty).run.either
         root   <- fixture.get
-        _      <- assertIO(result.left.exists(_.isInstanceOf[Failure.Check]))
+        _      <- assertIO(result == Left(CheckError.SnapshotMismatch))
         _      <- assertIO(root.exists(p => Files.notExists(p)))
       yield ()
     }

@@ -22,23 +22,36 @@ object Main extends ZIOAppDefault:
     val runtime = if imageCode == "runtime" then "native" else "jvm"
     Report(runtime, result.head, "ok", "ok", "SIGINT", result.childExit).toJson
 
-  private def execute(command: ForkSync[IO] => IO[Failure, String]): Task[String] =
-    Injector[Task]().produceRun(ForkSync.module[IO]) { (app: ForkSync[IO]) =>
-      command(app)
-    }
+  private type CommandError = GitError | SnapshotError | CheckError
+  private final case class CliError(message: String, code: Int = 2)
 
-  private def dispatch(args: List[String]): Task[String] = args match
+  private def describe(error: CommandError): String = error match
+    case GitError.TimedOut            => "Git timed out"
+    case GitError.InvalidHead         => "Git returned an invalid commit ID"
+    case GitError.CommandFailed(code) => s"Git could not inspect the checkout (exit $code)"
+    case GitError.Io(cause)           => s"Git: ${cause.getMessage}"
+    case SnapshotError.Symlink        => "Refusing journal symlink"
+    case SnapshotError.InvalidFile    => "Invalid journal file"
+    case SnapshotError.Sidecar(name)  => s"Use an offline snapshot without SQLite sidecars ($name)"
+    case SnapshotError.ReadFailed(e)  => s"SQLite snapshot: ${e.getMessage}"
+    case CheckError.SnapshotMismatch  => "SQLite snapshot did not preserve the pending prompt"
+    case CheckError.Failed(cause)     => s"Self-check: ${cause.getMessage}"
+
+  private def execute(command: ForkSync[IO] => IO[CommandError, String]): IO[CliError, String] =
+    // distage provisions in Task. Keep command errors separate from wiring failures.
+    Injector[Task]().produceRun(ForkSync.module[IO]) { (app: ForkSync[IO]) =>
+      command(app).mapError(e => CliError(describe(e))).either
+    }.mapError(e => CliError(s"distage: ${e.getMessage}")).absolve
+
+  private def dispatch(args: List[String]): IO[CliError, String] = args match
     case List("directed", "status", "--json") => execute(_.status.map(_.toJson))
     case List("self-check", "--json")         => execute(_.selfCheck.map(report))
     case List("--runtime")                    => ZIO.succeed(imageCode)
     case List("--help")                       => ZIO.succeed(usage)
-    case _                                    => ZIO.fail(UsageError)
-
-  private object UsageError extends Exception(usage)
+    case _                                    => ZIO.fail(CliError(usage, 64))
 
   def run = getArgs.flatMap(args => dispatch(args.toList)).foldZIO(
-    error => ZIO.succeed(System.err.println(error.getMessage)) *>
-      exit(ExitCode(if error == UsageError then 64 else 2)),
+    error => ZIO.succeed(System.err.println(error.message)) *> exit(ExitCode(error.code)),
     line => ZIO.succeed {
       System.out.write((line + "\n").getBytes(UTF_8))
       System.out.flush()

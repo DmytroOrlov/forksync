@@ -4,34 +4,40 @@ import distage.{ModuleDef, TagKK}
 import izumi.functional.bio.Monad2
 import java.nio.file.Path
 
-sealed abstract class Failure(operation: String, cause: Throwable)
-  extends Exception(s"$operation: ${cause.getMessage}", cause)
+enum GitError:
+  case TimedOut, InvalidHead
+  case CommandFailed(exitCode: Int)
+  case Io(cause: Throwable)
 
-object Failure:
-  final case class Git(error: Throwable) extends Failure("Git", error)
-  final case class Snapshot(error: Throwable) extends Failure("SQLite snapshot", error)
-  final case class Check(error: Throwable) extends Failure("Self-check", error)
+enum SnapshotError:
+  case Symlink, InvalidFile
+  case Sidecar(name: String)
+  case ReadFailed(cause: Throwable)
+
+enum CheckError:
+  case SnapshotMismatch
+  case Failed(cause: Throwable)
 
 final case class PendingEffect(effectId: String, kind: String)
 final case class Batch(batchId: String, status: String, nextOperation: String, pendingEffect: Option[PendingEffect])
 final case class Status(head: String, batch: Option[Batch])
 
 trait Repository[F[_, _]]:
-  def head: F[Failure.Git, String]
-  def commonDir: F[Failure.Git, Path]
+  def head: F[GitError, String]
+  def commonDir: F[GitError, Path]
 
 trait Journal[F[_, _]]:
-  def latest(commonDir: Path): F[Failure.Snapshot, Option[Batch]]
+  def latest(commonDir: Path): F[SnapshotError, Option[Batch]]
 
 final class ForkSync[F[+_, +_]: Monad2](repo: Repository[F], journal: Journal[F], check: LocalCheck[F]):
-  def status: F[Failure, Status] =
+  def status: F[GitError | SnapshotError, Status] =
     for
       id    <- repo.head
       dir   <- repo.commonDir
       batch <- journal.latest(dir)
     yield Status(id, batch)
 
-  def selfCheck: F[Failure, CheckResult] =
+  def selfCheck: F[GitError | SnapshotError | CheckError, CheckResult] =
     for
       id   <- repo.head
       code <- check.run

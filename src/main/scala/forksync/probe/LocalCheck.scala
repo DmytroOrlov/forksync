@@ -9,8 +9,8 @@ import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
 final class LocalCheck[F[+_, +_]: IO2: BlockingIO2](journal: Journal[F]):
-  private def blocking[A](op: => A): F[Failure.Check, A] =
-    BlockingIO2[F].syncBlocking(op).leftMap(Failure.Check.apply)
+  private def blocking[A](op: => A): F[CheckError, A] =
+    BlockingIO2[F].syncBlocking(op).leftMap(CheckError.Failed.apply)
 
   private def cleanup(root: Path): F[Nothing, Unit] =
     BlockingIO2[F].syncBlocking {
@@ -19,14 +19,14 @@ final class LocalCheck[F[+_, +_]: IO2: BlockingIO2](journal: Journal[F]):
       }
     }.orTerminate
 
-  def run: F[Failure, Int] =
-    F.bracket[Failure, Path, Int](blocking(Files.createTempDirectory("forksync-probe-")))(cleanup) { root =>
+  def run: F[SnapshotError | CheckError, Int] =
+    val temporaryDir = blocking(Files.createTempDirectory("forksync-probe-"))
+    F.bracket[SnapshotError | CheckError, Path, Int](temporaryDir)(cleanup) { root =>
       for
         _      <- blocking(writeFixture(root))
         actual <- journal.latest(root)
-        _      <- F.ifThenFail(!actual.contains(expected))(
-                    Failure.Check(new IllegalStateException("SQLite snapshot did not preserve the pending prompt")))
-        code   <- BlockingIO2[F].syncInterruptibleBlocking(interruptTerminal(root)).leftMap(Failure.Check.apply)
+        _      <- F.ifThenFail(!actual.contains(expected))(CheckError.SnapshotMismatch)
+        code   <- BlockingIO2[F].syncInterruptibleBlocking(interruptTerminal(root)).leftMap(CheckError.Failed.apply)
       yield code
     }
 
