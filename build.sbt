@@ -5,11 +5,12 @@ lazy val probe = project.in(file("."))
     organization := "io.github.dmytroorlov",
     version := "0.1.0-SNAPSHOT",
     scalaVersion := "3.9.0",
-    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Yretain-trees"),
+    scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
     Compile / mainClass := Some("forksync.probe.Main"),
     libraryDependencies ++= Seq(
       "io.7mind.izumi" %% "distage-core" % "1.2.25",
-      "org.typelevel" %% "cats-effect" % "3.7.1",
+      "dev.zio" %% "zio" % "2.1.27",
+      "dev.zio" %% "zio-json" % "1.1.3",
       "org.xerial" % "sqlite-jdbc" % "3.55.0.0",
       "io.7mind.izumi" %% "distage-testkit-scalatest" % "1.2.25" % Test,
       "org.scalatest" %% "scalatest" % "3.2.20" % Test

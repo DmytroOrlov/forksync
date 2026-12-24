@@ -5,8 +5,11 @@ Run `./check-macos.sh` from the repository root with sbt and GraalVM's
 `self-check --json`. To repeat the check without rebuilding, run
 `./target/native/forksync-probe self-check --json`.
 
-This is a one-shot Cats Effect application. distage wires the command, Git
-reader and SQLite reader for one invocation. It starts no services.
+This is a one-shot ZIO application. The command and adapters follow the
+[bifunctor-tagless example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless).
+`ForkSync[F[+_, +_]]` uses Izumi BIO to keep errors and results separate.
+The distage module is generic in `F`. `Main` selects `zio.IO`, encodes the
+results with zio-json and exits. It starts no services.
 
 The check reads Git HEAD and writes a pending prompt to a temporary SQLite
 database. It closes the writer before reopening the snapshot through the

@@ -1,16 +1,16 @@
 package forksync.probe
 
+import izumi.functional.bio.{BlockingIO2, Error2}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, LinkOption, Path}
 import java.util.concurrent.TimeUnit
 import org.sqlite.SQLiteConfig
 import scala.util.Using
 
-trait Repository:
-  def head: String
-  def commonDir: Path
+final class GitRepository[F[+_, +_]: Error2: BlockingIO2] extends Repository[F]:
+  private def git[A](op: => A): F[Failure.Git, A] =
+    BlockingIO2[F].syncInterruptibleBlocking(op).leftMap(Failure.Git.apply)
 
-final class GitRepository extends Repository:
   private def read(args: String*): String =
     val command = Seq("git", "--no-optional-locks", "--no-replace-objects", "rev-parse") ++ args
     val proc = new ProcessBuilder(command*).redirectError(ProcessBuilder.Redirect.INHERIT).start()
@@ -24,29 +24,34 @@ final class GitRepository extends Repository:
       if proc.isAlive then proc.destroyForcibly()
       proc.getInputStream.close()
 
-  def head: String = read("--verify", "HEAD^{commit}")
-  def commonDir: Path = Path.of(read("--path-format=absolute", "--git-common-dir"))
+  def head: F[Failure.Git, String] = git {
+    val id = read("--verify", "HEAD^{commit}")
+    require(id.matches("[0-9a-f]{40}|[0-9a-f]{64}"), "Invalid commit ID")
+    id
+  }
 
-trait Journal:
-  def latestJson(commonDir: Path): String
+  def commonDir: F[Failure.Git, Path] = git {
+    Path.of(read("--path-format=absolute", "--git-common-dir"))
+  }
 
-final class SnapshotJournal extends Journal:
-  // Read only a projection. Never initialize, migrate or reconcile a journal.
+final class SnapshotJournal[F[+_, +_]: Error2: BlockingIO2] extends Journal[F]:
+  // Never initialize, migrate or reconcile a journal.
   private val sql =
-    """SELECT json_object(
-      |  'batch_id', batch_id, 'status', status, 'next_operation', next_operation,
-      |  'pending_effect', json((SELECT json_object('effect_id',effect_id,'kind',kind)
-      |                          FROM effects WHERE status='pending')))
-      |FROM batches ORDER BY rowid DESC LIMIT 1""".stripMargin
+    """SELECT b.batch_id, b.status, b.next_operation, e.effect_id, e.kind
+      |FROM batches b LEFT JOIN effects e ON e.batch_id=b.batch_id AND e.status='pending'
+      |ORDER BY b.rowid DESC LIMIT 1""".stripMargin
 
-  def latestJson(commonDir: Path): String =
+  def latest(commonDir: Path): F[Failure.Snapshot, Option[Batch]] =
+    BlockingIO2[F].syncBlocking(read(commonDir)).leftMap(Failure.Snapshot.apply)
+
+  private def read(commonDir: Path): Option[Batch] =
     val dir = commonDir.resolve("forksync-directed")
     val db = dir.resolve("state.db")
     require(!Files.isSymbolicLink(dir) && !Files.isSymbolicLink(db), "Refusing journal symlink")
     for suffix <- Seq("-wal", "-shm", "-journal") do
       require(Files.notExists(dir.resolve("state.db" + suffix), LinkOption.NOFOLLOW_LINKS),
         "Use an offline snapshot without SQLite sidecars")
-    if Files.notExists(db, LinkOption.NOFOLLOW_LINKS) then return "null"
+    if Files.notExists(db, LinkOption.NOFOLLOW_LINKS) then return None
     require(Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS), "Invalid journal file")
     val cfg = new SQLiteConfig()
     cfg.setReadOnly(true)
@@ -56,5 +61,8 @@ final class SnapshotJournal extends Journal:
       val statement = use(conn.createStatement())
       statement.execute("PRAGMA query_only=ON")
       val rows = use(statement.executeQuery(sql))
-      if rows.next() then rows.getString(1) else "null"
+      if !rows.next() then None
+      else
+        val pending = Option(rows.getString(4)).map(id => PendingEffect(id, rows.getString(5)))
+        Some(Batch(rows.getString(1), rows.getString(2), rows.getString(3), pending))
     }.get

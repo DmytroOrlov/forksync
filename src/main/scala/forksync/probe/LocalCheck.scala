@@ -1,5 +1,6 @@
 package forksync.probe
 
+import izumi.functional.bio.{BlockingIO2, F, IO2}
 import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import org.sqlite.SQLiteConfig
@@ -7,30 +8,41 @@ import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
-object LocalCheck:
-  def run(journal: Journal): Int =
-    val root = Files.createTempDirectory("forksync-probe-")
-    try
-      checkSnapshot(root, journal)
-      interruptTerminal(root)
-    finally
+final class LocalCheck[F[+_, +_]: IO2: BlockingIO2](journal: Journal[F]):
+  private def blocking[A](op: => A): F[Failure.Check, A] =
+    BlockingIO2[F].syncBlocking(op).leftMap(Failure.Check.apply)
+
+  private def cleanup(root: Path): F[Nothing, Unit] =
+    BlockingIO2[F].syncBlocking {
       Using.resource(Files.walk(root)) { paths =>
         paths.iterator().asScala.toList.reverse.foreach(path => Files.deleteIfExists(path))
       }
+    }.orTerminate
+
+  def run: F[Failure, Int] =
+    F.bracket[Failure, Path, Int](blocking(Files.createTempDirectory("forksync-probe-")))(cleanup) { root =>
+      for
+        _      <- blocking(writeFixture(root))
+        actual <- journal.latest(root)
+        _      <- F.ifThenFail(!actual.contains(expected))(
+                    Failure.Check(new IllegalStateException("SQLite snapshot did not preserve the pending prompt")))
+        code   <- BlockingIO2[F].syncInterruptibleBlocking(interruptTerminal(root)).leftMap(Failure.Check.apply)
+      yield code
+    }
+
+  private val expected = Batch("fixture", "hold", "implement", Some(PendingEffect("e1", "prompt")))
 
   // Close the fixture writer before reopening through the same reader as status.
-  private def checkSnapshot(root: Path, journal: Journal): Unit =
+  private def writeFixture(root: Path): Unit =
     val db = Files.createDirectory(root.resolve("forksync-directed")).resolve("state.db")
     Using.Manager { use =>
       val conn = use(new SQLiteConfig().createConnection("jdbc:sqlite:" + db.toUri.toASCIIString))
       val sql = use(conn.createStatement())
       sql.executeUpdate("""CREATE TABLE batches AS SELECT 'fixture' AS batch_id,
         'hold' AS status, 'implement' AS next_operation""")
-      sql.executeUpdate("""CREATE TABLE effects AS SELECT 'e1' AS effect_id,
+      sql.executeUpdate("""CREATE TABLE effects AS SELECT 'e1' AS effect_id, 'fixture' AS batch_id,
         'prompt' AS kind, 'pending' AS status""")
     }.get
-    val expected = """{"batch_id":"fixture","status":"hold","next_operation":"implement","pending_effect":{"effect_id":"e1","kind":"prompt"}}"""
-    require(journal.latestJson(root) == expected, "SQLite snapshot did not preserve the pending prompt")
 
   // The terminal driver converts ETX into SIGINT for the foreground shell.
   // Never send a host signal to a PID learned from terminal output.
