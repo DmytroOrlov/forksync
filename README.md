@@ -24,8 +24,7 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 sbt test
 ```
 
-On Apple Silicon, run `./native-probe/check-macos.sh` for the
-[JVM and native comparison](native-probe/README.md). It includes `sbt test`.
+Run `./check-macos.sh` from the root to [build and run the native probe](native-probe/README.md).
 
 ## Install ForkSync
 
