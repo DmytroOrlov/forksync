@@ -6,7 +6,7 @@ separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
 - [Python CLI](#python-cli) runs, resumes and validates updates.
-- [Scala CLI](#scala-cli) prepares and recovers a local Git draft and reads status.
+- [Scala CLI](#scala-cli) prepares a local draft and can run one recoverable IMPLEMENT turn.
 
 ## Python CLI
 
@@ -225,12 +225,52 @@ reconciles that preparation. Repeating it after activation verifies the same
 draft. There is no implementation, validation, acceptance or publication.
 F0 remains unmeasured.
 
-Scala uses the same exclusive controller lock and directed SQLite tables as
-Python. The database application ID and frozen writer identify a Scala draft.
-The batch occupies the open batch slot, with no runtime profile or dispatch
-authority. Scala refuses prior directed state on a new run and never resumes
-Python batches. Keep Scala drafts in their own clone and inspect them with
-Scala. Use a separate prepared clone for a full Python update.
+### Approve one Scala IMPLEMENT turn
+
+On macOS, start in a fresh clone as above. Keep the checkout exclusive,
+including during recovery. Have an independent native OpenCode executable,
+a configured native profile, an existing database, and `python3` on PATH.
+The active draft must ignore `node_modules/.forksync-inputs/`. Leave this
+location free for the protected inputs.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+forksync-scala run --target "$TARGET" --implement
+forksync-scala status
+forksync-scala status --json
+forksync-scala resume --run-id "$RUN_ID"
+```
+
+Choose the executable and `provider/model#variant` when prompted, or set
+`FORKSYNC_OPENCODE` and `FORKSYNC_MODEL` before running. Review the profile,
+F0 inputs, limits and possible cost. Approving once authorizes the draft and
+one potentially billable IMPLEMENT request with tool exchanges. OpenCode
+manages credentials. Other projects can keep using their own services.
+[Runtime settings](specs/001-directed-maintenance/contracts/config.md#scala-one-turn-settings)
+include the isolated loopback option.
+
+IMPLEMENT can read source and supplied Git changes and edit candidate files.
+The private session has no shell. Full validation and independent acceptance
+remain outstanding. F0 measurement is explicitly deferred with unknown exit.
+The final full run must exit zero. Scala stops here without delivering history
+or advancing either original branch.
+
+After exit 1 inspect `git show HEAD` and the checkpoint list in JSON. A
+file-changing turn adds checkpoint 1 above the draft. No edit leaves checkpoint
+0 in place. Exit 3 can still include a saved edit. Check the blocker,
+uncheckpointed paths, writer release and possible cost. Keep the diagnostic directory
+private. Ctrl+C requests a stop. A delayed Git child
+retains the lock until it exits. Wait for it before using the displayed resume
+command. An unsent reservation may proceed within the original allowance.
+Once dispatch is possible, recovery can only observe that same request. An
+empty transcript can leave a permanent hold.
+
+Git checks and journal commits are separate. Outside changes between the last
+observation and a write can race the controller, especially when recovering an
+existing work branch. Preserve unexpected edits and investigate any hold.
+Scala and Python share the controller lock and recognize journal ownership.
+Python refuses Scala state with instructions to use `forksync-scala status`.
+Scala never upgrades draft-only authority or resumes Python batches.
 
 ### Inspect an existing Python update
 
@@ -269,6 +309,18 @@ distage. [DraftController](src/main/scala/forksync/DraftController.scala)
 shares one path for new and interrupted preparations. It commits intent
 before Git, pins merge evidence and the provisional ID before retaining refs,
 and verifies the switch before recording completion.
+[ImplementRun](src/main/scala/forksync/ImplementRun.scala) reconciles the one
+approved prompt and checkpoint. To repeat the
+[opt-in recovery test](tests/directed/test_scala_implement.py) from the source
+root with the project Python environment active, run
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+FORKSYNC_NATIVE_TEST="$(command -v opencode)" FORKSYNC_SCALA_TEST="$PWD/target/native/forksync-scala" \
+  PYTHONPATH=src:. python -m unittest tests.directed.test_scala_implement
+```
+
+
 [ForkSync](src/main/scala/forksync/ForkSync.scala) coordinates
 the read using the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless)
 style. The status result is `F[GitError | SnapshotError, Status]`.

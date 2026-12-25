@@ -80,21 +80,39 @@ private[forksync] final class WriteLock private (
       regular(pointer)
       Path.of(Files.readString(pointer))
     }
-    for path <- (default :: journals).distinct if exists(path) do
+    for path <- (default :: journals).distinct do
       val db = path.toAbsolutePath.normalize()
-      regular(db)
-      // Never initialize, recover or checkpoint a legacy journal.
-      if List("-wal", "-journal").exists(s => exists(Path.of(db.toString + s))) then foreign()
-      val config = new SQLiteConfig()
-      config.setReadOnly(true)
-      Using.Manager { use =>
-        val c = use(config.createConnection("jdbc:sqlite:" + db.toUri.toASCIIString + "?mode=ro"))
-        use(c.createStatement()).execute("PRAGMA trusted_schema=OFF")
-        val stmt = use(c.prepareStatement("""SELECT 1 FROM pending_effect JOIN project USING(project_id)
-          WHERE project.checkout_path=? AND pending_effect.status IN ('intended','started','ambiguous') LIMIT 1"""))
-        stmt.setString(1, repo.root.toString)
-        if use(stmt.executeQuery()).next() then foreign()
-      }.get
+      val sidecars = List("-journal", "-wal", "-shm").map(s => db.resolveSibling(db.getFileName.toString + s)).filter(exists)
+      sidecars.foreach(regular)
+      if !exists(db) then
+        if sidecars.nonEmpty || journals.contains(path) then foreign()
+      else
+        regular(db)
+        try Journal.privateView(db) { copy =>
+          val config = new SQLiteConfig()
+          config.setReadOnly(true)
+          Using.Manager { use =>
+            val c = use(config.createConnection("jdbc:sqlite:" + copy.toUri.toASCIIString + "?mode=ro"))
+            val sql = use(c.createStatement())
+            sql.execute("PRAGMA trusted_schema=OFF")
+            sql.execute("BEGIN")
+            val stmt = use(c.prepareStatement("""SELECT 1 FROM pending_effect JOIN project USING(project_id)
+              WHERE project.checkout_path=? AND pending_effect.status IN ('intended','started','ambiguous') LIMIT 1"""))
+            stmt.setString(1, repo.root.toString)
+            if use(stmt.executeQuery()).next() then foreign()
+            // A damaged WAL can be silently ignored by SQLite. Require a
+            // rebuilt index covering the committed frames of a nonempty log.
+            val wal = copy.resolveSibling(copy.getFileName.toString + "-wal")
+            if exists(wal) && Files.size(wal) > 0 then
+              val shm = copy.resolveSibling(copy.getFileName.toString + "-shm")
+              val header = Using.resource(Files.newInputStream(shm))(_.readNBytes(48))
+              val index = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.nativeOrder())
+              if header.length < 48 || index.getInt(16) <= 0 then foreign()
+              val pageSize = index.getShort(14).toInt & 65535
+              val size = 32L + index.getInt(16).toLong * (24 + (if pageSize == 1 then 65536 else pageSize))
+              if size != Files.size(wal) then foreign()
+          }.get
+        } catch case _: SQLException | _: IOException => foreign()
 
   def fresh(): Unit =
     checkPriorWork()

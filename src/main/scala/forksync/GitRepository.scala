@@ -86,6 +86,11 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
       _ <- F.ifThenFail(bare.output != "false")(Diagnostic("GIT_UNSUPPORTED_REPOSITORY", "bare repositories are not supported"))
       format <- checked(repo, "rev-parse", "--show-object-format").map(_.output)
       _ <- F.ifThenFail(!Set("sha1", "sha256")(format))(Diagnostic("GIT_UNSUPPORTED_OBJECT_FORMAT", s"unsupported Git object format: $format"))
+      _ <- validateLocal(repo)
+    yield ()
+
+  private[forksync] def validateLocal(repo: Checkout): F[Diagnostic | IOException, Unit] =
+    for
       config <- optional(repo, "config", "--local", "--name-only", "--get-regexp", unsupported)
       names = config.toList.flatMap(_.linesIterator).map(_.trim).filter(_.nonEmpty).sorted
       _ <- F.ifThenFail(names.nonEmpty)(Diagnostic("GIT_UNSUPPORTED_CONFIG",
@@ -122,13 +127,15 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
       }
     yield snapshot
 
-  private[forksync] def cleanAt(repo: Checkout, head: String): F[Diagnostic | IOException, Boolean] =
+  private[forksync] def noOperation(repo: Checkout): Boolean =
     val markers = List("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "sequencer", "index.lock")
+    markers.forall(name => Files.notExists(repo.gitDir.resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+
+  private[forksync] def cleanAt(repo: Checkout, head: String): F[Diagnostic | IOException, Boolean] =
     for
-      status <- checked(repo, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=no", "--no-renames")
-      clean <- blocking.shiftBlocking(F.sync(status.bytes.isEmpty && markers.forall(name =>
-        Files.notExists(repo.gitDir.resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS))))
-      matches <- if clean then optional(repo, "diff-index", "--cached", "--quiet", head, "--").map(_.isDefined) else F.pure(false)
+      status <- checked(repo, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=no", "--no-renames", "--ignore-submodules=none")
+      clean <- blocking.shiftBlocking(F.sync(status.bytes.isEmpty && noOperation(repo)))
+      matches <- if clean then optional(repo, "diff-index", "--ignore-submodules=none", "--cached", "--quiet", head, "--").map(_.isDefined) else F.pure(false)
     yield matches
 
   def matchesRefs(repo: Checkout, expected: Obj, released: Boolean): F[Diagnostic | IOException, Boolean] =
@@ -158,9 +165,12 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
     }
 
   private def git(repo: Checkout, args: String*): F[Diagnostic | IOException, GitResult] =
+    run(repo, args)
+
+  private[forksync] def run(repo: Checkout, args: Seq[String], input: String = ""): F[Diagnostic | IOException, GitResult] =
     val limit = 64 * 1024 * 1024
     for
-      result <- ProcessOutput.run[F](command(repo.root, args), 120.seconds, limit + 1, 65536).catchAll {
+      result <- ProcessOutput.run[F](command(repo.root, args), 120.seconds, limit + 1, 65536, input).catchAll {
         case ProcessOutput.TimedOut => F.fail(Diagnostic("GIT_COMMAND_TIMEOUT", s"Git command or output capture timed out: ${args.mkString(" ")}",
           Some("observe the repository state before retrying")))
         case e: IOException => F.fail(e)
@@ -172,7 +182,7 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
     val options = List("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.autocrlf=false", "core.safecrlf=false",
       "credential.helper=", "diff.external=", "gc.auto=0", "maintenance.auto=false",
       "commit.gpgSign=false", "submodule.recurse=false", "core.useReplaceRefs=false").flatMap(v => List("-c", v))
-    val command = List("git", "--literal-pathspecs", "--no-optional-locks", "--no-replace-objects") ++ options ++ args
+    val command = List("git", "--no-optional-locks", "--no-replace-objects") ++ Option.unless(args.headOption.contains("check-ignore"))("--literal-pathspecs") ++ options ++ args
     val builder = new ProcessBuilder(command*).directory(root.toFile)
     val env = builder.environment()
     env.clear()

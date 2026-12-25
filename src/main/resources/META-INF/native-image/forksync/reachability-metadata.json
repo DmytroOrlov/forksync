@@ -1,6 +1,9 @@
 {
+  "resources": [{ "glob": "implement-v8.md" }],
   "foreign": {
     "downcalls": [
+      { "returnType": "int", "parameterTypes": ["void*", "void*"] },
+      { "returnType": "int", "parameterTypes": ["int", "int", "void*", "int"] },
       { "returnType": "int", "parameterTypes": ["int", "int", "long long", "void*", "int"] },
       { "returnType": "int", "parameterTypes": ["int", "void*", "int"] },
       { "returnType": "int", "parameterTypes": ["int", "int"], "options": { "captureCallState": true } },

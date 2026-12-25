@@ -1,5 +1,17 @@
 # Contract: Invocation Data and Operation Results
 
+## Scala one-turn boundary
+
+The Scala entry point uses the packaged v8 body and the IMPLEMENT footer
+below. The protected locator includes frozen F0 files, the initial history,
+merge stages, missing stages and a Git patch with expanded source context.
+Private native messages and decision proof stay with the journal. A single
+reservation covers all tool exchanges. The positive admission and possible
+dispatch marker commit together before the only permitted prompt POST.
+Recovery after that commit can never send. A valid report and a checkpoint
+are separate outcomes. Incomplete evidence or a reported hold can coexist
+with saved, verified edits. There is no clarification or ACCEPT in this mode.
+
 ## Dispatch text (exact composition)
 
 Ordinary engineering and review use the following composition.

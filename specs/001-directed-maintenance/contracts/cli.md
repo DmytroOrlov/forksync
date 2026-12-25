@@ -12,6 +12,18 @@ Once durable directed state exists, legacy mutating commands refuse the
 repository under the same canonical lock. Read-only legacy commands remain available. Directed
 maintenance uses its own journal and never imports the legacy database.
 
+## Scala entry points
+
+`forksync-scala run --target COMMIT [--upstream COMMIT] [--series OID,...|single] [--destination BRANCH] [--implement]`
+prepares a fresh local draft. The optional flag includes one IMPLEMENT v8 turn
+in the same approval. `resume --run-id ID` accepts only the original Scala
+authority. Both commands accept `--checkout PATH` and `--json`, exit 1 on
+verified partial progress and exit 3 on hold. There is no follow-up turn,
+validation or delivery. Use `forksync-scala status` for Scala journals.
+A successful status read exits 0 even on hold. Check `stage`, `implementation`,
+`possibly_billed`, `writer_released` and `checkpoints` for an approved turn.
+The commands below describe the Python workflow.
+
 ## Commands
 
 All directed commands accept `--checkout <path>`. Omitting it selects the current Git checkout root. Targets are hexadecimal local object IDs or unambiguous prefixes of at least four digits. A branch or tag name cannot redirect a target.

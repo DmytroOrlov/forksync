@@ -11,7 +11,7 @@ import DraftStep.*
 
 private final case class Position(branch: String, head: String, tree: String, config: String)
 private[forksync] final case class DraftObservation(branch: String, head: String, active: Boolean,
-    destination: Option[String], work: Option[String], retained: Map[String, String])
+    destination: Option[String], work: Option[String], retained: Map[String, String], uncheckpointed: Option[List[FileDelta]] = None)
 
 private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], repo: Checkout):
   private type Result[A] = F[Diagnostic, A]
@@ -46,14 +46,17 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     value <- read(git.destination(repo, name))
   yield value
 
-  private def workspace(): Result[Position] = for
+  private def workspace(requireClean: Boolean = true): Result[Position] = for
     _ <- io {
       protect(List("HEAD", "index", "config", "packed-refs", "logs/HEAD", "objects", "refs", "info"))
       if List("commondir", "worktrees", "shallow", "info/grafts", "objects/info/alternates").exists(
           name => DraftIO.exists(repo.gitDir.resolve(name))) then
         DraftIO.reject("GIT_UNSUPPORTED_REPOSITORY", "use an independent full clone without worktrees, alternates or grafts")
     }
-    _ <- git.open(Some(repo.root.toString)).catchAll(e => F.fail(e.problem))
+    _ <- git.validateLocal(repo).catchAll {
+      case d: Diagnostic => F.fail(d)
+      case _: IOException => F.fail(Diagnostic("GIT_UNAVAILABLE", "cannot check local repository configuration"))
+    }
     config <- cmd("config", "--local", "--null", "--list")
     flags <- cmd("ls-files", "-v", "-z")
     _ <- ensure(String(flags.bytes, ISO_8859_1).split("\u0000").forall(s => s.isEmpty || s.startsWith("H ")),
@@ -62,11 +65,11 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     source <- F.fromOption(Diagnostic("DIRECTED_SOURCE_BRANCH_REQUIRED", "check out a prepared local branch"))(
       ref.filter(_.startsWith("refs/heads/")).map(_.stripPrefix("refs/heads/")))
     _ <- branchName(source)
-    tip <- direct(source)
-    head <- cmd("rev-parse", "--verify", "HEAD").map(_.output)
-    _ <- ensure(tip.contains(head), "GIT_HEAD_MISMATCH", "HEAD must identify the direct local branch tip")
-    tree <- cmd("rev-parse", s"$head^{tree}").map(_.output)
-    clean <- read(git.cleanAt(repo, head))
+    ids <- cmd("rev-parse", "HEAD", "HEAD^{tree}").map(_.output.linesIterator.toList)
+    _ <- ensure(ids.size == 2, "GIT_HEAD_MISMATCH", "HEAD must identify the direct local branch tip")
+    head = ids.head
+    tree = ids.last
+    clean <- if requireClean then read(git.cleanAt(repo, head)) else io(git.noOperation(repo))
     _ <- ensure(clean, "GIT_WORKSPACE_DIRTY", "preserve existing work. A clean index and workspace with no Git operation in progress are required")
   yield Position(source, head, tree, digest(config.bytes))
 
@@ -94,6 +97,32 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     _ <- ensure(selected != fork && selected != endpoint, "DIRECTED_PAIR_INVALID", "F0 and E must both strictly descend from U0")
   yield selected
 
+  private val missing = Diagnostic("GIT_RETAINED_OBJECT_MISSING", "a required Git object is unavailable or has the wrong type. Restore the recorded objects before resuming")
+
+  // Read raw payloads by their byte counts. Never split a blob or a
+  // commit message on a delimiter supplied by the repository.
+  private def objects(ids: List[String], kind: String, headers: Boolean = false): Result[List[Array[Byte]]] =
+    if ids.isEmpty then F.pure(Nil)
+    else for
+      result <- read(git.run(repo, List("cat-file", if headers then "--batch-check" else "--batch"), ids.mkString("", "\n", "\n")))
+      bytes <- io {
+        if result.code != 0 then throw DraftIO.Rejected(missing)
+        val in = new java.io.ByteArrayInputStream(result.bytes)
+        val records = ids.map { id =>
+          val line = Iterator.continually(in.read()).takeWhile(b => b >= 0 && b != 10).map(_.toChar).mkString
+          val length = line.stripPrefix(s"$id $kind ").toIntOption.filter(_ >= 0).getOrElse(throw DraftIO.Rejected(missing))
+          if headers then Array.emptyByteArray
+          else
+            if length > in.available() then throw DraftIO.Rejected(missing)
+            val value = in.readNBytes(length)
+            if in.read() != 10 then throw DraftIO.Rejected(missing)
+            value
+        }
+        if in.available() != 0 then throw DraftIO.Rejected(missing)
+        records
+      }
+    yield bytes
+
   private def series(start: String, fork: String, selection: Option[String]): Result[History] = selection match
     case Some("single") => F.pure(History.Single)
     case _ =>
@@ -104,19 +133,15 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
           case None => cmd("rev-list", "--reverse", "--topo-order", start + ".." + fork).map(_.output.linesIterator.toList)
           case Some(list) => F.pure(list.split(",", -1).toList)
         _ <- ensure(ids.nonEmpty && ids.distinct == ids && ids.forall(_.matches(s"[0-9a-f]{${fork.length}}")), invalid, hint)
-        parents <- F.traverse(ids) { id =>
-          for
-            kind <- cmd("cat-file", "-t", id)
-            _ <- ensure(kind.output == "commit", invalid, hint)
-            bytes <- cmd("cat-file", "commit", id)
-            header = String(bytes.bytes, ISO_8859_1).split("\n\n", 2).head.split("\n").toList
-            parent = header.filter(_.startsWith("parent ")).map(_.drop(7))
-            _ <- ensure(parent.size == 1 && header.count(_.startsWith("author ")) == 1 &&
-              header.count(_.startsWith("encoding ")) <= 1 && parent.head.matches(s"[0-9a-f]{${fork.length}}"), invalid, hint)
-            _ <- if selection.isDefined then cmd("cat-file", "-t", parent.head).flatMap(r => ensure(r.output == "commit", invalid, hint))
-                 else F.unit
-          yield parent.head
+        commits <- objects(ids, "commit")
+        parents <- F.traverse(commits) { bytes =>
+          val header = String(bytes, ISO_8859_1).split("\n\n", 2).head.linesIterator.toList
+          val parent = header.filter(_.startsWith("parent ")).map(_.drop(7))
+          ensure(parent.size == 1 && header.count(_.startsWith("author ")) == 1 &&
+            header.count(_.startsWith("encoding ")) <= 1 && parent.head.matches(s"[0-9a-f]{${fork.length}}"), invalid, hint)
+            .map(_ => parent.head)
         }
+        _ <- objects(parents.distinct.filterNot(ids.toSet), "commit", headers = true)
         _ <- ensure(selection.isDefined || (ids.last == fork && parents == start :: ids.init), invalid,
           "automatic selection requires the entire linear U0..F0 history. " + hint)
       yield History.References(ids)
@@ -130,16 +155,17 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
           case Array(meta, path) => Some(path -> meta)
           case _ => None
       }.toMap
-      files <- F.traverse(paths.filter(p => p != "AGENTS.md" || entries.contains(p))) { path =>
+      present = paths.filter(p => p != "AGENTS.md" || entries.contains(p))
+      blobs <- F.traverse(present) { path =>
         val problem = Diagnostic("DIRECTED_INPUT_MISSING", s"prepare a regular tracked file at F0 for $path")
-        for
-          entry <- F.fromOption(problem)(entries.get(path).filter(_.matches(s"100(644|755) blob [a-f0-9]{${fork.length}}")))
-          blob = entry.split(" ").last
-          data <- cmd("cat-file", "blob", blob).map(_.bytes)
-          valid = path == "script/n.py" || (try UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString.strip().nonEmpty
-            catch case _: java.nio.charset.CharacterCodingException => false)
-          _ <- F.ifThenFail(!valid)(problem)
-        yield ProjectInput(path, blob, digest(data), Base64.getEncoder.encodeToString(data))
+        F.fromOption(problem)(entries.get(path).filter(_.matches(s"100(644|755) blob [a-f0-9]{${fork.length}}"))).map(_.split(" ").last)
+      }
+      payloads <- objects(blobs, "blob")
+      files <- F.traverse(present.zip(blobs).zip(payloads)) { case ((path, blob), data) =>
+        val valid = path == "script/n.py" || (try UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString.strip().nonEmpty
+          catch case _: java.nio.charset.CharacterCodingException => false)
+        ensure(valid, "DIRECTED_INPUT_MISSING", s"prepare a regular tracked file at F0 for $path").map(_ =>
+          ProjectInput(path, blob, digest(data), Base64.getEncoder.encodeToString(data)))
       }
     yield files
 
@@ -161,6 +187,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
 
   def select(id: String, identity: String, request: DraftRequest.Run): Result[DraftPlan] = for
     start <- workspace()
+    tip <- direct(start.branch)
+    _ <- ensure(tip.contains(start.head), "GIT_HEAD_MISMATCH", "HEAD must identify the direct local branch tip")
     target <- resolve(request.target, start.head.length)
     upstream <- base(start.head, target, request.upstream)
     history <- series(upstream, start.head, request.series)
@@ -176,7 +204,41 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     _ <- ensure(work.isEmpty && refs.isEmpty, "GIT_BRANCH_CONFLICT", "the assigned preparation refs are already in use")
   yield proposal.copy(previous = destination)
 
-  def verifyPlan(p: DraftPlan): Result[Unit] = for
+  def verifyEvidence(s: Preparation): Result[Unit] = for
+    _ <- verifyPlan(s.plan)
+    _ <- s.draft match
+      case None => F.unit
+      case Some(d) => verifyTree(d.merge).flatMap(_ => verifyCommit(s.plan, d))
+  yield ()
+
+  def verifyStatus(s: Preparation): Result[DraftObservation] = for
+    _ <- verifyEvidence(s)
+    position <- observe(s)
+    result <- s.turn match
+      case None => F.pure(position)
+      case Some(t) =>
+        val d = s.draft.get
+        val input = new Invocation(repo,s.plan,d)
+        for
+          _ <- io {
+            if t.at(Phase.Launch) then input.verify(t)
+            t.result.foreach { result =>
+              val path = input.privateRoot.resolve("messages.json")
+              DraftIO.regular(path)
+              if digest(Files.readAllBytes(path)) != result.messagesHash then throw JournalJson.InvalidEvidence("messages")
+            }
+          }
+          hash <- refsHash(s.plan,d,s.turn)
+          _ <- F.ifThenFail(hash != t.refsHash)(unknown)
+          _ <- t.revision.fold(F.unit)(r => verifyRevision(d.commit,r))
+          live <- if !t.sent || t.complete then F.pure(position) else for
+            changes <- delta(d,t)
+            _ <- F.ifThenFail(t.delta.orElse(t.stopped).exists(_ != changes))(unknown)
+          yield position.copy(uncheckpointed = Some(changes))
+        yield live
+  yield result
+
+  private def verifyPlan(p: DraftPlan): Result[Unit] = for
     _ <- branchName(p.source)
     _ <- branches(p)
     _ <- resolve(p.endpoint, p.fork.length)
@@ -198,11 +260,9 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     val p = s.plan
     val expected = s.draft.fold(Map.empty[String, String])(_.refs(p))
     for
-      position <- workspace()
       identity <- io(WriteLock.identity(repo))
       _ <- ensure(p.repository == identity && p.checkout == repo.root.toString,
         "GIT_CHECKOUT_CHANGED", "this is not the original checkout")
-      _ <- ensure(position.config == p.configHash, "GIT_CONFIG_CHANGED", "local Git configuration changed after approval")
       _ <- io(protect((List(heads(p.source), heads(p.destination), heads(p.work), p.namespace) ++ expected.keys)
         .flatMap(ref => List(ref, "logs/" + ref))))
       source <- direct(p.source)
@@ -213,11 +273,19 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
       _ <- ensure(dest.contains(p.fork) || (s.step == Destination && dest == p.previous),
         "DIRECTED_DESTINATION_MOVED", "the destination differs from its recorded tip")
       activation = s.step == Activate || s.step == Prepared
-      _ <- ensure(refs.forall((k, v) => expected.get(k).contains(v)) && (!activation || refs == expected),
+      revision = s.turn.flatMap(t => t.revision.map(r => t.retained(p,r) -> r))
+      advanced = revision.exists((_, r) => work.contains(r.commit))
+      allowed = expected ++ revision.map((ref,r) => ref -> r.commit)
+      _ <- ensure(refs.forall((k,v) => allowed.get(k).contains(v)) &&
+          (!activation || expected.forall((k,v) => refs.get(k).contains(v))) && (!advanced || refs == allowed),
         "GIT_RETENTION_CHANGED", "retained Git objects differ from the recorded draft")
-      _ <- ensure(work.isEmpty || (activation && work == s.draft.map(_.commit)), "GIT_BRANCH_CONFLICT", "unexpected work branch tip")
+      _ <- ensure((!s.turn.exists(t => t.complete && t.revision.isDefined) || advanced) &&
+        (work.isEmpty || (activation && work == s.draft.map(_.commit)) || advanced), "GIT_BRANCH_CONFLICT", "unexpected work branch tip")
+      position <- workspace(requireClean = !s.turn.exists(t => t.sent && !t.complete))
+      _ <- ensure(position.config == p.configHash, "GIT_CONFIG_CHANGED", "local Git configuration changed after approval")
       active = activation && position.branch == p.work && work.contains(position.head) &&
-        s.draft.exists(d => position.head == d.commit && position.tree == d.merge.tree)
+        (s.draft.exists(d => position.head == d.commit && position.tree == d.merge.tree) ||
+          revision.exists((_,r) => position.head == r.commit && position.tree == r.tree))
       original = position.branch == p.source && position.head == p.fork && position.tree == p.tree
       _ <- ensure(active || (s.step != Prepared && original), "DIRECTED_WORKSPACE_CHANGED",
         "checkout differs from the approved source or recorded activation. Preserve the current work")
@@ -226,10 +294,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
   def verifyTree(merge: MergeEvidence): Result[Unit] = for
     tree <- cmd("cat-file", "-t", merge.tree)
     _ <- ensure(tree.output == "tree", "GIT_DRAFT_TREE_INVALID", "merge result does not name a tree")
-    _ <- F.traverse(merge.stages.distinctBy(s => (s.mode, s.oid))) { stage =>
-      cmd("cat-file", "-t", stage.oid).flatMap(result =>
-        F.ifThenFail(result.output != (if stage.mode == "160000" then "commit" else "blob"))(MergeEvidence.invalid))
-    }
+    _ <- objects(merge.stages.filter(_.mode != "160000").map(_.oid).distinct, "blob", headers = true)
+    _ <- objects(merge.stages.filter(_.mode == "160000").map(_.oid).distinct, "commit", headers = true)
   yield ()
 
   def verifyCommit(p: DraftPlan, d: Provisional): Result[Unit] = for
@@ -239,4 +305,113 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     _ <- ensure(kind.output == "commit" && header.filter(_.startsWith("tree ")) == List("tree " + d.merge.tree) &&
       header.filter(_.startsWith("parent ")) == List("parent " + p.endpoint), "GIT_DRAFT_CHANGED",
       "provisional tree or sole endpoint parent differs from the recorded draft")
+  yield ()
+
+  def initialEvidence(p: DraftPlan): Result[Array[Byte]] =
+    val format = List("--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--binary")
+    for
+      ignored <- optional("check-ignore", "--no-index", "--", Invocation.statePath)
+      _ <- ensure(ignored.isDefined, "DIRECTED_INPUT_COLLISION", "the state locator must be ignored at the active checkpoint")
+      tracked <- cmd("ls-files", "-z", "--", Invocation.locator)
+      _ <- ensure(tracked.bytes.isEmpty, "DIRECTED_INPUT_COLLISION", "the state locator must not be tracked")
+      delta <- cmd((List("diff", "--unified=1000000") ++ format ++ List(p.base, p.fork, "--"))*)
+      incoming <- cmd((List("diff", "--unified=1000000") ++ format ++ List(p.base, p.endpoint, "--"))*)
+      history <- if p.history.ids.isEmpty then F.pure(Array.emptyByteArray)
+        else cmd((List("show", "--no-walk=unsorted", "--format=fuller") ++ format ++ p.history.ids ++ List("--"))*).map(_.bytes)
+    yield "U0 to F0\n".getBytes(UTF_8) ++ delta.bytes ++ "U0 to E\n".getBytes(UTF_8) ++ incoming.bytes ++
+      "Ordered references\n".getBytes(UTF_8) ++ history
+
+  // Only these two exact changes are permitted to the entire ref set.
+  // Normalize the work ref and omit its new retention name after checking
+  // their actual values in observe, including a lost update-ref receipt.
+  def refsHash(p: DraftPlan, d: Provisional, turn: Option[EngineeringTurn]): Result[String] = for
+    refs <- cmd("for-each-ref", "--format=%(refname) %(objectname) %(symref)")
+    _ <- ensure(refs.error.isEmpty, "GIT_RETENTION_CHANGED", "broken Git reference")
+    retention = turn.flatMap(t => t.revision.map(r => t.retained(p,r)))
+    lines = String(refs.bytes, ISO_8859_1).linesWithSeparators.filterNot(line =>
+      retention.exists(ref => line.startsWith(ref + " "))).map { line =>
+      if line.startsWith(heads(p.work) + " ") then heads(p.work) + " " + d.commit + " \n" else line
+    }
+  yield digest(lines.mkString.getBytes(ISO_8859_1))
+
+  def indexHash(): Result[String] = cmd("ls-files", "--stage", "-z").map(r => digest(r.bytes))
+
+  private val unknown = Diagnostic("DIRECTED_UNKNOWN_WORK", "workspace or index differs from the attributable edit. Preserve all files")
+  private def names(data: Array[Byte]): List[String] =
+    UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString.split("\u0000").toList.filter(_.nonEmpty)
+
+  // Hash bytes before staging. A gitlink, symlink, non-regular path or
+  // protected path can never be swept into the provisional commit.
+  def delta(d: Provisional, t: EngineeringTurn): Result[List[FileDelta]] = for
+    staged <- cmd("diff", "--cached", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", d.commit, "--")
+    index <- indexHash()
+    _ <- F.ifThenFail(index != t.indexHash && !t.at(Phase.Checkpoint))(unknown)
+    tracked <- cmd("diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", d.commit, "--")
+    untracked <- cmd("ls-files", "--others", "--exclude-standard", "-z")
+    result <- io {
+      val paths = (names(tracked.bytes) ++ names(untracked.bytes)).distinct.sorted
+      val added = names(staged.bytes).sorted
+      if (added.nonEmpty && (!t.at(Phase.Checkpoint) || added != paths)) ||
+          (added.isEmpty && index != t.indexHash) then throw DraftIO.Rejected(unknown)
+      paths.map { name =>
+        val path = repo.root.resolve(name)
+        val lower = name.toLowerCase(java.util.Locale.ROOT)
+        if !path.startsWith(repo.root) || path != path.normalize() || name.endsWith("/") ||
+            ImplementAuthority.protectedPaths.exists { n =>
+              val protectedName = n.toLowerCase(java.util.Locale.ROOT)
+              lower == protectedName || lower.startsWith(protectedName + "/") || protectedName.startsWith(lower + "/")
+            } then throw DraftIO.Rejected(unknown)
+        if !DraftIO.exists(path) then FileDelta(name, "deleted", "")
+        else
+          DraftIO.regular(path)
+          val mode = Files.getAttribute(path, "unix:mode").asInstanceOf[Int]
+          FileDelta(name, if (mode & 64) != 0 then "100755" else "100644", digest(Files.readAllBytes(path)))
+      }
+    }
+  yield result
+
+  def originals(d: Provisional, edits: List[FileDelta]): Result[Map[String,String]] =
+    if edits.isEmpty then F.pure(Map.empty)
+    else for
+      files <- cmd((List("ls-tree", "-z", d.commit, "--") ++ edits.map(_.path))*)
+      entries <- io(names(files.bytes).map { record =>
+        record.split("\t",2) match
+          case Array(meta,path) if meta.matches("100(644|755) blob [a-f0-9]+") => path -> meta.split(" ").last
+          case _ => throw DraftIO.Rejected(unknown)
+      })
+      contents <- objects(entries.map(_._2), "blob")
+      result <- io(entries.map(_._1).zip(contents.map(b => String(b,UTF_8))).toMap)
+    yield result
+
+  def staged(d: Provisional, files: List[FileDelta]): Result[Boolean] = for
+    changes <- cmd("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", d.commit, "--")
+    entries <- io {
+      names(changes.bytes).grouped(2).map {
+        case List(meta,path) =>
+          val parts = meta.split(" ")
+          if parts.length != 5 || !Set("A","D","M")(parts.last) then throw DraftIO.Rejected(unknown)
+          (path, parts(1), parts(3))
+        case _ => throw DraftIO.Rejected(unknown)
+      }.toList.sortBy(_._1)
+    }
+    contents <- objects(entries.filterNot(_._2 == "000000").map(_._3), "blob")
+    actual = {
+      val blobs = contents.iterator
+      entries.map { (path,mode,_) =>
+        if mode == "000000" then FileDelta(path,"deleted","") else FileDelta(path,mode,digest(blobs.next()))
+      }
+    }
+    _ <- F.ifThenFail(actual.nonEmpty && actual != files)(unknown)
+  yield actual == files
+
+  def verifyIndex(tree: String): Result[Unit] =
+    optional("diff", "--quiet", "--cached", "--ignore-submodules=none", tree, "--")
+      .flatMap(matches => F.ifThenFail(matches.isEmpty)(unknown))
+
+  def verifyRevision(parent: String, revision: Revision): Result[Unit] = for
+    content <- cmd("cat-file", "commit", revision.commit)
+    header = content.output.split("\n\n", 2).head.linesIterator.toList
+    _ <- ensure(header.filter(_.startsWith("tree ")) == List("tree " + revision.tree) &&
+      header.filter(_.startsWith("parent ")) == List("parent " + parent), "GIT_CHECKPOINT_CHANGED",
+      "retained implementation does not have the recorded tree and sole draft parent")
   yield ()

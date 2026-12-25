@@ -10,7 +10,7 @@ private[forksync] object ProcessOutput:
   case object TimedOut
 
   def run[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
-    builder: => ProcessBuilder, timeout: FiniteDuration, stdoutLimit: Int, stderrLimit: Int
+    builder: => ProcessBuilder, timeout: FiniteDuration, stdoutLimit: Int, stderrLimit: Int, input: String = "", stop: Option[() => Boolean] = None
   ): F[IOException | TimedOut.type, ProcessOutput] =
     val blocking = BlockingIO2[F]
     def drain(stream: InputStream, limit: Int) = blocking.syncBlocking {
@@ -18,6 +18,12 @@ private[forksync] object ProcessOutput:
       stream.transferTo(OutputStream.nullOutputStream())
       bytes
     }
+
+    def waitFor(process: Process, stop: Option[() => Boolean]): F[Throwable | TimedOut.type, Int] =
+      if stop.isEmpty then blocking.syncInterruptibleBlocking(process.waitFor())
+      else if stop.exists(_()) then F.fail(TimedOut)
+      else if !process.isAlive then F.pure(process.exitValue())
+      else Temporal2[F].sleep(20.millis).flatMap(_ => waitFor(process, stop))
 
     // Drain both pipes while the child runs, even after reaching the capture limits.
     val start = for
@@ -42,8 +48,10 @@ private[forksync] object ProcessOutput:
       F.guarantee(F.orTerminate(close), cancel)
     } { (process, readers) =>
       for
-        _ <- blocking.syncBlocking(process.getOutputStream.close())
-        code <- Temporal2[F].timeoutFail(timeout)(TimedOut, blocking.syncInterruptibleBlocking(process.waitFor()))
+        _ <- F.ifThenFail(stop.exists(_()))(TimedOut)
+        _ <- blocking.syncBlocking(scala.util.Using.resource(process.getOutputStream)(
+          _.write(input.getBytes(java.nio.charset.StandardCharsets.UTF_8))))
+        code <- Temporal2[F].timeoutFail(timeout)(TimedOut, waitFor(process, stop))
         pipes <- Temporal2[F].timeoutFail(1.second)(TimedOut, readers.join)
       yield ProcessOutput(code, pipes._1, pipes._2)
     }.catchAll {

@@ -51,7 +51,8 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
       case Snapshot.Missing => F.syncThrowable(StatusReport.beforeBatch(StatusReport.fresh, lock))
       case Snapshot.BeforeBatch(local) => Measurement.report(local, repo, observations, lock, git)
       case Snapshot.ScalaDraft(state) =>
-        new DraftGit(git, repo).observe(state).map(observed => DraftCli.report(state, observed, lock)).catchAll { problem =>
+        val local = new DraftGit(git, repo)
+        local.verifyStatus(state).map(observed => DraftCli.report(state, observed, lock)).catchAll { problem =>
           git.destination(repo, state.plan.destination).map(tip => DraftCli.changed(state, tip, lock, problem))
         }
       case Snapshot.Latest(batch) =>

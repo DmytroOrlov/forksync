@@ -140,6 +140,13 @@ class DirectedStore:
         path = self.root / "state.db"
         if path.is_symlink():
             hold("DIRECTED_STATE_UNTRUSTED", "directed state database is a symlink")
+        # FSD1 belongs to Scala. Check the fixed SQLite application ID
+        # before opening a writer, upgrading tables or decoding any rows.
+        if path.is_file():
+            with path.open("rb") as existing:
+                if existing.read(72)[68:] == b"FSD1":
+                    hold("DIRECTED_FOREIGN_BATCH", "Scala owns this directed journal. Use forksync-scala status",
+                         "run forksync-scala status in the maintenance checkout")
         if lock is None:
             self.db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
         else:

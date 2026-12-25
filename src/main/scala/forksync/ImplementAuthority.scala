@@ -1,0 +1,177 @@
+package forksync
+
+import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, Temporal2}
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
+import java.security.MessageDigest
+import java.util.HexFormat
+import scala.concurrent.duration.*
+import scala.util.Using
+import zio.json.ast.Json.*
+import JournalJson.*
+import DraftIO.*
+
+final case class BoundPath(path: String, key: String):
+  def fields = Obj("path" -> Str(path), "identity" -> Str(key))
+  def verify(checkout: Path, file: Boolean): Unit =
+    val p = Path.of(path)
+    if !p.isAbsolute || p.startsWith(checkout) || p.toRealPath() != p || DraftIO.key(p) != key ||
+        !(if file then Files.isRegularFile(p) else Files.isDirectory(p)) then
+      reject("DIRECTED_PROFILE_CHANGED", "selected executable or profile identity changed")
+
+final case class ImplementAuthority(executable: BoundPath, sha256: String, version: String, profile: Map[String, BoundPath],
+    provider: String, model: String, variant: String, loopback: Option[String], quietSeconds: Int, turnSeconds: Int,
+    instruction: String, interpreter: BoundPath):
+  import ImplementAuthority.*
+  def admissionSeconds = math.min(quietSeconds, turnSeconds)
+  val instructionHash = digest(instruction.getBytes(UTF_8))
+  val binding = Obj("id" -> Str(model), "providerID" -> Str(provider), "variant" -> Str(variant))
+  val database = profile("OPENCODE_DB").path
+  val validation = Obj("recipe" -> Str("script/n.py"), "authority" -> Str("docs/fork/validation.md"),
+    "argv" -> Arr(Str(interpreter.path), Str("script/n.py")), "environment" -> Obj.empty,
+    "timeout_seconds" -> Num(7200), "interpreter" -> interpreter.fields)
+  // No ambient project config, plugins or credential files. A scripted route
+  // binds only a literal loopback origin and a public dummy provider setting.
+  lazy val config: Obj =
+    val disabled = Obj("model" -> Str(s"$provider/$model"), "fallback" -> Null, "formatter" -> Bool(false),
+      "automations" -> Bool(false), "snapshots" -> Bool(false), "share" -> Str("disabled"), "update" -> Str("disable"),
+      "plugins" -> Arr(Str("-opencode.tools")), "agents" -> Obj("title" -> Obj("disabled" -> Bool(true))))
+    loopback.fold(disabled) { url =>
+      val spec = Obj("name" -> Str(model), "capabilities" -> Obj("tools" -> Bool(true),
+        "input" -> Arr(Str("text")), "output" -> Arr(Str("text"))), "limit" -> Obj("context" -> Num(100000), "output" -> Num(10000)),
+        "cost" -> Obj("input" -> Num(0), "output" -> Num(0)), "variants" -> Arr(Obj("id" -> Str(variant))))
+      disabled.add("providers", Obj(provider -> Obj("name" -> Str(provider), "package" -> Str("aisdk:@ai-sdk/openai-compatible"),
+        "settings" -> Obj("baseURL" -> Str(url), "apiKey" -> Str("loopback-only")), "models" -> Obj(model -> spec))))
+    }
+  lazy val fields = Obj("executable" -> executable.fields.updated("sha256" -> Str(sha256), "version" -> Str(version)),
+    "profile" -> Obj(profile.toList.map((k, v) => k -> v.fields)*), "home_memory" -> Bool(false),
+    "config_sha256" -> Str(identityHash(config)), "loopback" -> loopback.map(Str(_)).getOrElse(Null),
+    "role" -> Str("implement"), "agent" -> Str("build"), "model" -> binding, "permissions" -> permissions,
+    "instruction" -> Str(instruction), "instruction_sha256" -> Str(instructionHash), "validation" -> validation,
+    "limits" -> Obj("quiescence_seconds" -> Num(quietSeconds), "turn_seconds" -> Num(turnSeconds),
+      "startup_seconds" -> Num(20), "request_seconds" -> Num(10), "shutdown_seconds" -> Num(10),
+      "max_prompt_bytes" -> Num(131072), "max_response_bytes" -> Num(8388608), "max_model_turns" -> Num(1)))
+
+  def description(p: DraftPlan): String = s"""One IMPLEMENT v8 turn as build on checkpoint 0. Stop after saving attributable edits.
+  OpenCode ${executable.path} $version sha256 $sha256
+  Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
+  Model $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} | home_memory=false
+  Private config ${identityHash(config)} | instruction $instructionHash
+  F0 inputs
+    ${p.inputs.map(i => s"${i.path}  ${i.sha256}").mkString("\n    ")}
+  Read, search and edit candidate files. Frozen inputs, governing paths and Git writes protected.
+  Read Git evidence at ${Invocation.locator}/changes.patch. No shell or subagents.
+  Admission ${quietSeconds}s | turn ${turnSeconds}s | requests 10s | startup 20s | shutdown 10s
+  Full validation ${interpreter.path} script/n.py (7200s, no overrides) reserved for later.
+  Defer F0 measurement. Exit unknown. Require complete final exit zero.
+  Authority ${p.hash}. One possible billable turn, including tool exchanges. Cost unknown.
+No second turn, full validation, acceptance, destination advancement or publication.""".linesIterator.map(CliOutput.terminal).mkString("\n")
+
+  def verify(checkout: Path): Unit =
+    for (name, item) <- profile do item.verify(checkout, name == "OPENCODE_DB")
+    interpreter.verify(checkout, true)
+    executable.verify(checkout, true)
+    if !Files.isExecutable(Path.of(interpreter.path)) || !Files.isExecutable(Path.of(executable.path)) || hash(Path.of(executable.path)) != sha256 ||
+        instructionHash != expectedInstruction then reject("DIRECTED_AUTHORITY_CHANGED", "approved executable or IMPLEMENT instruction changed")
+
+object ImplementAuthority:
+  val locator = "node_modules/.forksync-inputs"
+  val protectedPaths = List(".git", locator, "docs/fork/contract.md", "docs/fork/validation.md", "AGENTS.md", ".specify/memory/constitution.md")
+  private def rule(action: String, resource: String, effect: String) =
+    Obj("action" -> Str(action), "resource" -> Str(resource), "effect" -> Str(effect))
+  val permissions = Arr((List(rule("*", "*", "deny")) ++ List("read", "grep", "glob", "edit").map(rule(_, "**", "allow")) ++
+    List("read","grep","glob").flatMap(action => List(".git", ".git/**").map(rule(action, _, "deny"))) ++
+    (protectedPaths ++ List(".git/**", locator + "/**", "node_modules", "node_modules/**")).map(rule("edit", _, "deny")))*)
+  val expectedInstruction = "5d1d64f07c8e726ec9a24301d3b17dada7b2bb33a4f1fe90c1e17da38fa2da18"
+  private val names = Set("HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_DB")
+  private val modelSpec = """([\w.-]+)/([\w./-]+)#([\w.-]+)""".r
+  private val route = """http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1""".r
+  private def hash(path: Path): String =
+    val md = MessageDigest.getInstance("SHA-256")
+    Using.resource(Files.newInputStream(path)) { in =>
+      val block = new Array[Byte](65536)
+      var n = in.read(block)
+      while n > 0 do
+        md.update(block, 0, n)
+        n = in.read(block)
+    }
+    HexFormat.of().formatHex(md.digest())
+  private def valid(a: ImplementAuthority): Boolean =
+    names == a.profile.keySet && modelSpec.matches(s"${a.provider}/${a.model}#${a.variant}") &&
+      a.quietSeconds >= 1 && a.quietSeconds <= 120 && a.turnSeconds >= 1 && a.turnSeconds <= 86400 &&
+      a.instructionHash == expectedInstruction && a.version.matches("[a-zA-Z0-9.+_-]{1,120}") &&
+      a.loopback.forall {
+        case route(port) => port.nn.toInt <= 65535 && a.provider == "scripted"
+        case _ => false
+      } && (a.provider != "scripted" || a.loopback.nonEmpty)
+
+  def decode(o: Obj): ImplementAuthority =
+    def path(value: Obj) = BoundPath(value.text("path"), value.text("identity"))
+    val e = o.obj("executable")
+    val m = o.obj("model")
+    val a = ImplementAuthority(path(e), e.text("sha256"), e.text("version"), names.map(k => k -> path(o.obj("profile").obj(k))).toMap,
+      m.text("providerID"), m.text("id"), m.text("variant"), o.field("loopback").asString,
+      o.obj("limits").positiveInt("quiescence_seconds"), o.obj("limits").positiveInt("turn_seconds"),
+      o.text("instruction"), path(o.obj("validation").obj("interpreter")))
+    if !valid(a) then throw InvalidEvidence("runtime")
+    a
+
+  def select[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](repo: Checkout, terminal: DraftTerminal): F[Diagnostic, ImplementAuthority] =
+    def io[A](a: => A) = DraftIO[F, A](a)
+    def find(name: String) = sys.env.getOrElse("PATH", "").split(":").iterator.map(p => Path.of(p, name))
+      .find(p => Files.isExecutable(p)).fold("")(_.toString)
+    def bind(value: String, file: Boolean = true): BoundPath =
+      val selected = Path.of(value)
+      if !selected.isAbsolute || selected.normalize().startsWith(repo.root) then unsafe("select an absolute path outside the maintenance checkout")
+      val path = selected.toRealPath()
+      val item = BoundPath(path.toString, key(path))
+      item.verify(repo.root, file)
+      item
+    def setting(key: String, default: String) = sys.env.get(key).filter(_.nonEmpty).getOrElse(default)
+    def seconds(key: String, default: Int) = setting(key, default.toString).toIntOption.getOrElse(0)
+    for
+      initial <- io {
+        if System.getProperty("os.name") != "Mac OS X" then reject("DIRECTED_RUNTIME_UNAVAILABLE", "verified native process ownership requires macOS")
+        val binary = bind(sys.env.getOrElse("FORKSYNC_OPENCODE", terminal.choice("Trusted OpenCode executable", find("opencode"))))
+        val selection = sys.env.getOrElse("FORKSYNC_MODEL", terminal.choice("Provider/model#variant", "opencode-go/muse-ember-1.1#max"))
+        val (provider, model, variant) = selection match
+          case modelSpec(a,b,c) => (a.nn,b.nn,c.nn)
+          case _ => reject("DIRECTED_SETTINGS_INVALID", "select provider/model#variant")
+        val home = setting("HOME", System.getProperty("user.home"))
+        val data = setting("XDG_DATA_HOME", home + "/.local/share")
+        val paths = Map("HOME" -> home, "XDG_DATA_HOME" -> data, "XDG_CACHE_HOME" -> setting("XDG_CACHE_HOME", home + "/.cache"),
+          "XDG_STATE_HOME" -> setting("XDG_STATE_HOME", home + "/.local/state"), "OPENCODE_DB" -> setting("OPENCODE_DB", data + "/opencode/opencode.db"))
+        val profile = paths.map((k,v) => k -> bind(v, k == "OPENCODE_DB"))
+        val body = Using.resource(Option(getClass.getResourceAsStream("/implement-v8.md")).getOrElse(
+          reject("DIRECTED_INSTRUCTION_MISSING", "missing packaged IMPLEMENT v8")))(in => String(in.readAllBytes(), UTF_8))
+        val exe = Path.of(binary.path)
+        val magic = Using.resource(Files.newInputStream(exe))(in => HexFormat.of().formatHex(in.readNBytes(4)))
+        if !Files.isExecutable(exe) || !Set("cffaedfe", "cafebabe", "cafebabf")(magic) then unsafe("select an independent native OpenCode executable")
+        val a = ImplementAuthority(binary, hash(exe), "unverified", profile, provider, model, variant, sys.env.get("FORKSYNC_LOOPBACK"),
+          seconds("FORKSYNC_QUIET_SECONDS", 120), seconds("FORKSYNC_TURN_SECONDS", 3600), body, bind(find("python3")))
+        if !valid(a) then reject("DIRECTED_SETTINGS_INVALID", "check the model, native limits, loopback binding and packaged v8 identity")
+        terminal.checkStop()
+        a
+      }
+      version <- F.bracket(io(Files.createTempDirectory("forksync-version-"))) { scratch =>
+        F.orTerminate(BlockingIO2[F].syncBlocking(Using.resource(Files.walk(scratch)) { files =>
+          import scala.jdk.CollectionConverters.*
+          files.iterator().asScala.toList.reverse.foreach(p => Files.deleteIfExists(p))
+        }))
+      } { scratch =>
+        def command =
+          val b = new ProcessBuilder(initial.executable.path, "--version").directory(scratch.toFile)
+          val env = b.environment()
+          env.clear()
+          for name <- names - "OPENCODE_DB" ++ Set("TMPDIR", "XDG_CONFIG_HOME") do env.put(name, scratch.toString)
+          env.put("PATH", "/usr/bin:/bin")
+          env.put("OPENCODE_DISABLE_MODELS_FETCH", "1")
+          b
+        ProcessOutput.run[F](command, 10.seconds, 1024, 1024).leftMap(_ =>
+          Diagnostic("RUNTIME_IDENTITY_UNAVAILABLE", "cannot verify the selected OpenCode version")).flatMap { result =>
+          val version = String(result.stdout, UTF_8).trim.stripPrefix("opencode v")
+          if result.code != 0 || !valid(initial.copy(version = version)) then F.fail(Diagnostic("RUNTIME_IDENTITY_UNAVAILABLE", "invalid version"))
+          else F.pure(version)
+        }
+      }
+    yield initial.copy(version = version)

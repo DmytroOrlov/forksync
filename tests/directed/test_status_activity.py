@@ -2,6 +2,7 @@
 
 import os
 import signal
+import sqlite3
 import time
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,22 @@ from tests.support.directed_fixture import DirectedFixture, implement, readiness
 
 
 class StatusActivityTests(unittest.TestCase):
+    def test_scala_journal_is_refused_before_read_or_initialization(self):
+        with DirectedFixture() as fixture:
+            layout = GitRepository.open(fixture.repository.path).layout
+            from forksync.directed.state import state_directory
+            db = state_directory(layout) / "state.db"
+            db.parent.mkdir(exist_ok=True)
+            with sqlite3.connect(db) as conn:
+                conn.execute("PRAGMA application_id=0x46534431")
+            conn.close()
+            before = db.read_bytes()
+            with RepositoryLock.acquire(fixture.repository.path) as lock:
+                for owner in (None, lock):
+                    with self.assertRaisesRegex(Hold, "forksync-scala status"):
+                        DirectedStore(layout, lock=owner)
+            self.assertEqual(before, db.read_bytes())
+
     def test_prompt_status_reports_independent_inventory_without_claiming_idle(self):
         with DirectedFixture() as fixture:
             self.assertEqual(fixture.command("init")[0], 1)

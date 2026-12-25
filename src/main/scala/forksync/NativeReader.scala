@@ -115,7 +115,7 @@ object NativeReader:
       entries <- F.syncThrowable(verifyLimits(limits))
       identity <- blocking.syncBlocking(verifyProcess(record, batch.authority, observations))
       (pid, port) = identity
-      listeners <- lsof[F](pid, "-iTCP", "-sTCP:LISTEN", "-Fn")
+      listeners <- lsof[F](pid, Seq("-iTCP", "-sTCP:LISTEN", "-Fn"))
       addresses = listeners.filter(_.endsWith(s":$port"))
       _ <- F.ifThenFail(addresses != List(s"n127.0.0.1:$port") || port <= 0 || port > 65535)(
         ObservationFailure("RUNTIME_PROCESS_LISTENER_MISMATCH"))
@@ -136,7 +136,7 @@ object NativeReader:
         if !Files.isRegularFile(path) || path.toRealPath() != path then throw ObservationFailure("DIRECTED_PROFILE_CHANGED")
         database
       }
-      fields <- lsof[F](pid, "-Fn", database)
+      fields <- lsof[F](pid, Seq("-Fn", database))
       _ <- F.syncThrowable(verifyDatabase(pid, database, fields))
     yield client
 
@@ -173,7 +173,7 @@ object NativeReader:
     if info.field("pid") != Num(pid) || info.field("version") != record.field("version") then
       throw ObservationFailure("DIRECTED_RUNTIME_IDENTITY_CHANGED")
 
-  private def verifyDatabase(pid: Int, database: String, fields: List[String]): Unit =
+  private[forksync] def verifyDatabase(pid: Int, database: String, fields: List[String]): Unit =
     val descriptor = """f(?:[0-9]+|cwd|rtd|txt|mem|mmap|DEL)""".r
     val valid = fields.zip(fields.drop(1)).forall { (previous, field) =>
       descriptor.matches(field) || (descriptor.matches(previous) && field.startsWith("n") && field.length > 1)
@@ -211,7 +211,9 @@ object NativeReader:
     try evidence(dir.resolve("ready.json"), identityHash(record))
     catch case _: ObservationFailure => throw ObservationFailure("DIRECTED_RUNTIME_IDENTITY_CHANGED")
 
-  private def lsof[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](pid: Int, options: String*): F[ObservationFailure, List[String]] =
+  private[forksync] def lsof[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
+      pid: Int, options: Seq[String], remaining: FiniteDuration = 10.seconds, stop: Option[() => Boolean] = None
+  ): F[ObservationFailure, List[String]] =
     val listener = options.contains("-iTCP")
     val failure = ObservationFailure(if listener then "RUNTIME_LISTENER_OBSERVATION_UNAVAILABLE" else "DIRECTED_DB_OBSERVATION_UNKNOWN")
     def command =
@@ -220,7 +222,7 @@ object NativeReader:
       builder.environment().put("PATH", "/usr/bin:/bin:/usr/sbin")
       builder
     val timeout = if listener then 10.seconds else 5.seconds
-    ProcessOutput.run[F](command, timeout, Int.MaxValue, 1).leftMap(_ => failure).flatMap { result =>
+    ProcessOutput.run[F](command, timeout.min(remaining), Int.MaxValue, 1, stop = stop).leftMap(_ => failure).flatMap { result =>
       if result.stderr.nonEmpty || result.code != 0 && !(result.code == 1 && result.stdout.isEmpty) then F.fail(failure)
       else F.pure(String(result.stdout, UTF_8).linesIterator.toList)
     }

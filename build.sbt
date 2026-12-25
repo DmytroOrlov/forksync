@@ -7,6 +7,12 @@ lazy val `forksync-scala` = project.in(file("."))
     scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Yexplicit-nulls"),
     Test / exportJars := false,
     Compile / mainClass := Some("forksync.Main"),
+    Compile / resourceGenerators += Def.task {
+      val source = baseDirectory.value / "src/forksync/directed/instructions/implement-v8.md"
+      val output = (Compile / resourceManaged).value / "implement-v8.md"
+      IO.copyFile(source, output)
+      Seq(output)
+    }.taskValue,
     libraryDependencies ++= Seq(
       "io.7mind.izumi" %% "distage-core" % "1.2.25",
       "dev.zio" %% "zio" % "2.1.27",

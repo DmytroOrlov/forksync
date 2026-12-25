@@ -2,6 +2,23 @@
 
 The schema below describes the resolved inputs. The [target command](cli.md#commands) builds them internally. The operator approves the exact plan. An external `directed.json` is needed for the explicit `--config` workflow only. Keep that file outside the maintained checkout. The explicit loader rejects unknown fields and checks the configuration against the frozen authority on resume. Use the supported model amendment for an authorized role change.
 
+## Scala one-turn settings
+
+A fresh `--implement` plan freezes the selected absolute executable
+(`FORKSYNC_OPENCODE`), version, digest, `FORKSYNC_MODEL=provider/model#variant`,
+the existing HOME, XDG data/cache/state roots and OPENCODE_DB with the
+first-use defaults below. The private build session disables home memory,
+project configuration, shell access and subagents. Validation uses the
+tracked default recipe and guide, the external Python interpreter, no
+environment overrides and a 7200-second limit. This stage never executes it.
+
+`FORKSYNC_QUIET_SECONDS` (1–120, default 120) covers admission from runtime
+readiness through dispatch. `FORKSYNC_TURN_SECONDS` (1–86400, default 3600)
+bounds the whole turn from the same origin. The earlier deadline governs
+dispatch. Each HTTP request has a 10-second maximum. In a throwaway profile
+only, select a scripted provider with `FORKSYNC_MODEL=scripted/script-model#xhigh`
+and `FORKSYNC_LOOPBACK=http://127.0.0.1:PORT/v1`. Resume uses saved values.
+
 ## Who supplies each input
 
 | Source | Inputs for a first OpenCode update |

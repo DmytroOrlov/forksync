@@ -4,7 +4,7 @@ import zio.json.ast.Json.*
 import JournalJson.*
 
 enum DraftRequest:
-  case Run(target: String, upstream: Option[String], destination: String, series: Option[String])
+  case Run(target: String, upstream: Option[String], destination: String, series: Option[String], implement: Boolean = false)
   case Resume(id: String)
 
 enum History:
@@ -20,22 +20,28 @@ final case class ProjectInput(path: String, blob: String, sha256: String, conten
 
 final case class DraftPlan(id: String, checkout: String, repository: String, configHash: String,
                            source: String, base: String, fork: String, tree: String, endpoint: String,
-                           history: History, destination: String, previous: Option[String], inputs: List[ProjectInput]):
+                           history: History, destination: String, previous: Option[String], inputs: List[ProjectInput], runtime: Option[ImplementAuthority] = None):
   val work = s"forksync/directed/$id"
   val namespace = s"refs/forksync/retained/scala/$id/$id"
-  val qualification = Obj("status" -> Str("unmeasured"), "commit" -> Str(fork), "tree" -> Str(tree))
+  val authorization = if runtime.isEmpty then "prepare_draft_only" else "prepare_and_implement_once"
+  val qualification =
+    val original = Obj("status" -> Str("unmeasured"), "commit" -> Str(fork), "tree" -> Str(tree))
+    if runtime.isEmpty then original
+    else original.updated("f0_measurement" -> Str("deferred"), "exit_code" -> Null, "required_final_exit" -> Num(0),
+      "allow_inherited_preexisting" -> Bool(false), "recipe" -> input("script/n.py").fields,
+      "guide" -> input("docs/fork/validation.md").fields)
+  def input(path: String) = inputs.find(_.path == path).getOrElse(throw InvalidEvidence(path))
   val config: Obj =
     val common = Obj("checkout" -> Str(checkout), "project_id" -> Str("scala"),
       "accepted_upstream" -> Str(base), "accepted_fork" -> Str(fork), "endpoint" -> Str(endpoint),
       "ultimate_target" -> Str(endpoint), "destination_branch" -> Str(destination), "work_branch" -> Str(work),
-      "runtime" -> Obj.empty)
+      "runtime" -> runtime.fold(Obj.empty)(_.fields))
     history match
       case History.Single => common
       case History.References(ids) => common.add("reference_series", Arr(ids.map(Str(_))*))
 
-  // F0's regular blobs live inside the digested immutable authority. No agent
-  // copies, executable binding, validation invocation or baseline receipt exist.
-  lazy val authority = Obj("writer" -> Str(DraftPlan.writer), "authorization" -> Str("prepare_draft_only"),
+  // The approval discriminator is mandatory. An old draft can never acquire a runtime.
+  lazy val authority = Obj("writer" -> Str(DraftPlan.writer), "authorization" -> Str(authorization),
     "batch_id" -> Str(id), "repository" -> Str(repository), "config_sha256" -> Str(configHash),
     "initial_branch" -> Str(source), "initial_destination" -> previous.map(Str(_)).getOrElse(Null),
     "config" -> config, "f0_qualification" -> qualification,
@@ -57,9 +63,13 @@ object DraftPlan:
         if ids.isEmpty || ids.distinct != ids then throw InvalidEvidence("series")
         History.References(ids)
     val inputs = a.records("inputs").map(i => ProjectInput(i.text("path"), i.text("blob"), i.text("sha256"), i.text("base64")))
+    val runtime = a.text("authorization") match
+      case "prepare_draft_only" => None
+      case "prepare_and_implement_once" => Some(ImplementAuthority.decode(c.obj("runtime")))
+      case _ => throw InvalidEvidence("authorization")
     val p = DraftPlan(a.text("batch_id"), c.text("checkout"), a.text("repository"), a.text("config_sha256"),
       a.text("initial_branch"), c.text("accepted_upstream"), c.text("accepted_fork"), a.obj("f0_qualification").text("tree"),
-      c.text("endpoint"), history, c.text("destination_branch"), a.field("initial_destination").asString, inputs)
+      c.text("endpoint"), history, c.text("destination_branch"), a.field("initial_destination").asString, inputs, runtime)
     if !p.id.matches("b-[0-9a-f]{32}") || !p.fork.matches("[a-f0-9]{40}|[a-f0-9]{64}") ||
         !(List(p.base, p.endpoint, p.tree) ++ history.ids).forall(_.matches(s"[0-9a-f]{${p.fork.length}}")) ||
         p.previous.exists(_ != p.fork) || p.hash != identityHash(a) then throw InvalidEvidence("plan")
@@ -84,18 +94,25 @@ enum DraftStep(val name: String):
   case Activate extends DraftStep("activate")
   case Prepared extends DraftStep("prepared")
 
-final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None):
+final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None, turn: Option[EngineeringTurn] = None):
   import DraftStep.*
-  def checkpoint = draft.filter(_ => step == Activate || step == Prepared).map(_.checkpoint(plan))
+  def checkpoints = draft.filter(_ => step == Activate || step == Prepared).toList.flatMap(d =>
+    d.checkpoint(plan) :: turn.flatMap(_.checkpoint(plan, d)).toList)
+  def checkpoint = checkpoints.lastOption
+  def effects = turn.toList.flatMap(_.effects(plan, draft.get))
+  def operation = effects.find(_.observed.isEmpty).fold(
+    turn.fold(step.name)(t => if t.withdrawn then "expired" else "implemented"))(_.kind)
   def pending = Option.when(step != Prepared)(step)
   def status = if hold.isDefined then "hold" else "active"
   def blocker = hold.map(d => Obj("code" -> Str(d.code), "message" -> Str(d.message)))
   def effectId(operation: DraftStep) = plan.id.stripPrefix("b-") + "-" + operation.name
-  val consumption = Obj("turns" -> Num(0), "validation_runs" -> Num(0), "active_seconds" -> Num(0))
+  val consumption = Obj("turns" -> Num(turn.count(_.reserved)), "validation_runs" -> Num(0),
+    "active_seconds" -> Num(turn.fold(0L)(_.elapsedMs / 1000)))
   def details: Obj = Obj("initial_branch" -> Str(plan.source),
     "initial_destination" -> plan.previous.map(Str(_)).getOrElse(Null), "destination_expected" -> Str(plan.fork),
-    "work_branch" -> Str(plan.work), "turns" -> Arr(), "findings" -> Obj.empty, "consumption" -> consumption,
+    "work_branch" -> Str(plan.work), "turns" -> Arr(turn.filter(_.result.nonEmpty).toList.map(_.fields.required("result"))*), "findings" -> Obj.empty, "consumption" -> consumption,
     "blocker" -> blocker.getOrElse(Null),
-    "current_checkpoint" -> checkpoint.getOrElse(Null), "checkpoints" -> Arr(checkpoint.toList*),
+    "current_checkpoint" -> checkpoint.getOrElse(Null), "checkpoints" -> Arr(checkpoints*),
     "draft" -> draft.map(d => Obj("commit" -> Str(d.commit), "tree" -> Str(d.merge.tree),
-      "clean" -> Bool(d.merge.clean), "evidence_sha256" -> Str(d.digest))).getOrElse(Null))
+      "clean" -> Bool(d.merge.clean), "evidence_sha256" -> Str(d.digest))).getOrElse(Null)).merge(
+      turn.fold(Obj.empty)(t => Obj("implementation" -> t.fields, "turn_sha256" -> Str(identityHash(t.fields)))))

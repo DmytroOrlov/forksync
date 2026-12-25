@@ -1,13 +1,13 @@
 package forksync
 
-import izumi.functional.bio.{BlockingIO2, F, IO2}
+import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, IO2, Temporal2}
 import java.util.{Base64, UUID}
 import DraftStep.*
 
 final case class DraftFailure(problem: Diagnostic, current: Option[Preparation] = None)
 final case class PreparedDraft(state: Preparation, checkout: DraftObservation)
 
-final class DraftController[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F]):
+final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](git: GitRepository[F]):
   private def io[A](body: => A) = DraftIO[F, A](body)
 
   def prepare(request: DraftRequest, checkout: Option[String], terminal: DraftTerminal): F[DraftFailure, PreparedDraft] =
@@ -25,11 +25,20 @@ final class DraftController[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F]):
               lock.fresh()
               "b-" + UUID.randomUUID().toString.replace("-", "")
             }
-            plan <- local.select(id, lock.identity, run)
+            selected <- local.select(id, lock.identity, run)
+            runtime <- if run.implement then
+              io(Invocation.preflight(lock.repo.root)).flatMap(_ => ImplementAuthority.select[F](lock.repo, terminal)).map(Some(_))
+            else F.pure(None)
+            plan = selected.copy(runtime = runtime)
             _ <- io(terminal.approve(plan))
             again <- local.select(id, lock.identity, run)
-            _ <- F.ifThenFail(plan != again)(Diagnostic("DIRECTED_PLAN_CHANGED", "the approved plan changed. Review a new plan"))
+            _ <- F.ifThenFail(selected != again)(Diagnostic("DIRECTED_PLAN_CHANGED", "the approved plan changed. Review a new plan"))
             journal <- io {
+              terminal.checkStop()
+              runtime.foreach { a =>
+                Invocation.preflight(lock.repo.root)
+                a.verify(lock.repo.root)
+              }
               terminal.checkStop()
               DraftJournal.create(lock, plan)
               DraftJournal.open(lock, plan.id)
@@ -39,9 +48,15 @@ final class DraftController[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F]):
         journal <- start
         initial <- io(journal.current())
         result <- (for
-          _ <- local.verifyPlan(initial.plan)
-          activated <- new PreparationRun(lock, git, local, journal, terminal).drive(initial)
-        yield activated).catchAll { error =>
+          _ <- local.verifyEvidence(initial)
+          _ <- io(initial.plan.runtime.filter(_ => !initial.turn.exists(_.sent)).foreach(_.verify(lock.repo.root)))
+          preparation = new PreparationRun(lock, git, local, journal, terminal)
+          activated <- preparation.drive(initial)
+          result <- initial.plan.runtime match
+            case None => F.pure(activated)
+            case Some(authority) =>
+              new ImplementRun(lock, local, journal, preparation, terminal, activated.state, authority).run()
+        yield result).catchAll { error =>
           // Even the final SQLite commit may have succeeded before its
           // acknowledgement was lost. Never guess the recovery position.
           val reason = terminal.reason(error)
@@ -60,7 +75,7 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
   private def io[A](body: => A) = DraftIO[F, A](body)
 
   // Both entry points use this gate, including retries of a partial write.
-  private def gate(s: Preparation): Result[DraftObservation] = for
+  def gate(s: Preparation): Result[DraftObservation] = for
     _ <- io(lock.verify())
     observation <- local.observe(s)
     _ <- io {
@@ -70,14 +85,15 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
     }
   yield observation
 
-  private def write(s: Preparation, args: List[String], input: String = ""): Result[ProcessOutput] = io {
+  def write(s: Preparation, args: List[String], input: String = ""): Result[ProcessOutput] = io {
     val builder = git.command(lock.repo.root, args)
     for role <- List("AUTHOR", "COMMITTER") do
+      s.turn.flatMap(_.clock).foreach(c => builder.environment().put(s"GIT_${role}_DATE", s"@${c.epochMs / 1000L} +0000"))
       builder.environment().put(s"GIT_${role}_NAME", "ForkSync Controller")
       builder.environment().put(s"GIT_${role}_EMAIL", "controller@forksync.invalid")
     lock.verify()
     terminal.checkStop()
-    val result = NativeProcess.writeGit(builder, lock.fd, input)
+    val result = NativeProcess.writeGit(builder, lock.fd, input, () => terminal.checkStop())
     terminal.checkStop()
     if result.stdout.length > 64 * 1024 * 1024 then DraftIO.reject("GIT_OUTPUT_TOO_LARGE", "Git exceeded the capture limit")
     result
@@ -132,24 +148,21 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
 
   private def activate(s: Preparation, d: Provisional): Result[DraftObservation] = for
     before <- gate(s)
-    ready <- if before.work.isDefined then F.pure(before) else
-      publish(s, Map("refs/heads/" + s.plan.work -> d.commit), Set.empty).flatMap(_ => gate(s))
-    _ <- F.ifThenFail(!ready.work.contains(d.commit))(Diagnostic("GIT_BRANCH_CONFLICT", "cannot verify the assigned work branch"))
-    after <- if ready.active then F.pure(ready) else
-      write(s, List("switch", "--no-guess", "--no-overwrite-ignore", s.plan.work)).flatMap(_ => gate(s))
+    // switch -c fails without checking out an intervening third value.
+    // Exact existing refs from interrupted older writers remain recoverable.
+    args = List("switch", "--no-guess", "--no-overwrite-ignore") ++
+      (if before.work.isEmpty then List("-c", s.plan.work, d.commit) else List(s.plan.work))
+    _ <- if before.active then F.unit else write(s, args).void
+    _ <- local.verifyEvidence(s)
+    after <- gate(s)
     _ <- F.ifThenFail(!after.active)(Diagnostic("GIT_BRANCH_ACTIVATION_INCOMPLETE",
       "Git could not safely switch branches. Check for ignored files in the way and preserve their contents"))
-    _ <- local.verifyTree(d.merge)
-    _ <- local.verifyCommit(s.plan, d)
   yield after
 
   def drive(s: Preparation): Result[PreparedDraft] =
     def advance(current: Preparation) = io(journal.complete(current)).flatMap(drive)
     for
       _ <- io(terminal.progress(s))
-      _ <- s.draft match
-        case None => F.unit
-        case Some(d) => local.verifyTree(d.merge).flatMap(_ => local.verifyCommit(s.plan, d))
       result <- s.step match
         case Destination => destination(s).flatMap(_ => advance(s))
         case Draft =>

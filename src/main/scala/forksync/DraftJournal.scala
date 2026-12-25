@@ -73,11 +73,18 @@ private[forksync] object DraftJournal:
     val p = DraftPlan.decode(parse(field(row, "authority_json")))
     check(field(row, "authority_sha256") == p.hash && field(row, "batch_id") == p.id && field(row, "project_id") == "scala")
     val status = field(row, "status")
-    val step = DraftStep.values.find(_.name == field(row, "next_operation")).getOrElse(throw InvalidEvidence("step"))
+    val operation = field(row, "next_operation")
+    val step = DraftStep.values.find(_.name == operation).getOrElse(Prepared)
     val details = field(row, "details_json")
     val hold = parse(details).field("blocker").asObject.map(d => Diagnostic(d.text("code"), d.text("message")))
     check(!row.next())
-    val rows = query("SELECT * FROM effects ORDER BY rowid")
+    val rows = query("SELECT *, typeof(created_at) AS created_type, typeof(completed_at) AS completed_type FROM effects ORDER BY rowid")
+    def times(pending: Boolean): Unit =
+      for name <- List("created") ++ Option.unless(pending)("completed") do
+        check(Set("integer","real")(field(rows, name + "_type")))
+        val seconds = rows.getDouble(name + "_at")
+        check(seconds.isFinite && seconds > 0 && seconds < 253402300800L)
+      check(Option(rows.getString("completed_at")).isEmpty == pending)
     var draft = Option.empty[Provisional]
     for op <- List(Destination, Draft, Activate) if op.ordinal <= step.ordinal do
       val pending = op == step
@@ -88,12 +95,22 @@ private[forksync] object DraftJournal:
       val s = Preparation(p, step, draft)
       check(field(rows, "effect_id") == s.effectId(op) && json(intent(s, op)) == record)
       check(field(rows, "status") == (if pending then "pending" else "completed"))
-      check(Option(rows.getString("completed_at")).isEmpty == pending)
+      times(pending)
       if !pending && op == Draft then check(draft.nonEmpty)
       check(Option(rows.getString("observed_json")) == Option.unless(pending)(json(observed(s, op))))
-    val current = Preparation(p, step, draft, hold)
+    val turn = parse(details).get("implementation").map { data =>
+      check(step == Prepared && p.runtime.nonEmpty && draft.nonEmpty)
+      EngineeringTurn.decode(data.asObject.getOrElse(throw InvalidEvidence("turn")), p, draft.get)
+    }
+    val current = Preparation(p, step, draft, hold, turn)
+    for e <- current.effects do
+      check(rows.next() && field(rows,"batch_id") == p.id && field(rows,"effect_id") == e.id && field(rows,"kind") == e.kind)
+      check(field(rows,"intent_json") == json(e.intent) && Option(rows.getString("observed_json")) == e.observed.map(json))
+      check(field(rows,"status") == (if e.observed.isEmpty then "pending" else "completed"))
+      times(e.observed.isEmpty)
+    check(current.operation == operation)
     check(!rows.next() && current.status == status && json(current.details) == details)
-    check(step != Prepared || hold.isEmpty)
+    check(step != Prepared || hold.isEmpty || p.runtime.nonEmpty)
     current
   }.get
 
@@ -169,7 +186,7 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
   // A known refusal is different from a crash with no acknowledgement.
   // Neither changes the pending intent or authorizes a different retry.
   def stopped(problem: Diagnostic): Preparation = withCurrent { (c, actual) =>
-    if actual.pending.isEmpty || problem.security then actual
+    if (actual.pending.isEmpty && (actual.plan.runtime.isEmpty || actual.turn.exists(_.complete))) || problem.security then actual
     else
       val held = actual.copy(hold = Some(problem))
       update(c, "UPDATE batches SET status='hold', details_json=?", json(held.details))
@@ -199,4 +216,35 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
     update(c, "UPDATE batches SET status='active', next_operation=?, details_json=?", next.name, json(updated.details))
     begin(c, updated)
     updated
+  }
+
+  // All entry points compare the entire authorized state under BEGIN
+  // IMMEDIATE. A caller may send only after this method returns from COMMIT.
+  def record(s: Preparation, turn: EngineeringTurn): Preparation = withCurrent { (c, actual) =>
+    check(actual == s && s.step == Prepared && s.plan.runtime.isDefined)
+    val next = s.copy(turn = Some(turn), hold = if turn.complete then turn.failure else None)
+    val previous = s.effects
+    val effects = next.effects
+    check(effects.startsWith(previous.takeWhile(_.observed.isDefined)) &&
+      effects.size >= previous.size && effects.size <= previous.size + 1)
+    previous.find(_.observed.isEmpty).foreach { old =>
+      val e = effects(previous.size - 1)
+      check(e.id == old.id)
+      e.observed match
+        case Some(receipt) =>
+          update(c, """UPDATE effects SET intent_json=?, status='completed', observed_json=?, completed_at=unixepoch('subsec')
+            WHERE effect_id=? AND status='pending' AND intent_json=?""", json(e.intent), json(receipt), old.id, json(old.intent))
+        case None =>
+          update(c, "UPDATE effects SET intent_json=? WHERE effect_id=? AND status='pending' AND intent_json=?",
+            json(e.intent), old.id, json(old.intent))
+    }
+    effects.drop(previous.size).foreach { e =>
+      check(e.observed.isEmpty)
+      update(c, "INSERT INTO effects VALUES(?,?,?,'pending',?,NULL,unixepoch('subsec'),NULL)",
+        e.id, id, e.kind, json(e.intent))
+    }
+    update(c, "UPDATE batches SET status=?, next_operation=?, details_json=? WHERE batch_id=?",
+      next.status, next.operation, json(next.details), id)
+    check(read(c) == next)
+    next
   }

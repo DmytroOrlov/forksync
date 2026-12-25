@@ -33,42 +33,7 @@ final class Journal[F[+_, +_]: IO2: BlockingIO2]:
     if unsafe then return hold("DIRECTED_STATE_UNTRUSTED", "directed state sidecar is not a regular file")
 
     val header = Using.resource(Files.newInputStream(db, LinkOption.NOFOLLOW_LINKS))(_.readNBytes(20))
-    if header.lift(18).contains(2.toByte) then readWal(db) else query(db)
-
-  // SQLite may create WAL sidecars or change shared reader marks even in
-  // mode=ro. Let SQLite rebuild that transient index only in a private copy.
-  // A concurrent append or checkpoint invalidates the entire copy. Bound
-  // retries so a continuously busy writer cannot keep this CLI alive.
-  private def readWal(db: Path): Either[SnapshotError, Snapshot] =
-    val files = List(db, db.resolveSibling("state.db-wal"))
-    def versions = files.filterNot(p => Files.notExists(p, LinkOption.NOFOLLOW_LINKS)).map { path =>
-      val attr = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
-      (path = path, regular = attr.isRegularFile, key = Option(attr.fileKey()), modified = attr.lastModifiedTime(), size = attr.size())
-    }
-    val copy = Files.createTempDirectory("forksync-status-")
-    def copyStableGeneration(): Either[SnapshotError, Boolean] =
-      try
-        val before = versions
-        if before.exists(!_.regular) then return hold("DIRECTED_STATE_UNTRUSTED", "journal changed during read")
-        for version <- before do
-          val path = version.path
-          Using.resource(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS))(in => Files.copy(in, copy.resolve(path.getFileName)))
-        val after = versions
-        if after.exists(!_.regular) then hold("DIRECTED_STATE_UNTRUSTED", "journal changed during read")
-        else Right(after == before)
-      catch case _: NoSuchFileException => Right(false) // Last writer closed and removed the WAL.
-    @scala.annotation.tailrec
-    def attempt(remaining: Int): Either[SnapshotError, Snapshot] =
-      files.foreach(path => Files.deleteIfExists(copy.resolve(path.getFileName)))
-      copyStableGeneration() match
-        case Left(error) => Left(error)
-        case Right(true) => query(copy.resolve("state.db"))
-        case Right(false) if remaining > 1 => attempt(remaining - 1)
-        case Right(false) => Left(SnapshotError.Unreadable("OperationalError"))
-    try attempt(4)
-    finally
-      for suffix <- List("-shm", "-wal", "") do Files.deleteIfExists(copy.resolve("state.db" + suffix))
-      Files.delete(copy)
+    if header.lift(18).contains(2.toByte) then Journal.privateView(db)(query) else query(db)
 
   private def query(db: Path): Either[SnapshotError, Snapshot] =
     val config = new SQLiteConfig()
@@ -146,3 +111,37 @@ final class Journal[F[+_, +_]: IO2: BlockingIO2]:
         result
       }
     }.get
+
+private[forksync] object Journal:
+  // SQLite may create WAL sidecars or change shared reader marks even in
+  // mode=ro. Let SQLite rebuild that transient index only in a private copy.
+  // A concurrent append or checkpoint invalidates the entire copy. Bound
+  // retries so a continuously busy writer cannot keep this CLI alive.
+  def privateView[A](db: Path)(query: Path => A): A =
+    val name = db.getFileName.toString
+    val files = List(db, db.resolveSibling(name + "-wal"), db.resolveSibling(name + "-journal"))
+    def versions = files.filterNot(p => Files.notExists(p, LinkOption.NOFOLLOW_LINKS)).map { path =>
+      val attr = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      (path = path, regular = attr.isRegularFile, key = Option(attr.fileKey()), modified = attr.lastModifiedTime(), size = attr.size())
+    }
+    val copy = Files.createTempDirectory("forksync-status-")
+    def copyStableGeneration(): Boolean =
+      try
+        val before = versions
+        if before.exists(!_.regular) then return false
+        for version <- before do
+          val path = version.path
+          Using.resource(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS))(in => Files.copy(in, copy.resolve(path.getFileName)))
+        val after = versions
+        after == before && before.exists(_.path == db)
+      catch case _: NoSuchFileException => false // Last writer closed and removed the WAL.
+    @scala.annotation.tailrec
+    def attempt(remaining: Int): A =
+      files.foreach(path => Files.deleteIfExists(copy.resolve(path.getFileName)))
+      if copyStableGeneration() then query(copy.resolve(name))
+      else if remaining > 1 then attempt(remaining - 1)
+      else throw SQLException("inconsistent journal generation")
+    try attempt(4)
+    finally
+      for suffix <- List("-shm", "-wal", "-journal", "") do Files.deleteIfExists(copy.resolve(name + suffix))
+      Files.delete(copy)

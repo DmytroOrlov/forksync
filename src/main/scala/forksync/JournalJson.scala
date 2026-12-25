@@ -63,6 +63,7 @@ object JournalJson:
     def obj(key: String): Obj = required(key).asObject.getOrElse(throw InvalidEvidence(key))
     def number(key: String): java.math.BigDecimal =
       required(key).asNumber.map(_.value).getOrElse(throw InvalidEvidence(key))
+    def positiveInt(key: String): Int = ProcessId.decode(required(key)).map(_.value).getOrElse(throw InvalidEvidence(key))
     def records(key: String): List[Obj] =
       required(key).asArray.getOrElse(throw InvalidEvidence(key)).toList.map(
         _.asObject.getOrElse(throw InvalidEvidence(key)))

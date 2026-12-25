@@ -198,6 +198,96 @@ if [ "$$step" = "$kind" ]; then kill -INT "$$PPID"; fi
       assert(r.cli(resume, 1).obj("draft").text("commit") == draft && r.git("show-ref") == refs)
     }
 
+    "read committed legacy WAL state without touching the original files" in repository { f =>
+      val r = new Fork(f, 1)
+      val db = f.repo.gitDir.resolve("absent.db")
+      def snapshot = f.contents.filter((path, _) => path.getFileName.toString.startsWith("absent.db"))
+      def open() = new SQLiteConfig().createConnection("jdbc:sqlite:" + db.toUri.toASCIIString)
+      Using.resource(open()) { c =>
+        val sql = c.createStatement()
+        sql.execute("PRAGMA journal_mode=WAL")
+        sql.execute("CREATE TABLE project(project_id INTEGER, checkout_path TEXT)")
+        sql.execute("CREATE TABLE pending_effect(project_id INTEGER, status TEXT)")
+      }
+      val closed = snapshot
+      assert(closed.keySet == Set(db))
+      r.cli(r.run(r.clean), 3, "n\n")
+      assert(snapshot == closed)
+      Using.resource(open()) { c =>
+        val sql = c.createStatement()
+        sql.execute("PRAGMA wal_autocheckpoint=0")
+        sql.execute(s"INSERT INTO project VALUES(1, '${r.root}')")
+        sql.execute("INSERT INTO pending_effect VALUES(1, 'started')")
+        val matching = snapshot
+        assert(r.cli(r.run(r.clean), 3).obj("blocker").text("code") == "DIRECTED_LEGACY_WRITER")
+        assert(!Files.exists(r.db) && snapshot == matching)
+        sql.execute("UPDATE project SET checkout_path='/another/checkout'")
+        val unrelated = snapshot
+        r.cli(r.run(r.clean), 1)
+        assert(snapshot == unrelated)
+      }
+    }
+
+    "refuse a populated dirty gitlink hidden by .gitmodules before approval" in repository { f =>
+      val r = new Fork(f, 1)
+      r.write("nested/file", "original")
+      r.git("-C", "nested", "init", "-q")
+      r.git("-C", "nested", "add", "file")
+      r.git("-C", "nested", "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-m", "nested")
+      r.write(".gitmodules", "[submodule \"nested\"]\n path = nested\n url = ../nested\n ignore = all\n")
+      r.git("add", "nested", ".gitmodules")
+      f.commit()
+      r.write("nested/file", "uncommitted")
+      assert(r.git("status", "--porcelain").isEmpty)
+      assert(r.cli(r.run(r.clean), 3).obj("blocker").text("code") == "GIT_WORKSPACE_DIRTY")
+      assert(!Files.exists(r.db) && Files.readString(r.root.resolve("nested/file")) == "uncommitted")
+    }
+
+    "keep a missing reference visible in status and never upgrade a draft on resume" in repository { f =>
+      val r = new Fork(f, 1)
+      val ref = r.git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit-tree",
+        r.git("rev-parse", "HEAD^{tree}"), "-p", r.base, "-m", "reference")
+      val prepared = r.cli(r.run(r.clean, "--series", ref), 1)
+      val resume = List("resume", "--run-id", prepared.text("run_id"))
+      r.cli(resume :+ "--implement", 2)
+      val path = f.repo.gitDir.resolve(s"objects/${ref.take(2)}/${ref.drop(2)}")
+      val saved = Files.move(path, path.resolveSibling("saved"))
+      val before = f.contents
+      val report = r.status()
+      assert(f.contents == before && report.field("reference_series") == Arr(Str(ref)))
+      assert(report.obj("blocker").text("code") == "GIT_RETAINED_OBJECT_MISSING")
+      assert(r.cli(resume, 3).obj("blocker") == report.obj("blocker"))
+      Files.move(saved, path)
+      assert(r.status().field("blocker") == Null)
+      assert(r.cli(resume, 1).text("authorization") == "prepare_draft_only")
+    }
+
+    "accept a terminal decision only in one unambiguous final text part" in {
+      val result = """{"schema_version":"forksync-implement-result/1","status":"continue","summary":"Edited","remaining_obligations":["test"],"blockers":[],"findings_addressed":[],"knowledge_proposals":{}}"""
+      val prefix = "Changed π.\n\n"
+      val valid = ImplementResult.report(List(prefix + result), 1).get
+      assert(valid._1 == "continue" && valid._2 == List("test"))
+      assert(valid._3.field("start_byte") == Num(prefix.getBytes(UTF_8).length))
+      for bad <- List(List(result, result), List(result + " after"), List(result.dropRight(1), "}"),
+          List(result.replace("continue", "ready_for_acceptance")), List(result.replace("continue", "hold"))) do
+        assert(ImplementResult.report(bad, 1).isEmpty)
+    }
+
+    "check the native edit against the prior bytes, including a missing final newline" in {
+      val patch = "Index: f\n===\n--- f\n+++ f\n@@ -2,1 +2,1 @@\n-old\n+new\n\\ No newline at end of file\n"
+      assert(ImplementResult.replay("first\nold\n", patch) == "first\nnew")
+      intercept[DraftIO.Rejected](ImplementResult.replay("first\nunknown\n", patch))
+    }
+
+    "keep withdrawal outside the send path and reject clocks that run backwards" in {
+      assert(TurnClock(Long.MaxValue, 1, "boot").remaining(30) == 0)
+      val t = EngineeringTurn(Phase.ClosingUnsent, "session", "message", "attempt", "prompt", "inputs", "refs", "index")
+      assert(t.reserved && !t.sent && !t.released && !t.complete)
+      val expired = t.copy(phase = Phase.Expired)
+      assert(expired.reserved && !expired.sent && expired.released && expired.complete && expired.failure.nonEmpty)
+      assert(t.copy(phase = Phase.PossiblyDispatched).sent)
+    }
+
     "keep the prompt cancellable and exclusive and reject drift before saving approval" in repository { f =>
       val r = new Fork(f, 2)
       val args = r.run(r.clean)
