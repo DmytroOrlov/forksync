@@ -19,6 +19,8 @@ object CliOutput:
     if json then
       val full = payload.updated("disk" -> disk.fields, "detail" -> Str(payload.text("detail") + " | " + disk.description))
       emit(full, true, 0, Nil)
+    else if payload.field("writer") == Str(DraftPlan.writer) then
+      emit(payload, false, 0, List("Next: " + payload.text("next_action")))
     else
       val space = if disk.state == "ok" then "disk ok" else disk.description
       val summary = headline(payload) + " | " + space
@@ -74,7 +76,7 @@ object CliOutput:
   private val hiddenTypes = Set[Int](Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
     Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED)
 
-  private def terminal(value: String): String =
+  private[forksync] def terminal(value: String): String =
     val output = new java.lang.StringBuilder
     value.codePoints().forEach { cp =>
       val hidden = Character.isISOControl(cp) || hiddenTypes(Character.getType(cp)) ||

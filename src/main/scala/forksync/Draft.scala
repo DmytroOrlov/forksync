@@ -1,0 +1,101 @@
+package forksync
+
+import zio.json.ast.Json.*
+import JournalJson.*
+
+enum DraftRequest:
+  case Run(target: String, upstream: Option[String], destination: String, series: Option[String])
+  case Resume(id: String)
+
+enum History:
+  case Single
+  case References(commits: List[String])
+
+  def ids: List[String] = this match
+    case Single => Nil
+    case References(commits) => commits
+
+final case class ProjectInput(path: String, blob: String, sha256: String, content: String):
+  def fields: Obj = Obj("path" -> Str(path), "blob" -> Str(blob), "sha256" -> Str(sha256))
+
+final case class DraftPlan(id: String, checkout: String, repository: String, configHash: String,
+                           source: String, base: String, fork: String, tree: String, endpoint: String,
+                           history: History, destination: String, previous: Option[String], inputs: List[ProjectInput]):
+  val work = s"forksync/directed/$id"
+  val namespace = s"refs/forksync/retained/scala/$id/$id"
+  val qualification = Obj("status" -> Str("unmeasured"), "commit" -> Str(fork), "tree" -> Str(tree))
+  val config: Obj =
+    val common = Obj("checkout" -> Str(checkout), "project_id" -> Str("scala"),
+      "accepted_upstream" -> Str(base), "accepted_fork" -> Str(fork), "endpoint" -> Str(endpoint),
+      "ultimate_target" -> Str(endpoint), "destination_branch" -> Str(destination), "work_branch" -> Str(work),
+      "runtime" -> Obj.empty)
+    history match
+      case History.Single => common
+      case History.References(ids) => common.add("reference_series", Arr(ids.map(Str(_))*))
+
+  // F0's regular blobs live inside the digested immutable authority. No agent
+  // copies, executable binding, validation invocation or baseline receipt exist.
+  lazy val authority = Obj("writer" -> Str(DraftPlan.writer), "authorization" -> Str("prepare_draft_only"),
+    "batch_id" -> Str(id), "repository" -> Str(repository), "config_sha256" -> Str(configHash),
+    "initial_branch" -> Str(source), "initial_destination" -> previous.map(Str(_)).getOrElse(Null),
+    "config" -> config, "f0_qualification" -> qualification,
+    "inputs" -> Arr(inputs.map(i => i.fields.add("base64", Str(i.content)))*))
+  lazy val hash = identityHash(authority)
+
+object DraftPlan:
+  val writer = "forksync-scala/draft-1"
+  val required = List("docs/fork/contract.md", "docs/fork/keepers.md", "docs/fork/seams.md",
+    "docs/fork/validation.md", ".specify/memory/constitution.md", "script/n.py")
+
+  def decode(a: Obj): DraftPlan =
+    val c = a.obj("config")
+    val history = c.get("reference_series") match
+      case None => History.Single
+      case Some(arr) =>
+        val ids = arr.asArray.getOrElse(throw InvalidEvidence("series")).toList.map(
+          _.asString.getOrElse(throw InvalidEvidence("reference")))
+        if ids.isEmpty || ids.distinct != ids then throw InvalidEvidence("series")
+        History.References(ids)
+    val inputs = a.records("inputs").map(i => ProjectInput(i.text("path"), i.text("blob"), i.text("sha256"), i.text("base64")))
+    val p = DraftPlan(a.text("batch_id"), c.text("checkout"), a.text("repository"), a.text("config_sha256"),
+      a.text("initial_branch"), c.text("accepted_upstream"), c.text("accepted_fork"), a.obj("f0_qualification").text("tree"),
+      c.text("endpoint"), history, c.text("destination_branch"), a.field("initial_destination").asString, inputs)
+    if !p.id.matches("b-[0-9a-f]{32}") || !p.fork.matches("[a-f0-9]{40}|[a-f0-9]{64}") ||
+        !(List(p.base, p.endpoint, p.tree) ++ history.ids).forall(_.matches(s"[0-9a-f]{${p.fork.length}}")) ||
+        p.previous.exists(_ != p.fork) || p.hash != identityHash(a) then throw InvalidEvidence("plan")
+    p
+
+final case class Provisional(commit: String, merge: MergeEvidence, raw: String):
+  def checkpoint(p: DraftPlan): Obj = Obj("checkpoint_id" -> Str(p.id + ":0"), "batch_id" -> Str(p.id),
+    "kind" -> Str("draft"), "seq" -> Num(0), "commit" -> Str(commit), "tree" -> Str(merge.tree),
+    "parent" -> Str(p.endpoint), "retained_ref" -> Str(retainedRef(p)))
+  private def retainedRef(p: DraftPlan) = s"${p.namespace}/provisional/0000-$commit"
+  def refs(p: DraftPlan): Map[String, String] =
+    val fixed = List("base" -> p.base, "endpoint" -> p.endpoint, "fork" -> p.fork, "draft" -> commit)
+    val series = p.history.ids.zipWithIndex.map((oid, i) => s"candidates/source-$i" -> oid)
+    val stages = merge.stages.map(s => s"stages/${s.oid}" -> s.oid)
+    (fixed ++ series ++ stages).map((name, id) => s"${p.namespace}/$name" -> id).toMap + (retainedRef(p) -> commit)
+  val pinned = Obj("draft_commit" -> Str(commit), "exit_code" -> Num(merge.exit), "merge_base64" -> Str(raw))
+  val digest = identityHash(pinned)
+
+enum DraftStep(val name: String):
+  case Destination extends DraftStep("destination_init")
+  case Draft extends DraftStep("draft")
+  case Activate extends DraftStep("activate")
+  case Prepared extends DraftStep("prepared")
+
+final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None):
+  import DraftStep.*
+  def checkpoint = draft.filter(_ => step == Activate || step == Prepared).map(_.checkpoint(plan))
+  def pending = Option.when(step != Prepared)(step)
+  def status = if hold.isDefined then "hold" else "active"
+  def blocker = hold.map(d => Obj("code" -> Str(d.code), "message" -> Str(d.message)))
+  def effectId(operation: DraftStep) = plan.id.stripPrefix("b-") + "-" + operation.name
+  val consumption = Obj("turns" -> Num(0), "validation_runs" -> Num(0), "active_seconds" -> Num(0))
+  def details: Obj = Obj("initial_branch" -> Str(plan.source),
+    "initial_destination" -> plan.previous.map(Str(_)).getOrElse(Null), "destination_expected" -> Str(plan.fork),
+    "work_branch" -> Str(plan.work), "turns" -> Arr(), "findings" -> Obj.empty, "consumption" -> consumption,
+    "blocker" -> blocker.getOrElse(Null),
+    "current_checkpoint" -> checkpoint.getOrElse(Null), "checkpoints" -> Arr(checkpoint.toList*),
+    "draft" -> draft.map(d => Obj("commit" -> Str(d.commit), "tree" -> Str(d.merge.tree),
+      "clean" -> Bool(d.merge.clean), "evidence_sha256" -> Str(d.digest))).getOrElse(Null))

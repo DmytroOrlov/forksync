@@ -81,9 +81,14 @@ final class Journal[F[+_, +_]: IO2: BlockingIO2]:
       statement.execute("PRAGMA query_only=ON")
       statement.execute("PRAGMA trusted_schema=OFF")
       statement.execute("BEGIN")
-      val latest = use(statement.executeQuery("SELECT * FROM batches ORDER BY rowid DESC LIMIT 1"))
-      if latest.next() then batch(conn, latest).map(Snapshot.Latest(_))
-      else Right(Snapshot.BeforeBatch(local(conn)))
+      val scalaDraft = Using.resource(statement.executeQuery("PRAGMA application_id"))(r => r.next() && r.getInt(1) == DraftJournal.applicationId)
+      if scalaDraft then
+        try Right(Snapshot.ScalaDraft(DraftJournal.read(conn)))
+        catch case _: InvalidEvidence => hold("DIRECTED_EVIDENCE_CHANGED", "recorded preparation evidence is inconsistent")
+      else
+        val latest = use(statement.executeQuery("SELECT * FROM batches ORDER BY rowid DESC LIMIT 1"))
+        if latest.next() then batch(conn, latest).map(Snapshot.Latest(_))
+        else Right(Snapshot.BeforeBatch(local(conn)))
     }.get
 
   private def string(row: ResultSet, name: String): String =

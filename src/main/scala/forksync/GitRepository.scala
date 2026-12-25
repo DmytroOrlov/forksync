@@ -109,21 +109,27 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
   // Only a clean workspace can qualify. Avoid reading changed file contents
   // or walking ignored dependency trees when the receipt already cannot match.
   def cleanSnapshot(repo: Checkout): F[Diagnostic | IOException, Option[String]] =
-    val markers = List("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "sequencer", "index.lock")
     for
       branch <- optional(repo, "symbolic-ref", "--short", "-q", "HEAD")
       head <- checked(repo, "rev-parse", "HEAD").map(_.output)
       tree <- checked(repo, "rev-parse", s"$head^{tree}").map(_.output)
-      status <- checked(repo, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=no", "--no-renames").map(_.bytes)
-      clean <- blocking.shiftBlocking(F.sync(status.isEmpty && !markers.exists(name => Files.exists(repo.gitDir.resolve(name)))))
-      matches <- if clean then optional(repo, "diff-index", "--cached", "--quiet", "HEAD", "--").map(_.isDefined) else F.pure(false)
+      matches <- cleanAt(repo, head)
       snapshot <- if !matches then F.pure(None) else checked(repo, "ls-files", "--stage", "-z").map { index =>
         Some(identityHash(Obj("head" -> Str(head), "tree" -> Str(tree), "branch" -> branch.map(Str(_)).getOrElse(Null),
           "changes" -> Arr(), "content_identity" -> Arr(), "in_progress" -> Arr(),
           "index_matches_head" -> Bool(true), "worktree_matches_index" -> Bool(true),
-          "index_sha256" -> Str(digest(index.bytes)), "status_sha256" -> Str(digest(status)))))
+          "index_sha256" -> Str(digest(index.bytes)), "status_sha256" -> Str(digest(Array.emptyByteArray)))))
       }
     yield snapshot
+
+  private[forksync] def cleanAt(repo: Checkout, head: String): F[Diagnostic | IOException, Boolean] =
+    val markers = List("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "sequencer", "index.lock")
+    for
+      status <- checked(repo, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=no", "--no-renames")
+      clean <- blocking.shiftBlocking(F.sync(status.bytes.isEmpty && markers.forall(name =>
+        Files.notExists(repo.gitDir.resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS))))
+      matches <- if clean then optional(repo, "diff-index", "--cached", "--quiet", head, "--").map(_.isDefined) else F.pure(false)
+    yield matches
 
   def matchesRefs(repo: Checkout, expected: Obj, released: Boolean): F[Diagnostic | IOException, Boolean] =
     for
@@ -143,7 +149,7 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
   private[forksync] def checked(repo: Checkout, args: String*): F[Diagnostic | IOException, GitResult] =
     git(repo, args*).flatMap(result => if result.code == 0 then F.pure(result) else F.fail(result.failure))
 
-  private def optional(repo: Checkout, args: String*): F[Diagnostic | IOException, Option[String]] =
+  private[forksync] def optional(repo: Checkout, args: String*): F[Diagnostic | IOException, Option[String]] =
     git(repo, args*).flatMap { result =>
       result.code match
         case 0 => F.pure(Some(result.output))
@@ -162,9 +168,10 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
       _ <- F.ifThenFail(result.stdout.length > limit)(Diagnostic("GIT_OUTPUT_TOO_LARGE", s"Git output exceeded $limit bytes: ${args.mkString(" ")}"))
     yield GitResult(args, result.code, result.stdout, String(result.stderr.takeRight(2000), UTF_8).trim)
 
-  private def command(root: Path, args: Seq[String]): ProcessBuilder =
+  private[forksync] def command(root: Path, args: Seq[String]): ProcessBuilder =
     val options = List("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.autocrlf=false", "core.safecrlf=false",
-      "credential.helper=", "diff.external=", "gc.auto=0", "maintenance.auto=false").flatMap(v => List("-c", v))
+      "credential.helper=", "diff.external=", "gc.auto=0", "maintenance.auto=false",
+      "commit.gpgSign=false", "submodule.recurse=false", "core.useReplaceRefs=false").flatMap(v => List("-c", v))
     val command = List("git", "--literal-pathspecs", "--no-optional-locks", "--no-replace-objects") ++ options ++ args
     val builder = new ProcessBuilder(command*).directory(root.toFile)
     val env = builder.environment()
@@ -176,5 +183,6 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
     env.put("GIT_CONFIG_GLOBAL", "/dev/null")
     env.put("GIT_NO_LAZY_FETCH", "1")
     env.put("GIT_TERMINAL_PROMPT", "0")
+    env.put("GIT_ALLOW_PROTOCOL", "")
     Option(root.getParent).foreach(path => env.put("GIT_CEILING_DIRECTORIES", path.toString))
     builder

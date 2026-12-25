@@ -1,8 +1,10 @@
 package forksync
 
 import java.lang.foreign.{Arena, FunctionDescriptor, Linker, MemoryLayout}
-import java.lang.foreign.ValueLayout.{ADDRESS, JAVA_INT, JAVA_LONG}
-import java.nio.file.Path
+import java.lang.foreign.ValueLayout.{ADDRESS, JAVA_INT, JAVA_LONG, JAVA_SHORT}
+import java.nio.file.{Files, Path}
+import java.io.IOException
+import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
 private object NativeProcess:
@@ -18,6 +20,7 @@ private object NativeProcess:
   private lazy val flock = call("flock", JAVA_INT, JAVA_INT)(errno)
   private lazy val killpg = call("killpg", JAVA_INT, JAVA_INT)(errno)
   private val mac = System.getProperty("os.name") == "Mac OS X"
+  private val noFollow = if mac then 0x100 else 0x20000
 
   // Darwin proc_bsdinfo (sys/proc_info.h). ProcessHandle truncates the
   // microsecond start time used by the controller to disambiguate PID reuse.
@@ -44,7 +47,6 @@ private object NativeProcess:
   // FileChannel.tryLock uses POSIX record locks, independent of the controller's flock.
   def lockHeld(file: Path): Option[Boolean] = Using.resource(Arena.ofConfined()) { arena =>
     val state = arena.allocate(Linker.Option.captureStateLayout())
-    val noFollow = if mac then 0x100 else 0x20000
     val fd: Int = open.invokeExact(arena.allocateFrom(file.toString), noFollow).asInstanceOf[Int]
     if fd < 0 then None
     else
@@ -53,7 +55,108 @@ private object NativeProcess:
         if result == 0 then Some(false)
         else if state.get(JAVA_INT, 0) == (if mac then 35 else 11) then Some(true) // EWOULDBLOCK
         else None
-      finally
-        val closed: Int = close.invokeExact(fd).asInstanceOf[Int]
-        if closed != 0 then throw java.io.IOException("cannot close lock descriptor")
+      finally release(fd)
   }
+
+  def release(fd: Int): Unit =
+    val closed: Int = close.invokeExact(fd).asInstanceOf[Int]
+    if closed != 0 then throw IOException("cannot close descriptor")
+
+  private def descriptor(arena: Arena, file: Path, flags: Int): Int =
+    val fd: Int = open.invokeExact(arena.allocateFrom(file.toString), flags | noFollow).asInstanceOf[Int]
+    if fd < 0 then throw IOException("cannot open descriptor")
+    fd
+
+  def exclusive(file: Path): Option[Int] = Using.resource(Arena.ofConfined()) { arena =>
+    val fd = descriptor(arena, file, 2)
+    var keep = false
+    try
+      keep = owns(fd)
+      Option.when(keep)(fd)
+    finally if !keep then release(fd)
+  }
+
+  def owns(fd: Int): Boolean = Using.resource(Arena.ofConfined()) { arena =>
+    val state = arena.allocate(Linker.Option.captureStateLayout())
+    val result: Int = flock.invokeExact(state, fd, 2 | 4).asInstanceOf[Int] // LOCK_EX | LOCK_NB
+    result == 0
+  }
+
+  private lazy val poll = call("poll", ADDRESS, if mac then JAVA_INT else JAVA_LONG, JAVA_INT)(errno)
+  // Check one byte at a time, including EOF and a redirected partial line.
+  def inputReady(): Boolean = Using.resource(Arena.ofConfined()) { arena =>
+    val state = arena.allocate(Linker.Option.captureStateLayout())
+    val input = arena.allocate(8, 4)
+    input.set(JAVA_INT, 4, 1) // fd 0, POLLIN
+    def ready(result: Int): Boolean =
+      if result < 0 && state.get(JAVA_INT, 0) != 4 then throw IOException("cannot poll input")
+      result > 0
+    if mac then ready(poll.invokeExact(state, input, 1, 80).asInstanceOf[Int])
+    else ready(poll.invokeExact(state, input, 1L, 80).asInstanceOf[Int])
+  }
+
+  private lazy val init = call("posix_spawn_file_actions_init", ADDRESS)()
+  private lazy val destroy = call("posix_spawn_file_actions_destroy", ADDRESS)()
+  private lazy val initAttrs = call("posix_spawnattr_init", ADDRESS)()
+  private lazy val setFlags = call("posix_spawnattr_setflags", ADDRESS, JAVA_SHORT)()
+  private lazy val destroyAttrs = call("posix_spawnattr_destroy", ADDRESS)()
+  private lazy val dup = call("posix_spawn_file_actions_adddup2", ADDRESS, JAVA_INT, JAVA_INT)()
+  private lazy val spawn = call("posix_spawnp", ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS)()
+  private lazy val waitChild = call("waitpid", JAVA_INT, ADDRESS, JAVA_INT)(errno)
+
+  // ProcessBuilder closes non-standard descriptors. A mutating Git must
+  // inherit the flock even if this process dies between spawn and wait.
+  // Only close our copy. LOCK_UN would also unlock a surviving child's copy.
+  def writeGit(builder: ProcessBuilder, lock: Int, stdin: String): ProcessOutput =
+    val dir = Files.createTempDirectory("forksync-git-")
+    val in = dir.resolve("in")
+    val out = dir.resolve("out")
+    val err = dir.resolve("err")
+    try
+      Files.writeString(in, stdin)
+      Files.createFile(out)
+      Files.createFile(err)
+      val code = Using.resource(Arena.ofConfined()) { arena =>
+        def strings(values: List[String]) =
+          val array = arena.allocate(ADDRESS, values.size + 1L)
+          values.zipWithIndex.foreach((s, i) => array.setAtIndex(ADDRESS, i.toLong, arena.allocateFrom(s)))
+          array
+        def check(result: Int): Unit = if result != 0 then throw IOException("cannot launch Git")
+        val command = builder.command().asScala.toList
+        val argv = strings(command.head :: "-C" :: builder.directory().toString :: command.tail)
+        val env = strings(builder.environment().asScala.toList.map((k, v) => k + "=" + v))
+        val pid = arena.allocate(JAVA_INT)
+        val actions = arena.allocate(128, 8) // Darwin pointer or glibc posix_spawn_file_actions_t
+        check(init.invokeExact(actions).asInstanceOf[Int])
+        val handles = List.newBuilder[Int]
+        try
+          for (file, target) <- List(in, out, err).zipWithIndex do
+            val fd = descriptor(arena, file, if target == 0 then 0 else 1)
+            handles += fd
+            check(dup.invokeExact(actions, fd, target).asInstanceOf[Int])
+          check(dup.invokeExact(actions, lock, lock).asInstanceOf[Int])
+          val attrs = arena.allocate(512, 8) // Darwin pointer or glibc posix_spawnattr_t
+          check(initAttrs.invokeExact(attrs).asInstanceOf[Int])
+          try
+            // On Darwin inherit only the explicitly duplicated descriptors.
+            if mac then check(setFlags.invokeExact(attrs, 0x4000.toShort).asInstanceOf[Int])
+            check(spawn.invokeExact(pid, arena.allocateFrom(command.head), actions, attrs, argv, env).asInstanceOf[Int])
+          finally
+            val ignored: Int = destroyAttrs.invokeExact(attrs).asInstanceOf[Int]
+        finally
+          val ignored: Int = destroy.invokeExact(actions).asInstanceOf[Int]
+          handles.result().foreach(release)
+        val child = pid.get(JAVA_INT, 0)
+        val status = arena.allocate(JAVA_INT)
+        val state = arena.allocate(Linker.Option.captureStateLayout())
+        var waited: Int = waitChild.invokeExact(state, child, status, 0).asInstanceOf[Int]
+        while waited < 0 && state.get(JAVA_INT, 0) == 4 do
+          waited = waitChild.invokeExact(state, child, status, 0).asInstanceOf[Int]
+        if waited != child then throw IOException("Git outcome unknown")
+        val value = status.get(JAVA_INT, 0)
+        if (value & 127) == 0 then (value >> 8) & 255 else 128 + (value & 127)
+      }
+      def read(path: Path, limit: Int) = Using.resource(Files.newInputStream(path))(_.readNBytes(limit))
+      ProcessOutput(code, read(out, 64 * 1024 * 1024 + 1), read(err, 4096))
+    finally
+      List(in, out, err, dir).foreach(p => Files.deleteIfExists(p))

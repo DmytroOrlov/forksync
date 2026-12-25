@@ -8,6 +8,7 @@ enum Snapshot:
   case Missing
   case BeforeBatch(local: LocalState)
   case Latest(batch: Batch)
+  case ScalaDraft(state: Preparation)
 
   // A status invocation may poll a dispatched prompt only once.
   def hasDispatchedPrompt: Boolean = this match

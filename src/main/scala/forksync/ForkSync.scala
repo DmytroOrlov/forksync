@@ -50,6 +50,10 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
     val current: F[Diagnostic | Throwable, Obj] = snapshot match
       case Snapshot.Missing => F.syncThrowable(StatusReport.beforeBatch(StatusReport.fresh, lock))
       case Snapshot.BeforeBatch(local) => Measurement.report(local, repo, observations, lock, git)
+      case Snapshot.ScalaDraft(state) =>
+        new DraftGit(git, repo).observe(state).map(observed => DraftCli.report(state, observed, lock)).catchAll { problem =>
+          git.destination(repo, state.plan.destination).map(tip => DraftCli.changed(state, tip, lock, problem))
+        }
       case Snapshot.Latest(batch) =>
         for
           activity <- observations.activity(repo.journal, batch)
@@ -66,5 +70,6 @@ object ForkSync:
     make[GitRepository[F]]
     make[Journal[F]]
     make[Observations[F]]
+    make[DraftController[F]]
     make[ForkSync[F]]
   }

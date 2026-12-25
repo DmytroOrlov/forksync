@@ -19,6 +19,7 @@ object Main extends ZIOAppDefault:
     yield ()
 
   private[forksync] def dispatch(args: List[String]): UIO[CliOutput] = args match
+    case (command @ ("run" | "resume")) :: flags => DraftCli.dispatch(command, flags)
     case "directed" :: "status" :: flags => dispatch("status" :: flags)
     case "status" :: flags =>
       StatusOptions.parse(flags) match
@@ -27,10 +28,8 @@ object Main extends ZIOAppDefault:
           Injector[Task]().produceRun(ForkSync.module[IO]) { (app: ForkSync[IO]) =>
             options.run(app)
           }.catchAll(e => ZIO.succeed(CliOutput.error(s"distage: ${e.getMessage}")))
-    case List("--help") => ZIO.succeed(CliOutput.line(usage))
-    case _ => ZIO.succeed(CliOutput.error(usage, 64))
-
-  private val usage = "Usage: forksync-scala status [--checkout CHECKOUT] [--json]"
+    case List("--help" | "-h") => ZIO.succeed(CliOutput.line(DraftCli.usage))
+    case _ => ZIO.succeed(CliOutput.error(DraftCli.usage, 64))
 
 private[forksync] final case class StatusOptions(checkout: Option[String] = None, json: Boolean = false):
   def run(app: ForkSync[IO]): UIO[CliOutput] =

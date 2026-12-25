@@ -6,7 +6,7 @@ separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
 - [Python CLI](#python-cli) runs, resumes and validates updates.
-- [Scala CLI](#scala-cli) reads status from an existing checkout.
+- [Scala CLI](#scala-cli) prepares and recovers a local Git draft and reads status.
 
 ## Python CLI
 
@@ -178,7 +178,63 @@ sbt test
 sbt GraalVMNativeImage/packageBin
 ```
 
-Run either command from the maintenance clone or any subdirectory.
+### Prepare a Scala draft
+
+Use a **fresh, dedicated ordinary clone** on a clean local branch. Keep the
+ForkSync source checkout separate. The upstream commit must already be local.
+F0 must track the [project inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input)
+in `docs/fork/{contract,keepers,seams,validation}.md`,
+`.specify/memory/constitution.md` and `script/n.py`. A tracked root
+`AGENTS.md` is included when present. No settings file or provider is needed.
+
+From the clone or a subdirectory, replace `COMMIT` with the target object ID
+or a unique hexadecimal prefix of at least four digits.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+export PATH="$HOME/git/forksync/target/native:$PATH"
+forksync-scala run --target COMMIT
+forksync-scala status
+forksync-scala status --json
+```
+
+Review the exact plan on stderr. Enter `y` to approve local preparation only.
+Enter, EOF or Ctrl+C at the prompt leaves the checkout unchanged. With
+`--json` the result goes to stdout and confirmation is still required.
+Use `--checkout PATH` to select a different checkout root. If Git finds
+multiple merge bases, select one with `--upstream COMMIT`.
+
+The default history is the complete linear U0..F0 series. For a nonlinear
+fork or an explicit choice, use `--series OID,OID,...` with full single-parent
+commit IDs in delivery order. One ID retains that commit's author and message.
+`--series single` requests one net commit. This stage preserves the objects
+and applies the whole delta once. It does not reconstruct the series.
+
+**Exit 1 (`partial`)** means the work branch is active at checkpoint zero.
+The provisional commit has the target as its sole parent. Both the original
+source and the separate destination (`forksync/maintenance` by default,
+overridable with `--destination BRANCH`) point to F0. A clean index can still
+contain merge conflicts. Inspect `draft.evidence` in JSON for stages and
+messages. Its path fields are base64 for lossless Git names.
+
+**Exit 3 (`hold`)** means preparation stopped. Check `forksync-scala status`
+in the same clone. Preserve unexpected work and wait for any active writer.
+For an interrupted approval already recorded in the journal, use the exact
+command shown by status, `forksync-scala resume --run-id ID`. Resume only
+reconciles that preparation. Repeating it after activation verifies the same
+draft. There is no implementation, validation, acceptance or publication.
+F0 remains unmeasured.
+
+Scala uses the same exclusive controller lock and directed SQLite tables as
+Python. The database application ID and frozen writer identify a Scala draft.
+The batch occupies the open batch slot, with no runtime profile or dispatch
+authority. Scala refuses prior directed state on a new run and never resumes
+Python batches. Keep Scala drafts in their own clone and inspect them with
+Scala. Use a separate prepared clone for a full Python update.
+
+### Inspect an existing Python update
+
+Run either status command from the maintenance clone or any subdirectory.
 The example assumes the Python environment is active.
 
 ```sh
@@ -202,14 +258,18 @@ Status reads the existing journal without initializing or migrating it. It
 closes the read transaction before checking live activity. A dispatched
 prompt can trigger bounded GETs to the verified local runtime. Status never
 launches OpenCode, dispatches a prompt, runs validation or advances a ref.
-Continue to use the Python CLI for commands that change the checkout.
 
 ### Where to start reading
 
-The [product contracts](src/test/scala/forksync/StatusContractTest.scala)
-exercise the CLI against disposable Git checkouts and SQLite journals.
+The [draft](src/test/scala/forksync/DraftContractTest.scala) and
+[status](src/test/scala/forksync/StatusContractTest.scala) tests exercise
+the CLI against disposable Git checkouts and SQLite journals.
 [Main](src/main/scala/forksync/Main.scala) runs one command with ZIO and
-distage. [ForkSync](src/main/scala/forksync/ForkSync.scala) coordinates
+distage. [DraftController](src/main/scala/forksync/DraftController.scala)
+shares one path for new and interrupted preparations. It commits intent
+before Git, pins merge evidence and the provisional ID before retaining refs,
+and verifies the switch before recording completion.
+[ForkSync](src/main/scala/forksync/ForkSync.scala) coordinates
 the read using the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless)
 style. The status result is `F[GitError | SnapshotError, Status]`.
 
