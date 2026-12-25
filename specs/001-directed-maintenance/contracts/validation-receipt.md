@@ -2,6 +2,25 @@
 
 [Operator guide](../quickstart.md#when-to-expect-the-full-run) · [Launch and write order](#launch-and-write-order) · [Timeout and release](#timeout-and-release) · [Nonzero exits](#permission-to-assess-a-nonzero-exit)
 
+## Scala local delivery
+
+The Scala controller runs the candidate's protected copy of `script/n.py`
+from the checkout with the approved interpreter and environment. The
+procedure must print a single absolute ZIP path to stdout. The archive must
+contain `receipt.json`, `commands.json` and the referenced command logs.
+Source is the exact `head` and `tree`. Require the actual recipe SHA-256,
+exit, explicit completion, empty pending list and cleanup records described
+below. Final delivery requires exit zero. The initial deferred F0 exit
+remains unknown.
+
+The journal stores preparation before charging, launch possibility together
+with the charge, and the actual wait and immutable evidence before receipt
+linkage. Only a durable observation permits rebuilding that link. A lost
+wait, outstanding process group or unresolved native cleanup blocks
+replay and promotion. After release, repair a failed check on a changed
+premise. The same failed tree cannot spend another full run. Only a new
+readiness pass can authorize execution on a repaired candidate.
+
 ## Invocation and evidence (FR-010)
 
 Freeze the validation authority, authorized recipe path, environment and original F0 recipe. At shaping use `prepare_validation` and `verify_validation` to pin the exact candidate recipe and retain both sets of metadata. IMPLEMENT may adapt the tracked recipe within that authority. Preserve the protected controller copies.

@@ -179,7 +179,7 @@ final class GitRepository[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2]:
     yield GitResult(args, result.code, result.stdout, String(result.stderr.takeRight(2000), UTF_8).trim)
 
   private[forksync] def command(root: Path, args: Seq[String]): ProcessBuilder =
-    val options = List("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.autocrlf=false", "core.safecrlf=false",
+    val options = List("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.autocrlf=false", "core.safecrlf=false", "core.filemode=true",
       "credential.helper=", "diff.external=", "gc.auto=0", "maintenance.auto=false",
       "commit.gpgSign=false", "submodule.recurse=false", "core.useReplaceRefs=false").flatMap(v => List("-c", v))
     val command = List("git", "--no-optional-locks", "--no-replace-objects") ++ Option.unless(args.headOption.contains("check-ignore"))("--literal-pathspecs") ++ options ++ args

@@ -56,7 +56,7 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
     a.profile.foreach((name,bound) => env.put(name, bound.path))
     Map("XDG_CONFIG_HOME" -> root.resolve("config").toString, "OPENCODE_CONFIG_DIR" -> config.getParent.toString,
       "TMPDIR" -> root.resolve("tmp").toString, "OPENCODE_PASSWORD" -> secret, "OPENCODE_PRINT_LOGS" -> "1",
-      "OPENCODE_FLAGS" -> "-home_memory", "OPENCODE_CONFIG_PROJECT_DISABLE" -> "1", "OPENCODE_DISABLE_CLAUDE_CODE" -> "1",
+      "OPENCODE_FLAGS" -> (if p.delivery.exists(_.focused.nonEmpty) then "-home_memory,-full_codemode" else "-home_memory"), "OPENCODE_CONFIG_PROJECT_DISABLE" -> "1", "OPENCODE_DISABLE_CLAUDE_CODE" -> "1",
       "PYTHONDONTWRITEBYTECODE" -> "1", "PATH" -> "/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin",
       "GIT_CONFIG_GLOBAL" -> "/dev/null", "GIT_CONFIG_NOSYSTEM" -> "1", "GIT_OPTIONAL_LOCKS" -> "0",
       "GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1", "TZ" -> "UTC", "LANG" -> "C.UTF-8").foreach((k,v) => env.put(k,v))
@@ -79,7 +79,10 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
       _ <- if ready then F.unit else if until.isOverdue() then F.fail(unknown)
         else Temporal2[F].sleep(40.millis).flatMap(_ => waitReady())
     yield ()
-    io(ensure(exists(launch))).flatMap(_ => waitReady()).flatMap(_ => generation(output))
+    io {
+      if !exists(launch) then reject("DIRECTED_RUNTIME_UNRECONCILED",
+        "launch was possible but there is no verified PID. Preserve the private lease and logs. Do not start a second server")
+    }.flatMap(_ => waitReady()).flatMap(_ => generation(output))
 
   private def generation(output: Path): Result[Generation] = io {
     if !exists(launch) then throw Rejected(unknown)
@@ -125,10 +128,32 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
       _ <- io(ensure(info.positiveInt("pid") == g.pid && info.field("version") == Str(a.version) && info.field("tlsCaMode") == Str("bundled")))
     yield ()
 
-  def family(g: Generation): Result[Set[Int]] = io {
-    verify(g)
-    NativeProcess.family(g.pid)
-  }
+  def family(g: Generation, until: Deadline, closeIdle: Boolean): Result[Set[Int]] =
+    def members = io {
+      verify(g)
+      NativeProcess.family(g.pid)
+    }
+    def released(child: Int,file: Path): Result[Set[Int]] = for
+      remaining <- members
+      gone <- io(NativeProcess.groupAbsent(child) && !exists(file))
+      result <- if gone then F.pure(remaining)
+        else if until.isOverdue() then F.fail(unknown)
+        else Temporal2[F].sleep(40.millis).flatMap(_ => released(child,file))
+    yield result
+    members.flatMap { children =>
+      if !closeIdle || children.size != 1 || !p.delivery.exists(_.focused.nonEmpty) then F.pure(children)
+      else
+        val child = children.head
+        for
+          process <- io(NativeProcess.observe(child))
+          stopped <- process match
+            case Some(identity) if identity.executable.endsWith("/opencode-pty") =>
+              NativeReader.lsof[F](child,List("-Fn"),until.timeLeft,Some(() => terminal.isStopped)).leftMap(_ => unknown)
+                .flatMap(fields => io(ShellOwner.closeIdle(a,g,child,identity,fields)))
+            case _ => F.pure(Option.empty[Path])
+          result <- stopped.fold[Result[Set[Int]]](F.pure(children))(file => released(child,file))
+        yield result
+    }
 
   // macOS curl reads the private basic-auth value and request from stdin.
   // No rc file, proxy, redirection or retries. max-time bounds the entire
@@ -155,6 +180,7 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
       response <- ProcessOutput.run[F](builder, ms.millis, 8388613, 1024, input, Some(() => !cleanup && terminal.isStopped)).leftMap(_ => error)
       value <- io {
         val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(response.stdout)).toString
+        if response.code == 63 then reject("RUNTIME_RESPONSE_TOO_LARGE","native HTTP response exceeded the bound")
         if response.code != 0 || !text.endsWith(if noContent then "\n204" else "\n200") then throw Rejected(error)
         if noContent then Obj.empty else parse(text.dropRight(4))
       }
@@ -162,7 +188,21 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
 
   // Only v2 metadata for our own session. Do not copy the profile or
   // inspect unrelated messages, provider accounts or credential storage.
-  def cursor(t: EngineeringTurn, last: Option[String]): Result[Long] = io {
+  def sessionExists(id: String): Result[Boolean] = io {
+    a.profile("OPENCODE_DB").verify(repo,true)
+    val cfg = new org.sqlite.SQLiteConfig()
+    cfg.setReadOnly(true)
+    cfg.setBusyTimeout(500)
+    Using.Manager { use =>
+      val c = use(cfg.createConnection("jdbc:sqlite:" + Path.of(a.database).toUri.toASCIIString + "?mode=ro"))
+      use(c.createStatement()).execute("PRAGMA trusted_schema=OFF")
+      val q = use(c.prepareStatement("SELECT 1 FROM session_v2 WHERE id=?"))
+      q.setString(1,id)
+      use(q.executeQuery()).next()
+    }.get
+  }
+
+  def cursor(t: EngineeringTurn, last: Option[String], expected: List[String]): Result[Long] = io {
     a.profile("OPENCODE_DB").verify(repo, true)
     val cfg = new org.sqlite.SQLiteConfig()
     cfg.setReadOnly(true)
@@ -180,7 +220,15 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
       val row = use(sql.executeQuery())
       if !row.next() || row.getString(2) != "integer" || row.getLong(1) < 0 || Option(row.getString(3)) != last then
         reject("DIRECTED_FINALITY_UNKNOWN", "session metadata does not confirm the observed history")
-      row.getLong(1)
+      val sequence = row.getLong(1)
+      // An omitted interior page can preserve the last idle. Compare the
+      // complete ordered ID inventory for this session at stable boundaries.
+      val messages = use(conn.prepareStatement("SELECT id FROM session_message WHERE session_id=? ORDER BY seq"))
+      messages.setString(1,t.session)
+      val ids = use(messages.executeQuery())
+      if !expected.forall(id => ids.next() && id == ids.getString(1)) || ids.next() then
+        reject("DIRECTED_HISTORY_CONFLICT","observed pages differ from the owned session inventory")
+      sequence
     }.get
   }
 

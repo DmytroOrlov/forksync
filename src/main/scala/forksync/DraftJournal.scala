@@ -6,6 +6,7 @@ import java.sql.{Connection, ResultSet}
 import java.util.Base64
 import org.sqlite.SQLiteConfig
 import scala.util.Using
+import zio.json.*
 import zio.json.ast.Json.*
 import DraftIO.*
 import DraftStep.*
@@ -66,10 +67,32 @@ private[forksync] object DraftJournal:
   def read(c: Connection): Preparation = Using.Manager { use =>
     def query(sql: String) = use(use(c.createStatement()).executeQuery(sql))
     def field(r: ResultSet, name: String) = Option(r.getString(name)).getOrElse(throw InvalidEvidence(name))
-    check(!query("SELECT 1 FROM accepted_state UNION ALL SELECT 1 FROM local_state LIMIT 1").next())
+    check(!query("SELECT 1 FROM local_state LIMIT 1").next())
     check(!query("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view')").next())
-    val row = query("SELECT * FROM batches")
-    check(row.next())
+    val row = query("SELECT * FROM batches ORDER BY rowid")
+    var latest = Option.empty[Preparation]
+    var accepted = Option.empty[Obj]
+    while row.next() do
+      val state = decodeBatch(c,row)
+      val prior = latest
+      check(prior.forall(_.delivery.done))
+      check(state.plan.delivery.flatMap(_.predecessor) == prior.map(_.plan.id))
+      prior.foreach { old =>
+        check(old.plan.endpoint == state.plan.base && old.delivery.candidate.exists(_.tip.commit == state.plan.fork) &&
+          old.plan.destination == state.plan.destination && state.plan.source == state.plan.destination &&
+          old.plan.checkout == state.plan.checkout && old.plan.repository == state.plan.repository &&
+          state.plan.delivery.flatMap(_.baseline) == old.delivery.validations.lastOption.flatMap(_.summary))
+      }
+      latest = Some(state)
+      state.delivery.acceptedPair(state.plan).foreach(value => accepted = Some(value))
+    val pair = query("SELECT * FROM accepted_state")
+    accepted.foreach(a => check(pair.next() && field(pair,"project_id") == "scala" && field(pair,"value_json") == json(a)))
+    check(!pair.next() && !query("SELECT 1 FROM effects LEFT JOIN batches USING(batch_id) WHERE batches.batch_id IS NULL").next())
+    latest.getOrElse(throw InvalidEvidence("missing batch"))
+  }.get
+
+  private def decodeBatch(c: Connection,row: ResultSet): Preparation = Using.Manager { use =>
+    def field(r: ResultSet, name: String) = Option(r.getString(name)).getOrElse(throw InvalidEvidence(name))
     val p = DraftPlan.decode(parse(field(row, "authority_json")))
     check(field(row, "authority_sha256") == p.hash && field(row, "batch_id") == p.id && field(row, "project_id") == "scala")
     val status = field(row, "status")
@@ -77,8 +100,9 @@ private[forksync] object DraftJournal:
     val step = DraftStep.values.find(_.name == operation).getOrElse(Prepared)
     val details = field(row, "details_json")
     val hold = parse(details).field("blocker").asObject.map(d => Diagnostic(d.text("code"), d.text("message")))
-    check(!row.next())
-    val rows = query("SELECT *, typeof(created_at) AS created_type, typeof(completed_at) AS completed_type FROM effects ORDER BY rowid")
+    val sql = use(c.prepareStatement("SELECT *, typeof(created_at) AS created_type, typeof(completed_at) AS completed_type FROM effects WHERE batch_id=? ORDER BY rowid"))
+    sql.setString(1,p.id)
+    val rows = use(sql.executeQuery())
     def times(pending: Boolean): Unit =
       for name <- List("created") ++ Option.unless(pending)("completed") do
         check(Set("integer","real")(field(rows, name + "_type")))
@@ -102,7 +126,27 @@ private[forksync] object DraftJournal:
       check(step == Prepared && p.runtime.nonEmpty && draft.nonEmpty)
       EngineeringTurn.decode(data.asObject.getOrElse(throw InvalidEvidence("turn")), p, draft.get)
     }
-    val current = Preparation(p, step, draft, hold, turn)
+    val delivery = p.delivery.fold(Delivery()) { _ =>
+      val history = parse(details).obj("delivery")
+      val progress = render(history,compact = true).fromJson[Delivery].fold(_ => throw InvalidEvidence("delivery"),identity)
+      check(progress.turns.isEmpty || step == Prepared)
+      progress.turns.foreach(t => check(t.complete && t.sent && EngineeringTurn.decode(t.fields,p,draft.get) == t))
+      val all = progress.turns ++ turn
+      check(all.zipWithIndex.forall((t,i) => t.number == i+1) && all.distinctBy(_.message) == all && all.distinctBy(_.attempt) == all)
+      check(progress.shapes.forall(s => s.after > 0 && s.after <= progress.turns.size && (!s.adopted || s.candidate.nonEmpty)))
+      check(progress.validations.forall(v => v.id.matches("v-[0-9a-f]{32}") && v.after > 0 && v.after <= progress.turns.size &&
+        v.output.forall(_.matches("validation-[0-9]+")) && v.charged == v.output.isDefined &&
+        (v.phase == ValidationPhase.linked || v.phase == ValidationPhase.observed) == v.observation.isDefined &&
+        (v.phase == ValidationPhase.linked) == v.receipt.isDefined && v.pid.forall(_ > 1)))
+      check(!progress.accepted || progress.candidate.nonEmpty && progress.validations.lastOption.exists(_.green))
+      progress
+    }
+    val time = p.delivery.map { _ =>
+      val used = render(parse(details).obj("active_time")).fromJson[ActiveTime].fold(_ => throw InvalidEvidence("time"),identity)
+      check(used.spentMs >= 0 && (used.sinceMs.isDefined || delivery.done || hold.isDefined))
+      used
+    }
+    val current = Preparation(p, step, draft, hold, turn, delivery,time)
     for e <- current.effects do
       check(rows.next() && field(rows,"batch_id") == p.id && field(rows,"effect_id") == e.id && field(rows,"kind") == e.kind)
       check(field(rows,"intent_json") == json(e.intent) && Option(rows.getString("observed_json")) == e.observed.map(json))
@@ -141,13 +185,42 @@ private[forksync] object DraftJournal:
 
   // Publish the approval and first intent together. A lost initialization
   // before the rename leaves no authoritative batch and cannot have run Git.
-  def create(lock: WriteLock, plan: DraftPlan): Unit =
+  def predecessor(lock: WriteLock): Option[Preparation] =
+    lock.checkPriorWork()
+    if !exists(lock.db) then
+      lock.fresh()
+      None
+    else
+      verifyHeader(lock)
+      val previous = transaction(lock.db)(read)
+      if !previous.delivery.done || previous.plan.repository != lock.identity || previous.plan.checkout != lock.repo.root.toString then
+        reject("DIRECTED_REPOSITORY_OWNED","only an accepted and returned Scala delivery permits the next update")
+      Some(previous)
+
+  private def initial(plan: DraftPlan) =
+    Preparation(plan,Destination,None,time = plan.delivery.map(_ => ActiveTime(0L,Some(System.currentTimeMillis()))))
+
+  def create(lock: WriteLock, plan: DraftPlan, prior: Option[Preparation]): Unit =
+    if prior.isDefined then
+      lock.checkPriorWork()
+      verifyHeader(lock)
+      transaction(lock.db) { c =>
+        check(prior.contains(read(c)) && prior.exists(_.delivery.done))
+        val s = initial(plan)
+        update(c, "INSERT INTO batches VALUES(?,'scala','active',?,?,?,?)",
+          plan.id, json(plan.authority), plan.hash, Destination.name, json(s.details))
+        begin(c,s)
+        check(read(c) == s)
+      }
+    else initialize(lock,plan)
+
+  private def initialize(lock: WriteLock, plan: DraftPlan): Unit =
     lock.fresh()
     val root = lock.repo.journal
     mkdir(root)
     val file = Files.createTempFile(root, ".initial-", ".db")
     try
-      val state = Preparation(plan, Destination, None)
+      val state = initial(plan)
       transaction(file) { c =>
         Using.resource(c.createStatement())(stmt => schema.foreach(q => stmt.execute(q)))
         update(c, "INSERT INTO batches VALUES(?,'scala','active',?,?,?,?)",
@@ -162,10 +235,13 @@ private[forksync] object DraftJournal:
   def open(lock: WriteLock, id: String): DraftJournal =
     lock.checkPriorWork()
     if !exists(lock.db) then reject("DIRECTED_BATCH_MISSING", "no Scala preparation in this checkout")
+    verifyHeader(lock)
+    new DraftJournal(lock,id,key(lock.db))
+
+  private def verifyHeader(lock: WriteLock): Unit =
     val header = Using.resource(Files.newInputStream(lock.db, LinkOption.NOFOLLOW_LINKS))(_.readNBytes(72))
     if header.length != 72 || ByteBuffer.wrap(header).getInt(68) != applicationId then
       reject("DIRECTED_FOREIGN_BATCH", "resume requires a Scala draft. Existing directed state was left intact")
-    new DraftJournal(lock, id, key(lock.db))
 
 private[forksync] final class DraftJournal private (lock: WriteLock, id: String, dbKey: String):
   import DraftJournal.*
@@ -180,24 +256,32 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
       body(c, s)
     }
 
+  def enter(): Preparation = withCurrent { (c,state) =>
+    if state.time.exists(_.sinceMs.isEmpty) && !state.delivery.done then
+      val active = state.measure()
+      update(c,"UPDATE batches SET details_json=? WHERE batch_id=?",json(active.details),id)
+      active
+    else state
+  }
   def current(): Preparation = withCurrent((_, s) => s)
   def verify(expected: Preparation): Unit = check(current() == expected)
 
   // A known refusal is different from a crash with no acknowledgement.
   // Neither changes the pending intent or authorizes a different retry.
   def stopped(problem: Diagnostic): Preparation = withCurrent { (c, actual) =>
-    if (actual.pending.isEmpty && (actual.plan.runtime.isEmpty || actual.turn.exists(_.complete))) || problem.security then actual
+    if actual.delivery.done || actual.plan.delivery.isEmpty && actual.pending.isEmpty && (actual.plan.runtime.isEmpty || actual.turn.exists(_.complete)) || problem.security then actual
     else
-      val held = actual.copy(hold = Some(problem))
-      update(c, "UPDATE batches SET status='hold', details_json=?", json(held.details))
+      val possibleWriter = actual.turn.exists(t => !t.released && t.at(Phase.Launch)) || actual.delivery.pendingValidation.exists(_.charged)
+      val held = actual.copy(hold = Some(problem)).measure(possibleWriter)
+      update(c, "UPDATE batches SET status=?, details_json=? WHERE batch_id=?", held.status,json(held.details),id)
       held
   }
 
   def pin(s: Preparation, draft: Provisional): Preparation = withCurrent { (c, actual) =>
     check(actual == s && s.step == Draft && s.draft.isEmpty)
-    val pinned = s.copy(draft = Some(draft), hold = None)
+    val pinned = s.copy(draft = Some(draft), hold = None).measure()
     update(c, "UPDATE effects SET intent_json=? WHERE status='pending'", json(intent(pinned, Draft)))
-    update(c, "UPDATE batches SET status='active', details_json=?", json(pinned.details))
+    update(c, "UPDATE batches SET status='active', details_json=? WHERE batch_id=?", json(pinned.details),id)
     pinned
   }
 
@@ -210,19 +294,29 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
       case Draft => Activate
       case Activate => Prepared
       case Prepared => throw InvalidEvidence("already activated")
-    val updated = s.copy(step = next, hold = None)
+    val updated = s.copy(step = next, hold = None).measure()
     update(c, "UPDATE effects SET status='completed', observed_json=?, completed_at=unixepoch('subsec') WHERE status='pending'",
       json(observed(s, s.step)))
-    update(c, "UPDATE batches SET status='active', next_operation=?, details_json=?", next.name, json(updated.details))
+    update(c, "UPDATE batches SET status='active', next_operation=?, details_json=? WHERE batch_id=?", updated.operation, json(updated.details),id)
     begin(c, updated)
     updated
   }
 
   // All entry points compare the entire authorized state under BEGIN
   // IMMEDIATE. A caller may send only after this method returns from COMMIT.
-  def record(s: Preparation, turn: EngineeringTurn): Preparation = withCurrent { (c, actual) =>
+  def record(s: Preparation, turn: EngineeringTurn): Preparation =
+    persist(s,s.copy(turn = Some(turn), hold = if turn.complete then turn.failure else None))
+
+  def advance(s: Preparation, progress: Delivery): Preparation =
+    check(s.plan.delivery.isDefined && s.turn.forall(_.complete))
+    persist(s,s.copy(delivery = progress, turn = None, hold = None))
+
+  private def persist(s: Preparation,proposed: Preparation): Preparation = withCurrent { (c, actual) =>
+    val next = proposed.measure(!proposed.delivery.done)
     check(actual == s && s.step == Prepared && s.plan.runtime.isDefined)
-    val next = s.copy(turn = Some(turn), hold = if turn.complete then turn.failure else None)
+    if !s.delivery.accepted && next.delivery.accepted then
+      update(c,"INSERT INTO accepted_state VALUES('scala',?) ON CONFLICT(project_id) DO UPDATE SET value_json=excluded.value_json",
+        json(next.delivery.acceptedPair(s.plan).get))
     val previous = s.effects
     val effects = next.effects
     check(effects.startsWith(previous.takeWhile(_.observed.isDefined)) &&

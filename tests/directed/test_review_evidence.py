@@ -170,11 +170,14 @@ class ReviewEvidenceTests(unittest.TestCase):
                     self.assertEqual(f.destination(), f.f0)
 
     def test_scheduled_profile_needs_the_actual_cited_command_and_both_pinned_results(self):
-        for available in (1, 2):
-            with self.subTest(available=available), DirectedFixture(conflict=False, skip=True) as f:
+        for available, isolated in ((1, True), (1, False), (2, False)):
+            with self.subTest(available=available, isolated=isolated), DirectedFixture(conflict=False, skip=True) as f:
                 f.write_profile(identities=[dict(file="probe", name=line) for line in (BEFORE, AFTER)[:available]])
                 self.assertEqual(f.command("init")[0], 1)
-                finding = dict(RUNTIME, observations=PROFILE_LINES, operations=[{"lane": "unit"}, *PROBE])
+                # The correction runs only the second control. Without a narrower
+                # declaration v8 requires the probe to report both results.
+                probe = {"command": "probe", "controls": [2]} if isolated else PROBE[0]
+                finding = dict(RUNTIME, observations=PROFILE_LINES, operations=[{"lane": "unit"}, probe])
 
                 def final(state):
                     item, = state["open_findings"]
@@ -197,10 +200,15 @@ class ReviewEvidenceTests(unittest.TestCase):
                     f.native.after_post = lambda: observe(f, "shell", {"command": "probe"}, PROFILE_LINES[1], exit=0)
                     f.native.steps.append(lambda s: answer(s, ["lane:unit", "current"], CONTROLS))
                     code, done = f.command("resume")
-                    self.assertEqual(code, 0, done.get("blocker"))
                     self.assertEqual(result["last_validation"], done["last_validation"])
                     self.assertEqual(done["consumption"]["validation_runs"], 1)
-                    self.assertEqual(f.destination(), result["last_validation"]["candidate_commit"])
+                    if isolated:
+                        self.assertEqual(code, 0, done.get("blocker"))
+                        self.assertEqual(f.destination(), result["last_validation"]["candidate_commit"])
+                    else:
+                        self.assertEqual((code, done["blocker"]["code"]), (3, "DIRECTED_VETO_OPEN"))
+                        self.assertIn("omitted a required control", done["blocker"]["message"])
+                        self.assertEqual(f.destination(), f.f0)
 
     def test_matching_log_cannot_supply_a_different_or_unsuccessful_lane(self):
         for command in (dict(id="other"), dict(test_ok=False), dict(truncated=True)):

@@ -1,0 +1,154 @@
+package forksync
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files,Path}
+import scala.util.Using
+import zio.json.*
+import zio.json.ast.Json.*
+import JournalJson.*
+import DraftIO.*
+
+/** Only this approval authorizes another dispatch or moving the destination. */
+final case class DeliveryApproval(accept: String, interpreterHash: String, environment: Map[String,String],
+    approvedMs: Long, maxTurns: Option[Int], maxRuns: Option[Int], activeSeconds: Option[Int],
+    turnSeconds: Option[Int], predecessor: Option[String], baseline: Option[Obj],
+    focused: List[String] = Nil) derives JsonCodec:
+  def permissions(purpose: Purpose): Arr =
+    if purpose == Purpose.Clarify then purpose.permissions else
+      Arr((purpose.permissions.elements.toList ++ focused.map(cmd =>
+        Obj("action" -> Str("shell"),"resource" -> Str(cmd),"effect" -> Str("allow"))))*)
+  def checks = if focused.isEmpty then "No shell commands." else
+    "Only these literal foreground checks at checkout root are approved " + render(Arr(focused.map(Str(_))*))
+  def fields = parse(this.toJson)
+  def verify(a: ImplementAuthority): Unit =
+    if interpreterHash != ImplementAuthority.hash(Path.of(a.interpreter.path)) || digest(accept.getBytes(UTF_8)) != DeliveryApproval.hash then
+      reject("DIRECTED_AUTHORITY_CHANGED","approved interpreter or ACCEPT body differs")
+
+object DeliveryApproval:
+  val hash = "cda5fa9a40ae258550082beac0222f728663d034ecc71123bfbc9e51fc28603e"
+  def select(a: ImplementAuthority, prior: Option[Preparation]): DeliveryApproval =
+    val body = Using.resource(Option(getClass.getResourceAsStream("/accept-v8.md")).getOrElse(
+      reject("DIRECTED_INSTRUCTION_MISSING","missing packaged ACCEPT v8")))(in => String(in.readAllBytes(),UTF_8))
+    def cap(key: String, previous: Option[Int]) = sys.env.get(key).map(v =>
+      v.toIntOption.filter(_ > 0).getOrElse(reject("DIRECTED_SETTINGS_INVALID",s"$key must be positive"))).orElse(previous)
+    val old = prior.flatMap(_.plan.delivery)
+    val env = Map("HOME" -> a.profile("HOME").path, "PATH" -> sys.env.getOrElse("PATH","/usr/bin:/bin"),
+      "LANG" -> "C.UTF-8","PYTHONDONTWRITEBYTECODE" -> "1","GIT_CONFIG_GLOBAL" -> "/dev/null",
+      "GIT_CONFIG_NOSYSTEM" -> "1","GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1","GIT_OPTIONAL_LOCKS" -> "0")
+    val approval = DeliveryApproval(body,ImplementAuthority.hash(Path.of(a.interpreter.path)),env,System.currentTimeMillis(),
+      cap("FORKSYNC_MAX_MODEL_TURNS",old.flatMap(_.maxTurns)),cap("FORKSYNC_MAX_VALIDATION_RUNS",old.flatMap(_.maxRuns)),
+      cap("FORKSYNC_ACTIVE_SECONDS",old.flatMap(_.activeSeconds)),cap("FORKSYNC_TURN_SECONDS",old.flatMap(_.turnSeconds)),
+      prior.map(_.plan.id),prior.flatMap(_.delivery.validations.lastOption.flatMap(_.summary)),
+      sys.env.get("FORKSYNC_FOCUSED_COMMANDS").fold(old.toList.flatMap(_.focused))(Focused.approve))
+    approval.verify(a)
+    approval
+
+// Only a durably stopped controller with released writers may pause the
+// active-time charge. Unobserved gaps after a crash count conservatively.
+final case class ActiveTime(spentMs: Long, sinceMs: Option[Long]) derives JsonCodec:
+  def measure(running: Boolean): ActiveTime =
+    val now = System.currentTimeMillis()
+    if spentMs < 0 || sinceMs.exists(at => at < 0 || at > now) then
+      reject("DIRECTED_BUDGET","cannot establish elapsed time from the original clock")
+    ActiveTime(spentMs + sinceMs.fold(0L)(now - _),Option.when(running)(now))
+
+enum Purpose(val label: String) derives JsonCodec:
+  case Implement extends Purpose("implement")
+  case Clarify extends Purpose("clarification")
+  case Readiness extends Purpose("readiness")
+  case Final extends Purpose("final")
+  case Followup extends Purpose("final_followup")
+  def review = this == Readiness || this == Final || this == Followup
+  def role = if review then "accept" else "implement"
+  def permissions = this match
+    case Implement => ImplementAuthority.permissions
+    case Clarify => Arr(ImplementAuthority.permissions.elements.head)
+    case _ => Arr(ImplementAuthority.permissions.elements.filterNot(_.asObject.exists(_.field("action") == Str("edit"))))
+
+final case class Dispatch(number: Int, purpose: Purpose, anchor: Revision, manifest: Obj) derives JsonCodec:
+  lazy val hash = identityHash(manifest)
+  def ref = "R" + hash.take(12)
+  def fields = parse(this.toJson)
+
+final case class Recipe(blob: String, sha256: String, argv: List[String], env: Map[String,String], timeout: Int) derives JsonCodec:
+  def fields = parse(this.toJson).updated("recipe" -> Str("script/n.py"), "command" -> Str(argv.map(Rejections.quote).mkString(" ")))
+
+final case class Candidate(commits: List[Revision], parent: String, recipe: Recipe, knowledge: Map[String,String]) derives JsonCodec:
+  def tip = commits.last
+  def fields = Obj("commit" -> Str(tip.commit),"parent" -> Str(parent),"tree" -> Str(tip.tree),
+    "series" -> Arr(commits.map(r => Str(r.commit))*),"recipe" -> recipe.fields)
+  def retained(p: DraftPlan) = p.namespace + "/shaped/" + tip.commit
+
+final case class Shape(after: Int, anchor: Revision, owners: Obj, candidate: Option[Candidate] = None,
+    issue: Option[String] = None, adopted: Boolean = false) derives JsonCodec:
+  def finished = adopted || issue.isDefined
+  def effect(p: DraftPlan) =
+    val intent = parse(this.toJson).remove("adopted").remove("issue").add("authority_sha256",Str(p.hash))
+    TurnEffect(p.id + "-shape-" + after,"shape",intent,Option.when(finished)(issue.fold(candidate.get.fields)(e => Obj("issue" -> Str(e)))))
+
+enum ValidationPhase derives JsonCodec:
+  case preparing, launch_possible, observed, linked
+
+final case class Validation(after: Int, id: String, candidate: Candidate, readiness: String,
+    phase: ValidationPhase = ValidationPhase.preparing, pid: Option[Int] = None,
+    observation: Option[Execution] = None, receipt: Option[Obj] = None, output: Option[String] = None) derives JsonCodec:
+  def charged = phase != ValidationPhase.preparing
+  def summary = receipt.map(r => r.select("receipt_id","commit","tree","parent","exit_code","execution_complete",
+    "cleanup_verified","archive_sha256","recipe_sha256","guide_sha256","observed_ms").add("receipt_sha256",Str(identityHash(r))))
+  def green = receipt.exists(r => r.field("exit_code") == Num(0) && r.field("execution_complete") == Bool(true) &&
+    r.field("cleanup_verified") == Bool(true))
+  def effect(p: DraftPlan) = TurnEffect(id,"validation",
+    parse(this.toJson).remove("receipt").add("authority_sha256",Str(p.hash)), receipt)
+
+final case class Execution(exit: Int, error: Option[String], pid: Int, groups: List[Int], released: Boolean,
+    stdout: String, stderr: String, archive: Option[String], before: String, after: String, observedMs: Long) derives JsonCodec
+
+final case class Promotion(gate: Obj, acceptedMs: Option[Long] = None, returned: Boolean = false) derives JsonCodec:
+  def effects(p: DraftPlan) =
+    val intent = Obj("old" -> Str(p.fork),"new" -> gate.required("tip"),"branch" -> Str(p.destination),
+      "gate" -> gate,"gate_sha256" -> Str(identityHash(gate)))
+    TurnEffect(p.id + "-promotion","promotion",intent,acceptedMs.map(ms =>
+      Obj("tip" -> gate.required("tip"),"accepted_ms" -> Num(ms)))) :: acceptedMs.toList.map { _ =>
+      TurnEffect(p.id + "-return","return_checkout",intent.select("branch","new"), Option.when(returned)(Obj("returned" -> Bool(true))))
+    }
+
+final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape] = Nil,
+    validations: List[Validation] = Nil, promotion: Option[Promotion] = None) derives JsonCodec:
+  def fields = parse(this.toJson)
+  def accepted = promotion.exists(_.acceptedMs.nonEmpty)
+  def done = promotion.exists(_.returned)
+  def acceptedPair(p: DraftPlan): Option[Obj] = promotion.filter(_.acceptedMs.nonEmpty).map { m =>
+    Obj("project_id" -> Str("scala"),"batch_id" -> Str(p.id),"accepted_upstream" -> Str(p.endpoint),
+      "accepted_fork" -> m.gate.required("tip"),"knowledge" -> m.gate.required("knowledge"),"updated_at" -> Num(m.acceptedMs.get))
+  }
+  def effects(p: DraftPlan,d: Provisional) = turns.zipWithIndex.flatMap { (t,n) =>
+    t.effects(p,d) ++ shapes.filter(_.after == n+1).map(_.effect(p)) ++ validations.filter(_.after == n+1).map(_.effect(p))
+  } ++ promotion.toList.flatMap(_.effects(p))
+  def before(n: Int) = Delivery(turns.take(n),shapes.filter(_.after <= n),validations.filter(_.after <= n))
+  def anchor(d: Provisional): Revision =
+    shapes.lastOption.filter(s => s.adopted && s.after == turns.size).flatMap(_.candidate.map(_.tip))
+      .orElse(turns.lastOption.flatMap(t => t.revision.orElse(t.dispatch.map(_.anchor)))).getOrElse(Revision(d.merge.tree,d.commit))
+  def candidate = shapes.reverseIterator.find(_.adopted).flatMap(_.candidate)
+  def refs(p: DraftPlan) = (turns.flatMap(t => t.revision.map(r => t.retained(p,r) -> r.commit)) ++
+    shapes.filter(_.adopted).flatMap(_.candidate.map(c => c.retained(p) -> c.tip.commit))).toMap
+  def owners = turns.reverseIterator.flatMap(_.result).find(_.report == "ready_for_acceptance")
+    .flatMap(_.decision.flatMap(_.get("owners")).flatMap(_.asObject)).getOrElse(Obj.empty)
+  def lastReview = turns.reverseIterator.find(_.purpose.review)
+  def pendingShape = shapes.lastOption.filterNot(_.finished)
+  def pendingValidation = validations.lastOption.filter(_.receipt.isEmpty)
+  def operation =
+    if done then "done"
+    else if accepted then "return_checkout"
+    else if promotion.nonEmpty then "promotion"
+    else if pendingValidation.nonEmpty then "validation"
+    else if pendingShape.nonEmpty then "shape"
+    else if shapes.lastOption.exists(s => s.adopted && s.after == turns.size) then
+      if validations.lastOption.exists(v => v.green && candidate.contains(v.candidate)) then "final_followup" else "readiness"
+    else if validations.lastOption.exists(v => v.after == turns.size && v.green) then "final"
+    else turns.lastOption.flatMap(_.result).map(_.report) match
+      case Some("ready_for_acceptance") if !shapes.lastOption.exists(_.after == turns.size) => "shape"
+      case Some("pass") if turns.last.purpose == Purpose.Readiness && !validations.lastOption.exists(_.after == turns.size) => "validation"
+      case Some("pass") if turns.last.purpose != Purpose.Readiness => "promotion"
+      case Some("correct_review") => turns.last.purpose.label
+      case Some("clarify") => "clarification"
+      case _ => "implement"

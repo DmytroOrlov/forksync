@@ -21,17 +21,23 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
         case DraftRequest.Resume(id) => io(DraftJournal.open(lock, id))
         case run: DraftRequest.Run =>
           for
-            id <- io {
-              lock.fresh()
-              "b-" + UUID.randomUUID().toString.replace("-", "")
+            prior <- io {
+              if run.deliver then DraftJournal.predecessor(lock)
+              else
+                lock.fresh()
+                None
             }
-            selected <- local.select(id, lock.identity, run)
-            runtime <- if run.implement then
-              io(Invocation.preflight(lock.repo.root)).flatMap(_ => ImplementAuthority.select[F](lock.repo, terminal)).map(Some(_))
+            id <- io(EngineeringTurn.id("b-"))
+            _ <- F.traverse(prior.toList)(s => local.verifyStatus(s))
+            selected <- local.select(id, lock.identity, run,prior)
+            runtime <- if run.implement || run.deliver then
+              io(Invocation.preflight(lock.repo.root)).flatMap(_ => ImplementAuthority.select[F](lock.repo, terminal,prior.flatMap(_.plan.runtime))).map(Some(_))
             else F.pure(None)
-            plan = selected.copy(runtime = runtime)
+            approval <- io(Option.when(run.deliver)(DeliveryApproval.select(runtime.get,prior)))
+            plan = selected.copy(runtime = runtime, delivery = approval)
             _ <- io(terminal.approve(plan))
-            again <- local.select(id, lock.identity, run)
+            again <- local.select(id, lock.identity, run,prior)
+            _ <- F.traverse(prior.toList)(s => local.verifyStatus(s))
             _ <- F.ifThenFail(selected != again)(Diagnostic("DIRECTED_PLAN_CHANGED", "the approved plan changed. Review a new plan"))
             journal <- io {
               terminal.checkStop()
@@ -40,22 +46,29 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
                 a.verify(lock.repo.root)
               }
               terminal.checkStop()
-              DraftJournal.create(lock, plan)
+              approval.foreach(_.verify(runtime.get))
+              DraftJournal.create(lock, plan,prior)
               DraftJournal.open(lock, plan.id)
             }
           yield journal
       for
         journal <- start
-        initial <- io(journal.current())
+        initial <- io(journal.enter())
         result <- (for
           _ <- local.verifyEvidence(initial)
-          _ <- io(initial.plan.runtime.filter(_ => !initial.turn.exists(_.sent)).foreach(_.verify(lock.repo.root)))
+          _ <- io(initial.plan.runtime.filter(_ => !initial.turn.exists(_.sent) && initial.delivery.promotion.isEmpty).foreach(_.verify(lock.repo.root)))
           preparation = new PreparationRun(lock, git, local, journal, terminal)
-          activated <- preparation.drive(initial)
           result <- initial.plan.runtime match
-            case None => F.pure(activated)
+            case None => preparation.drive(initial)
+            case Some(authority) if initial.plan.delivery.nonEmpty =>
+              val runner = new DeliveryRun(lock,local,journal,preparation,terminal,authority)
+              // A completed CAS and a dirty checkout are independent facts.
+              // Reconcile an existing promotion intent before checkout return.
+              if initial.delivery.promotion.nonEmpty then runner.drive(initial)
+              else preparation.drive(initial).flatMap(draft => runner.drive(draft.state))
             case Some(authority) =>
-              new ImplementRun(lock, local, journal, preparation, terminal, activated.state, authority).run()
+              preparation.drive(initial).flatMap(draft =>
+                new ImplementRun(lock,local,journal,preparation,terminal,draft.state,authority).run())
         yield result).catchAll { error =>
           // Even the final SQLite commit may have succeeded before its
           // acknowledgement was lost. Never guess the recovery position.
@@ -85,8 +98,12 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
     }
   yield observation
 
-  def write(s: Preparation, args: List[String], input: String = ""): Result[ProcessOutput] = io {
+  def write(s: Preparation, args: List[String], input: String = ""): Result[ProcessOutput] =
+    writeBytes(s,args,input.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+
+  def writeBytes(s: Preparation,args: List[String],input: Array[Byte],index: Option[java.nio.file.Path] = None): Result[ProcessOutput] = io {
     val builder = git.command(lock.repo.root, args)
+    index.foreach(path => builder.environment().put("GIT_INDEX_FILE",path.toString))
     for role <- List("AUTHOR", "COMMITTER") do
       s.turn.flatMap(_.clock).foreach(c => builder.environment().put(s"GIT_${role}_DATE", s"@${c.epochMs / 1000L} +0000"))
       builder.environment().put(s"GIT_${role}_NAME", "ForkSync Controller")

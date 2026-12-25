@@ -1,0 +1,232 @@
+package forksync
+
+import izumi.functional.bio.{BlockingIO2,F,IO2,Temporal2}
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files,Path}
+import java.util.zip.{CRC32,ZipFile}
+import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
+import scala.jdk.OptionConverters.*
+import scala.util.Using
+import zio.json.*
+import zio.json.ast.Json.*
+import JournalJson.*
+import DraftIO.*
+
+private object ValidationRun:
+  def base(p: DraftPlan): Path = Path.of(p.checkout,".git","forksync-directed",p.id)
+  private def check(ok: Boolean, reason: String): Unit =
+    if !ok then reject("DIRECTED_VALIDATION_UNRECONCILED",reason + ". Preserve the validation evidence and do not relaunch")
+
+  private def text(bytes: Array[Byte]) = UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString
+  private def objectPath(p: DraftPlan,hash: String) =
+    check(hash.matches("[0-9a-f]{64}"),"invalid retained object")
+    base(p).resolve(hash)
+  private def retain(p: DraftPlan,data: Array[Byte]): String =
+    val hash = digest(data)
+    val file = objectPath(p,hash)
+    if !exists(file) then
+      val temp = file.resolveSibling(EngineeringTurn.id(".retaining-"))
+      Invocation.write(temp,data)
+      NativeProcess.moveExclusive(temp,file)
+    regular(file)
+    check(ImplementAuthority.hash(file) == hash,"retained validation bytes changed")
+    hash
+  private def capture(p: DraftPlan,stdout: Array[Byte]): Option[String] =
+    try
+      val line = text(stdout).linesIterator.toList
+      if line.size != 1 || !line.head.endsWith(".zip") then None
+      else
+        val path = Path.of(line.head)
+        if !path.isAbsolute || path != path.normalize() then None
+        else
+          val actual = if path.startsWith("/tmp") then Path.of("/tmp").toRealPath().resolve(Path.of("/tmp").relativize(path)) else path
+          if !exists(actual) then throw java.io.IOException("missing native archive")
+          regular(actual)
+          val stamp = (key(actual),Files.size(actual),Files.getLastModifiedTime(actual))
+          val bytes = Files.readAllBytes(actual)
+          check(stamp == (key(actual),Files.size(actual),Files.getLastModifiedTime(actual)),"native archive changed during capture")
+          Some(retain(p,bytes))
+    catch case _: java.io.IOException | _: java.nio.file.InvalidPathException => None
+
+  // Recreate a receipt only from the durable observation. No reference to
+  // a mutable output path or to a successful wrapper exit can stand in for it.
+  def receipt(p: DraftPlan,v: Validation): Obj =
+    val o = v.observation.getOrElse(throw InvalidEvidence("observation"))
+    val archive = o.archive.getOrElse(reject("DIRECTED_ARCHIVE_MISSING","actual wait retained but no native archive proves writer cleanup"))
+    check(o.released && o.pid > 1 && v.pid.contains(o.pid) && o.before == o.after,"validation writers or checkout unresolved")
+    for hash <- List(archive,o.stdout,o.stderr) do
+      val file = objectPath(p,hash)
+      regular(file)
+      check(ImplementAuthority.hash(file) == hash,"retained execution bytes changed")
+    Using.resource(new ZipFile(objectPath(p,archive).toFile)) { zip =>
+      val entries = zip.entries().asScala.toList
+      val names = entries.map(_.getName)
+      check(names.distinct == names && names.forall(n => n.nonEmpty && !n.exists(c => c == '\\' || c == ':') &&
+        n.split("/",-1).forall(s => !Set("",".","..")(s))),"ambiguous native archive")
+      def read(name: String): Array[Byte] =
+        val entry = Option(zip.getEntry(name)).getOrElse(throw InvalidEvidence("ZIP member"))
+        val bytes = Using.resource(zip.getInputStream(entry))(_.readAllBytes())
+        val crc = new CRC32()
+        crc.update(bytes)
+        check(entry.getCrc == crc.getValue && bytes.length == entry.getSize,"corrupt native member")
+        bytes
+      val r = parse(text(read("receipt.json")))
+      val commands = parse("{\"commands\":" + text(read("commands.json")) + "}").records("commands")
+      val tip = v.candidate.tip
+      val source = Obj("head" -> Str(tip.commit),"tree" -> Str(tip.tree))
+      check(r.field("source") == source && r.field("recipe_sha256") == Str(v.candidate.recipe.sha256) &&
+        r.number("exit").scale == 0 && r.field("exit") == Num(o.exit) && r.field("pending") == Arr() && commands.nonEmpty,
+        "native scope, recipe, pending list or exit does not confirm execution")
+      val ids = commands.map(_.text("id"))
+      val logs = commands.map(_.text("log"))
+      check(ids.forall(_.strip().nonEmpty) && ids.distinct == ids && logs.distinct == logs &&
+        !logs.exists(Set("receipt.json","commands.json","logs/stability-server.log")),"duplicate native lane or log")
+      // A damaged auxiliary member also invalidates the native archive.
+      val checked = logs.toSet ++ Set("receipt.json","commands.json","logs/stability-server.log")
+      names.filterNot(checked).foreach(name => read(name))
+      val diagnostics = List.newBuilder[(String,zio.json.ast.Json)]
+      var complete = o.error.isEmpty && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
+        r.field("error") == Null && r.field("interrupted") != Bool(true)
+      val verified = commands.flatMap { c =>
+        val data = read(c.text("log"))
+        val exit = c.number("exit")
+        val timed = c.field("timeout") == Bool(true)
+        check(c.field("source") == source && c.field("sha256") == Str(digest(data)) &&
+          c.field("cleanup_errors") == Arr() && c.get("timeout").forall(_.asBoolean.isDefined) &&
+          c.get("selection").forall(v => v == Null || v.asObject.nonEmpty) && exit.scale == 0 && (exit.signum >= 0 || timed) &&
+          c.field("argv").asArray.exists(args => args.nonEmpty && args.forall(_.asString.isDefined)) &&
+          c.text("cwd").startsWith("/") && c.field("environment").asObject.nonEmpty && c.field("error") == Null,
+          "incomplete command or writer cleanup for " + c.text("id"))
+        val gaps = c.field("selection").asObject.exists(x => List("error","missing","unexpected").exists(k =>
+          !Set[zio.json.ast.Json](Null,Arr(),Bool(false),Str(""))(x.field(k))))
+        val intact = !timed && !gaps && !List("interrupted","truncated","incomplete","log_truncated").exists(k => c.field(k) == Bool(true))
+        if !intact || o.exit == 0 && (exit.signum != 0 || c.get("ok").exists(_ != Bool(true)) || c.get("test_ok").exists(_ != Bool(true))) then complete = false
+        val success = intact && exit.signum == 0 && c.field("ok") == Bool(true) && c.field("test_ok") == Bool(true)
+        if !intact || exit.signum != 0 || c.field("ok") == Bool(false) || c.field("test_ok") == Bool(false) then
+          // Show failures to engineering without treating diagnostics as a
+          // successful observation. Full bytes stay in the protected ZIP.
+          diagnostics += c.text("id") -> Str(String(data.takeRight(16384),UTF_8))
+        Option.when(success)(c.text("id") -> Str(text(data)))
+      }
+      val log = "logs/stability-server.log"
+      r.field("stability_server") match
+        case Null => check(!names.contains(log) && !ids.contains("app-stability"),"missing stability server cleanup")
+        case server: Obj =>
+          check(server.field("cleanup_errors") == Arr() && server.number("exit_after_stop").scale == 0 &&
+            server.field("sha256") == Str(digest(read(log))),"stability server cleanup incomplete")
+        case _ => throw InvalidEvidence("stability server")
+      if r.field("all_selected_commands_green") == Bool(false) && o.exit == 0 then complete = false
+      Obj("receipt_id" -> Str(v.id),"commit" -> Str(tip.commit),"tree" -> Str(tip.tree),"parent" -> Str(v.candidate.parent),
+        "readiness" -> Str(v.readiness),"observed_ms" -> Num(o.observedMs),"execution" -> parse(o.toJson),
+        "invocation" -> v.candidate.recipe.fields,"guide_sha256" -> Str(p.input("docs/fork/validation.md").sha256),
+        "recipe_sha256" -> Str(v.candidate.recipe.sha256),"archive_sha256" -> Str(archive),
+        "exit_code" -> Num(o.exit),"execution_complete" -> Bool(complete),"cleanup_verified" -> Bool(true),
+        "native" -> r.select("source","status","exit","pending","error","interrupted","all_selected_commands_green"),
+        "commands" -> Arr(commands.map(c => c.select("id","source","argv","cwd","exit","ok","test_ok","timeout","selection",
+          "cleanup_errors","log","sha256").add("environment_sha256",Str(identityHash(c.obj("environment")))))*),
+        "diagnostic_tails" -> Obj(diagnostics.result()*),"verified_logs" -> Obj(verified*))
+    }
+
+  def verify(p: DraftPlan,v: Validation): Unit =
+    check(v.phase == ValidationPhase.linked && v.receipt.contains(receipt(p,v)),"receipt no longer matches the observation")
+    val hash = identityHash(v.receipt.get)
+    val retained = objectPath(p,hash)
+    regular(retained)
+    check(ImplementAuthority.hash(retained) == hash,"materialized receipt changed")
+
+private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
+    lock: WriteLock,journal: DraftJournal,terminal: DraftTerminal,git: DraftGit[F]):
+  import ValidationPhase.*
+  import ValidationRun.*
+  private type Result[A] = F[Diagnostic,A]
+  private def io[A](body: => A): Result[A] = DraftIO[F,A](body)
+  private def save(s: Preparation,v: Validation) = io {
+    journal.advance(s,s.delivery.copy(validations = s.delivery.validations.init :+ v))
+  }
+
+  private def waitFor(pid: Int,until: Deadline,groups: Set[Int],stopping: Option[(String,Deadline)]): Result[(Int,Set[Int],Option[String])] =
+    io(NativeProcess.waitExit(pid)).flatMap {
+      case Some(code) => F.pure((code,groups,stopping.map(_._1)))
+      case None =>
+        for
+          current <- io {
+            if stopping.exists(_._2.isOverdue()) then reject("DIRECTED_VALIDATION_UNKNOWN","private recipe did not return after interruption")
+            // Track independently grouped children even if the outer group
+            // exits. Only the recipe owns cleanup of the lanes it launched.
+            val children = ProcessHandle.of(pid.toLong).toScala.toList.flatMap(h =>
+              Using.resource(h.descendants())(_.iterator().asScala.map(_.pid().toInt).toList))
+            children.flatMap(NativeProcess.observe).map(_.group).filter(_ > 1).toSet
+          }
+          stop <- if stopping.isDefined || !until.isOverdue() && !terminal.isStopped then F.pure(stopping)
+            else io {
+              NativeProcess.interruptChild(pid)
+              Some((if terminal.isStopped then "interrupted" else "timed out") -> 25.seconds.fromNow)
+            }
+          _ <- Temporal2[F].sleep(60.millis)
+          result <- waitFor(pid,until,groups ++ current,stop)
+        yield result
+    }
+
+  def execute(s: Preparation,v: Validation,gate: Preparation => Result[String]): Result[Preparation] =
+    val p = s.plan
+    val policy = p.delivery.get
+    val recipe = v.candidate.recipe
+    v.phase match
+      case ValidationPhase.preparing =>
+        for
+          output <- io {
+            val dir = Files.createTempDirectory(base(p),"validation-")
+            List("stdin","stdout","stderr").foreach(n => Files.createFile(dir.resolve(n)))
+            dir
+          }
+          before <- gate(s)
+          _ <- io {
+            s.budget()
+            if policy.maxRuns.exists(_ <= s.delivery.validations.count(_.charged)) then reject("DIRECTED_BUDGET","validation limit reached")
+            terminal.checkStop()
+          }
+          possible = v.copy(phase = launch_possible,output = Some(output.getFileName.toString))
+          charged <- save(s,possible)
+          pid <- io {
+            val builder = new ProcessBuilder(recipe.argv*).directory(lock.repo.root.toFile)
+            builder.environment().clear()
+            recipe.env.foreach((k,value) => builder.environment().put(k,value))
+            lock.verify()
+            s.budget()
+            terminal.checkStop()
+            NativeProcess.validation(builder,lock.fd,output)
+          }
+          running = possible.copy(pid = Some(pid))
+          active <- save(charged,running)
+          _ <- io(terminal.notice(s"Validation started | ${v.candidate.tip.commit} | pid $pid | $output"))
+          waited <- waitFor(pid,(recipe.timeout * 1000L).min(s.remainingMs).millis.fromNow,Set(pid),None)
+          (exit,groups,error) = waited
+          after <- git.observe(active).flatMap(_ => git.refsHash(p,s.draft.get,None)).catchAll(_ => F.pure("changed"))
+          execution <- io {
+            def stream(name: String) =
+              val path = output.resolve(name)
+              regular(path)
+              Files.readAllBytes(path)
+            val out = stream("stdout")
+            Execution(exit,error,pid,groups.toList.sorted,groups.forall(NativeProcess.groupAbsent),retain(p,out),retain(p,stream("stderr")),
+              capture(p,out),before,after,System.currentTimeMillis())
+          }
+          recorded <- save(active,running.copy(phase = observed,observation = Some(execution)))
+        yield recorded
+      case ValidationPhase.launch_possible => F.fail(Diagnostic("DIRECTED_VALIDATION_EXIT_LOST",
+        "validation launch possible. No durable child wait. Preserve streams and writers. No replay or promotion"))
+      case ValidationPhase.observed =>
+        for
+          actual <- gate(s)
+          result <- io {
+            check(v.observation.exists(_.after == actual),"workspace changed since validation")
+            val value = receipt(p,v)
+            val hash = retain(p,render(value,compact = true).getBytes(UTF_8))
+            terminal.notice(s"Validation exit ${v.observation.get.exit} | receipt $hash")
+            v.copy(phase = linked,receipt = Some(value))
+          }
+          next <- save(s,result)
+        yield next
+      case ValidationPhase.linked => F.fail(Diagnostic("DIRECTED_VALIDATION_ALREADY_LINKED","validation already linked"))

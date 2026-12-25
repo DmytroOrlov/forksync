@@ -14,12 +14,26 @@ maintenance uses its own journal and never imports the legacy database.
 
 ## Scala entry points
 
-`forksync-scala run --target COMMIT [--upstream COMMIT] [--series OID,...|single] [--destination BRANCH] [--implement]`
-prepares a fresh local draft. The optional flag includes one IMPLEMENT v8 turn
-in the same approval. `resume --run-id ID` accepts only the original Scala
-authority. Both commands accept `--checkout PATH` and `--json`, exit 1 on
-verified partial progress and exit 3 on hold. There is no follow-up turn,
-validation or delivery. Use `forksync-scala status` for Scala journals.
+`forksync-scala run --target COMMIT [--upstream COMMIT] [--series OID,...|single] [--destination BRANCH] [--implement|--deliver]`
+prepares a local draft. The mutually exclusive modes authorize either one
+IMPLEMENT v8 turn or the entire local update through final acceptance and
+checkout return. With neither flag, preparation ends on the draft.
+`resume --run-id ID` follows only the recorded approval. Both commands
+accept `--checkout PATH` and `--json`. Exit 1 indicates verified partial
+progress, 3 a hold and 0 a delivered and returned update. Confirmation and
+progress use stderr. JSON stdout contains one object.
+
+Only a completed Scala delivery permits a further `--deliver` approval in
+the same clone. The new start branch must be the prior destination at its
+accepted fork. Use the retained upstream endpoint as base. By default the
+previous delivered series supplies the new references, or single mode stays
+single. The new target is explicit. No operation pushes.
+
+Use `forksync-scala status` for Scala journals. Inspect `authorization`,
+`operation`, `turns`, `consumption`, `final_candidate`, `last_validation`,
+`validation_phase`, `validation_exit`, `accepted` and `checkout_returned`
+for a delivery. An accepted pair with return pending survives a failed
+checkout. Keep the worktree and private evidence intact on hold.
 A successful status read exits 0 even on hold. Check `stage`, `implementation`,
 `possibly_billed`, `writer_released` and `checkpoints` for an approved turn.
 The commands below describe the Python workflow.

@@ -12,6 +12,32 @@ Recovery after that commit can never send. A valid report and a checkpoint
 are separate outcomes. Incomplete evidence or a reported hold can coexist
 with saved, verified edits. There is no clarification or ACCEPT in this mode.
 
+## Scala delivery
+
+The delivery approval binds each invocation to a purpose, checkpoint,
+instruction, session, model, protected input hashes and exact prompt.
+At publication the controller records the private directory and file
+identities before an exclusive rename. After verified release the same
+directory moves to the turn's private archive. This frees the shared locator
+before dependency tools or the next invocation use it.
+
+The Scala v8 footer points to `batch-state.json`, `history.json` and
+`changes.patch`. ACCEPT receives the ordered reference and actual commit
+diffs. Its session is separate from IMPLEMENT and resumes across verified
+generations. The decision must follow the last tool in the successful final
+assistant. Whitespace, diagnostic output and unrelated idle messages grant
+no authority. A malformed decision may still leave a verified checkpoint.
+
+Scala uses the owners, finding refs, restricted clarification and v8
+citations below. By default use exact verified lanes for project checks.
+Optional [approved direct checks](config.md#scala-delivery-settings) can
+supply `current` or a W reference from an unchanged turn on the same
+candidate. Inspect `history.json` for the native message digest, command
+index, output and shell exit. Child exit and command-time source are
+unknown. A command in a finding grants no permission. A question with no
+applicable evidence remains open. A review correction on unchanged evidence
+reuses the applicable receipt.
+
 ## Dispatch text (exact composition)
 
 Ordinary engineering and review use the following composition.

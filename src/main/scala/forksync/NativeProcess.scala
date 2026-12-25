@@ -12,6 +12,12 @@ private object NativeProcess:
   private def call(name: String, args: MemoryLayout*)(options: Linker.Option*) =
     linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), FunctionDescriptor.of(JAVA_INT, args*), options*)
 
+  private lazy val renameExclusive = call("renamex_np", ADDRESS, ADDRESS, JAVA_INT)()
+  def moveExclusive(from: Path, to: Path): Unit = Using.resource(Arena.ofConfined()) { arena =>
+    val result: Int = renameExclusive.invokeExact(arena.allocateFrom(from.toString), arena.allocateFrom(to.toString), 4).asInstanceOf[Int]
+    if result != 0 then throw IOException("exclusive rename failed")
+  }
+
   private lazy val info = call("proc_pidinfo", JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT)()
   private lazy val path = call("proc_pidpath", JAVA_INT, ADDRESS, JAVA_INT)()
   private lazy val open = call("open", ADDRESS, JAVA_INT)()
@@ -107,13 +113,13 @@ private object NativeProcess:
   // ProcessBuilder closes non-standard descriptors. A mutating Git must
   // inherit the flock even if this process dies between spawn and wait.
   // Only close our copy. LOCK_UN would also unlock a surviving child's copy.
-  def writeGit(builder: ProcessBuilder, lock: Int, stdin: String, checkStop: () => Unit): ProcessOutput =
+  def writeGit(builder: ProcessBuilder, lock: Int, stdin: Array[Byte], checkStop: () => Unit): ProcessOutput =
     val dir = Files.createTempDirectory("forksync-git-")
     val in = dir.resolve("in")
     val out = dir.resolve("out")
     val err = dir.resolve("err")
     try
-      Files.writeString(in, stdin)
+      Files.write(in, stdin)
       Files.createFile(out)
       Files.createFile(err)
       val child = launch(builder, lock, in, out, err, server = false)
@@ -167,6 +173,30 @@ private object NativeProcess:
     val group = list(bytes / 4)
     if bytes % 4 != 0 || !group(pid) then throw IOException("unverified process group")
     (group - pid) ++ list(children.invokeExact(pid, buf, size).asInstanceOf[Int])
+  }
+
+  // The recipe is a direct child leading its own process group. Its
+  // inherited controller lock outlives a lost wait. Never infer an exit
+  // from group absence or from the project's archive.
+  def validation(builder: ProcessBuilder,lock: Int,dir: Path): Int =
+    launch(builder,lock,dir.resolve("stdin"),dir.resolve("stdout"),dir.resolve("stderr"),server = true)
+
+  private lazy val signal = call("kill",JAVA_INT,JAVA_INT)(errno)
+  def interruptChild(pid: Int): Unit = Using.resource(Arena.ofConfined()) { arena =>
+    val state = arena.allocate(Linker.Option.captureStateLayout())
+    val result: Int = signal.invokeExact(state,pid,2).asInstanceOf[Int]
+    if result != 0 && state.get(JAVA_INT,0) != 3 then throw IOException("validation interrupt failed")
+  }
+
+  def waitExit(pid: Int): Option[Int] = Using.resource(Arena.ofConfined()) { arena =>
+    val status = arena.allocate(JAVA_INT)
+    val state = arena.allocate(Linker.Option.captureStateLayout())
+    val result: Int = waitChild.invokeExact(state,pid,status,1).asInstanceOf[Int]
+    if result < 0 && state.get(JAVA_INT,0) != 4 then throw IOException("validation exit unavailable")
+    Option.when(result == pid) {
+      val value = status.get(JAVA_INT,0)
+      if (value & 127) == 0 then (value >> 8) & 255 else 128 + (value & 127)
+    }
   }
 
   def reap(pid: Int): Unit = Using.resource(Arena.ofConfined()) { arena =>

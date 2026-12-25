@@ -110,7 +110,34 @@ private[forksync] final class WriteLock private (
               if header.length < 48 || index.getInt(16) <= 0 then foreign()
               val pageSize = index.getShort(14).toInt & 65535
               val size = 32L + index.getInt(16).toLong * (24 + (if pageSize == 1 then 65536 else pageSize))
-              if size != Files.size(wal) then foreign()
+              if size != Files.size(wal) then
+                // A restart reuses the front of the WAL. SQLite also ignores
+                // torn frames, so a shorter rebuilt index alone proves nothing.
+                // Require the live writer's two index headers to agree with the
+                // rebuilt commit boundary and every surplus slot to be stale.
+                val original = db.resolveSibling(db.getFileName.toString + "-shm")
+                regular(original)
+                val raw = Using.resource(Files.newInputStream(original, NOFOLLOW_LINKS))(_.readNBytes(96))
+                val stride = (size - 32L) / index.getInt(16)
+                if raw.length != 96 || !raw.take(48).sameElements(raw.drop(48)) ||
+                    !raw.slice(12,40).sameElements(header.slice(12,40)) ||
+                    size >= Files.size(wal) || (Files.size(wal) - size) % stride != 0 then foreign()
+                Using.resource(new java.io.RandomAccessFile(wal.toFile,"r")) { log =>
+                  log.seek(16)
+                  val salt = log.readInt()
+                  var previous = salt
+                  var at = size
+                  while at < log.length() do
+                    log.seek(at)
+                    if log.readInt() == 0 then foreign()
+                    log.seek(at + 8)
+                    val older = log.readInt()
+                    if older == salt || previous - older < 0 then foreign()
+                    previous = older
+                    at += stride
+                }
+                val validated = use(sql.executeQuery("PRAGMA integrity_check"))
+                if !validated.next() || validated.getString(1) != "ok" || validated.next() then foreign()
           }.get
         } catch case _: SQLException | _: IOException => foreign()
 

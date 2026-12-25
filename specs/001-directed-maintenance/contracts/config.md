@@ -19,6 +19,37 @@ dispatch. Each HTTP request has a 10-second maximum. In a throwaway profile
 only, select a scripted provider with `FORKSYNC_MODEL=scripted/script-model#xhigh`
 and `FORKSYNC_LOOPBACK=http://127.0.0.1:PORT/v1`. Resume uses saved values.
 
+## Scala delivery settings
+
+`--deliver` uses the native settings above for both roles and separate
+sessions. The approval includes both v8 instruction digests, the ordered
+permissions, protected files and the actual recipe interpreter and environment.
+The first F0 measurement is explicitly deferred. A repeat reuses the previous
+verified green receipt on its accepted tip. Inherited red is disabled.
+
+`FORKSYNC_MAX_MODEL_TURNS`, `FORKSYNC_MAX_VALIDATION_RUNS` and
+`FORKSYNC_ACTIVE_SECONDS` are optional positive integers.
+`FORKSYNC_TURN_SECONDS` is optional and has the range 1–86400.
+Omitted delivery caps are unbounded on first use. Repeated approvals show the
+prior selections by default. A recorded hold with released writers pauses
+active time. Unknown time after controller loss counts conservatively.
+Startup, per-request, admission, reconciliation and shutdown bounds remain
+in force. The private generation disables home memory. Other services retain
+their own settings. The controller never switches models automatically.
+
+For optional focused evidence, set `FORKSYNC_FOCUSED_COMMANDS` to a JSON
+array such as `["grep -x generation shared"]`. The default is an empty
+list. On repeat, use `[]` to clear the previous list. Both ordinary roles
+receive the exact grants shown in the plan. Clarification receives none.
+This opts the private generation into direct tools with Code Mode disabled.
+Only approve trusted, read-only foreground checks from the checkout root.
+The supported forms are literal `grep` and `python3 path/to/check.py` with
+simple space-separated arguments. Shell syntax, wildcards, absolute paths,
+hidden components, dependency paths and the full recipe are excluded.
+The scripts run with the operator's privileges and may change during
+engineering. Inspect them before granting access. The controller does
+not infer safe commands from model output.
+
 ## Who supplies each input
 
 | Source | Inputs for a first OpenCode update |

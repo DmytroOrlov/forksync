@@ -216,6 +216,12 @@ if [ "$$step" = "$kind" ]; then kill -INT "$$PPID"; fi
       Using.resource(open()) { c =>
         val sql = c.createStatement()
         sql.execute("PRAGMA wal_autocheckpoint=0")
+        for i <- 1 to 5 do sql.execute(s"PRAGMA user_version=$i")
+        Using.resource(sql.executeQuery("PRAGMA wal_checkpoint(RESTART)"))(row => assert(row.next() && row.getInt(1) == 0))
+        sql.execute("PRAGMA user_version=5")
+        val recycled = snapshot
+        assert(r.cli(r.run(r.clean), 3, "n\n").obj("blocker").text("code") == "DIRECTED_APPROVAL_REQUIRED")
+        assert(!Files.exists(r.db) && snapshot == recycled)
         sql.execute(s"INSERT INTO project VALUES(1, '${r.root}')")
         sql.execute("INSERT INTO pending_effect VALUES(1, 'started')")
         val matching = snapshot

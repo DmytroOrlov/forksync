@@ -1,0 +1,62 @@
+package forksync
+
+import java.nio.file.Path
+import zio.json.*
+import zio.json.ast.Json.*
+import DraftIO.*
+import JournalJson.*
+
+/** Native command evidence, never a request to execute a report string.
+  * Only literal direct commands selected by the operator receive a grant.
+  */
+final case class Focused(command: String, workdir: String, output: String, exit: Option[Int],
+    complete: Boolean, assistant: String, call: String) derives JsonCodec:
+  def success = complete && exit.contains(0)
+  def fact: Obj = Obj("command" -> Str(command),"workdir" -> Str(workdir),"output" -> Str(output),
+    "exit_code" -> exit.map(Num(_)).getOrElse(Null),"exit_scope" -> Str("shell"),
+    "child_exit_code" -> Null,"source_at_command" -> Null,"success" -> Bool(success))
+
+object Focused:
+  private val word = """[a-zA-Z0-9_./:+-]+""".r
+  private def direct(s: String) = s.split(" ",-1).toList
+  private def safe(s: String) =
+    val words = direct(s)
+    words.forall(w => word.matches(w) && !w.startsWith("/") && !w.split("/").exists(
+      part => part.startsWith(".") || part == "node_modules")) && (words match
+      case "grep" :: tail => tail.nonEmpty
+      case "python3" :: path :: _ => !path.startsWith("-") && path.endsWith(".py") && path.split("/").last != "n.py"
+      case _ => false)
+
+  def approve(value: String): List[String] =
+    value.fromJson[List[String]].toOption.filter(xs => xs.distinct == xs && xs.forall(safe)).getOrElse(
+      reject("DIRECTED_SETTINGS_INVALID","FORKSYNC_FOCUSED_COMMANDS requires a JSON list of literal grep or python3 script checks"))
+
+  def read(p: DraftPlan,assistant: String,part: Obj): Focused =
+    val state = part.obj("state")
+    val input = state.obj("input")
+    val command = input.text("command")
+    val dir = input.get("workdir").map(_.asString.getOrElse(throw InvalidEvidence("workdir"))).getOrElse(".")
+    val ok = state.field("status") == Str("completed")
+    if ok && (!p.delivery.exists(_.focused.contains(command)) || !root(p.checkout,dir)) then
+      reject("AUTH_ATTRIBUTION_AMBIGUOUS","unapproved native command or work directory")
+    val meta = state.field("metadata").asObject.getOrElse(Obj.empty)
+    val content = state.field("content").asArray.toList.flatMap(_.toList)
+    val texts = content.flatMap(_.asObject.filter(_.field("type") == Str("text")).flatMap(_.field("text").asString))
+    val exit = meta.field("exit").asNumber.map(_.value).filter(n => n.scale == 0 && n.precision <= 9).map(_.intValue)
+    val complete = ok && meta.field("status") == Str("completed") && meta.field("truncated") == Bool(false) &&
+      !List("signal","shellID","error","pid").exists(k => meta.field(k) != Null) &&
+      input.field("background") != Bool(true) && texts.size == 1 && content.size == 1
+    Focused(command,if ok then "." else dir,texts.mkString,exit,complete,assistant,part.text("id"))
+
+  private def root(base: String,dir: String): Boolean =
+    val prefix = Path.of(base)
+    dir.nonEmpty && !dir.contains('\u0000') && prefix.resolve(dir).normalize() == prefix && !dir.split("/").contains("..")
+
+  // Quotations around an individual literal do not change its argv entry.
+  // Expansions, shell syntax and aliases never match.
+  def matches(check: Obj,op: Obj,checkout: String): Boolean =
+    val args = op.field("command").asString.toList.flatMap(_.strip().split("[ \t]+").toList).map { arg =>
+      if arg.length >= 2 && "'\"".contains(arg.head) && arg.head == arg.last then arg.tail.init else arg
+    }
+    root(checkout,op.get("workdir").fold(".")(_.asString.getOrElse(""))) &&
+      args.forall(word.matches) && args == direct(check.text("command")) && root(checkout,check.text("workdir"))

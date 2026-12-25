@@ -1,10 +1,11 @@
 package forksync
 
+import zio.json.*
 import zio.json.ast.Json.*
 import JournalJson.*
 
 enum DraftRequest:
-  case Run(target: String, upstream: Option[String], destination: String, series: Option[String], implement: Boolean = false)
+  case Run(target: String, upstream: Option[String], destination: String, series: Option[String], implement: Boolean = false, deliver: Boolean = false, explicitDestination: Boolean = false)
   case Resume(id: String)
 
 enum History:
@@ -20,13 +21,17 @@ final case class ProjectInput(path: String, blob: String, sha256: String, conten
 
 final case class DraftPlan(id: String, checkout: String, repository: String, configHash: String,
                            source: String, base: String, fork: String, tree: String, endpoint: String,
-                           history: History, destination: String, previous: Option[String], inputs: List[ProjectInput], runtime: Option[ImplementAuthority] = None):
+                           history: History, destination: String, previous: Option[String], inputs: List[ProjectInput], runtime: Option[ImplementAuthority] = None, delivery: Option[DeliveryApproval] = None):
   val work = s"forksync/directed/$id"
   val namespace = s"refs/forksync/retained/scala/$id/$id"
-  val authorization = if runtime.isEmpty then "prepare_draft_only" else "prepare_and_implement_once"
+  val authorization = if delivery.isDefined then "deliver_local" else if runtime.isEmpty then "prepare_draft_only" else "prepare_and_implement_once"
   val qualification =
     val original = Obj("status" -> Str("unmeasured"), "commit" -> Str(fork), "tree" -> Str(tree))
     if runtime.isEmpty then original
+    else if delivery.exists(_.baseline.isDefined) then
+      original.updated("status" -> Str("measured"),"f0_measurement" -> Str("reused"),
+        "receipt" -> delivery.get.baseline.get,"exit_code" -> Num(0),"required_final_exit" -> Num(0),
+        "allow_inherited_preexisting" -> Bool(false),"recipe" -> input("script/n.py").fields,"guide" -> input("docs/fork/validation.md").fields)
     else original.updated("f0_measurement" -> Str("deferred"), "exit_code" -> Null, "required_final_exit" -> Num(0),
       "allow_inherited_preexisting" -> Bool(false), "recipe" -> input("script/n.py").fields,
       "guide" -> input("docs/fork/validation.md").fields)
@@ -35,7 +40,8 @@ final case class DraftPlan(id: String, checkout: String, repository: String, con
     val common = Obj("checkout" -> Str(checkout), "project_id" -> Str("scala"),
       "accepted_upstream" -> Str(base), "accepted_fork" -> Str(fork), "endpoint" -> Str(endpoint),
       "ultimate_target" -> Str(endpoint), "destination_branch" -> Str(destination), "work_branch" -> Str(work),
-      "runtime" -> runtime.fold(Obj.empty)(_.fields))
+      "runtime" -> runtime.fold(Obj.empty)(r => delivery.fold(r.fields)(r.deliveryFields)))
+      .merge(delivery.fold(Obj.empty)(a => Obj("delivery" -> a.fields)))
     history match
       case History.Single => common
       case History.References(ids) => common.add("reference_series", Arr(ids.map(Str(_))*))
@@ -65,11 +71,12 @@ object DraftPlan:
     val inputs = a.records("inputs").map(i => ProjectInput(i.text("path"), i.text("blob"), i.text("sha256"), i.text("base64")))
     val runtime = a.text("authorization") match
       case "prepare_draft_only" => None
-      case "prepare_and_implement_once" => Some(ImplementAuthority.decode(c.obj("runtime")))
+      case "prepare_and_implement_once" | "deliver_local" => Some(ImplementAuthority.decode(c.obj("runtime")))
       case _ => throw InvalidEvidence("authorization")
     val p = DraftPlan(a.text("batch_id"), c.text("checkout"), a.text("repository"), a.text("config_sha256"),
       a.text("initial_branch"), c.text("accepted_upstream"), c.text("accepted_fork"), a.obj("f0_qualification").text("tree"),
-      c.text("endpoint"), history, c.text("destination_branch"), a.field("initial_destination").asString, inputs, runtime)
+      c.text("endpoint"), history, c.text("destination_branch"), a.field("initial_destination").asString, inputs, runtime,
+      c.get("delivery").map(v => render(v).fromJson[DeliveryApproval].fold(_ => throw InvalidEvidence("delivery authority"),identity)))
     if !p.id.matches("b-[0-9a-f]{32}") || !p.fork.matches("[a-f0-9]{40}|[a-f0-9]{64}") ||
         !(List(p.base, p.endpoint, p.tree) ++ history.ids).forall(_.matches(s"[0-9a-f]{${p.fork.length}}")) ||
         p.previous.exists(_ != p.fork) || p.hash != identityHash(a) then throw InvalidEvidence("plan")
@@ -94,25 +101,35 @@ enum DraftStep(val name: String):
   case Activate extends DraftStep("activate")
   case Prepared extends DraftStep("prepared")
 
-final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None, turn: Option[EngineeringTurn] = None):
+final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None, turn: Option[EngineeringTurn] = None,
+    delivery: Delivery = Delivery(), time: Option[ActiveTime] = None):
+  def measure(running: Boolean = true): Preparation = copy(time = time.map(_.measure(running)))
+  def remainingMs: Long = plan.delivery.flatMap(_.activeSeconds).fold(Long.MaxValue)(s =>
+    s * 1000L - time.get.measure(true).spentMs)
+  def budget(): Unit =
+    if remainingMs <= 0 then DraftIO.reject("DIRECTED_BUDGET","approved active time exhausted")
+  def allTurns = delivery.turns ++ turn
+  def anchor = delivery.anchor(draft.get)
+  def workingDraft = draft.get.copy(commit = anchor.commit,merge = draft.get.merge.copy(tree = anchor.tree))
   import DraftStep.*
   def checkpoints = draft.filter(_ => step == Activate || step == Prepared).toList.flatMap(d =>
-    d.checkpoint(plan) :: turn.flatMap(_.checkpoint(plan, d)).toList)
+    d.checkpoint(plan) :: allTurns.flatMap(_.checkpoint(plan, d)))
   def checkpoint = checkpoints.lastOption
-  def effects = turn.toList.flatMap(_.effects(plan, draft.get))
+  def effects = draft.toList.flatMap(d => delivery.effects(plan,d) ++ turn.toList.flatMap(_.effects(plan,d)))
   def operation = effects.find(_.observed.isEmpty).fold(
-    turn.fold(step.name)(t => if t.withdrawn then "expired" else "implemented"))(_.kind)
+    turn.fold(if step == Prepared && plan.delivery.nonEmpty then delivery.operation else step.name)(t => if t.withdrawn then "expired" else "implemented"))(_.kind)
   def pending = Option.when(step != Prepared)(step)
-  def status = if hold.isDefined then "hold" else "active"
+  def status = if delivery.accepted then "accepted" else if hold.isDefined then "hold" else "active"
   def blocker = hold.map(d => Obj("code" -> Str(d.code), "message" -> Str(d.message)))
   def effectId(operation: DraftStep) = plan.id.stripPrefix("b-") + "-" + operation.name
-  val consumption = Obj("turns" -> Num(turn.count(_.reserved)), "validation_runs" -> Num(0),
-    "active_seconds" -> Num(turn.fold(0L)(_.elapsedMs / 1000)))
+  val consumption = Obj("turns" -> Num(allTurns.count(_.reserved)), "validation_runs" -> Num(delivery.validations.count(_.charged)),
+    "active_seconds" -> Num(time.fold(allTurns.map(_.elapsedMs).sum)(_.spentMs) / 1000))
   def details: Obj = Obj("initial_branch" -> Str(plan.source),
     "initial_destination" -> plan.previous.map(Str(_)).getOrElse(Null), "destination_expected" -> Str(plan.fork),
-    "work_branch" -> Str(plan.work), "turns" -> Arr(turn.filter(_.result.nonEmpty).toList.map(_.fields.required("result"))*), "findings" -> Obj.empty, "consumption" -> consumption,
+    "work_branch" -> Str(plan.work), "turns" -> Arr(allTurns.filter(_.result.nonEmpty).map(_.fields.required("result"))*), "findings" -> Obj.empty, "consumption" -> consumption,
     "blocker" -> blocker.getOrElse(Null),
     "current_checkpoint" -> checkpoint.getOrElse(Null), "checkpoints" -> Arr(checkpoints*),
     "draft" -> draft.map(d => Obj("commit" -> Str(d.commit), "tree" -> Str(d.merge.tree),
       "clean" -> Bool(d.merge.clean), "evidence_sha256" -> Str(d.digest))).getOrElse(Null)).merge(
-      turn.fold(Obj.empty)(t => Obj("implementation" -> t.fields, "turn_sha256" -> Str(identityHash(t.fields)))))
+      turn.fold(Obj.empty)(t => Obj("implementation" -> t.fields, "turn_sha256" -> Str(identityHash(t.fields))))).merge(
+        plan.delivery.fold(Obj.empty)(_ => Obj("active_time" -> parse(time.get.toJson), "delivery" -> delivery.fields, "delivery_sha256" -> Str(identityHash(delivery.fields)))))

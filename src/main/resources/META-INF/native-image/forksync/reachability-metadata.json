@@ -1,7 +1,8 @@
 {
-  "resources": [{ "glob": "implement-v8.md" }],
+  "resources": [{ "glob": "implement-v8.md" }, { "glob": "accept-v8.md" }],
   "foreign": {
     "downcalls": [
+      { "returnType": "int", "parameterTypes": ["void*", "void*", "int"] },
       { "returnType": "int", "parameterTypes": ["void*", "void*"] },
       { "returnType": "int", "parameterTypes": ["int", "int", "void*", "int"] },
       { "returnType": "int", "parameterTypes": ["int", "int", "long long", "void*", "int"] },

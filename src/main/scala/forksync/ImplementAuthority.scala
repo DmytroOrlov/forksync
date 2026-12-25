@@ -52,7 +52,29 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
       "startup_seconds" -> Num(20), "request_seconds" -> Num(10), "shutdown_seconds" -> Num(10),
       "max_prompt_bytes" -> Num(131072), "max_response_bytes" -> Num(8388608), "max_model_turns" -> Num(1)))
 
-  def description(p: DraftPlan): String = s"""One IMPLEMENT v8 turn as build on checkpoint 0. Stop after saving attributable edits.
+  def deliveryFields(d: DeliveryApproval): Obj =
+    fields.updated("limits" -> fields.obj("limits").updated("turn_seconds" -> d.turnSeconds.map(Num(_)).getOrElse(Null),
+      "max_model_turns" -> d.maxTurns.map(Num(_)).getOrElse(Null),"max_validation_runs" -> d.maxRuns.map(Num(_)).getOrElse(Null),
+      "active_seconds" -> d.activeSeconds.map(Num(_)).getOrElse(Null)),
+      "permissions" -> d.permissions(Purpose.Implement),
+      "accept" -> Obj("binding" -> binding,"permissions" -> d.permissions(Purpose.Readiness),"instruction_sha256" -> Str(DeliveryApproval.hash)),
+      "protected_paths" -> Arr(protectedPaths.map(Str(_))*))
+
+  def description(p: DraftPlan): String = p.delivery match
+    case Some(d) => s"""Deliver locally to ${p.destination} by conditional update from F0 after independent final acceptance.
+  IMPLEMENT v8 $instructionHash may edit candidate files and the recipe. ACCEPT v8 ${DeliveryApproval.hash} is read only.
+  Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents. ${d.checks}
+  OpenCode ${executable.path} $version sha256 $sha256 | home_memory=false | config ${identityHash(config)}
+  Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
+  Frozen F0 inputs
+    ${p.inputs.map(i => s"${i.path}  ${i.sha256}").mkString("\n    ")}
+  F0 ${d.predecessor.fold("explicitly defer measurement, exit unknown")(id => s"reuse exact green receipt from $id")}. No inherited-red waiver.
+  Run the shaped script/n.py with ${interpreter.path} (${d.interpreterHash}), 7200s, after readiness. Require complete exit zero.
+  Environment ${d.environment.toList.sorted.mkString(" ")}
+  Multiple potentially billable turns and full runs including repairs. Cost unknown. Limits ${render(deliveryFields(d).obj("limits"))}
+  Unset limits are unbounded. Active time pauses on a recorded stop with released writers. Only local delivery. No push.
+  Authority ${p.hash}""".linesIterator.map(CliOutput.terminal).mkString("\n")
+    case None => s"""One IMPLEMENT v8 turn as build on checkpoint 0. Stop after saving attributable edits.
   OpenCode ${executable.path} $version sha256 $sha256
   Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
   Model $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} | home_memory=false
@@ -86,7 +108,7 @@ object ImplementAuthority:
   private val names = Set("HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_DB")
   private val modelSpec = """([\w.-]+)/([\w./-]+)#([\w.-]+)""".r
   private val route = """http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1""".r
-  private def hash(path: Path): String =
+  def hash(path: Path): String =
     val md = MessageDigest.getInstance("SHA-256")
     Using.resource(Files.newInputStream(path)) { in =>
       val block = new Array[Byte](65536)
@@ -111,12 +133,12 @@ object ImplementAuthority:
     val m = o.obj("model")
     val a = ImplementAuthority(path(e), e.text("sha256"), e.text("version"), names.map(k => k -> path(o.obj("profile").obj(k))).toMap,
       m.text("providerID"), m.text("id"), m.text("variant"), o.field("loopback").asString,
-      o.obj("limits").positiveInt("quiescence_seconds"), o.obj("limits").positiveInt("turn_seconds"),
+      o.obj("limits").positiveInt("quiescence_seconds"), if o.field("accept") != Null && o.obj("limits").field("turn_seconds") == Null then 3600 else o.obj("limits").positiveInt("turn_seconds"),
       o.text("instruction"), path(o.obj("validation").obj("interpreter")))
     if !valid(a) then throw InvalidEvidence("runtime")
     a
 
-  def select[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](repo: Checkout, terminal: DraftTerminal): F[Diagnostic, ImplementAuthority] =
+  def select[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](repo: Checkout, terminal: DraftTerminal, previous: Option[ImplementAuthority] = None): F[Diagnostic, ImplementAuthority] =
     def io[A](a: => A) = DraftIO[F, A](a)
     def find(name: String) = sys.env.getOrElse("PATH", "").split(":").iterator.map(p => Path.of(p, name))
       .find(p => Files.isExecutable(p)).fold("")(_.toString)
@@ -132,23 +154,24 @@ object ImplementAuthority:
     for
       initial <- io {
         if System.getProperty("os.name") != "Mac OS X" then reject("DIRECTED_RUNTIME_UNAVAILABLE", "verified native process ownership requires macOS")
-        val binary = bind(sys.env.getOrElse("FORKSYNC_OPENCODE", terminal.choice("Trusted OpenCode executable", find("opencode"))))
-        val selection = sys.env.getOrElse("FORKSYNC_MODEL", terminal.choice("Provider/model#variant", "opencode-go/muse-ember-1.1#max"))
+        val binary = bind(sys.env.get("FORKSYNC_OPENCODE").orElse(previous.map(_.executable.path)).getOrElse(terminal.choice("Trusted OpenCode executable", find("opencode"))))
+        val selection = sys.env.get("FORKSYNC_MODEL").orElse(previous.map(a => s"${a.provider}/${a.model}#${a.variant}")).getOrElse(terminal.choice("Provider/model#variant", "opencode-go/muse-ember-1.1#max"))
         val (provider, model, variant) = selection match
           case modelSpec(a,b,c) => (a.nn,b.nn,c.nn)
           case _ => reject("DIRECTED_SETTINGS_INVALID", "select provider/model#variant")
         val home = setting("HOME", System.getProperty("user.home"))
-        val data = setting("XDG_DATA_HOME", home + "/.local/share")
-        val paths = Map("HOME" -> home, "XDG_DATA_HOME" -> data, "XDG_CACHE_HOME" -> setting("XDG_CACHE_HOME", home + "/.cache"),
-          "XDG_STATE_HOME" -> setting("XDG_STATE_HOME", home + "/.local/state"), "OPENCODE_DB" -> setting("OPENCODE_DB", data + "/opencode/opencode.db"))
+        val data = setting("XDG_DATA_HOME",previous.fold(home + "/.local/share")(_.profile("XDG_DATA_HOME").path))
+        val paths = Map("HOME" -> home, "XDG_DATA_HOME" -> data, "XDG_CACHE_HOME" -> setting("XDG_CACHE_HOME",previous.fold(home + "/.cache")(_.profile("XDG_CACHE_HOME").path)),
+          "XDG_STATE_HOME" -> setting("XDG_STATE_HOME", previous.fold(home + "/.local/state")(_.profile("XDG_STATE_HOME").path)),
+          "OPENCODE_DB" -> setting("OPENCODE_DB", previous.fold(data + "/opencode/opencode.db")(_.database)))
         val profile = paths.map((k,v) => k -> bind(v, k == "OPENCODE_DB"))
         val body = Using.resource(Option(getClass.getResourceAsStream("/implement-v8.md")).getOrElse(
           reject("DIRECTED_INSTRUCTION_MISSING", "missing packaged IMPLEMENT v8")))(in => String(in.readAllBytes(), UTF_8))
         val exe = Path.of(binary.path)
         val magic = Using.resource(Files.newInputStream(exe))(in => HexFormat.of().formatHex(in.readNBytes(4)))
         if !Files.isExecutable(exe) || !Set("cffaedfe", "cafebabe", "cafebabf")(magic) then unsafe("select an independent native OpenCode executable")
-        val a = ImplementAuthority(binary, hash(exe), "unverified", profile, provider, model, variant, sys.env.get("FORKSYNC_LOOPBACK"),
-          seconds("FORKSYNC_QUIET_SECONDS", 120), seconds("FORKSYNC_TURN_SECONDS", 3600), body, bind(find("python3")))
+        val a = ImplementAuthority(binary, hash(exe), "unverified", profile, provider, model, variant, sys.env.get("FORKSYNC_LOOPBACK").orElse(previous.flatMap(_.loopback)),
+          seconds("FORKSYNC_QUIET_SECONDS", previous.fold(120)(_.quietSeconds)), seconds("FORKSYNC_TURN_SECONDS", previous.fold(3600)(_.turnSeconds)), body, bind(find("python3")))
         if !valid(a) then reject("DIRECTED_SETTINGS_INVALID", "check the model, native limits, loopback binding and packaged v8 identity")
         terminal.checkStop()
         a

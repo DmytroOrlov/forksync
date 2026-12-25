@@ -6,7 +6,7 @@ separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
 - [Python CLI](#python-cli) runs, resumes and validates updates.
-- [Scala CLI](#scala-cli) prepares a local draft and can run one recoverable IMPLEMENT turn.
+- [Scala CLI](#scala-cli) supports a local draft, one IMPLEMENT turn or an explicitly approved local delivery.
 
 ## Python CLI
 
@@ -271,6 +271,64 @@ existing work branch. Preserve unexpected edits and investigate any hold.
 Scala and Python share the controller lock and recognize journal ownership.
 Python refuses Scala state with instructions to use `forksync-scala status`.
 Scala never upgrades draft-only authority or resumes Python batches.
+
+### Deliver a selected update locally with Scala
+
+Start on the original fork branch in a dedicated clone with the same project
+inputs, ignored locator and native profile described above. Choose a local
+upstream commit. Approve only one mode per run. Plain `run` and
+`--implement` stop at their original boundaries.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+forksync-scala run --target "$TARGET" --deliver
+forksync-scala status
+forksync-scala status --json
+```
+
+Read the plan before answering `y`. It includes the source, destination,
+ordered history, runtime, recipe and [limits](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings).
+One approval can spend multiple model turns and full checks. ForkSync applies
+the net fork change once on the selected endpoint. IMPLEMENT can repair a
+clean but behaviorally wrong merge. Operational checkpoints remain reachable
+under `refs/forksync/retained/scala/`.
+
+The roles have no shell access by default. An operator can approve
+[literal focused checks](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
+in advance. Approve only trusted read-only checks. Project scripts run with
+the local account's privileges. A finding never adds command permissions.
+
+The controller reconstructs one nonempty commit per reference unless you
+chose `--series single`. Independent ACCEPT reviews the actual diffs and
+recipe. A readiness pass permits the full check. Final acceptance must cover
+the exact tip and a complete green execution before the conditional local
+branch update. A changed tip requires a new check even with identical files.
+The [Scala receipt requirements](specs/001-directed-maintenance/contracts/validation-receipt.md#scala-local-delivery)
+describe what the project must produce.
+
+On interruption inspect status first. Keep the checkout exclusive. For a
+recoverable hold follow the displayed command in the same clone.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+forksync-scala resume --run-id "$RUN_ID"
+```
+
+An uncertain send or lost validation exit can block further action. Preserve
+the private diagnostics. An accepted update with checkout return pending has
+already moved the branch. Resume can finish returning to it. Exit 0 from
+delivery means the checkout is back on the destination. Inspect the result
+and approve the next endpoint separately.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+git log --reverse --format=fuller "$TARGET"..HEAD
+git diff "$TARGET"..HEAD
+forksync-scala run --target "$NEXT_TARGET" --deliver
+```
+
+The next start pair is the previous upstream endpoint and delivered tip.
+The original source branch stays intact. No command here pushes.
 
 ### Inspect an existing Python update
 

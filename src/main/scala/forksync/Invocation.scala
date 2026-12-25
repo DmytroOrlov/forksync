@@ -11,7 +11,40 @@ import DraftIO.*
 private[forksync] object Invocation:
   val locator = ImplementAuthority.locator
   val statePath = locator + "/batch-state.json"
-  def prompt(p: DraftPlan, d: Provisional): String =
+  def prompt(p: DraftPlan, d: Provisional, dispatch: Option[Dispatch] = None): String =
+    dispatch.fold(singlePrompt(p,d))(x => deliveryPrompt(p,x))
+
+  private def deliveryPrompt(p: DraftPlan,x: Dispatch): String =
+    val purpose = x.purpose
+    val current = x.anchor
+    val m = x.manifest
+    if purpose == Purpose.Clarify then
+      return s"""Report clarification only, fields/1. No tools, edits, commands or new engineering.
+Confirm the unchanged readiness decision with status ready_for_acceptance and only corrected fields listed below.
+Use the complete current finding list for a requested ID correction. Preserve every valid proposal and claim.
+Veto with status hold and blockers if unsure. One JSON object, no trailing text.
+Checkpoint ${current.commit}. Data ${render(m.select("clarification","open_findings","latest_validation"))}"""
+    val (body,identity,guidance) = if purpose.review then
+      val candidate = m.obj("final_candidate")
+      (p.delivery.get.accept,s"Final candidate: ${current.commit} (tree ${current.tree}, parent ${candidate.text("parent")})",
+       s"""Review reference ${x.ref}. Read changes.patch including EACH actual parent-to-child diff against its corresponding reference and the contract. Misplaced code or tests block readiness even if the final tree matches.
+Read batch-state.json for resolution_bases, original questions, actual recipe and any applicable profile results. Use the exact references. A readiness pass permits only validation. Final review requires complete green execution. Use pass, findings or hold under forksync-accept-result/6. Supply resolutions for every required key on pass.
+{"review_ref":"${x.ref}","purpose":"${purpose.label}","verdict":"hold","findings":[],"missing_evidence":["Describe blocker"],"resolved_finding_ids":[],"validation_assessment":null,"knowledge_proposals":{}}
+Each finding needs id, requirement, owner, evidence, required_outcome, decisive_verification and boolean blocking.""")
+    else (p.runtime.get.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",
+      """Use continue with concrete obligations and new evidence, hold with blockers or ready_for_acceptance after all repairs. Include every blocking ID in findings_addressed at readiness. For a series, use owners for new or ambiguous paths. Use a one-based slot, an array per zero-context hunk (nested per deleted then added line), or reference for a connected mixed history. Keep prior assignments and explain transfers.
+{"schema_version":"forksync-implement-result/1","status":"hold","summary":"Describe actual result","remaining_obligations":[],"blockers":["Describe blocker"],"findings_addressed":[],"knowledge_proposals":{}}""")
+    s"""$body
+## Controller invocation
+Batch: ${p.id}  Role: ${purpose.role}  Purpose: ${purpose.label}
+$identity
+Batch state: $statePath
+Review the entire approved scope. Read frozen documents, history and changes.patch there. ${p.delivery.get.checks} No subagents, Git writes, live services or full validation. Controller alone executes the full profile. Use only the sources in resolution_bases for runtime citations. Use only keepers and seams for nonblank knowledge proposals.
+End with one complete JSON object after all tools (forksync-text/2), alone or in a JSON fence. Replace example content.
+$guidance
+"""
+
+  private def singlePrompt(p: DraftPlan,d: Provisional): String =
     val fence = "```"
     s"""${p.runtime.get.instruction}
 ## Controller invocation
@@ -40,15 +73,17 @@ $fence
 /** Publish only evidence for this invocation. The private runtime, SQLite
   * journal and any other sessions are never inputs to the model.
   */
-private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provisional):
+private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provisional, dispatch: Option[Dispatch] = None):
   import Invocation.*
   val root: Path = repo.root.resolve(locator)
-  val privateRoot: Path = repo.journal.resolve(p.id)
+  private val batch = repo.journal.resolve(p.id)
+  val privateRoot: Path = dispatch.fold(batch)(x => batch.resolve("turn-" + x.number))
+  private val archive = privateRoot.resolve("inputs")
   private val runtime = p.runtime.get
   private val docs = p.inputs.map(i => i.path -> (locator + "/" + Path.of(i.path).getFileName)).toMap
   private def bytes(s: String) = s.getBytes(UTF_8)
 
-  private def state = Obj(
+  private def common = Obj(
     "schema_version" -> Num(1), "repository" -> Str(p.checkout),
     "U0" -> Str(p.base), "F0" -> Str(p.fork), "E" -> Str(p.endpoint), "T" -> Str(p.endpoint),
     "current_checkpoint" -> Str(d.commit), "allow_inherited_preexisting" -> Bool(false),
@@ -75,30 +110,82 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     "limits" -> runtime.fields.obj("limits"), "open_findings" -> Arr(), "remaining_obligations" -> Arr(),
     "previous_owners" -> Obj.empty, "previous_owners_sha256" -> Str(identityHash(Obj.empty)), "proposals" -> Null, "latest_validation" -> Null)
 
+  private def state = dispatch.fold(common) { x =>
+    val facts = x.manifest.remove("history_records").remove("focused_commands")
+    val recipe = facts.field("final_candidate").asObject.flatMap(_.get("recipe")).getOrElse(runtime.validation)
+    facts.fields.foldLeft(common.remove("validation_recipe"))((o,kv) => o.remove(kv._1).add(kv._1,kv._2)).updated(
+      "manifest_sha256" -> Str(x.hash),"limits" -> p.config.obj("runtime").obj("limits"),"validation_recipe" -> recipe,
+      "review_ref" -> (if x.purpose.review then Str(x.ref) else Null),"proposals" -> Str(locator + "/history.json"))
+  }
+  private val history = dispatch.fold("""{"turns":[],"focused_commands":[]}""") { x =>
+    render(Obj("turns" -> x.manifest.required("history_records"),"proposals" -> x.manifest.required("proposal_index"),"focused_commands" -> x.manifest.required("focused_commands")))
+  }
   private val files = p.inputs.map(i => Path.of(i.path).getFileName.toString -> Base64.getDecoder.decode(i.content)).toMap ++
-    Map("batch-state.json" -> bytes(render(state)), "history.json" -> bytes("""{"turns":[],"focused_commands":[]}"""))
+    Map("batch-state.json" -> bytes(render(state)), "history.json" -> bytes(history))
   def hash(patch: Array[Byte]): String = identityHash(Obj((files + ("changes.patch" -> patch)).toList.map((k,v) => k -> Str(digest(v)))*))
 
-  def publish(patch: Array[Byte], t: EngineeringTurn): List[String] =
+  // Publication is a single non-replacing rename. Journal the private name
+  // and inode identities first. A partial, unrecorded temp is never adopted.
+  def prepare(patch: Array[Byte], t: EngineeringTurn): List[String] =
     preflight(repo.root)
     if t.inputsHash != hash(patch) then reject("DIRECTED_EVIDENCE_CHANGED", "invocation differs from approved inputs")
     mkdir(root.getParent)
-    Files.createDirectory(root, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
-    for (name, data) <- files + ("changes.patch" -> patch) do write(root.resolve(name), data)
-    keys
+    if dispatch.nonEmpty then mkdir(batch)
+    val staging = Files.createTempDirectory(repo.journal, ".inputs-")
+    for (name, data) <- files + ("changes.patch" -> patch) do write(staging.resolve(name), data)
+    staging.getFileName.toString :: keys(staging)
 
-  private def keys =
-    directory(root.getParent)
-    directory(root)
-    val paths = children(root).sortBy(_.getFileName.toString)
+  def publish(t: EngineeringTurn): List[String] =
+    val name = t.locatorKeys.head
+    if !name.matches("[.]inputs-[0-9]+") then unsafe("invalid private input identity")
+    val staging = repo.journal.resolve(name)
+    val owned = t.copy(locatorKeys = t.locatorKeys.tail)
+    if exists(staging) then
+      check(owned,staging)
+      if exists(root) then unsafe("the input locator is occupied")
+      NativeProcess.moveExclusive(staging,root)
+    verify(owned)
+    owned.locatorKeys
+
+  private def keys(dir: Path) =
+    if dir != archive then directory(root.getParent)
+    directory(dir)
+    val paths = children(dir).sortBy(_.getFileName.toString)
     if paths.map(_.getFileName.toString).toSet != files.keySet + "changes.patch" then unsafe("unexpected files at the protected state locator")
     val owner = Files.getOwner(repo.journal)
-    for path <- root.getParent :: root :: paths do
-      if path != root && path != root.getParent then regular(path)
+    val owned = Option.unless(dir == archive)(root.getParent).toList ++ (dir :: paths)
+    for path <- owned do
+      if path != dir && path != root.getParent then regular(path)
       if Files.getOwner(path) != owner then unsafe("state locator ownership changed")
-    (root.getParent :: root :: paths).map(key)
+    owned.map(key)
+
+  private def check(t: EngineeringTurn, dir: Path): Unit =
+    val identities = if dir == archive then t.locatorKeys.drop(1) else t.locatorKeys
+    if identities != keys(dir) || files.exists((n, b) => !Files.readAllBytes(dir.resolve(n)).sameElements(b)) ||
+        hash(Files.readAllBytes(dir.resolve("changes.patch"))) != t.inputsHash then
+      reject("DIRECTED_EVIDENCE_CHANGED", "protected invocation files changed. Preserve the checkout")
 
   def verify(t: EngineeringTurn): Unit =
-    if t.locatorKeys != keys || files.exists((n, b) => !Files.readAllBytes(root.resolve(n)).sameElements(b)) ||
-        hash(Files.readAllBytes(root.resolve("changes.patch"))) != t.inputsHash then
-      reject("DIRECTED_EVIDENCE_CHANGED", "protected invocation files changed. Preserve the checkout")
+    check(t,if dispatch.nonEmpty && t.complete && exists(archive) then archive else root)
+
+  // Free the one locator named in both v8 bodies before dependency tools
+  // can replace node_modules. Only this turn's verified directory moves.
+  def retain(t: EngineeringTurn): Unit =
+    if !t.complete || !t.released then unsafe("cannot retire live inputs")
+    verify(t)
+    if !exists(archive) then NativeProcess.moveExclusive(root,archive)
+    check(t,archive)
+
+  def messages(t: EngineeringTurn): List[Obj] =
+    val path = privateRoot.resolve("messages.json")
+    regular(path)
+    val bytes = Files.readAllBytes(path)
+    val rows = parse(String(bytes,UTF_8)).records("data")
+    val hash = digest(bytes)
+    // An already completed Stage 2 report is historical. A stricter source
+    // rule can never turn that old approval into delivery authority.
+    val valid = if t.complete && dispatch.isEmpty then t.result.exists(_.messagesHash == hash)
+      else t.result.contains(ImplementResult.terminal(p,t,rows,hash))
+    if !valid || exists(privateRoot.resolve("contradiction.json")) then
+      reject("DIRECTED_HISTORY_CONFLICT","preserve conflicting native history. No new operation authorized")
+    rows
