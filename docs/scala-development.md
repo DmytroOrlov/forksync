@@ -16,6 +16,29 @@ resumes updates. The [Constitution](../.specify/memory/constitution.md)
 and [directed specification](../specs/001-directed-maintenance/spec.md)
 govern both implementations.
 
+## Starting a local update
+
+The [current CLI](../README.md#deliver-a-selected-update-locally-with-scala)
+requires `--deliver` to reach the goal above. Omitting it and approving the
+plan leaves the operator on a draft branch at checkpoint zero. `resume`
+cannot turn that draft into a delivery.
+
+Following the [recommended limits](scala-qualification.md#recommended-starting-settings)
+also requires three overrides for turn duration, full validation count and
+active time. Copying a shell setup block obscures which choices affect cost
+and which grant access.
+
+The proposed change is to show a complete local update plan for
+`run --target <commit>` with bounded defaults and optional overrides.
+Offer draft preparation explicitly, for example with `--draft-only`.
+Review whether the single-turn mode still serves a separate operator need.
+
+A prepared clone and a target should suffice to reach one informed approval.
+Show the effective limits, possible charges and local branch movement.
+Keep shell grants and log disclosure opt-in. Declining must leave refs
+unchanged and send no model request. Preserve existing journal authority
+and prevent old draft automation from silently authorizing paid work.
+
 ## What the Python runs taught us
 
 The [trial index](../specs/001-directed-maintenance/research.md#trial-index)

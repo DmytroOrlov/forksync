@@ -178,8 +178,12 @@ sbt --batch --no-global testFull
 sbt --batch --no-global GraalVMNativeImage/packageBin
 ```
 
-See the [independent Scala qualification and operator notes](docs/scala-qualification.md)
-for verified boundaries, resource measurements and remaining risks.
+For a full update, go straight to [local delivery](#deliver-a-selected-update-locally-with-scala).
+Plain `run` stops at a draft. `--implement` adds one engineering turn.
+Choose the mode up front. `resume` cannot expand an existing approval.
+
+See the [Scala qualification notes](docs/scala-qualification.md) for verified
+boundaries, resource measurements and remaining risks.
 
 ### Prepare a Scala draft
 
@@ -277,30 +281,36 @@ Scala never upgrades draft-only authority or resumes Python batches.
 
 ### Deliver a selected update locally with Scala
 
-Start on the original fork branch in a dedicated clone with the same project
-inputs, ignored locator and native profile described above. Choose a local
-upstream commit. Approve only one mode per run. Plain `run` and
-`--implement` stop at their original boundaries.
+Start on the original fork branch in a [dedicated clone](#prepare-a-scala-draft).
+Have `forksync-scala` on PATH and a [configured native profile](#approve-one-scala-implement-turn).
+Replace `COMMIT` with a local upstream commit ID or a unique hex prefix
+of at least four characters.
 
 ```sh
-unset TELEGRAM TELEGRAM_CHAT_ID
-forksync-scala run --target "$TARGET" --deliver
-forksync-scala status
-forksync-scala status --json
+forksync-scala run --target COMMIT --deliver
 ```
 
-Read the plan before answering `y`. It includes the source, destination,
-ordered history, runtime, recipe and [limits](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings).
-One approval can spend multiple model turns and full checks. New delivery
-approvals default to 16 model reservations. Set explicit time and validation
-allowances before approval. Each turn can include multiple provider requests.
+On first use, ForkSync prompts for the trusted OpenCode executable and
+`provider/model#variant` if you have not supplied them. Check the resolved
+path, model, profile, target, series, destination, limits and permissions
+before answering `y`. Press Enter at the final approval prompt to decline.
+
+By default, the first delivery allows 120 seconds for admission and up to
+16 model reservations. Each reservation can involve several paid requests.
+There is no monetary cap. Each full validation has a two-hour timeout.
+The number of full validations, time per turn and total active time have
+no separate caps. To use the [recommended limits](docs/scala-qualification.md#recommended-starting-settings),
+set `FORKSYNC_TURN_SECONDS=3600`, `FORKSYNC_MAX_VALIDATION_RUNS=2`
+and `FORKSYNC_ACTIVE_SECONDS=18000` in the environment before starting.
+
 ForkSync applies the net fork change once on the selected endpoint.
 IMPLEMENT can repair a clean but behaviorally wrong merge. Operational
 checkpoints remain reachable under `refs/forksync/retained/scala/`.
 
-The roles have no shell access by default. An operator can approve
-[literal focused checks](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
-in advance. Approve only trusted read-only checks. Project scripts run with
+By default, the agents have no shell access. ForkSync still runs the full
+profile after readiness review. You can approve trusted read-only
+[focused checks](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
+in advance. Project scripts run with
 the local account's privileges. A finding never adds command permissions.
 
 Use [delivery settings](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
@@ -326,8 +336,9 @@ branch update. A changed tip requires a new check even with identical files.
 The [Scala receipt requirements](specs/001-directed-maintenance/contracts/validation-receipt.md#scala-local-delivery)
 describe what the project must produce.
 
-On interruption inspect status first. Keep the checkout exclusive. For a
-recoverable hold follow the displayed command in the same clone.
+On interruption run `forksync-scala status` or `forksync-scala status --json`
+first. Keep the checkout exclusive. For a recoverable hold follow the displayed
+command in the same clone.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -342,14 +353,14 @@ stop before it can process another turn. If launch was possible and the
 private generation cannot be identified, keep the checkout exclusive.
 A missing PID cannot authorize another start. An accepted update with checkout return pending has
 already moved the branch. Resume can finish returning to it. Exit 0 from
-delivery means the checkout is back on the destination. Inspect the result
-and approve the next endpoint separately.
+delivery means the checkout is back on the destination. Use the same
+`COMMIT` to inspect the result and approve the next endpoint separately.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
-git log --reverse --format=fuller "$TARGET"..HEAD
-git diff "$TARGET"..HEAD
-forksync-scala run --target "$NEXT_TARGET" --deliver
+git log --reverse --format=fuller COMMIT..HEAD
+git diff COMMIT..HEAD
+forksync-scala run --target NEXT_COMMIT --deliver
 ```
 
 The next start pair is the previous upstream endpoint and delivered tip.
