@@ -52,7 +52,7 @@ APPROVAL = 'from directory import ask\nassert ask("outside")\nprint("verified")\
 DEST = "forksync/maintenance"
 
 
-def fixture(repo):
+def fixture(repo, recipe=RECIPE):
     repo.write(".gitignore", b"node_modules/\n")
     repo.write("old.py", b"def allow(x): return True\n")
     repo.write("main.py", b"from old import allow\n")
@@ -62,7 +62,7 @@ def fixture(repo):
     for name in ("contract", "keepers", "seams", "validation"):
         repo.write("docs/fork/" + name + ".md", POLICY)
     repo.write(".specify/memory/constitution.md", b"Keep all assertions.\n")
-    repo.write("script/n.py", RECIPE)
+    repo.write("script/n.py", recipe)
     refs = [repo.commit("Validation\n\nPolicy\n\nSigned-off-by: Fixture <test@invalid>")]
     repo.write("old.py", b'def allow(x): return x != "bad"\n')
     repo.write("service", b"#!/bin/sh\nunset TELEGRAM TELEGRAM_CHAT_ID\nexit 0\n")
@@ -313,8 +313,14 @@ class ScalaDelivery(unittest.TestCase):
         cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
         checks, turns, seen = [], [], set()
         command = "grep -x generation shared"
+        recipe = RECIPE.replace(b"head, tree =", b"""if sys.argv[1:] == ["--quick", "node", "--version"]:
+    subprocess.run(sys.argv[2:], check=True)
+    assert "generation" in Path("shared").read_text().splitlines()
+    print("generation")
+    sys.exit(0)
+head, tree =""")
         with DisposableRepository() as repo:
-            base, original, _, _ = fixture(repo)
+            base, original, _, _ = fixture(repo, recipe)
             repo.switch("conflicted", create_from=base)
             repo.write("old.py", b'def allow(x): return x == "trusted"\n')
             target = repo.commit("Enforce the upstream allow list")
@@ -337,7 +343,7 @@ class ScalaDelivery(unittest.TestCase):
                     if n == 2 and fresh:
                         return ProviderReply(tool_calls=tuple(ToolCall("edit" + str(i), "write", dict(path=k, content=v))
                             for i, (k, v) in enumerate([("test_tls.py", TLS), ("test_approval.py", APPROVAL),
-                                ("script/n.py", RECIPE.decode() + "# validated both policies\n")])))
+                                ("script/n.py", recipe.decode() + "# validated both policies\n")])))
                     return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
                         status="continue" if n == 1 else "ready_for_acceptance",
                         summary="Resolve both policies and supply direct checks.", blockers=[], knowledge_proposals={},
@@ -350,29 +356,42 @@ class ScalaDelivery(unittest.TestCase):
                     verdict.update(verdict="findings", findings=[dict(id="generation", blocking=True, runtime=True,
                         owner="telemetry", requirement="Keep the generation field", evidence="Conflict resolution",
                         required_outcome="Confirm exact value", decisive_verification="Check the resulting line",
-                        observations=["generation"], operations=[dict(command="grep -x 'generation' shared")])])
-                elif n == 5 and fresh:
-                    return ProviderReply(tool_calls=(ToolCall("focused", "shell", dict(
-                        command=command, description="Confirm generation field")),))
+                        observations=["generation"], operations=[dict(command=state["approved_commands"][1]),
+                                                                 dict(command="grep -x 'generation' shared")])])
+                elif n in (5, 6) and fresh:
+                    # Same line, two approved alternatives. Only the ordinary command
+                    # can witness the changed recipe. The first claim needs correction.
+                    selected = state["approved_commands"][1] if n == 5 else command
+                    return ProviderReply(tool_calls=(ToolCall("focused" + str(n), "shell", dict(
+                        command=selected, description="Confirm generation field")),))
                 else:
-                    if n == 6:
+                    if n == 7:
                         evidence = json.loads((inputs / "history.json").read_bytes())["focused_commands"]
-                        checks.append(any(f["ref"] == "W5.1" and f["output"] == "generation\n" and
-                                          f["exit_code"] == 0 and f["applicable"] for f in evidence))
-                    verdict["resolutions"] = {k: dict(basis="current" if n == 5 else "W5.1",
+                        checks.append([(f["ref"], f["applicable"], f["exit_code"], "generation" in f["output"].splitlines())
+                                       for f in evidence] == [("W5.1", False, 0, True), ("W6.1", True, 0, True)])
+                    verdict["resolutions"] = {k: dict(basis="current" if n in (5, 6) else "W6.1",
                         explanation="Literal generation line on this unchanged candidate.") for k in ids}
                 return ProviderReply(text=json.dumps(verdict))
 
             with ScriptedProvider(respond) as provider:
                 env = profile(repo, provider)
-                env.update(FORKSYNC_FOCUSED_COMMANDS=json.dumps([command]), FORKSYNC_MAX_MODEL_TURNS="6")
+                env.update(FORKSYNC_FOCUSED_COMMANDS=json.dumps([command]), FORKSYNC_MAX_MODEL_TURNS="7",
+                           FORKSYNC_MAX_VALIDATION_RUNS="1", PATH="/opt/homebrew/bin:/usr/bin:/bin",
+                           FORKSYNC_RECIPE_CHECKS=json.dumps([dict(workdir=".", argv=["--quick", "node", "--version"])]))
                 try:
                     result = subprocess.run([cli, "run", "--target", target, "--series", "single", "--deliver", "--json"],
                         cwd=repo.path, env=env, input="y\n", capture_output=True, text=True, timeout=420)
                     self.assertEqual(result.returncode, 0, result.stderr[-1600:] + result.stdout[-800:])
-                    self.assertEqual(turns, [1, 1, 2, 2, 3, 4, 5, 5, 6])
-                    self.assertEqual(checks, [True] * 6)
                     data = json.loads(result.stdout)
+                    self.assertEqual(data["turns"][4]["result"], "correct_review", data["turns"])
+                    self.assertEqual(turns, [1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7])
+                    self.assertEqual(checks, [True] * 8)
+                    self.assertEqual(data["consumption"]["turns"], 7)
+                    for _ in range(2):
+                        resumed = subprocess.run([cli, "resume", "--run-id", data["run_id"], "--json"],
+                            cwd=repo.path, env=env, capture_output=True, text=True, timeout=60, check=True)
+                        self.assertEqual(json.loads(resumed.stdout)["accepted"], data["accepted"])
+                    self.assertEqual(len(provider.requests), 11)
                     self.assertEqual(data["consumption"]["validation_runs"], 1)
                     self.assertEqual(repo.rev_parse("HEAD^"), target)
                     self.assertEqual(repo.rev_parse(DEST), repo.rev_parse("HEAD"))
@@ -479,7 +498,8 @@ class ScalaDelivery(unittest.TestCase):
 
             with ScriptedProvider(respond) as provider:
                 env = profile(repo, provider)
-                env.update(FORKSYNC_FOCUSED_COMMANDS=json.dumps([command]), FORKSYNC_MAX_MODEL_TURNS="8")
+                env.update(FORKSYNC_FOCUSED_COMMANDS=json.dumps([command]), FORKSYNC_MAX_MODEL_TURNS="8",
+                           FORKSYNC_MAX_VALIDATION_RUNS="1")
                 def invoke(*args, answer=""):
                     result = subprocess.run([cli, *args, "--json"], cwd=repo.path / "docs", env=env, input=answer,
                                             capture_output=True, text=True, timeout=360)
@@ -615,7 +635,8 @@ class ScalaDelivery(unittest.TestCase):
 
             with ScriptedProvider(respond) as provider:
                 env = profile(repo, provider)
-                env.update(FORKSYNC_MAX_MODEL_TURNS="6", PATH="/opt/homebrew/bin:/usr/bin:/bin",
+                env.update(FORKSYNC_MAX_MODEL_TURNS="6", FORKSYNC_MAX_VALIDATION_RUNS="2",
+                           PATH="/opt/homebrew/bin:/usr/bin:/bin",
                            FORKSYNC_TOOL_PATHS=json.dumps({"NODE_BIN": shutil.which("node")}),
                            FORKSYNC_PUBLIC_FAILURE_LOGS='["format"]',
                            FORKSYNC_RECIPE_CHECKS=json.dumps([dict(workdir="packages/probe", argv=["--quick", "node", "--version"])]))

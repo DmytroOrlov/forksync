@@ -155,7 +155,7 @@ private[forksync] object ImplementResult:
         val base = raw.copy(observations = Some(facts.map(_.text("sha256"))),focused = Option.when(checks.nonEmpty)(checks))
         decision.flatMap(extract).fold(base) { (value,proof) =>
           val evidence = if facts.isEmpty then proof else proof.add("discoveries",Arr(facts*))
-          Review.decode(dispatch,value,evidence,base,t.message)
+          Review.decode(p,dispatch,value,evidence,base,t.message)
         }
 
   private val mismatch = Diagnostic("DIRECTED_UNKNOWN_WORK",

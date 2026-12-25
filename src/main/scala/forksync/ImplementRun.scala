@@ -504,7 +504,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       case Terminal => advance(freeze(s))
       case Closing | ClosingUnsent | ClosingIdle => advance(close(s))
       case Checkpoint => advance(checkpoint(s))
-      case Expired | IdleExpired => F.fail(t.failure.getOrElse(uncertain))
+      case Expired | IdleExpired => F.fail(s.repairLimit.orElse(t.failure).getOrElse(uncertain))
       case Complete =>
         for
           _ <- io {
@@ -611,7 +611,8 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
           case Some(t) if t.sent && !t.at(Closing) && !t.stopping &&
               (deadline(t,false).isOverdue() || problem.code == "DIRECTED_DEADLINE") =>
             preserve().flatMap(_ => F.fail(problem))
-          case Some(t) if Set(Ready,Session,Prepared)(t.phase) && deadline(t,true).isOverdue() =>
+          case Some(t) if Set(Ready,Session,Prepared)(t.phase) &&
+              (deadline(t,true).isOverdue() || problem.code == "DIRECTED_BUDGET") =>
             withdraw(state).flatMap(close).flatMap(_ => F.fail(problem))
           case _ => F.fail(problem)
       }

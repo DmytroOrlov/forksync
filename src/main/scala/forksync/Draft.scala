@@ -137,8 +137,15 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
     Diagnostic("DIRECTED_HISTORICAL_DELIVERY","unversioned or pre-index Scala delivery at " + operation +
       ". This build cannot verify its original dispatch contract. Keep the checkout and private profile exclusive",
       Some("preserve state.db, the batch directory and native database. Reconcile this run with its original ForkSync build. Never resend a possible prompt or rerun a lost wait")))
-  def modelLimit = Option.when(plan.delivery.flatMap(_.maxTurns).exists(_ <= reservations))(
+  private def modelLimit = Option.when(plan.delivery.flatMap(_.maxTurns).exists(_ <= reservations))(
     Diagnostic("DIRECTED_BUDGET","model reservation allowance exhausted"))
+  private def validationLimit = Option.when(plan.delivery.flatMap(_.maxRuns).exists(_ <= charges))(
+    Diagnostic("DIRECTED_BUDGET","validation allowance exhausted"))
+  // Every new full run needs a later ACCEPT. Only a completed red result
+  // necessarily needs another run before a repair can be accepted.
+  def launchLimit = validationLimit.orElse(modelLimit)
+  def repairLimit = delivery.validations.lastOption.filter(v => v.complete && !v.green).flatMap(_ => validationLimit)
+  def reservationLimit = modelLimit.orElse(repairLimit)
   def prepared = draft.getOrElse(throw InvalidEvidence("missing provisional draft"))
   def activeTurn = turn.getOrElse(throw InvalidEvidence("missing active turn"))
   def anchor = delivery.anchor(prepared)

@@ -42,9 +42,9 @@ class NativeControls(unittest.TestCase):
         self.addCleanup(cleanup, self.journal, self.env)
         self.args = ["run", "--target", self.target, "--series", "single", "--deliver"]
 
-    def invoke(self, *args, answer=""):
+    def invoke(self, *args, answer="", timeout=100):
         result = subprocess.run([self.cli, *args, "--json"], cwd=self.repo.path, env=self.env,
-                                text=True, capture_output=True, input=answer, timeout=100)
+                                text=True, capture_output=True, input=answer, timeout=timeout)
         self.assertIn(result.returncode, [0, 3], result.stderr[-500:] + result.stdout[-500:])
         return json.loads(result.stdout)
 
@@ -191,6 +191,7 @@ class NativeControls(unittest.TestCase):
 
     def test_restart_across_durable_writes(self):
         self.configure()
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="3", FORKSYNC_MAX_VALIDATION_RUNS="1")
         target = self.target
         for boundary in ["Publishing", "PreparingRuntime", "generation", "created", "Prepared", "received", "pinned",
                          "shape", "preparing", "observed", "before-cas", "after-cas", "after-return"]:
@@ -274,6 +275,94 @@ class NativeControls(unittest.TestCase):
     def test_no_resend_after_marker(self):
         self.uncertain("PossiblyDispatched", "DIRECTED_PROMPT_UNKNOWN", 1)
 
+    def test_last_green_run_still_allows_final_evidence_followup(self):
+        self.repo.write("test_format.py", b'print("ok")\n')
+        self.repo.write("script/n.py", RECIPE.replace(b'["tls", "approval"]', b'["format"]'))
+        self.repo.commit("Exercise a stable lane")
+        reviews = []
+
+        def respond(body):
+            state = json.loads((self.repo.path / "node_modules/.forksync-inputs/batch-state.json").read_bytes())
+            if state["turn"] <= 2:
+                return self.responding(body)
+            refs = [f["ref"] for f in state["open_findings"]]
+            answer = json.loads(self.responding(body).text)
+            if state["role"] == "implement":
+                answer.update(findings_addressed=refs)
+            else:
+                reviews.append((state["purpose"], state["latest_validation"]["receipt_id"]))
+                if state["purpose"] == "final":
+                    answer.update(verdict="findings", findings=[dict(id="format", blocking=True, runtime=True,
+                        owner="format", requirement="Check output", evidence="Need line attribution",
+                        required_outcome="Identify producer", decisive_verification="Check the format log",
+                        observations=["ok"], operations=[dict(lane="format")])])
+                else:
+                    answer.update(resolved_finding_ids=refs, resolutions={ref: dict(basis="lane:format",
+                        explanation="The format lane emitted ok on this candidate.") for ref in refs})
+            return ProviderReply(text=json.dumps(answer))
+
+        self.start(respond)
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="5", FORKSYNC_MAX_VALIDATION_RUNS="1")
+        data = self.invoke(*self.args, answer="y\n", timeout=300)
+        self.assertEqual(data["status"], "accepted", data["detail"])
+        self.assertEqual(data["consumption"]["validation_runs"], 1)
+        self.assertEqual(data["consumption"]["turns"], 5)
+        self.assertEqual(reviews, [(purpose, data["last_validation"]["receipt_id"]) for purpose in ("final", "final_followup")])
+        self.assertEqual(self.repo.rev_parse(DEST), data["accepted"]["accepted_fork"])
+        self.assertEqual(len(self.provider.requests), 5)
+        self.assertEqual(len(list(self.repo.root.glob("*.zip"))), 1)
+
+    def test_no_full_run_without_a_final_review_reservation(self):
+        self.check_spending_hold(turns=2, runs=2, expected_runs=0)
+
+    def test_no_repair_after_last_red_run(self):
+        self.check_spending_hold(turns=6, runs=1, expected_runs=1)
+
+    def test_contradictory_child_success_cannot_trigger_repair_or_disclosure(self):
+        self.check_spending_hold(turns=6, runs=2, expected_runs=1, contradiction=True)
+
+    def check_spending_hold(self, *, turns, runs, expected_runs, contradiction=False):
+        self.repo.write("test_format.py", b'print("diagnostic")\nraise SystemExit(3)\n' if expected_runs else b'print("ok")\n')
+        recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]')
+        if contradiction:
+            recipe = recipe.replace(b'z.writestr("commands.json"', b'commands[0].update(ok=True, test_ok=True)\n    z.writestr("commands.json"')
+        self.repo.write("script/n.py", recipe)
+        fork = self.repo.commit("Test one command")
+        self.start(self.responding)
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS=str(turns), FORKSYNC_MAX_VALIDATION_RUNS=str(runs),
+                        FORKSYNC_PUBLIC_FAILURE_LOGS='["format"]')
+        result = self.invoke(*self.args, answer="y\n")
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="12", FORKSYNC_MAX_VALIDATION_RUNS="4")
+        for attempt in range(3):
+            data = self.invoke("resume", "--run-id", result["run_id"]) if attempt else result
+            code = "DIRECTED_VALIDATION_INCOMPLETE" if contradiction else "DIRECTED_BUDGET"
+            self.assertEqual(data["blocker"]["code"], code, data["detail"])
+            self.assertIn("no continuation authorized", data["detail"])
+            self.assertEqual(data["consumption"]["turns"], 2, data["detail"])
+            self.assertEqual(data["consumption"]["validation_runs"], expected_runs, data["detail"])
+            self.assertTrue(data["writer_released"])
+            self.assertIsNone(data["pending_effect"])
+            self.assertEqual(data["final_candidate"], result["final_candidate"])
+            self.assertEqual(data["current_checkpoint"], result["current_checkpoint"])
+            self.assertEqual(data["last_validation"], result["last_validation"])
+            self.assertEqual(self.repo.rev_parse(DEST), fork)
+            self.assertEqual(len(self.provider.requests), 2)
+            self.assertEqual(len(list(self.repo.root.glob("*.zip"))), expected_runs)
+            if expected_runs:
+                summary = data["last_validation"]
+                self.assertEqual(data["validation_exit"], 1)
+                self.assertEqual(summary["execution_complete"], not contradiction)
+                batch = self.journal / data["run_id"]
+                archive = self.repo.root / (summary["commit"] + ".zip")
+                self.assertEqual((batch / summary["archive_sha256"]).read_bytes(), archive.read_bytes())
+                receipt = json.loads((batch / summary["receipt_sha256"]).read_bytes())
+                self.assertEqual(receipt["commands"][0]["exit"], 3)
+                self.assertEqual("failure_excerpts" in receipt, not contradiction)
+            else:
+                self.assertIsNone(data["last_validation"])
+        with closing(sqlite3.connect(self.env["OPENCODE_DB"])) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM session_message WHERE type='user'").fetchone()[0], 2)
+
     def test_interrupted_receipt_does_not_authorize_repair(self):
         recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]').replace(
             b"pending=[]", b'pending=[], interrupted=2')
@@ -312,6 +401,7 @@ class NativeControls(unittest.TestCase):
 
     def test_no_relaunch_without_wait(self):
         self.configure()
+        self.env["FORKSYNC_MAX_VALIDATION_RUNS"] = "1"
         batch, _ = self.crash("launch_possible", self.target)
         for _ in range(2):
             result = self.invoke("resume", "--run-id", batch)

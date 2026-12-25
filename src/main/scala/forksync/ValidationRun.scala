@@ -122,9 +122,13 @@ private object ValidationRun:
           "incomplete command or writer cleanup for " + c.text("id"))
         val gaps = c.field("selection").asObject.exists(x => List("error","missing","unexpected").exists(k =>
           !Set[zio.json.ast.Json](Null,Arr(),Bool(false),Str(""))(x.field(k))))
+        // The project can fail a test even after a zero exit. A nonzero
+        // child exit cannot substantiate the command's own success claim.
+        val ok = c.field("ok").asBoolean
+        val tests = c.field("test_ok").asBoolean
         val complete = intact(c) && !gaps && exit.signum >= 0 && c.field("error") == Null &&
-          List("ok","test_ok").forall(k => c.field(k).asBoolean.nonEmpty)
-        val success = complete && exit.signum == 0 && c.field("ok") == Bool(true) && c.field("test_ok") == Bool(true)
+          ok.exists(success => !success || exit.signum == 0) && tests.isDefined
+        val success = complete && ok.contains(true) && tests.contains(true)
         val excerpt = ValidationLog.read(zip,log,Some(c.text("sha256"))) { in =>
           Option.when(complete && !success && publicLogs.contains(c.text("id")))(
             ValidationLog.tail(in,zip.getEntry(log).getSize))

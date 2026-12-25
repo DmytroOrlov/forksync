@@ -61,6 +61,24 @@ final class ValidationEvidenceTest extends AnyWordSpec:
         assert(!link(p,r = receipt.add("selected_commands",bad)).green,render(bad))
       assert(!link(p,c = command.add("signal",Num(9))).green)
     }
+    "distinguish a contradictory exit from an actual child or project failure" in fixture { p =>
+      val red = receipt.updated("exit" -> Num(1),"all_selected_commands_green" -> Bool(false))
+      val policy = DeliveryApproval("","",Map.empty,0,None,None,None,None,None,None,
+        evidence = Some(EvidencePolicy(List("tls"))))
+      val shared = p.copy(delivery = Some(policy))
+      for tests <- List(true,false) do
+        val invalid = link(shared,red,command.updated("exit" -> Num(3),"test_ok" -> Bool(tests)))
+        val saved = invalid.receipt.getOrElse(fail("missing linked execution"))
+        assert(!invalid.green && !invalid.complete && !saved.contains("failure_excerpts"))
+        assert(saved.field("cleanup_verified") == Bool(true) && saved.obj("verified_logs").keys.isEmpty)
+        assert(invalid.observation.exists(o => o.exit == 1 && o.archive.contains(saved.text("archive_sha256"))))
+      for failed <- List(command.add("test_ok",Bool(false)),command.add("ok",Bool(false)),
+          command.updated("exit" -> Num(3),"ok" -> Bool(false)),
+          command.updated("exit" -> Num(3),"ok" -> Bool(false),"test_ok" -> Bool(false))) do
+        val result = link(shared,red,failed)
+        assert(result.complete && !result.green && result.receipt.exists(_.contains("failure_excerpts")),render(failed))
+      succeed
+    }
     "share bounded failure output only under the frozen public grant and only on completed failure" in fixture { p =>
       val red = receipt.updated("exit" -> Num(1),"all_selected_commands_green" -> Bool(false))
       val failed = command.updated("exit" -> Num(3),"ok" -> Bool(false),"test_ok" -> Bool(false))

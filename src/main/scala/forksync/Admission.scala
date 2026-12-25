@@ -19,7 +19,7 @@ private[forksync] final class Admission[F[+_,+_]: IO2]:
         val prior = s.delivery.turns.filter(_.session == t.session).lastOption
         if prior.exists(_.cursor != Some(sequence)) then F.fail(Diagnostic("DIRECTED_HISTORY_CONFLICT","owned session cursor changed"))
         else for
-          _ <- F.fromEither(s.modelLimit.toLeft(()))
+          _ <- F.fromEither(s.reservationLimit.toLeft(()))
           _ <- F.ifThenFail(s.remainingMs <= 0)(Diagnostic("DIRECTED_BUDGET","active allowance exhausted before reservation"))
           saved <- commit(t.copy(phase = Prepared,emptySequence = Some(sequence)))
         yield saved
@@ -41,6 +41,8 @@ private[forksync] final class Admission[F[+_,+_]: IO2]:
           result <- if active.nonEmpty then commit(t.busy(active,"active",Nil))
             else if live.nonEmpty then commit(t.busy(live.map(_._1),"jobs",live.flatMap(_._2.map(_.text("id")))))
             else for
+              // An earlier controller may have reserved a now futile repair.
+              _ <- F.fromEither(s.repairLimit.toLeft(()))
               _ <- F.ifThenFail(s.remainingMs <= 0)(Diagnostic("DIRECTED_BUDGET","active allowance exhausted before dispatch"))
               marker <- commit(t.drained.copy(phase = PossiblyDispatched,
                 admission = Some(EngineeringTurn.positive(t,s.plan,System.currentTimeMillis()))))
@@ -54,10 +56,10 @@ private[forksync] final class Admission[F[+_,+_]: IO2]:
     if !s.delivery.pendingValidation.contains(v) || v.charged then
       F.fail(Diagnostic("DIRECTED_VALIDATION_EXIT_LOST","possible launch. Never repeat an unobserved validation"))
     else for
+      _ <- F.fromEither(s.launchLimit.toLeft(()))
       space <- capacity
       _ <- F.ifThenFail(!space.admissible)(Diagnostic("DIRECTED_DISK_RESERVE",space.description))
-      _ <- F.ifThenFail(s.remainingMs <= 0 || s.plan.delivery.flatMap(_.maxRuns).exists(_ <= s.charges))(
-        Diagnostic("DIRECTED_BUDGET","validation allowance exhausted"))
+      _ <- F.ifThenFail(s.remainingMs <= 0)(Diagnostic("DIRECTED_BUDGET","active allowance exhausted before validation"))
       charged <- commit(v.copy(phase = ValidationPhase.launch_possible,output = Some(output)))
     yield charged
 

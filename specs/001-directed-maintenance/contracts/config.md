@@ -40,6 +40,13 @@ Startup, per-request, admission, reconciliation and shutdown bounds remain
 in force. The private generation disables home memory. Other services retain
 their own settings. The controller never switches models automatically.
 
+A new full validation needs an unused model reservation for final ACCEPT.
+A complete red result needs an unused validation run before an automatic
+repair can start. ForkSync preserves the checkpoint and evidence on hold.
+Reconciliation remains possible. An exhausted validation allowance still
+permits review of an applicable green receipt within the model and time
+limits. ForkSync takes no future reservation in advance.
+
 For optional focused evidence, set `FORKSYNC_FOCUSED_COMMANDS` to a JSON
 array such as `["grep -x generation shared"]`. The default is an empty
 list. On repeat, use `[]` to clear the previous list. Both ordinary roles

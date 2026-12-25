@@ -148,6 +148,26 @@ class PriorJournal(unittest.TestCase):
             self.assertEqual(len(self.provider.requests), 3)
 
     @unittest.skipUnless(os.getenv("FORKSYNC_SCALA_REVIEWED"), "requires a Scala CLI built at 2ebc9f5")
+    def test_reserved_unsent_repair_after_last_red(self):
+        old = os.environ["FORKSYNC_SCALA_REVIEWED"]
+        self.repo.write("test_ok.py", b"raise SystemExit(3)\n")
+        fork = self.repo.commit("Exercise a released red lane")
+        self.env["FORKSYNC_MAX_VALIDATION_RUNS"] = "1"
+        self.release.set()
+        args = self.stop_after(old, [*self.run_args, "--deliver"], "linked")
+        args = self.stop_after(old, args, "Prepared")
+        for _ in range(2):
+            held = self.invoke(self.current, args, 3)
+            self.assertEqual(held["blocker"]["code"], "DIRECTED_BUDGET", held["detail"])
+            self.assertTrue(held["writer_released"])
+            self.assertFalse(held["implementation"]["sent"])
+            self.assertEqual(held["consumption"]["turns"], 3)
+            self.assertEqual(held["consumption"]["validation_runs"], 1)
+            self.assertEqual(held["last_validation"]["exit_code"], 1)
+            self.assertEqual(len(self.provider.requests), 2)
+            self.assertEqual(self.repo.rev_parse(DEST), fork)
+
+    @unittest.skipUnless(os.getenv("FORKSYNC_SCALA_REVIEWED"), "requires a Scala CLI built at 2ebc9f5")
     def test_indexed_source_observation(self):
         self.release.set()
         self.read_sources = True

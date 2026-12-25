@@ -23,6 +23,13 @@ private object Review:
     check(notes.keys.toSet.subsetOf(documents) && notes.values.forall(_.asString.exists(nonblank)))
     notes
 
+  // A grant can remain useful for investigation even when its F0 recipe
+  // no longer represents the shaped candidate. Replay uses the same rule.
+  private def qualifying(p: DraftPlan,recipe: Option[String]): List[String] =
+    val policy = p.deliveryPolicy
+    policy.focused.filter(cmd => policy.evidence.isEmpty || !Focused.recipe(cmd) ||
+      recipe.contains(p.input("script/n.py").sha256))
+
   def dispatch(s: Preparation, read: (Validation,Map[String,Set[String]]) => Map[String,Set[String]]): Dispatch =
     val progress = s.delivery
     val p = s.plan
@@ -61,12 +68,11 @@ private object Review:
     val policy = p.deliveryPolicy
     val current = policy.evidence.isDefined
     val candidate = progress.candidate.filter(_.tip == s.anchor)
-    val qualifying = policy.focused.filter(cmd => !current || !Focused.recipe(cmd) ||
-      candidate.exists(_.recipe.sha256 == p.input("script/n.py").sha256))
+    val eligible = qualifying(p,candidate.map(_.recipe.sha256))
     val focused = history.flatMap { (t,r) =>
       r.focused.toList.flatMap(_.zipWithIndex.map { (c,i) =>
         val shaped = candidate.exists(c => t.dispatch.exists(_.manifest.field("final_candidate") == c.fields))
-        val applicable = (!current || shaped && qualifying.contains(c.command)) &&
+        val applicable = (!current || shaped && eligible.contains(c.command)) &&
           t.dispatch.exists(_.anchor == s.anchor) && t.revision.isEmpty && t.delta.contains(Nil) &&
           !r.tools.exists(Set("edit","write","patch","apply_patch")) &&
           t.released && r.outcome == "succeeded"
@@ -87,7 +93,7 @@ private object Review:
     val dispositions = array(Option.when(changed.nonEmpty)("applied").toList ++ List("covered","rejected","deferred"))
     val questions = open.map { f =>
       val basis = if f.field("runtime") == Bool(true) then
-        ReviewEvidence.offer(f,focused,qualifying,purpose,p.checkout,validation.map(_.after),logs)
+        ReviewEvidence.offer(f,focused,eligible,purpose,p.checkout,validation.map(_.after),logs)
       else Arr(Str("candidate"))
       f.text("ref") -> basis
     } ++ proposals.map((k,_) => k -> dispositions)
@@ -160,7 +166,7 @@ private object Review:
       case _ => false)
     result
 
-  def decode(x: Dispatch, raw: Obj, proof: Obj, base: TurnResult, origin: String): TurnResult =
+  def decode(p: DraftPlan, x: Dispatch, raw: Obj, proof: Obj, base: TurnResult, origin: String): TurnResult =
     val m = x.manifest
     val open = m.records("open_findings")
     val ids = open.map(_.text("id")).toSet
@@ -203,6 +209,7 @@ private object Review:
       answer(status,normalized,remaining ++ blockers)
 
     def verifyPass(v: Obj): Either[String,Obj] =
+      lazy val eligible = qualifying(p,m.field("final_candidate").asObject.map(_.obj("recipe").text("sha256")))
       val known = m.obj("proposal_index").values.flatMap(_.asObject.map(_.field("text"))).toSet
       val fresh = proposals(v).fields.filterNot((_,text) => known(text)).map(_._1)
       val needed = m.obj("resolution_bases").keys.toSet ++ fresh
@@ -224,7 +231,7 @@ private object Review:
                 s"$key needs a valid disposition. Applied requires a changed Keepers or Seams hash")
               case Some(f) if f.field("runtime") != Bool(true) =>
                 Either.cond(basis == Str("candidate"),Nil,s"$key requires candidate evidence")
-              case Some(f) => ReviewEvidence.verify(x,f,basis,base.focused.getOrElse(Nil))
+              case Some(f) => ReviewEvidence.verify(x,f,basis,base.focused.getOrElse(Nil),eligible)
           yield acc.add(key,Obj("basis" -> basis,"witnesses" -> Arr(witnesses*)))
         }
       yield proof

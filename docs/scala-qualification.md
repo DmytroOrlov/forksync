@@ -11,8 +11,10 @@
 
 The starting tree on `main` was clean at the independently reviewed
 `2ebc9f509ac9377c7bfd7b6d56cf9c129c2df416`. There were no intervening
-commits or local changes. All edits described here are unstaged and uncommitted. The previous
-journal producer was built from a local Git archive of
+commits or local changes. That campaign produced the reviewed revision
+`8b9fbe78661776e9aaec5febb6b5b8ba2b8c56af`, the clean starting point for
+the [focused follow-up](#recorded-qualification). The previous journal
+producer was built from a local Git archive of
 `49f0b2076155387007918a3726a6c4933e3f8026` in a disposable directory.
 
 Qualification used the operator-designated macOS executable, version
@@ -90,11 +92,16 @@ Do not place authentication data in arguments, these grants or project files.
 | `FORKSYNC_TOOL_PATHS` | `{}` unless a public tool binding is required | Limit dependencies on ambient tools. |
 | `FORKSYNC_PUBLIC_FAILURE_LOGS` | `[]` unless the project can vouch for specific lanes on failure | Diagnostic text can contain secrets. |
 
-These caps are independent. The first exhausted relevant allowance wins.
-A reservation can generate several provider requests. There is no monetary
-limit in ForkSync. Use an independent spending limit if the provider supports
-one. The defaults for a **new delivery** are 16 reservations and no whole-turn,
-active-time or full-run cap. Previously selected limits appear at the next
+Budget at least three reservations for the shortest delivery through
+IMPLEMENT, readiness and final ACCEPT. Smaller approvals still work for
+experiments. ForkSync holds before a new full run if no final review slot
+remains, and before automatic repair if a red result used the last run.
+It keeps the checkpoint and evidence. A green receipt can still support
+final review and follow-up on the same candidate. These checks reserve
+nothing in advance. A reservation can generate several provider requests.
+ForkSync has no monetary cap. Use an independent spending limit if the
+provider supports one. The defaults for a **new delivery** are 16
+reservations and no whole-turn, active-time or full-run cap. Previously selected limits appear at the next
 approval. A one-turn approval defaults to 3600 seconds. Admission is 1–120
 seconds, whole turn 1–86400, other caps positive Scala `Int` values in
 seconds or counts. HTTP requests have a ten-second maximum. Disk admission
@@ -136,6 +143,9 @@ space for the checkout, build, retained archive and repeated evidence.
    `id`, matching `source`, nonempty string-array `argv`, absolute `cwd`,
    object `environment`, integer `exit`, booleans `ok` and `test_ok`,
    `cleanup_errors=[]`, distinct log member `log` and raw log `sha256`.
+   A nonzero child exit with `ok=true` makes the profile incomplete even
+   if the wrapper exits nonzero. No repair or public excerpts follow.
+   A zero exit may still accompany a project-reported test failure.
    No unresolved selection, error, signal, timeout, interruption or truncation
    may be present. All referenced logs and auxiliary members must be intact.
    A stability server requires its own cleanup list, integer `exit_after_stop`
@@ -261,10 +271,12 @@ forms worked through native OpenCode. A package-local F0 check invoked an
 approved Node executable, checked the environment and read working sources.
 The candidate changed its recipe. The two protected copies and the receipt
 distinguished them. A probe made before shaping or through a different F0
-recipe cannot witness the new candidate. Recheck directory and tool
-identity. A successful preflight, a wrapper exit, a scheduled lane or a
-matching string in the wrong lane does not prove execution of the intended
-test. No additional shell grammar was justified. The change to the recipe
+recipe cannot witness the new candidate. Even when two approved checks
+can produce the same line, ACCEPT must run an applicable one for `current`.
+The original tool index identifies which check supplied it. Recheck
+directory and tool identity. A successful preflight, a wrapper exit, a
+scheduled lane or a matching string in the wrong lane does not prove
+execution of the intended test. No additional shell grammar was justified. The change to the recipe
 is visible for independent assessment. The scripted reviewer demonstrates
 visibility only.
 
@@ -332,6 +344,29 @@ No HTTP reply proves release.
 
 ## Recorded qualification
 
+### Focused follow-up to 8b9fbe7
+
+The rebuilt arm64 `target/native/forksync-scala` has SHA-256
+`fec1d8d7cb043baba44598544fcc1c83c3ea51979b5f228ee49d8bd9fb3cce07`.
+The reviewed image reproduced all three issues. The rebuilt image
+required the applicable command and retained the contradictory exit
+without sharing a log excerpt. With two model reservations it stopped
+before validation. When the last permitted run failed it stopped before
+repair. Two resumes in each case preserved the counts and destination.
+A previous reservation for an unsent repair remained charged while the
+writer drained. A green receipt supported final and follow-up review
+without another validation.
+
+The Scala gate passed 139 tests with the external lock case canceled.
+The separate lock trial passed 27 tests. Releasing the lock caused only
+the expected borrowed-lock assertion to fail. All 36 scripted cases
+passed on macOS, including six journal compatibility cases. Additional
+stops on the reviewed image verified that an uncharged validation
+remained unlaunched and a recorded wait still linked to its receipt
+after model reservations ran out.
+
+### Initial campaign through 8b9fbe7
+
 The host ran macOS 26.7.3 arm64, Git 2.56.0, sbt 2.1.4 and Scala 3.9.0
 on JDK 25. Tests used local paths, file-backed SQLite, real flock, Git
 and native OpenCode. A scripted provider chooses the replies. Passing
@@ -350,7 +385,7 @@ these cases establishes mechanical behavior under those replies.
 | Final image smoke | 4 repeated cases passed in 53.010 s. Draft, interrupted single edit, external lock with negative trial and generated-only read. These repeat cases above. |
 | JVM public CLI checks | The three-commit repair scenario passed in 121.965 s including status and resume. The additional historical source-spelling scenario passed in 89.884 s. |
 
-The final executable at `target/native/forksync-scala` has SHA-256
+The initial campaign executable at `target/native/forksync-scala` had SHA-256
 `b7f71d63c9e759feb13e7787c2be0ee29204801c4ba72dbb8d95d750119651eb`.
 The native control and CLI suites ran across the last two builds. The
 last production edit preserved earlier spelling for discovery hashes.
@@ -518,7 +553,7 @@ is unavailable, a trusted command is unsafe, a writer cannot be reconciled
 or the recipe cannot establish complete execution. This qualification
 provides no approval for a particular migration or publication.
 
-The resulting tree has 35 modified files and three additions. Production
+The initial campaign changed 35 files and added three. Production
 Scala changed by +435 / −222 lines (7,294 to 7,507, net +213). Scala
 tests changed by +148 / −14 (2,748 to 2,882, net +134). The Scala-related
 Python fixtures changed by +435 / −2 (1,285 to 1,718, net +433) including

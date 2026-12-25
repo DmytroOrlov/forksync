@@ -167,7 +167,9 @@ final class TurnEvidenceTest extends AnyWordSpec:
     val line = "observed"
     val question = Obj("id" -> Str("msg_a:tls"),"ref" -> Str(ref),"runtime" -> Bool(true),"addressed_by" -> Str("msg_b"),
       "observations" -> Arr(Str(line)), "operations" -> Arr(Obj("lane" -> Str("tls"),"controls" -> Arr(Num(1)))))
-    def offer(f: Obj) = ReviewEvidence.offer(f,Nil,List("grep -x observed file","grep -x refused file"),Purpose.Final,
+    val commands = List("grep -x observed file","grep -x refused file")
+    val plan = p.copy(delivery = Some(DeliveryApproval("","",Map.empty,0,None,None,None,None,None,None,commands)))
+    def offer(f: Obj) = ReviewEvidence.offer(f,Nil,commands,Purpose.Final,
       "/fixture",Some(3),Map("tls" -> Set(line,"refused"),"other" -> Set(line)))
     val manifest = Obj("open_findings" -> Arr(question),"proposal_index" -> Obj.empty,
       "resolution_bases" -> Obj(ref -> offer(question)),
@@ -178,7 +180,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
       "findings" -> Arr(),"missing_evidence" -> Arr(),"resolved_finding_ids" -> Arr(Str(ref)),
       "knowledge_proposals" -> Obj.empty, "validation_assessment" -> Str("Passed."),
       "resolutions" -> Obj(ref -> Obj("basis" -> Str(basis),"explanation" -> Str("Verified on the TLS path."))))
-    def review(reply: Obj) = Review.decode(dispatch,reply,Obj.empty,raw,"msg").report
+    def review(reply: Obj) = Review.decode(plan,dispatch,reply,Obj.empty,raw,"msg").report
 
     "require the operation bound to the exact observation on final review" in {
       assert(review(pass("lane:other")) == "correct_review")
@@ -195,7 +197,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
         "open_findings" -> Arr(question.remove("operations").add("operations",opts)),
         "resolution_bases" -> Obj(ref -> offer(question.add("operations",opts))))
       val x = dispatch.copy(manifest = m)
-      def cite(basis: String,checks: Focused*) = Review.decode(x,pass(basis).add("review_ref",Str(x.ref)),
+      def cite(basis: String,checks: Focused*) = Review.decode(plan,x,pass(basis).add("review_ref",Str(x.ref)),
         Obj.empty,raw.copy(focused = Some(checks.toList)),"msg").report
       assert(cite("current",check) == "pass")
       assert(cite("current",check.copy(command = "grep -x observed other")) == "correct_review")
@@ -217,7 +219,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
         val response = pass("lane:tls").remove("resolutions").updated("review_ref" -> Str(x.ref),
           "resolutions" -> Obj(ref -> Obj("basis" -> Arr(Str("lane:tls"),Str("current")),
             "explanation" -> Str("The lane recorded the first result and the isolated command the second."))))
-        Review.decode(x,response,Obj.empty,raw.copy(focused = Some(List(check))),"msg").report
+        Review.decode(plan,x,response,Obj.empty,raw.copy(focused = Some(List(check))),"msg").report
       assert(mixed(direct.add("controls",Arr(Num(2)))) == "pass")
       assert(mixed(direct) == "correct_review")
       assert(mixed(direct.add("controls",Arr(Num(1)))) == "correct_review")
@@ -228,7 +230,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
       val x = Dispatch(4,Purpose.Implement,Revision("tree","tip"),Obj("open_findings" -> Arr(f)))
       val v = parse(decision.text("text")).updated("findings_addressed" -> Arr(Str(ref)),
         "operations" -> Obj(ref -> question.required("operations")))
-      val response = Review.decode(x,v,Obj.empty,raw,"msg")
+      val response = Review.decode(plan,x,v,Obj.empty,raw,"msg")
       assert(response.report == "ready_for_acceptance")
       assert(response.decision.getOrElse(fail(s"no operations: $response")).obj("operations").keys.toSet == Set("msg_a:tls"))
     }
@@ -236,7 +238,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
       val original = parse(decision.text("text")).add("knowledge_proposals",Obj("keepers" -> Str("Preserve"),"seams" -> Arr()))
       val ask = Obj("fields" -> Arr(Str("knowledge_proposals")),"original" -> original)
       val clarify = Dispatch(2,Purpose.Clarify,Revision("tree","checkpoint"),Obj("open_findings" -> Arr(),"clarification" -> ask))
-      def confirm(reply: Obj) = Review.decode(clarify,reply,Obj.empty,raw,"msg")
+      def confirm(reply: Obj) = Review.decode(plan,clarify,reply,Obj.empty,raw,"msg")
       val patch = Obj("status" -> Str("ready_for_acceptance"),"knowledge_proposals" -> Obj("seams" -> Str("Moved.")))
       assert(confirm(patch).decision.getOrElse(fail(s"missing confirmation: ${confirm(patch)}")).obj("knowledge_proposals").field("keepers") == Str("Preserve"))
       assert(confirm(patch.add("summary",Str("Changed."))).report == "incomplete")

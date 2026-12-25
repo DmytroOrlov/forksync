@@ -110,7 +110,7 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
         if t.sent || t.withdrawn then io(replay(s)).void
         else exact(s).void
       else for
-        _ <- F.fromEither(d.turns.lastOption.flatMap(Progress.blocked(d.turns,_)).orElse(s.modelLimit).toLeft(()))
+        _ <- F.fromEither(d.turns.lastOption.flatMap(Progress.blocked(d.turns,_)).orElse(s.reservationLimit).toLeft(()))
         _ <- exact(s)
         _ <- io {
           s.budget()
@@ -188,10 +188,13 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
       (refs,_) <- exact(current)
     yield refs
     d.pendingValidation match
-      case None => gate(s).flatMap { _ =>
-        val v = Validation(d.turns.size,EngineeringTurn.id("v-"),candidate,last.message)
-        save(s,d.copy(validations = d.validations :+ v))
-      }
+      case None =>
+        for
+          _ <- F.fromEither(s.launchLimit.toLeft(()))
+          _ <- gate(s)
+          v = Validation(d.turns.size,EngineeringTurn.id("v-"),candidate,last.message)
+          next <- save(s,d.copy(validations = d.validations :+ v))
+        yield next
       case Some(v) => services.validation(lock,journal,terminal,git).execute(s,v,gate)
 
   private def promote(s: Preparation): Result[Preparation] =

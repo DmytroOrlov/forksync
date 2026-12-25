@@ -8,7 +8,10 @@ final class ReviewHistoryTest extends AnyWordSpec:
   private val bound = BoundPath("/fixture","key")
   private val runtime = ImplementAuthority(bound,"","",Map("OPENCODE_DB" -> bound),"provider","model","variant",None,10,30,"",bound)
   private val probe = Focused("grep observed file",".","observed\n",Some(0),true,"assistant","one")
-  private val policy = DeliveryApproval("","",Map.empty,1,None,None,None,None,None,None,List(probe.command))
+  private val frozen = probe.copy(command =
+    s"/usr/bin/env -i -C /fixture PATH=/bin /tools/python /fixture/${Invocation.locator}/n.py --quick node --version",call = "f0")
+  private val policy = DeliveryApproval("","",Map.empty,1,None,None,None,None,None,None,List(frozen.command,probe.command),
+    evidence = Some(EvidencePolicy(Nil)))
   private val inputs = DraftPlan.required.map(ProjectInput(_,"","original",""))
   private val p = DraftPlan("","/fixture","","","","","","","",History.Single,"",None,inputs,Some(runtime),Some(policy))
   private val candidate = Candidate(List(Revision("tree","tip")),"parent",Recipe("blob","recipe",List("run"),Map.empty,30),
@@ -34,25 +37,67 @@ final class ReviewHistoryTest extends AnyWordSpec:
     "validation_assessment" -> Str("Inspect the actual producer."))
   private def finding(d: Delivery,missing: Arr,items: Arr = Arr(question)) =
     val x = dispatch(d)
-    val result = Review.decode(x,verdict(x).updated("verdict" -> Str("findings"),"findings" -> items,"missing_evidence" -> missing),Obj.empty,raw,s"msg_${x.number}")
+    val result = Review.decode(p,x,verdict(x).updated("verdict" -> Str("findings"),"findings" -> items,"missing_evidence" -> missing),Obj.empty,raw,s"msg_${x.number}")
     assert(result.report == "findings",result.toString)
     append(d,x,result)
   private def address(d: Delivery) =
     val x = dispatch(d)
-    val result = Review.decode(x,Obj("schema_version" -> Str("forksync-implement-result/1"),"summary" -> Str("checked"),
+    val result = Review.decode(p,x,Obj("schema_version" -> Str("forksync-implement-result/1"),"summary" -> Str("checked"),
       "status" -> Str("ready_for_acceptance"),"findings_addressed" -> Arr(x.manifest.records("open_findings").map(_.field("ref"))*),
       "blockers" -> Arr(),"remaining_obligations" -> Arr(),"knowledge_proposals" -> Obj.empty),Obj.empty,raw,s"msg_${x.number}")
     assert(result.report == "ready_for_acceptance",result.toString)
     shape(append(d,x,result))
-  private def claim(d: Delivery,basis: String,checks: Focused*) =
-    val x = dispatch(d)
+  private def claim(d: Delivery,basis: String,checks: Focused*) = cite(p,dispatch(d),basis,checks*)
+  private def cite(plan: DraftPlan,x: Dispatch,basis: String,checks: Focused*) =
     val refs = x.manifest.records("open_findings").map(_.text("ref"))
     val value = verdict(x).updated("resolved_finding_ids" -> Arr(refs.map(Str(_))*),
       "resolutions" -> Obj(refs.map(_ -> Obj("explanation" -> Str("confirmed"),"basis" -> Str(basis)))*))
-    Review.decode(x,value,Obj.empty,raw.copy(focused = Some(checks.toList)),s"msg_${x.number}")
+    Review.decode(plan,x,value,Obj.empty,raw.copy(focused = Some(checks.toList)),s"msg_${x.number}")
   private val ready = address(finding(shape(Delivery()),Arr()))
   private val reviewed = append(ready,dispatch(ready),claim(ready,"scheduled"))
   private val validated = reviewed.copy(validations = List(validation(reviewed.turns.size)))
+
+  "Current witnesses on a shaped candidate" should {
+    val alternatives = question.remove("operations").add("operations",Arr(Obj("command" -> Str(frozen.command)),Obj("command" -> Str(probe.command)),
+      Obj("lane" -> Str("tls"))))
+    lazy val changed = address(finding(shape(Delivery()),Arr(),Arr(alternatives)))
+    lazy val x = dispatch(changed)
+
+    "exclude a different F0 recipe even when another producer makes current available" in {
+      assert(x.manifest.field("approved_commands") == Arr(Str(frozen.command),Str(probe.command)))
+      val stale = cite(p,x,"current",frozen)
+      assert(stale.report == "correct_review" && stale.obligations.exists(_.contains("F0 recipe")))
+      val retry = append(changed,x,stale)
+      assert(claim(retry,"W3.1").report == "correct_review")
+      assert(cite(p,x,"current",probe.copy(command = "grep observed elsewhere")).report == "correct_review")
+      assert(cite(p,x,"current",probe,probe.copy(exit = Some(3))).report == "correct_review")
+      assert(cite(p,x,"current",probe.copy(output = "wrong"),probe).report == "correct_review")
+      assert(cite(p,x,"scheduled").report == "pass")
+      val unchanged = candidate.copy(recipe = candidate.recipe.copy(sha256 = p.input("script/n.py").sha256))
+      val same = changed.copy(shapes = changed.shapes.map(_.copy(candidate = Some(unchanged))))
+      assert(claim(same,"current",frozen).report == "pass")
+    }
+    "keep a pre-policy approval on its original evidence rules" in {
+      val old = p.copy(delivery = Some(policy.copy(evidence = None)))
+      val legacy = Review.dispatch(state(changed).copy(plan = old),(_,_) => Map.empty)
+      assert(!legacy.manifest.contains("prior_failures"))
+      assert(cite(old,legacy,"current",frozen).report == "pass")
+    }
+    "retain the actual first applicable index and reuse only that witness on final review" in {
+      for (checks,index) <- List((List(frozen,probe),1),(List(probe,frozen),0),(List(probe),0)) do
+        val answer = cite(p,x,"current",checks*)
+        assert(answer.report == "pass",answer.obligations)
+        val facts = answer.proof.toList.flatMap(_.obj("witnesses").obj("T3.1").records("witnesses"))
+        assert(facts.map(_.field("index")) == List(Num(index)))
+        assert(facts.map(_.field("tool")) == List(Str(probe.call)))
+        val d = append(changed,x,answer).copy(validations = List(validation(x.number)))
+        assert(claim(d,s"W3.${index+1}").report == "pass")
+        if checks.contains(frozen) then assert(claim(d,s"W3.${checks.indexOf(frozen)+1}").report == "correct_review")
+        assert(claim(d,"lane:tls").report == "pass")
+        assert(claim(d,"lane:other").report == "correct_review")
+      succeed
+    }
+  }
 
   "A runtime evidence handoff" should {
     "let the addressing turn fill absent and explicitly empty controls exactly once" in {
@@ -67,7 +112,7 @@ final class ReviewHistoryTest extends AnyWordSpec:
             "status" -> Str("ready_for_acceptance"),"findings_addressed" -> Arr(Str(ref)),
             "blockers" -> Arr(),"remaining_obligations" -> Arr(),"knowledge_proposals" -> Obj.empty)
           val body = keys.foldLeft(base)((o,k) => o.add(k,Obj(ref -> question.required(k))))
-          Review.decode(x,body,Obj.empty,raw,s"msg_${x.number}")
+          Review.decode(p,x,body,Obj.empty,raw,s"msg_${x.number}")
         val x = dispatch(asked)
         val fields = List("observations","operations")
         val response = supply(x,fields.filter(k => !f.get(k).exists(_ != Arr())))
@@ -121,7 +166,7 @@ final class ReviewHistoryTest extends AnyWordSpec:
         val x = dispatch(earlier.copy(shapes = List(Shape(earlier.turns.size,c.tip,Obj.empty,Some(c),adopted = true))))
         val value = verdict(x).updated("knowledge_proposals" -> (if key == "K1" then Obj.empty else note),
           "resolutions" -> Obj(key -> Obj("basis" -> Str(basis),"explanation" -> Str("Reviewed the keeper"))))
-        Review.decode(x,value,Obj.empty,raw,"review")
+        Review.decode(p,x,value,Obj.empty,raw,"review")
       for key <- List("K1","keepers") do
         assert(review(key,"script/n.py","applied").report == "correct_review")
         assert(review(key,"other","applied").report == "correct_review")
@@ -132,7 +177,7 @@ final class ReviewHistoryTest extends AnyWordSpec:
     "reject stale, duplicate or unbound controls and distinguish an unrelated observation" in {
       val x = dispatch(ready)
       val current = x.manifest.records("open_findings").headOption.getOrElse(fail("missing TLS finding"))
-      def invalid(missing: Arr,fs: Arr) = Review.decode(x,verdict(x).updated("verdict" -> Str("findings"),
+      def invalid(missing: Arr,fs: Arr) = Review.decode(p,x,verdict(x).updated("verdict" -> Str("findings"),
         "missing_evidence" -> missing,"findings" -> fs),Obj.empty,raw,"msg_3")
       assert(invalid(Arr(current.field("id"),current.field("ref")),Arr()).report != "findings")
       assert(invalid(Arr(Str("T1.1")),Arr()).report != "findings")

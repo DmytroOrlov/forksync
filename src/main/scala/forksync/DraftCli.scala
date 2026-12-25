@@ -178,7 +178,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         .flatMap(_.field("reason").asString).getOrElse(""))
       val cost = if s.delivery.accepted then ""
         else if s.turn.exists(_.sent) then " | possibly billed, no resend"
-        else if s.delivery.incomplete || s.historicalHold.isDefined || s.remainingMs <= 0 then " | no continuation authorized"
+        else if s.delivery.incomplete || s.historicalHold.isDefined || s.remainingMs <= 0 ||
+            s.writersReleased && s.hold.exists(_.code == "DIRECTED_BUDGET") then " | no continuation authorized"
         else " | continuation may incur cost"
       return s"$op | ${p.id} | $current | ${p.destination} ${tip.orElse(s.delivery.acceptedPair(p).map(_.text("accepted_fork"))).fold("unverified")(_.take(12))} | $release | ${s.time.fold(0L)(_.measure(false).spentMs/1000)}s active | ${s.reservations} turns, ${s.charges} full runs$cost $remaining".trim
     val state = if s.step != DraftStep.Prepared then "preparation pending at " + s.step.name

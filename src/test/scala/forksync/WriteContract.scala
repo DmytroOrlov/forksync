@@ -222,16 +222,81 @@ private trait WriteContract extends ControllerSpec:
     _ <- assertIO(shaped.delivery.operation == "readiness")
   yield shaped
 
-  private def validation(store: ContractStore,admit: Admission[IO]) = for
-    impl <- completed(store,admit,store.initial,"ready_for_acceptance")
+  private def validation(store: ContractStore,admit: Admission[IO],earlier: Int = 0) = for
+    start <- ZIO.foldLeft(1 to earlier)(store.initial) { (s,i) =>
+      completed(store,admit,s,"continue",List(s"fact-$i")).flatMap(retain(store,_))
+    }
+    impl <- completed(store,admit,start,"ready_for_acceptance")
     shaped <- shape(store,impl)
     pass <- completed(store,admit,shaped,"pass")
     ready <- retain(store,pass)
     _ <- assertIO(ready.delivery.operation == "validation")
     candidate = ready.delivery.candidate.getOrElse(fail("missing shaped candidate"))
-    v = Validation(2,"v-"+"5"*32,candidate,pass.activeTurn.message)
+    v = Validation(ready.delivery.turns.size,"v-"+"5"*32,candidate,pass.activeTurn.message)
     planned <- store.advance(ready,ready.delivery.copy(validations = List(v)))
   yield (planned,v)
+
+  private def linkedValidation(store: ContractStore,admit: Admission[IO],exit: Int) =
+    def green = ZIO.succeed(Disk(Disk.Space(100,50),Disk.Space(100,50),0))
+    for
+      (prepared,v) <- validation(store,admit)
+      started <- admit.charge(prepared,v,"validation-4321")(green,charged =>
+        store.advance(prepared,prepared.delivery.copy(validations = List(charged))))
+      wait = Execution(exit,None,123,List(123),true,"stdout","stderr",Some("archive"),"refs","refs",10)
+      actual = v.copy(phase = ValidationPhase.observed,pid = Some(123),observation = Some(wait),output = Some("validation-4321"))
+      observed <- store.advance(started,started.delivery.copy(validations = List(actual)))
+      again <- store.reopen
+      _ <- assertIO(again == observed && again.delivery.pendingValidation.contains(actual))
+      receipt = Obj("receipt_id" -> Str(v.id),"commit" -> Str(store.tip),"tree" -> Str(v.candidate.tip.tree),
+        "exit_code" -> Num(exit),"execution_complete" -> Bool(true),"cleanup_verified" -> Bool(true))
+      qualified = actual.copy(phase = ValidationPhase.linked,receipt = Some(receipt))
+      linked <- store.advance(again,again.delivery.copy(validations = List(qualified)))
+    yield (linked,qualified,receipt)
+
+  "Spending after restart" should {
+    "leave a prepared profile uncharged without a final review reservation" in {
+      (store: ContractStore,admit: Admission[IO]) =>
+        for
+          (planned,v) <- validation(store,admit,earlier = 4)
+          _ <- ZIO.foreachDiscard(1 to 2) { _ =>
+            for
+              s <- store.reopen
+              _ <- assertIO(s == planned && s.reservations == 6 && s.charges == 0 && s.writersReleased)
+              result <- admit.charge(s,v,"validation-1234")(ZIO.succeed(Disk(Disk.Space(100,50),Disk.Space(100,50),0)),
+                _ => ZIO.dieMessage("validation cannot be reviewed")).either
+              _ <- assertIO(result.left.exists(d => d.code == "DIRECTED_BUDGET" && d.message.contains("model")))
+            yield ()
+          }
+          actual <- store.destination
+          _ <- assertIO(actual.contains(store.initial.plan.fork))
+        yield ()
+    }
+
+    "preserve a released final red run without reserving a repair turn" in {
+      (store: ContractStore,admit: Admission[IO]) =>
+        for
+          (linked,red,_) <- linkedValidation(store,admit,1)
+          _ <- assertIO(red.complete && !red.green && linked.writersReleased && linked.charges == 1)
+          pending <- session(store,linked)
+          _ <- ZIO.foreachDiscard(1 to 2) { _ =>
+            for
+              s <- store.reopen
+              _ <- assertIO(s == pending && s.reservations == 2 && s.delivery.validations == List(red))
+              result <- admit.reserve(s,0)(_ => ZIO.dieMessage("reserved a futile repair")).either
+              _ <- assertIO(result.left.exists(d => d.code == "DIRECTED_BUDGET" && d.message.contains("validation")))
+            yield ()
+          }
+          // A controller predating this guard could already have reserved the turn.
+          _ <- store.record(pending,pending.activeTurn.copy(phase = Prepared,emptySequence = Some(0)))
+          reserved <- store.reopen
+          refused <- admit.submit(reserved)(ZIO.succeed(Nil),noJobs,_ => ZIO.dieMessage("marked a futile repair"))(
+            _ => ZIO.dieMessage("submitted a futile repair")).either
+          _ <- assertIO(refused.left.exists(_.code == "DIRECTED_BUDGET"))
+          actual <- store.destination
+          _ <- assertIO(actual.contains(store.initial.plan.fork))
+        yield ()
+    }
+  }
 
   "Evidence after restart" should {
     "attribute the saved uncheckpointed edit and reject an extra path before continuing" in {
@@ -271,7 +336,7 @@ private trait WriteContract extends ControllerSpec:
             "resolved_finding_ids" -> Arr(Str(ref)),"missing_evidence" -> Arr(),"findings" -> Arr(),
             "validation_assessment" -> Str("Check the output"),"knowledge_proposals" -> Obj.empty,
             "resolutions" -> Obj(ref -> Obj("basis" -> Str("W3.1"),"explanation" -> Str("Probe output"))))
-          Review.decode(x,body,Obj.empty,r,t.message)
+          Review.decode(store.initial.plan,x,body,Obj.empty,r,t.message)
         for
           impl <- completed(store,admit,store.initial,"ready_for_acceptance")
           shaped <- shape(store,impl)
@@ -346,20 +411,8 @@ private trait WriteContract extends ControllerSpec:
     "keep acceptance separate from checkout return and preserve the next upstream across reopening" in {
       (store: ContractStore,admit: Admission[IO]) =>
         val old = store.initial.plan.fork
-        def green = ZIO.succeed(Disk(Disk.Space(100,50),Disk.Space(100,50),0))
         for
-          (prepared,v) <- validation(store,admit)
-          started <- admit.charge(prepared,v,"validation-4321")(green,charged =>
-            store.advance(prepared,prepared.delivery.copy(validations = List(charged))))
-          wait = Execution(0,None,123,List(123),true,"stdout","stderr",Some("archive"),"refs","refs",10)
-          actual = v.copy(phase = ValidationPhase.observed,pid = Some(123),observation = Some(wait),output = Some("validation-4321"))
-          observed <- store.advance(started,started.delivery.copy(validations = List(actual)))
-          again <- store.reopen
-          _ <- assertIO(again == observed && again.delivery.pendingValidation.contains(actual))
-          receipt = Obj("receipt_id" -> Str(v.id),"commit" -> Str(store.tip),"tree" -> Str(v.candidate.tip.tree),
-            "exit_code" -> Num(0),"execution_complete" -> Bool(true),"cleanup_verified" -> Bool(true))
-          qualified = actual.copy(phase = ValidationPhase.linked,receipt = Some(receipt))
-          linked <- store.advance(again,again.delivery.copy(validations = List(qualified)))
+          (linked,qualified,receipt) <- linkedValidation(store,admit,0)
           finalTurn <- completed(store,admit,linked,"pass")
           reviewed <- retain(store,finalTurn)
           stale = reviewed.copy(delivery = reviewed.delivery.copy(validations = List(qualified.copy(receipt = Some(receipt.add("receipt_id",Str("other")))))))

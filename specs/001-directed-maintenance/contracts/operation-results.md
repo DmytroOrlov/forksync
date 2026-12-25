@@ -34,7 +34,10 @@ Optional [approved direct checks](config.md#scala-delivery-settings) can
 supply `current` or a W reference from an unchanged turn on the same
 candidate. Inspect `history.json` for the native message digest, command
 index, output and shell exit. Child exit and command-time source are
-unknown. A command in a finding grants no permission. A question with no
+unknown. For current approvals, each cited command must itself apply to
+the shaped recipe. An ordinary alternative cannot make a different F0
+recipe eligible. The first qualifying check keeps its original index.
+A command in a finding grants no permission. A question with no
 applicable evidence remains open. A review correction on unchanged evidence
 reuses the applicable receipt.
 

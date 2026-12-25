@@ -35,11 +35,16 @@ The role sees the pinned observations and eligible sources per control in
 diagnostics and never establish a control. A display limit never determines
 whether a line was produced.
 
-A complete nonzero exit requires an actual failed lane. An interrupted,
-timed out, signalled, truncated or inconsistent execution cannot authorize
-another turn. If the receipt supplies `selected_commands` or `selected`,
-each must list exactly the unique command IDs in `commands.json`. The
-project owns the interpretation of individual tests and expected selection.
+A complete nonzero exit requires an actual failed lane. A command claiming
+`ok=true` must have exited zero. A contradictory claim makes the profile
+incomplete even when the wrapper reports failure and cleanup is verified.
+Keep the wait and archive without repair or failure excerpts. The project
+reports `test_ok` separately. A zero exit can still accompany a failed test.
+An interrupted, timed out, signalled, truncated or inconsistent execution
+cannot authorize another turn. If the receipt supplies `selected_commands`
+or `selected`, each must list exactly the unique command IDs in
+`commands.json`. The project owns the interpretation of individual tests
+and expected selection.
 A command's `selection` must have no reported error, missing or unexpected
 items. An absent inventory supplies no additional coverage proof.
 

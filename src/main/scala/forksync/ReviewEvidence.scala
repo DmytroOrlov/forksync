@@ -47,7 +47,7 @@ private object ReviewEvidence:
       "per_control" -> Arr(offered.map(row => Arr(row.map(Str(_))*))*),
       "observations" -> f.field("observations"),"operations" -> f.field("operations"))
 
-  def verify(x: Dispatch,f: Obj,basis: Json,checks: List[Focused]): Either[String,List[Obj]] =
+  def verify(x: Dispatch,f: Obj,basis: Json,checks: List[Focused],eligible: List[String]): Either[String,List[Obj]] =
     val m = x.manifest
     val key = f.text("ref")
     val items = controls(f,m.field("checkout").asString.getOrElse("."))
@@ -66,9 +66,9 @@ private object ReviewEvidence:
           allowed <- options.lift(item.position-1).toRight(reason)
           _ <- Either.cond(allowed.contains(Str(source)) && (source != "scheduled" || basis == Str("scheduled") && x.purpose == Purpose.Readiness),
             (),s"$reason. Eligible sources ${render(Arr(allowed*))}")
-          witness <- if source == "current" then checks.zipWithIndex.find((c,_) => item.witness(c.fact))
+          witness <- if source == "current" then checks.zipWithIndex.find((c,_) => eligible.contains(c.command) && item.witness(c.fact))
               .map((c,i) => Obj("index" -> Num(i),"assistant" -> Str(c.assistant),"tool" -> Str(c.call),"fact_sha256" -> Str(identityHash(c.fact))))
-              .toRight(reason)
+              .toRight(if attempts.exists(item.witness) then s"$reason. The frozen F0 recipe differs from this candidate" else reason)
             else if source.startsWith("W") then m.records("focused_commands").find(_.field("ref") == value)
               .map(_.select("turn","receipt_sha256","index","fact_sha256")).toRight(reason)
             else if source.startsWith("lane:") then Right(m.obj("latest_validation").select("receipt_id","archive_sha256"))
