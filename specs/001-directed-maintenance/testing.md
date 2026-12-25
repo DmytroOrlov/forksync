@@ -58,7 +58,7 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
 sbt --batch --no-global testFull
 sbt --batch --no-global GraalVMNativeImage/packageBin
-export FORKSYNC_NATIVE_TEST="$(command -v opencode)"
+export FORKSYNC_NATIVE_TEST="${FORKSYNC_OPENCODE:?set the absolute path to the trusted independent binary}"
 export FORKSYNC_SCALA_TEST="$PWD/target/native/forksync-scala"
 FORKSYNC_CRASH_CLASSPATH="$(sbt --batch --no-global 'Test/runMain forksync.TestClasspath' |
   sed -n 's/^FORKSYNC_CRASH_CLASSPATH=//p')"
@@ -76,7 +76,12 @@ The [shared write tests](../../src/test/scala/forksync/WriteContract.scala)
 reopen the store and check pending effects independently. The
 [process tests](../../tests/directed/test_scala_native_controls.py)
 halt a separate test JVM at durable boundaries and recover through the
-packaged CLI. Only the test classpath includes that controller.
+packaged CLI. Only the test classpath includes that controller. Regenerate
+the classpath after compiling changes. The classpath can point at versioned
+sbt background job jars. The focused package test needs a public Node binary
+on PATH in addition to the interpreter. The last-inventory fault injects a
+peer only after the prepared cursor read and serves a recursive job on two
+restarts. The store, native server, other HTTP operations and locks are real.
 
 The Provided case cancels in the ordinary aggregate without an external
 fixture. The Python harness owns a separate disposable checkout, holds its
@@ -84,6 +89,44 @@ real lock and passes `FORKSYNC_PROVIDED_CHECKOUT` to a forked test runner.
 It checks the bytes and continued ownership, then releases the lock and
 requires precisely the borrowed-lock assertion to fail. The Scala reader
 only observes that checkout. Never supply an operator checkout.
+
+### Disposable scale measurement
+
+With the native exports above, run the opt-in workload separately from
+other builds. It reports cumulative wall time at stderr milestones,
+Git command counts through a PATH shim, logical bytes after each operation,
+input hashes and the CLI's maximum resident set size. It also checks
+the binary object, five-commit chain length, provider count, full run
+count and two completed resumes. Point `FORKSYNC_SCALA_TEST` at another
+locally built ForkSync executable to compare revisions.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+PYTHONPATH=src:. .venv/bin/python -m unittest -v tests.directed.scala_workload
+```
+
+### Cross-revision controls
+
+The [Scala journal controls](../../tests/directed/test_scala_compatibility.py)
+use the same isolated profiles and loopback provider. Build the previous CLI
+in a disposable directory from a local archive of `49f0b20` using
+`sbt --batch --no-global Universal/stage`. Keep the reviewed executable from
+`2ebc9f5` separately. After the exports above run the following command
+with those paths.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+export FORKSYNC_SCALA_PREVIOUS=/absolute/path/49f0b20/target/universal/stage/bin/forksync-scala
+export FORKSYNC_SCALA_REVIEWED=/absolute/path/2ebc9f5/target/native/forksync-scala
+PYTHONPATH=src:. .venv/bin/python -m unittest -v tests.directed.test_scala_compatibility
+```
+
+The test kills its own process after reading a committed operation through
+a separate SQLite connection. It checks status, repeated resume, immutable
+history, conditional destination and independently approved maintenance.
+A missing executable setting skips the corresponding cases.
 
 ## Focused recipe evidence
 

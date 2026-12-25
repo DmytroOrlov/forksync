@@ -1,0 +1,528 @@
+# Scala qualification for independent supervision
+
+25 December 2026 · macOS arm64 · local delivery only
+
+[Operator path](#operator-path) · [Settings](#recommended-starting-settings) ·
+[Project interface](#public-project-interface) · [Findings](#findings-and-negative-controls) ·
+[Verification](#recorded-qualification) · [Recovery](#recovery-and-residual-risks) ·
+[Measurements](#scale-and-storage) · [Recommendation](#recommendation)
+
+## Scope and trust boundary
+
+The starting tree on `main` was clean at the independently reviewed
+`2ebc9f509ac9377c7bfd7b6d56cf9c129c2df416`. There were no intervening
+commits or local changes. All edits described here are unstaged and uncommitted. The previous
+journal producer was built from a local Git archive of
+`49f0b2076155387007918a3726a6c4933e3f8026` in a disposable directory.
+
+Qualification used the operator-designated macOS executable, version
+`0.0.0-dev-202612221049`, SHA-256
+`bb11a7cce3b6b76b2ecd55ef9cbe4a7301a04cc0b349c9b74161643710415322`.
+The launch kept `--tls-ca-mode=bundled`. Before the operator specified the
+trusted path, a separate 2.6.7 startup probe rejected that flag. It
+contributed no qualification evidence. All native results below use the
+designated binary. The operator's source, target, private profile,
+maintenance checkouts, databases and migration evidence were outside scope.
+Disposable profiles served scripted responses on loopback. No provider credit,
+real model judgment or real migration was involved.
+
+The controls establish what the controller did given the tested evidence.
+They cannot establish that a model will find a real semantic regression.
+The coordinator and operator still have to judge the result.
+
+## Operator path
+
+Use a dedicated local full clone on a clean direct branch. Keep the clone
+exclusive until all possible writers have been reconciled. The selected
+commit must already be local. No fetch, publication or credentials belong in
+the project instructions. Use the designated native binary, an isolated
+preconfigured profile outside the clone and the selected provider binding
+shown by the approval. Keep the private batch directory intact.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+forksync-scala run --target COMMIT
+forksync-scala run --target COMMIT --implement
+forksync-scala run --target COMMIT --deliver
+forksync-scala status
+forksync-scala status --json
+forksync-scala resume --run-id ID
+```
+
+Choose **one** run mode in a fresh clone. Those first three commands are
+alternatives. A draft can have conflicts. The single IMPLEMENT mode permits
+one reservation and may retain an edit. Both stop at exit 1 without approval
+to deliver. Only `--deliver` authorizes the engineering loop, validation and
+conditional local update. Starting from a subdirectory works. The normal
+destination is `forksync/maintenance`. With no override, ForkSync selects
+the complete linear fork-only history. `--series single` requests one net
+commit. `--series OID,OID,...` specifies single-parent references in order.
+A delivered update can be followed by a newly approved delivery on the
+accepted destination in the same clone. Preserve all earlier batches.
+
+At the prompt review U0, F0, endpoint, series, destination, profile, model,
+binary and instruction hashes, command grants, log disclosure, interpretation
+of the original baseline and limits. Enter `y` only for the plan you intend.
+The first F0 measurement is deferred, so an inherited failure cannot excuse
+a red final candidate. Subsequent maintenance reuses the accepted pair and
+its verified green evidence.
+
+### Recommended starting settings
+
+These are recommendations for the operator's independent decision. The
+qualification never selected a live binding. Keep `FORKSYNC_LOOPBACK` unset
+for a real run. Select `FORKSYNC_OPENCODE` by its trusted absolute path and
+`FORKSYNC_MODEL` as `provider/model#variant`. Use an existing native
+`OPENCODE_DB` with the matching `HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`
+and `XDG_STATE_HOME` directories. Defaults are the database
+`$XDG_DATA_HOME/opencode/opencode.db`, and the data, cache and state roots
+`$HOME/.local/share`, `$HOME/.cache` and `$HOME/.local/state` on first use.
+Do not place authentication data in arguments, these grants or project files.
+
+| Setting | Initial recommendation | Reason |
+|---|---|---|
+| `FORKSYNC_QUIET_SECONDS` | 120 | Maximum allowed admission interval, including model and ownership checks. |
+| `FORKSYNC_TURN_SECONDS` | 3600 | Allow sustained investigation while bounding a stuck request. |
+| `FORKSYNC_MAX_MODEL_TURNS` | 16 | Allow multiple objections and repairs while bounding reservations. |
+| `FORKSYNC_MAX_VALIDATION_RUNS` | 2 | Allow one initial profile and one rerun on a changed candidate. |
+| `FORKSYNC_ACTIVE_SECONDS` | 18000 | Leave room for two 7200-second full profiles and an hour of other activity. Increase only with explicit budget and evidence that it is needed. |
+| `FORKSYNC_FOCUSED_COMMANDS`, `FORKSYNC_RECIPE_CHECKS` | Select a few trusted read-only project checks, or `[]` | Allow useful investigation where the operator understands the code and output. |
+| `FORKSYNC_TOOL_PATHS` | `{}` unless a public tool binding is required | Limit dependencies on ambient tools. |
+| `FORKSYNC_PUBLIC_FAILURE_LOGS` | `[]` unless the project can vouch for specific lanes on failure | Diagnostic text can contain secrets. |
+
+These caps are independent. The first exhausted relevant allowance wins.
+A reservation can generate several provider requests. There is no monetary
+limit in ForkSync. Use an independent spending limit if the provider supports
+one. The defaults for a **new delivery** are 16 reservations and no whole-turn,
+active-time or full-run cap. Previously selected limits appear at the next
+approval. A one-turn approval defaults to 3600 seconds. Admission is 1–120
+seconds, whole turn 1–86400, other caps positive Scala `Int` values in
+seconds or counts. HTTP requests have a ten-second maximum. Disk admission
+requires at least the lesser of 25 GiB and 10% of each volume. Plan additional
+space for the checkout, build, retained archive and repeated evidence.
+
+## Public project interface
+
+1. Track nonblank UTF-8 `docs/fork/contract.md`, `keepers.md`, `seams.md`
+   and `validation.md` in that directory, plus
+   `.specify/memory/constitution.md` and a regular `script/n.py`. A tracked
+   root `AGENTS.md` is also frozen when present. Ensure
+   `node_modules/.forksync-inputs/` is ignored, untracked and unoccupied.
+   Document behavioral obligations, known ownership changes, regression
+   witnesses and which checks establish them. The controller supplies the
+   reference history and shaped parent-to-child diffs.
+2. Keep `python3` on PATH and all bound executables outside the clone.
+   The controller executes the **protected shaped copy** of `script/n.py`
+   with the approved absolute interpreter, no user arguments, checkout root
+   as cwd and a 7200-second timeout. Resolve project paths from cwd.
+   The clean environment has approved HOME and PATH, `LANG=C.UTF-8`,
+   `PYTHONDONTWRITEBYTECODE=1`, `GIT_CONFIG_GLOBAL=/dev/null`,
+   `GIT_CONFIG_NOSYSTEM=1`, empty `GIT_ALLOW_PROTOCOL`,
+   `GIT_NO_LAZY_FETCH=1` and `GIT_OPTIONAL_LOCKS=0`, plus approved public
+   `*_BIN` paths. No arbitrary environment override or shell program is
+   supported by the full invocation. If stability testing is present,
+   the lane ID `app-stability` requires the stability-server record.
+3. Print exactly one absolute normalized ZIP path to stdout. Send diagnostics
+   to stderr. Keep the archive available, regular and private. Use distinct
+   safe member names, including UTF-8 `receipt.json` and `commands.json`,
+   each at most 16 MiB. The receipt must name the exact source
+   `{"head":"COMMIT","tree":"TREE"}`, `recipe_sha256`, actual integer
+   `exit`, `status="NATIVE_PROFILE_RESULTS_COLLECTED"` and `pending=[]`.
+   An optional `all_selected_commands_green` must agree with the results.
+   Explicit `selected_commands` or `selected` lists must cover precisely
+   the recorded command IDs, each once. The path must end in `.zip` and
+   stdout must fit within 64 KiB.
+4. `commands.json` is a nonempty array. Each command needs a unique nonblank
+   `id`, matching `source`, nonempty string-array `argv`, absolute `cwd`,
+   object `environment`, integer `exit`, booleans `ok` and `test_ok`,
+   `cleanup_errors=[]`, distinct log member `log` and raw log `sha256`.
+   No unresolved selection, error, signal, timeout, interruption or truncation
+   may be present. All referenced logs and auxiliary members must be intact.
+   A stability server requires its own cleanup list, integer `exit_after_stop`
+   and digest for `logs/stability-server.log`. All lanes and the actual
+   wrapper wait must be green to promote. The project owns the tests,
+   selection and interpretation. ForkSync does not parse a test framework.
+5. The [exact settings](../specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
+   allow literal root `grep` and `python3 relative/check.py` commands, or
+   `{"workdir":"packages/core","argv":["--quick","bun","run","test","test/example.ts"]}`
+   in a JSON list for `FORKSYNC_RECIPE_CHECKS`. The latter runs frozen F0
+   `n.py` on working sources via `/usr/bin/env -i -C`. Supported forms are
+   standalone `--quick`, or `--quick` / `--extended` followed by
+   `bun run test`, `bun run typecheck`, `cargo test` with optional literal
+   relative paths or filters, or exactly `node --version` or `bun --version`.
+   Use `.` or an existing unredirected relative package directory. The
+   recipe grant requires literal paths. Whitespace in executable or
+   environment values, shell expansions, hidden components and extra options
+   are excluded.
+   `FORKSYNC_TOOL_PATHS` maps uppercase names such as `NODE_BIN` to absolute
+   executable paths. The roles must issue the complete approved foreground
+   command from the root. Clarification has no shell grant. Direct grants
+   carry over to the next approval unless cleared with `[]`. Recipe grants,
+   public tool overrides and disclosure require explicit selection again.
+
+**Project changes are conditional.** If the guide lacks actual cwd, focused
+argv, coverage boundaries, stable positive and negative output lines, cleanup
+or safe public diagnostics, document those. If the recipe depends on its
+own file's location, leaks credentials, omits native execution records or
+does not distinguish failed tests from interruption, correct that interface
+before approval. No maintained project was inspected or modified. No
+project-specific change is asserted to be necessary.
+
+## Findings and negative controls
+
+The controls use invented project behavior. None comes from a future
+migration. The [test instructions](../specs/001-directed-maintenance/testing.md#scala-controller-and-process-recovery)
+describe the independent lock, process and journal fixtures.
+
+**A1 · Late peer confirmed.** The original final read refused without
+saving the identity. Both implementations failed the stricter shared
+contract. The final submission gate now records the peer and pending
+sample before any retry. The role stays reserved and unsent. An empty
+active map still requires recursive checks for every remembered session.
+The normal drain also checks the authenticated server, family, role,
+pending decisions, history and last inventory. A pending observation
+blocks release even if the server disappears. No cancellation is sent to
+a foreign peer. The shared test covers missing inventory, job-only restarts,
+drainage, a lost reply and no second POST. A test-only runtime injected
+a final-read peer and a surviving grandchild across two JVM deaths in
+each of IMPLEMENT, readiness and final review. Each original message and
+reservation survived. Three turns took four provider requests including
+a tool exchange. A separate control kept a real peer active through expiry.
+Only the late peer and its job inventory were synthetic in the injection.
+
+**A2 · False repeated veto confirmed.** Empty `findings` arrays can ask
+about different outstanding IDs. The decision now compares the original
+IDs behind short references, blocking content without its local ID, missing
+questions and applicable focused or lane evidence on the same purpose and
+candidate. The scripted sequence asks for A, then B, then repeats B.
+It stops after eight turns with `DIRECTED_VETO_OPEN`. Two resumes preserve
+the veto, zero validation charges and F0. A cosmetic local ID change cannot
+restart the same objection. This is structural identity, with no attempt
+to classify free-form paraphrases semantically.
+
+**A3 · Lost handoff confirmed.** An explicit empty list masked the
+IMPLEMENT answer. The old implementation failed the new handoff test.
+The nine combinations of absent, empty and populated observations and
+operations now preserve each known field independently and fill each
+unknown one once. A new approval requires both for an addressed runtime
+finding. Omitted `controls` covers the whole list. An explicit empty
+subset is invalid. The existing per-control checks already distinguished
+a corrected reference from a contradictory repeat. Tests retained those
+semantics, mixed sources, independent findings and reopening. A contrary
+result invalidates earlier witnesses for that control and needs a later
+qualifying observation. A readiness deferral proves no execution.
+
+**A4 · Replay incompatibility confirmed.** The common `deliver_local`
+authorization alone does not distinguish an old manifest, a missing
+evidence index or the spelling used in discovery hashes. The producer
+test uses actual prior binaries and kills the producer after reading a
+committed operation. No SQL edits simulate the old controller.
+
+| Producer and state | Safe behavior |
+|---|---|
+| 49f0b20 draft and completed one-turn IMPLEMENT | Read and resume twice without changing the saved authority, database, refs or provider count. |
+| 49f0b20 Prepared, Acknowledged, shape, validation preparing, observed or linked | Hold on each boundary and both retries with `DIRECTED_HISTORICAL_DELIVERY`. Use the original build to reconcile the same run. |
+| 49f0b20 completed delivery | Check the stored dispatch against its original authority and history, verify native transcript and hashes, recheck inline green logs against the archive, series and decision. A new approval can then use that pair. |
+| 2ebc9f5 indexed reservation | Changing the environment to one turn and enabling excerpts on resume cannot amend the frozen three-turn authority. |
+| 2ebc9f5 indexed completed read | Hashing `docs/./fork/keepers.md` as a different path caused a false hold. Reproduce the original spelling for this contract. |
+
+An ambiguous delivery before the first dispatch, with neither a policy
+nor a public tool marker, is also held. The projection of pre-index
+evidence is for completed pairs only. Old answers retain their original
+assessment. The controller does not manufacture new witnesses, grant
+disclosure or perform a pending historical promotion. Preserve the
+original CLI, native profile and all retained files until transition.
+Other unrecognized or contradictory journals can still require manual
+reconciliation.
+
+**A5 · Failure evidence and admission gaps confirmed.** Before the fix,
+an explicit selection mismatch passed a green control. Require exact
+coverage when a list is supplied. Distinguish a real project failure
+(including a recorded nonzero child exit) from an interrupted child,
+signalled wrapper, missing wait, missing cleanup, truncation, inconsistent
+selection or damaged member. Only complete, released failure permits
+engineering repair. Do not retry the same failed tree. In the physical SIGTERM counterexample, the reviewed build accepted the
+wrapper's claimed exit 143 and reached four reservations. It stopped only
+at the unchanged validation premise. The current build observed -15,
+kept the mismatching archive unresolved and stopped at two reservations.
+The separate child-signal case reported an incomplete result even after
+the wrapper returned 1 and cleanup was verified. The interrupted
+fixture stopped with one charged validation and no new prompt on repeated
+resume. A real assertion failure reached IMPLEMENT and subsequent ACCEPT
+through the public grant, then the changed tree passed. Without a grant
+the role receives the indexed result and command metadata. The 32 MiB
+malformed log test found a late complete line and rejected a suffix.
+Reading a display tail does not skip integrity verification. The wrapper
+streams are retained by streaming, with at most 64 KiB of stdout decoded
+as the archive path.
+
+**A6 · Grant usable, applicability needed tightening.** Existing literal
+forms worked through native OpenCode. A package-local F0 check invoked an
+approved Node executable, checked the environment and read working sources.
+The candidate changed its recipe. The two protected copies and the receipt
+distinguished them. A probe made before shaping or through a different F0
+recipe cannot witness the new candidate. Recheck directory and tool
+identity. A successful preflight, a wrapper exit, a scheduled lane or a
+matching string in the wrong lane does not prove execution of the intended
+test. No additional shell grammar was justified. The change to the recipe
+is visible for independent assessment. The scripted reviewer demonstrates
+visibility only.
+
+**A7 · Bounded default needed.** The existing volatile-output filter,
+novelty by tree and one correction already stop simple repetition.
+Normalize equivalent new source paths, exclude generated inputs and keep
+novel source observations and successful focused results usable without
+a tree delta. A report that only read the generated state did not buy a
+new turn. Repeating an unresolved ownership assignment on the unchanged
+tree stopped the scale fixture. Free-form changes can evade a repetition
+heuristic, so new approvals default to 16 reservations. The previous
+allowance remains authoritative on resume.
+
+**A8 · Accounting and ownership.** A detected backwards or overflowing
+active clock now disables further spending and still permits recording
+release. Tests simulate bad clock inputs, without changing the host clock.
+An unsent expired generation may drain and close. A reservation remains
+charged. A possibly sent prompt cannot be sent again. Cancellation needs
+positive ownership, ancestry and a durable attempt before the request.
+The real stop controls cover operator interruption, active expiry, lost
+interrupt reply, a delayed descendant, lost server identity, paginated
+history, refused shell, and a lost wait even with an archive on disk.
+No HTTP reply proves release.
+
+## Engineering decisions and write order
+
+* Under the existing repository lock, reserve first. Authenticate and
+  reconcile live work, verify frozen inputs, cursor, space and time, then
+  commit the possible-dispatch marker. Only the live caller crossing that
+  commit may POST. Stop intent precedes inventory and attempted cancellation.
+  Terminal history, attributed edits, shutdown and verified absence precede
+  a checkpoint. Only released holds pause active time.
+* Validation intent precedes disk admission, durable launch possibility
+  and charging. Only that caller may launch. Persist the wait and retained
+  objects before receipt linkage. A verified receipt can be relinked.
+  A file that happens to exist cannot replace the wait.
+* The same typed promotion proof binds exact ordered candidate, knowledge,
+  role decision, manifest and green receipt for intent, CAS reconciliation
+  and reporting. A third tip is preserved. If the intended tip is already
+  present, reconcile the acknowledgement. If F0 remains, repeat the gate
+  before a conditional local update. Checkout return is separate.
+* The distage module supplies the journal, Git, observations, admission,
+  controller and contextual factories. Runtime and validation construction
+  depends on an acquired lock and batch identity. The runtime override in
+  the crash harness exercised the actual controller. Retain the small
+  factory and real process tests. A client finalizer has no authority to
+  stop outstanding work. BIO owns effect composition and resource release.
+  No in-memory transaction or new DI layer was needed.
+* Expected proof rejection uses immutable values and typed errors.
+  External JSON, journal, Git and filesystem boundaries still translate
+  invalid evidence or rejected IO into diagnostics. Some decoders and
+  imperative series reconstruction retain local exceptions. The replay
+  path still uses opaque JSON for frozen evidence. Validated accessors
+  replaced unsafe extractions at public and journal boundaries. Existing
+  explicit phase transitions and wire codes remain in place.
+* Native requests keep GET/200 for reads, JSON POST/200 for submissions,
+  bodyless POST/200 for interrupts and bodyless POST/204 for job cancellation.
+  The HTTP tests check body, status, decoding bounds and a streaming
+  deadline. The response cap is 8 MiB.
+* The v8 instruction resources and compact AGENTS guidance remain unchanged.
+  New delivery prompts point to the patch index, history, focused grants,
+  evidence limits and previous diagnostics. Safety requirements stay
+  distinct from advisory investigation aids. No extra role, coverage
+  quota, automatic command discovery or project test parser was introduced.
+
+## Recorded qualification
+
+The host ran macOS 26.7.3 arm64, Git 2.56.0, sbt 2.1.4 and Scala 3.9.0
+on JDK 25. Tests used local paths, file-backed SQLite, real flock, Git
+and native OpenCode. A scripted provider chooses the replies. Passing
+these cases establishes mechanical behavior under those replies.
+
+| Check | Executions and result |
+|---|---|
+| `sbt --batch --no-global testFull` | 131 individual successes, 0 failures, 1 canceled external fixture, 0 ignored or pending. 11 completed suites, 0 aborted. ScalaTest took 266 s. sbt took 278 s, reported 8 test tasks with 0 cached, 3 disk hits and 12 onsite tasks overall. |
+| Dummy / Managed | 11 shared cases, isolated in-memory observations and store. |
+| Prod / Managed | Same 11 cases with disposable Git, SQLite and real lock resources. These 22 executions are included above. |
+| Prod / Provided | A Python process held the independently prepared fixture's lock. The forked Scala runner passed the 23 contract cases with 0 canceled, preserving contents and ownership. On release the same runner had 22 passes, exactly 1 expected failure of the borrowed-lock assertion and 0 canceled. No ordinary operator resources were borrowed. |
+| Native Image | `sbt --batch --no-global GraalVMNativeImage/packageBin` succeeded. GraalVM CE 25.6.5.1-dev+2.1, 31.1 s generation, 2.84 GiB builder peak, 39.94 MiB arm64 Mach-O executable. sbt took 35 s and reported 12 disk hits. Seven image warnings concern deprecated or experimental build options and metadata. |
+| Native controls | 16 outer cases passed in 856.804 s, including the two Provided trials. A second run passed 3 in 129.265 s, comprising 2 new signal cases and the strengthened interrupted-receipt case. 18 distinct cases in total. |
+| Cross-revision controls | All 5 cases passed in 268.993 s on the final image. |
+| Public CLI | 2 IMPLEMENT and 6 delivery cases passed in 1070.697 s total. They cover subdirectory discovery, refusal, conflicting single delivery, lost acknowledgement, focused review, correction, missing questions, unchanged-tree progress, three- and five-commit updates and maintenance. |
+| Final image smoke | 4 repeated cases passed in 53.010 s. Draft, interrupted single edit, external lock with negative trial and generated-only read. These repeat cases above. |
+| JVM public CLI checks | The three-commit repair scenario passed in 121.965 s including status and resume. The additional historical source-spelling scenario passed in 89.884 s. |
+
+The final executable at `target/native/forksync-scala` has SHA-256
+`b7f71d63c9e759feb13e7787c2be0ee29204801c4ba72dbb8d95d750119651eb`.
+The native control and CLI suites ran across the last two builds. The
+last production edit preserved earlier spelling for discovery hashes.
+The full JVM gate, cross-version read, public smoke and signal checks
+exercise the resulting code. All model responses came from disposable
+loopback services.
+
+The shared contracts exercise the production submission, charge and
+conditional-update gates, progress, evidence precedence, stale acceptance,
+reopening and status. They construct intermediate states directly for some
+checks. They cannot establish HTTP delivery, process ancestry, child exit
+or SQLite persistence across death by themselves. The 13-boundary recovery
+case covered publication, runtime preparation and launch, session creation,
+reservation, prompt receipt, checkpoint, shaping, validation preparation
+and observation, both sides of CAS and checkout return. It finished with
+one archive, three charged reservations, four provider requests, two
+checkpoints and the same tip on two further resumes.
+
+The five-commit fixture validated intermediate path placement, author
+headers, messages, separate changes in a shared file, an executable bit
+and binary contents. The first accepted update took 190.4 s, 9 turns,
+2 full runs and 16 requests. The second took 70.4 s, 3 turns, 1 full run
+and 5 further requests. A rejected intervening preview changed no ref,
+request count or archive. Both used the same clone. The three-commit
+repair on the packaged CLI took 92.85 s and 378,896,384 bytes peak RSS,
+with status and resume at 0.82 and 0.88 s. Its last state file was
+15,259 bytes and SQLite was 704,512 bytes. The JVM version took 113.37 s
+and 552,812,544 bytes peak RSS with 3.50 and 3.92 s for status and
+resume. These were separate runs under variable load.
+
+The negative controls deliberately failed prior behavior for final-inventory
+retention, empty evidence fields, explicit selection mismatch and historical
+source path spelling. The Provided negative trial is expected to fail. These
+are separate from the final suite totals. Initial sbt client disconnects
+during a test and an image build were rerun. A fixture PATH initially chose
+the wrong Java for the JVM wrapper. Rerunning with an absolute GraalVM Java
+path passed without changing application timeouts.
+
+## Recovery and residual risks
+
+For a stop or unexpected exit, first run `status --json`. Preserve the
+run ID, journal and sidecars, diagnostic directory, native profile,
+retained refs and uncommitted changes. A public status or suggestions in a
+diagnostic cannot approve an operation. `resume` can spend within the saved
+authority. Do not start a parallel repair, edit the journal, reissue an
+uncertain request, kill a server by PID alone or force the destination.
+
+| Observation | Operator response |
+|---|---|
+| Busy, stopping, unsent or possible dispatch | Keep exclusive ownership. Use the same ID to reconcile an authenticated generation. Unsent work may still spend if admission and time remain. A possible dispatch is observation-only for that message. |
+| Possible validation launch without a wait | Preserve the validation streams and investigate writers. Neither an archive nor an empty process list recovers the lost exit. This run cannot repeat the launch. |
+| Observed validation | A matching durable wait can be linked after verification. Missing cleanup, damaged evidence or an incomplete run blocks further engineering. |
+| Budget, unresolved veto or incompatible authority | Preserve the checkpoint. Resolve the cause before a new plan. No setting expands an existing approval. Historical holds require the original build. |
+| Accepted, return pending | Check the actual tip. Reconcile checkout return in this batch. No second update is needed to acknowledge the intended tip. |
+| Accepted, returned | Verify the destination, exact reviewed chain and green receipt with the coordinator. Keep the durable state for the next update. |
+
+**Independent self-review.** The most consequential remaining incorrect
+external action would be running a trusted invocation whose evolving
+implementation silently selects fewer checks, followed by approval of an
+inadequately tested candidate. ForkSync can prove which invocation ran and
+check a supplied inventory. It cannot infer intended coverage when both the
+recipe and an approving reviewer omit it. Review the guide, changed recipe,
+intermediate diffs and actual child selection independently. Grant only
+commands and failure text that are safe even with editable sources. Native
+permissions, an empty process group and a protected script copy do not
+provide OS isolation or establish truthfulness of the script.
+
+Other residual risks include concurrent writers between observations,
+unobserved detached processes, failures between an external effect and its
+durable observation, and clock changes between saved samples. Git's CAS
+protects the destination value. A non-cooperating process can change other
+state after observation. Keep the working copy and profile dedicated.
+The clock tests cover detected rollback and overflow, without a physical
+reboot or arbitrary clock manipulation. Abrupt termination was sampled at
+meaningful boundaries, without exhaustive power-loss or storage fault
+injection. Sensitive logs, binary behavior and coverage gaps may require
+human assessment. Unresolvable ownership, lost validation exit or exhausted
+authority can strand a batch indefinitely. No model quality, live provider
+availability, price, real repository compatibility or migration result is
+inferred from these controls.
+
+## Scale and storage
+
+[Reproduction](../specs/001-directed-maintenance/testing.md#disposable-scale-measurement)
+uses a clean disposable history with 6,000 initial Python files,
+5,000 incoming commits changing 800 additional paths, a moved owner, a
+removed file, five fork responsibilities touching 600 sources, a 2 MB
+text file and a seeded 3 MiB binary. Git automatic GC was disabled for the
+fixture. The real validation command imported the renamed implementation
+and asserted the fork result. Each build delivered five commits with one
+full invocation and three provider requests. Status and both completed
+resumes incurred no further requests. Each newly generated fixture was
+about 13.16 MB before delivery.
+
+A PATH shim counted Git invocations and calls to `status --porcelain`
+and `ls-files -v`. Those are indicators of repeated scans. Actual files
+examined depend on Git and its index. Directory sizes are sums of logical
+file lengths after delivery, including the shim log and disposable profile
+in the fixture total. They are neither peak disk use nor allocated blocks.
+RSS is the CLI peak from macOS `time -l`. Model-visible bytes measure
+available protected files, independent of how much a model reads.
+Cumulative elapsed times come from stderr milestones with automatic
+approval. The validation interval includes controller capture and linking.
+The paired runs used the reviewed build first, then the rebuilt image, with
+no other qualification jobs running.
+
+| Measure | Reviewed 2ebc9f5 | Result |
+|---|---:|---:|
+| Approval prompt | 2.30 s | 2.44 s |
+| Draft notice / activation notice | 6.52 / 8.46 s | 6.58 / 7.99 s |
+| First engineering inputs / dispatch | 11.85 / 24.23 s | 10.80 / 21.23 s |
+| Shaped / readiness dispatch | 37.98 / 52.79 s | 32.41 / 44.97 s |
+| Validation start to linked receipt | 3.00 s | 2.40 s |
+| Final dispatch / accepted and returned | 81.52 / 95.06 s | 68.51 / 79.15 s |
+| User / system CPU | 49.34 / 16.51 s | 41.50 / 13.94 s |
+| Git calls / status / index inventory | 1,670 / 45 / 51 | 1,267 / 44 / 50 |
+| Status wall time / Git calls | 1.81 s / 48 | 1.44 s / 39 |
+| Resume twice / Git calls each | 1.43, 1.43 s / 42 | 1.42, 1.40 s / 39 |
+| Peak CLI RSS, bytes | 420,528,128 | 424,460,288 |
+| Entire fixture / journal, bytes | 123,391,633 / 108,808,270 | 87,266,099 / 72,833,414 |
+| SQLite after delivery, bytes | 434,176 | 442,368 |
+| All three protected input sets, bytes | 57,560,040 | 21,574,451 |
+| Final patch / line index, bytes | 19,007,621 / 158,000 | 7,012,423 / 157,982 |
+| Batch state, bytes per turn | 6,907, 10,986, 15,602 | 6,929, 11,008, 15,624 |
+| History, bytes per turn | 54, 467, 839 | 54, 486, 877 |
+
+One opt-in workload case passed per build. The paired observation showed
+24% fewer Git calls, 33% less journal storage and 17% lower elapsed delivery
+time. Approval latency, peak RSS and SQLite size increased slightly.
+An earlier run amid concurrent tests took 152.43 s for the revised
+controller. Treat wall times as measurements on this host. Ordering, OS
+caches and other activity affect them.
+
+Git command reductions came primarily from reading the tracked branch
+tips and retained refs together. A missing branch still needs a direct
+check for dangling symbolic refs. Most repeated working-tree checks remain.
+They bracket external writers, adoption, validation and the final update.
+The per-turn input assembly now builds its index and digest once. The
+large binary is represented by full object IDs for new deliveries. Both
+runs preserved the same binary blob. The fixtures verified that its ID
+appeared in all three patches. The old base85 payload accounts for most
+of the space difference. A role needing the actual binary semantics must
+seek project-owned verification or report the gap.
+
+Readiness and final review retained identical patch hashes in each run.
+The two copies remain independently verifiable. History, stored dispatches
+and earlier failure records can still grow with turn count. Repeated
+replay still verifies the archives, including on status and completed
+resume. Code inspection shows a full check at admission to final review,
+promotion intent, the pre-CAS gate and acknowledgement in the simple
+successful path. Applicable lane lookups can add further reads. This is
+a control-flow observation, without separate filesystem tracing. Within
+one replay, transcript IDs are reused for the cursor check. There is no
+cross-gate cache of mutable filesystem evidence. Retention has no automatic
+garbage collection. Large text changes, tool replies, archives and long
+series can still hit capture, time or disk limits.
+
+## Recommendation
+
+**GO for a separately supervised local evaluation** if the operator
+verifies the project interface, trusted profile, public output and
+spending bounds above. Keep the independent coordinator responsible for
+assessing behavior and the actual resulting history. Stop if evidence
+is unavailable, a trusted command is unsafe, a writer cannot be reconciled
+or the recipe cannot establish complete execution. This qualification
+provides no approval for a particular migration or publication.
+
+The resulting tree has 35 modified files and three additions. Production
+Scala changed by +435 / −222 lines (7,294 to 7,507, net +213). Scala
+tests changed by +148 / −14 (2,748 to 2,882, net +134). The Scala-related
+Python fixtures changed by +435 / −2 (1,285 to 1,718, net +433) including
+the new cross-version and scale modules. Total net test code is +567
+lines. These are physical line counts, including comments and whitespace,
+excluding documentation and build products. The other new file is this
+handoff. No change was staged, committed or pushed.

@@ -86,9 +86,11 @@ private[forksync] object ImplementResult:
     requireLineage(ids.forall(_.nonEmpty) && ids.distinct == ids && rows.forall(_.get("sessionID").forall(_ == Str(t.session))) &&
       !rows.tail.exists(_.field("type") == Str("user")))
 
-  def terminal(p: DraftPlan, t: EngineeringTurn, exportRows: List[Obj], hash: String): TurnResult =
+  private final case class Transcript(raw: TurnResult, decision: Option[List[String]], assistants: List[Obj], checks: List[Focused])
+  private def transcript(p: DraftPlan,t: EngineeringTurn,exportRows: List[Obj],hash: String): Transcript =
     val rows = interval(p,t,exportRows)
     correlate(t,rows)
+    requireLineage(rows.size >= 2)
     val idle = rows.last
     val outcome = idle.text("outcome")
     val messages = rows.tail.init
@@ -124,13 +126,32 @@ private[forksync] object ImplementResult:
       (_,position) <- texts.lastOption if position > parts.lastIndexWhere(_.field("type") == Str("tool"))
     yield texts.map(_._1)
     val raw = TurnResult(outcome,idle.text("id"),hash,"incomplete",Nil,tools,None)
+    Transcript(raw,decision,assistants,attempts.result())
+
+  // Verify the exact answer bytes and native tool history. Archive reads
+  // never reinterpret a pre-index citation under a newer evidence policy.
+  def historical(p: DraftPlan,t: EngineeringTurn,rows: List[Obj],hash: String): Boolean =
+    val Transcript(raw,parts,_,checks) = transcript(p,t,rows,hash)
+    val verified = for
+      x <- t.dispatch
+      saved <- t.result if saved.messagesHash == hash && saved.idle == raw.idle && saved.outcome == raw.outcome &&
+        saved.tools == raw.tools && saved.focused.getOrElse(Nil) == checks
+      (value,fragment) <- parts.flatMap(extract)
+      proof <- saved.proof if proof.field("fragment_sha256") == fragment.field("fragment_sha256")
+      decision <- saved.decision if proof.field("result_sha256") == Str(identityHash(decision))
+    yield saved.report != "pass" || x.purpose.review && value.field("verdict") == Str("pass") &&
+      value.field("review_ref") == Str(x.ref) && value.field("purpose") == Str(x.purpose.label) &&
+      value.remove("resolved_finding_ids") == decision.remove("resolved_finding_ids")
+    verified.contains(true)
+
+  def terminal(p: DraftPlan,t: EngineeringTurn,exportRows: List[Obj],hash: String): TurnResult =
+    val Transcript(raw,decision,assistants,checks) = transcript(p,t,exportRows,hash)
     t.dispatch match
       case None => decision.flatMap(report(_,p.history.ids.size)).fold(raw) { (status,remaining,proof) =>
         raw.copy(report = status,obligations = remaining,proof = Some(proof))
       }
       case Some(dispatch) =>
-        val checks = attempts.result()
-        val facts = Progress.observations(p.checkout,assistants,checks)
+        val facts = Progress.observations(p.checkout,assistants,checks,canonicalPaths = p.deliveryPolicy.evidence.isDefined)
         val base = raw.copy(observations = Some(facts.map(_.text("sha256"))),focused = Option.when(checks.nonEmpty)(checks))
         decision.flatMap(extract).fold(base) { (value,proof) =>
           val evidence = if facts.isEmpty then proof else proof.add("discoveries",Arr(facts*))

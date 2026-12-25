@@ -7,7 +7,9 @@ a local branch. The next update starts from that result. An interruption
 preserves the work and leaves the operator able to continue without a
 coordinator interpreting the journal.
 
-**Status on 25 December 2026.** This is a development proposal. At
+**Scope.** This proposal records the starting point for the Scala work.
+The [Scala CLI](../README.md#scala-cli) now supports local delivery. See
+[qualification](scala-qualification.md) for what has been exercised. At
 [`3144971`](https://github.com/DmytroOrlov/forksync/commit/31449714e9d20d157b5f0e892f7bf06b89217920)
 Scala provides [read-only status](../README.md#scala-cli). Python runs and
 resumes updates. The [Constitution](../.specify/memory/constitution.md)

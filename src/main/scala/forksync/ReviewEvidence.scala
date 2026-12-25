@@ -18,7 +18,7 @@ private object ReviewEvidence:
     def eligible(f: Obj, attempts: List[Obj], approved: List[String], purpose: Purpose,
                  validatedAfter: Option[Int], logs: Map[String,Set[String]]): List[String] =
       val applicable = attempts.filter(_.field("applicable") == Bool(true))
-      val reopened = f.field("reopened").asNumber.fold(0)(_.value.intValue)
+      val reopened = if f.field("reopened") == Null then 0 else f.positiveInt("reopened")
       val lastConflict = applicable.filter(contradicts).map(_.positiveInt("number")).maxOption.getOrElse(0)
       val after = math.max(reopened,lastConflict)
       val prior = applicable.filter { w =>

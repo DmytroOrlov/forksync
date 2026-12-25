@@ -47,6 +47,20 @@ private object ValidationRun:
       }
     catch case _: java.io.IOException | _: Rejected => None
 
+  private def retainFile(p: DraftPlan,actual: Path): String =
+    regular(actual)
+    val stamp = (key(actual),Files.size(actual),Files.getLastModifiedTime(actual))
+    val hash = ImplementAuthority.hash(actual)
+    val saved = objectPath(p,hash)
+    if !exists(saved) then
+      val tmp = Files.createTempFile(base(p),".archive-",".tmp")
+      Using.resource(Files.newOutputStream(tmp,java.nio.file.StandardOpenOption.SYNC))(out => Files.copy(actual,out))
+      NativeProcess.moveExclusive(tmp,saved)
+    regular(saved)
+    check(stamp == (key(actual),Files.size(actual),Files.getLastModifiedTime(actual)) &&
+      ImplementAuthority.hash(saved) == hash,"execution file changed during capture")
+    hash
+
   private def capture(p: DraftPlan,stdout: Array[Byte]): Option[String] =
     try
       val line = text(stdout).linesIterator.toList
@@ -57,18 +71,7 @@ private object ValidationRun:
         else
           val actual = if path.startsWith("/tmp") then Path.of("/tmp").toRealPath().resolve(Path.of("/tmp").relativize(path)) else path
           if !exists(actual) then throw java.io.IOException("missing native archive")
-          regular(actual)
-          val stamp = (key(actual),Files.size(actual),Files.getLastModifiedTime(actual))
-          val hash = ImplementAuthority.hash(actual)
-          val saved = objectPath(p,hash)
-          if !exists(saved) then
-            val tmp = Files.createTempFile(base(p),".archive-",".tmp")
-            Using.resource(Files.newOutputStream(tmp,java.nio.file.StandardOpenOption.SYNC))(out => Files.copy(actual,out))
-            NativeProcess.moveExclusive(tmp,saved)
-          regular(saved)
-          check(stamp == (key(actual),Files.size(actual),Files.getLastModifiedTime(actual)) &&
-            ImplementAuthority.hash(saved) == hash,"native archive changed during capture")
-          Some(hash)
+          Some(retainFile(p,actual))
     catch case _: java.io.IOException | _: java.nio.file.InvalidPathException => None
 
   // Recreate a receipt only from the durable observation. No reference to
@@ -106,11 +109,11 @@ private object ValidationRun:
       // A damaged auxiliary member also invalidates the native archive.
       val checked = logs.toSet ++ Set("receipt.json","commands.json","logs/stability-server.log")
       names.filterNot(checked).foreach(name => ValidationLog.read(zip,name)(_ => ()))
-      def intact(record: Obj) = List("interrupted","truncated","incomplete","log_truncated","timeout")
+      def intact(record: Obj) = List("interrupted","signal","truncated","incomplete","log_truncated","timeout")
         .forall(k => record.field(k) == Null || record.field(k) == Bool(false))
+      val publicLogs = p.delivery.flatMap(_.evidence).toList.flatMap(_.publicFailureLogs)
       val lanes = commands.map { c =>
         val log = c.text("log")
-        ValidationLog.read(zip,log,Some(c.text("sha256")))(_ => ())
         val exit = c.number("exit")
         check(c.field("source") == source && c.field("cleanup_errors") == Arr() &&
           c.get("selection").forall(v => v == Null || v.asObject.nonEmpty) && exit.scale == 0 &&
@@ -122,7 +125,11 @@ private object ValidationRun:
         val complete = intact(c) && !gaps && exit.signum >= 0 && c.field("error") == Null &&
           List("ok","test_ok").forall(k => c.field(k).asBoolean.nonEmpty)
         val success = complete && exit.signum == 0 && c.field("ok") == Bool(true) && c.field("test_ok") == Bool(true)
-        Lane(c.text("id"),complete,success,c.select("log","sha256").add("bytes",Num(zip.getEntry(log).getSize)))
+        val excerpt = ValidationLog.read(zip,log,Some(c.text("sha256"))) { in =>
+          Option.when(complete && !success && publicLogs.contains(c.text("id")))(
+            ValidationLog.tail(in,zip.getEntry(log).getSize))
+        }
+        Lane(c.text("id"),complete,success,c.select("log","sha256").add("bytes",Num(zip.getEntry(log).getSize)),excerpt)
       }
       val log = "logs/stability-server.log"
       r.field("stability_server") match
@@ -133,11 +140,15 @@ private object ValidationRun:
           ValidationLog.read(zip,log,Some(server.text("sha256")))(_ => ())
         case _ => throw InvalidEvidence("stability server")
       val passed = lanes.forall(_.success)
-      val complete = o.error.isEmpty && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
+      val covered = List("selected_commands","selected").forall(key => r.get(key).forall(_.asArray.exists { list =>
+        list.size == ids.size && list.toSet == ids.map(Str(_)).toSet
+      }))
+      val complete = o.error.isEmpty && covered && o.exit >= 0 && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
         r.field("error") == Null && lanes.forall(_.complete) && r.get("all_selected_commands_green").forall(_ == Bool(passed)) &&
-        (o.exit != 0 || passed)
+        ((o.exit == 0) == passed)
       val verified = if complete && o.exit == 0 then lanes.map(l => l.id -> l.index) else Nil
-      Obj("receipt_id" -> Str(v.id),"commit" -> Str(tip.commit),"tree" -> Str(tip.tree),"parent" -> Str(v.candidate.parent),
+      val excerpts = lanes.flatMap(l => l.excerpt.map(s => l.id -> l.index.add("tail",Str(s))))
+      val result = Obj("receipt_id" -> Str(v.id),"commit" -> Str(tip.commit),"tree" -> Str(tip.tree),"parent" -> Str(v.candidate.parent),
         "readiness" -> Str(v.readiness),"observed_ms" -> Num(o.observedMs),"execution" -> parse(o.toJson),
         "invocation" -> v.candidate.recipe.fields,"guide_sha256" -> Str(p.input("docs/fork/validation.md").sha256),
         "recipe_sha256" -> Str(v.candidate.recipe.sha256),"archive_sha256" -> Str(archive),
@@ -146,9 +157,10 @@ private object ValidationRun:
         "commands" -> Arr(commands.map(c => c.select("id","source","argv","cwd","exit","ok","test_ok","timeout","selection",
           "interrupted","truncated","incomplete","log_truncated","cleanup_errors","log","sha256").add("environment_sha256",Str(identityHash(c.obj("environment")))))*),
         "verified_logs" -> Obj(verified*))
+      if complete && excerpts.nonEmpty then result.add("failure_excerpts",Obj(excerpts*)) else result
     }
 
-  private final case class Lane(id: String,complete: Boolean,success: Boolean,index: Obj)
+  private final case class Lane(id: String,complete: Boolean,success: Boolean,index: Obj,excerpt: Option[String])
 
   def lines(p: DraftPlan,v: Validation,needed: Map[String,Set[String]]): Map[String,Set[String]] =
     if !v.green || needed.isEmpty then Map.empty
@@ -164,10 +176,24 @@ private object ValidationRun:
         }
       }
 
-  def verify(p: DraftPlan,v: Validation): Unit =
+  def verify(p: DraftPlan,v: Validation, archived: Boolean = false): Unit =
     val verified = receipt(p,v)
-    check(v.phase == ValidationPhase.linked && v.receipt.contains(verified),"receipt no longer matches the observation")
-    val hash = identityHash(verified)
+    val saved = v.receipt.getOrElse(throw InvalidEvidence("missing retained receipt"))
+    // The historical index stored UTF-8 logs inline. Compare against
+    // freshly verified archive bytes without expanding any old authority.
+    val expected = if !archived then verified else
+      val commands = verified.records("commands").map(_.select("id","source","argv","cwd","exit","ok","test_ok",
+        "timeout","selection","cleanup_errors","log","sha256","environment_sha256"))
+      if v.green then
+        val logs = saved.obj("verified_logs")
+        val index = verified.obj("verified_logs")
+        check(logs.keys.toSet == index.keys.toSet && logs.fields.forall((id,line) =>
+          line.asString.exists(text => Str(digest(text.getBytes(UTF_8))) == index.obj(id).field("sha256"))),
+          "historical lane evidence differs from the verified archive")
+      verified.remove("commands").remove("verified_logs").updated("commands" -> Arr(commands*),
+        "verified_logs" -> saved.required("verified_logs"),"diagnostic_tails" -> saved.required("diagnostic_tails"))
+    val hash = identityHash(saved)
+    check(v.phase == ValidationPhase.linked && hash == identityHash(expected),"receipt no longer matches the observation")
     val retained = objectPath(p,hash)
     regular(retained)
     check(ImplementAuthority.hash(retained) == hash,"materialized receipt changed")
@@ -185,7 +211,10 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
   private def waitFor(pid: Int,until: Deadline,groups: Set[Int],stopping: Option[(String,Deadline)],
                       stderr: Path,started: Long,notice: Deadline): Result[(Int,Set[Int],Option[String])] =
     io(NativeProcess.waitExit(pid)).flatMap {
-      case Some(code) => F.pure((code,groups,stopping.map(_._1)))
+      case Some(code) =>
+        val error = stopping.map(_._1).orElse(Option.when(terminal.isStopped)("interrupted"))
+          .orElse(Option.when(until.isOverdue())("timed out")).orElse(Option.when(code < 0)("terminated by signal"))
+        F.pure((code,groups,error))
       case None =>
         for
           current <- io {
@@ -244,13 +273,12 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
           (exit,groups,error) = waited
           after <- git.observe(active).flatMap(_ => git.refsHash(p,s.prepared,None)).catchAll(_ => F.pure("changed"))
           execution <- io {
-            def stream(name: String) =
-              val path = output.resolve(name)
-              regular(path)
-              Files.readAllBytes(path)
-            val out = stream("stdout")
-            Execution(exit,error,pid,groups.toList.sorted,groups.forall(NativeProcess.groupAbsent),retain(p,out),retain(p,stream("stderr")),
-              capture(p,out),before,after,System.currentTimeMillis())
+            val stdout = retainFile(p,output.resolve("stdout"))
+            val stderr = retainFile(p,output.resolve("stderr"))
+            val out = objectPath(p,stdout)
+            val archive = if Files.size(out) > 65536 then None else capture(p,Files.readAllBytes(out))
+            Execution(exit,error,pid,groups.toList.sorted,groups.forall(NativeProcess.groupAbsent),stdout,stderr,
+              archive,before,after,System.currentTimeMillis())
           }
           recorded <- save(active,running.copy(phase = observed,observation = Some(execution)))
         yield recorded

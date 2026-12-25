@@ -162,6 +162,33 @@ class NativeControls(unittest.TestCase):
         self.fork = self.repo.commit("Test one command")
         self.start(self.responding)
 
+    def test_peer_first_seen_at_last_read_survives_two_restarts_in_every_role(self):
+        self.configure()
+        target = self.target
+        for number, requests in enumerate([0, 2, 3], 1):
+            target, state = self.crash(f"late-{number}", target)
+            initial = state["implementation"]
+            self.assertEqual(initial["lastBusy"]["reason"], "active")
+            self.assertEqual(initial["peers"], ["ses_late"])
+            for _ in range(2):
+                target, state = self.crash("recursive", target)
+                pending = state["implementation"]
+                self.assertEqual(pending["phase"], "Prepared")
+                self.assertEqual(pending["message"], initial["message"])
+                self.assertEqual(pending["lastBusy"]["detail"], ["still_running"])
+                self.assertTrue(pending["lastBusy"]["pending"])
+                self.assertEqual(pending["cancellations"], {})
+                self.assertEqual(state["consumption"]["turns"], number)
+                self.assertEqual(len(self.provider.requests), requests)
+                self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+        target, state = self.crash("drained", target)
+        self.assertFalse(state["implementation"]["lastBusy"]["pending"])
+        for _ in range(2):
+            done = self.invoke("resume", "--run-id", target)
+            self.assertEqual(done["status"], "accepted", done["detail"])
+            self.assertEqual(done["consumption"]["turns"], 3)
+            self.assertEqual(len(self.provider.requests), 4)
+
     def test_restart_across_durable_writes(self):
         self.configure()
         target = self.target
@@ -246,6 +273,42 @@ class NativeControls(unittest.TestCase):
 
     def test_no_resend_after_marker(self):
         self.uncertain("PossiblyDispatched", "DIRECTED_PROMPT_UNKNOWN", 1)
+
+    def test_interrupted_receipt_does_not_authorize_repair(self):
+        recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]').replace(
+            b"pending=[]", b'pending=[], interrupted=2')
+        self.check_interrupted(recipe, 0)
+
+    def test_child_dies_by_signal(self):
+        self.repo.write("test_format.py", b"import os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n")
+        self.check_interrupted(RECIPE.replace(b'["tls", "approval"]', b'["format"]'), 1)
+
+    def test_signalled_wrapper_cannot_look_like_a_completed_nonzero_exit(self):
+        # Even a complete-looking failure archive claiming 128 + SIGTERM
+        # cannot establish that the wrapper returned normally.
+        self.repo.write("test_format.py", b"raise SystemExit(3)\n")
+        recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]').replace(
+            b'code = int(any(not c["ok"] for c in commands))', b'code = 143').replace(
+            b"print(archive)\nsys.exit(code)", b"print(archive, flush=True)\nimport signal\nos.kill(os.getpid(), signal.SIGTERM)")
+        self.check_interrupted(recipe, -signal.SIGTERM)
+
+    def check_interrupted(self, recipe, exit_code):
+        self.repo.write("script/n.py", recipe)
+        fork = self.repo.commit("Interrupt validation")
+        requests = 2 if (self.repo.path / "test_format.py").exists() else 3
+        self.start(self.responding)
+        code = "DIRECTED_VALIDATION_INCOMPLETE" if exit_code >= 0 else "DIRECTED_VALIDATION_UNRECONCILED"
+        data = self.invoke(*self.args, answer="y\n")
+        for attempt in range(3):
+            if attempt:
+                data = self.invoke("resume", "--run-id", data["run_id"])
+            self.assertEqual(data["blocker"]["code"], code, data["detail"])
+            self.assertEqual(data["validation_exit"], exit_code)
+            self.assertEqual(data["writer_released"], exit_code >= 0)
+            self.assertEqual(data["consumption"]["validation_runs"], 1)
+            self.assertEqual(len(self.provider.requests), requests)
+            self.assertEqual(self.repo.rev_parse(DEST), fork)
+            self.assertEqual(len(list(self.repo.root.glob("*.zip"))), 1)
 
     def test_no_relaunch_without_wait(self):
         self.configure()

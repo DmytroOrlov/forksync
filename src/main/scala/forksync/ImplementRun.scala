@@ -45,8 +45,13 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     t = s.activeTurn
     _ <- io {
       input.verify(t)
-      if requireDisk then a.verify(lock.repo.root)
-      if requireDisk then services.capacity(lock.repo).requireReserve()
+      if requireDisk then
+        a.verify(lock.repo.root)
+        p.delivery.foreach { policy =>
+          policy.verify(a)
+          Focused.verifyDirectories(policy.focused)
+        }
+        services.capacity(lock.repo).requireReserve()
     }
     refs <- git.refsHash(p,d,s.turn)
     _ <- F.ifThenFail(refs != t.refsHash)(changed)
@@ -55,13 +60,13 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     _ <- F.ifThenFail(!observed.active)(changed)
   yield observed
 
-  private def patch = git.initialEvidence(p,initial.delivery.candidate.filter(c => c.tip == initial.anchor),dispatchInfo.map(_.anchor))
+  private def patch = git.initialEvidence(p,initial.delivery.candidate.filter(c => c.tip == initial.anchor),dispatchInfo.map(_.anchor)).flatMap(data => io(input.material(data)))
   private def begin(): Result[Preparation] = for
     evidence <- patch
     index <- git.indexHash()
     refs <- git.refsHash(p,d,None)
     t <- io(EngineeringTurn(Inputs, previous.lastOption.fold(EngineeringTurn.id("ses_"))(_.session), EngineeringTurn.id("msg_"), EngineeringTurn.id(""),
-      Invocation.prompt(p,d,dispatchInfo), input.hash(evidence), refs, index, dispatch = dispatchInfo))
+      Invocation.prompt(p,d,dispatchInfo), evidence.hash, refs, index, dispatch = dispatchInfo))
     _ <- io {
       terminal.checkStop()
       Invocation.preflight(lock.repo.root)
@@ -71,7 +76,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     staged <- stage(started,evidence)
   yield staged
 
-  private def stage(s: Preparation, patch: Array[Byte]): Result[Preparation] = for
+  private def stage(s: Preparation, patch: Invocation.Materials): Result[Preparation] = for
     t = s.activeTurn
     keys <- io(input.prepare(patch,t))
     pending <- save(s,t.copy(phase = Publishing, locatorKeys = keys))
@@ -95,7 +100,10 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     // Only the live caller crossing this commit can enter native spawn.
     // Older Starting records remain ambiguous, even without launch.json.
     pending <- save(s,s.activeTurn.copy(phase = Starting))
-    _ <- io(pending.budget())
+    _ <- io {
+      pending.budget()
+      terminal.checkStop()
+    }
     _ <- runtime.start()
     ready <- discover(pending)
   yield ready
@@ -188,11 +196,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     }
 
   private def remember(s: Preparation, ids: List[String], reason: String, detail: List[String]): Result[Preparation] =
-    val t = s.activeTurn
-    val peers = (t.peers ++ ids.filterNot(_ == t.session)).distinct.sorted
-    val sample = Obj("reason" -> Str(reason), "observed_ms" -> Num(now), "sessions" -> Arr(ids.map(Str(_))*),
-      "detail" -> Arr(detail.map(Str(_))*))
-    save(s,t.copy(peers = peers,lastBusy = Some(sample)))
+    save(s,s.activeTurn.busy(ids,reason,detail))
 
   // Busy observations are durable before the next read. A remembered peer's
   // recursive jobs must drain even if the active map is now empty.
@@ -218,15 +222,16 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
               io(ensure(r.records("data").isEmpty, Diagnostic("DIRECTED_DECISION_PENDING", "unexpected inbox or approval in the role session"))))
           }
         yield ()
-        running <- F.traverse(mine ++ t.peers)(sid => jobs(g,sid,until,cleanup).map(rows => sid -> rows))
-        children <- runtime.family(g,until,closeIdle = (t.phase == Terminal || cleanup) && !running.exists(_._2.nonEmpty),cleanup = cleanup)
-        checked <- if running.exists(_._2.nonEmpty) then retry(running.filter(_._2.nonEmpty).map(_._1),"jobs",running.flatMap(_._2.map(_.text("id"))))
+        running <- services.admission.running(mine ++ t.peers,jobs(g,_,until,cleanup))
+        children <- runtime.family(g,until,closeIdle = (t.phase == Terminal || cleanup) && running.isEmpty,cleanup = cleanup)
+        checked <- if running.nonEmpty then retry(running.map(_._1),"jobs",running.flatMap(_._2.map(_.text("id"))))
           else if children.nonEmpty then retry(Nil,"process",children.toList.map(_.toString))
           else for
             _ <- if t.sent || beforeSession then F.unit else messages(t,until).flatMap(rows => F.ifThenFail(rows.nonEmpty)(
               Diagnostic("AUTH_ATTRIBUTION_AMBIGUOUS","unexpected messages before the first prompt")))
             last <- active(g,until,cleanup)
-            next <- if last.isEmpty then F.pure(s) else retry(last,"active")
+            next <- if last.nonEmpty then retry(last,"active")
+              else if t.unresolved then save(s,t.drained) else F.pure(s)
           yield next
       yield checked
     yield result
@@ -303,20 +308,22 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         sequence <- cursor(t)
         _ <- F.ifThenFail(!t.emptySequence.contains(sequence))(
           Diagnostic("AUTH_ATTRIBUTION_AMBIGUOUS","native history changed after reservation"))
-        next <- services.admission.submit(finalSample)(active(g,until,false),marker => io {
-          lock.checkPriorWork()
-          input.verify(marker)
-          terminal.checkStop()
-          services.capacity(lock.repo).requireReserve()
-          if until.isOverdue() then reject("DIRECTED_ADMISSION_EXPIRED","admission time expired")
-          journal.record(finalSample,marker)
-        }) { admitted =>
+        next <- services.admission.submit(finalSample)(active(g,until,false),jobs(g,_,until,false),marker =>
+          if !marker.sent then save(finalSample,marker) else io {
+            lock.checkPriorWork()
+            input.verify(marker)
+            services.capacity(lock.repo).requireReserve()
+            terminal.checkStop()
+            finalSample.budget()
+            if until.isOverdue() || deadline(marker,true).isOverdue() then reject("DIRECTED_ADMISSION_EXPIRED","admission time expired")
+            journal.record(finalSample,marker)
+          }) { admitted =>
           for
             // Durable admission first. A crash here is deliberately ambiguous.
             _ <- io {
               terminal.notice(s"${p.id} | dispatch ${t.purpose.label} ${t.message} | Ctrl+C to stop")
               terminal.checkStop()
-              if until.isOverdue() then throw Rejected(uncertain)
+              if until.isOverdue() || deadline(t,true).isOverdue() then throw Rejected(uncertain)
             }
             response <- runtime.request(g,session(t) + "/prompt",until,NativeRequest.Submit(t.body))
             ack <- io {
@@ -415,6 +422,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     cursorCheck = () => if absent then runtime.sessionExists(t.session).flatMap(found => F.ifThenFail(found)(uncertain))
       else cursor(t).flatMap(c => F.ifThenFail(!t.cursor.contains(c))(uncertain))
     gone <- runtime.gone(g)
+    _ <- F.ifThenFail(gone && t.unresolved)(busy)
     current <- if gone then F.pure(s) else for
       quietState <- quiet(s,if t.withdrawn then 8.seconds.fromNow else a.quietSeconds.seconds.fromNow,beforeSession = absent)
       _ <- if t.withdrawn then F.unit else checkDelta(quietState).void
@@ -556,9 +564,10 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     for
       _ <- authenticate()
       ids <- active(g,until,true)
-      requested <- if t.cancellations.contains("session") || !ids.contains(t.session) then F.pure(s)
+      sampled <- if ids.exists(_ != t.session) then remember(s,ids,"active",Nil) else F.pure(s)
+      requested <- if t.cancellations.contains("session") || !ids.contains(t.session) then F.pure(sampled)
         else for
-          saved <- save(s,t.copy(cancellations = t.cancellations.updated("session",t.session)))
+          saved <- save(sampled,sampled.activeTurn.copy(cancellations = t.cancellations.updated("session",t.session)))
           response <- runtime.request(g,session(t) + "/interrupt?resume=false",until,NativeRequest.Interrupt,cleanup = true)
           _ <- io(ensure(response.field("interrupted").asBoolean.nonEmpty,uncertain))
         yield saved

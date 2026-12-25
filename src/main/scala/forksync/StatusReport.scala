@@ -7,7 +7,7 @@ import Json.*
 import JournalJson.*
 
 final case class Disk(checkout: Disk.Space, journal: Disk.Space, observedAt: Double):
-  val state = List("low", "unknown", "warning", "ok").find(s => s == checkout.state || s == journal.state).get
+  val state = List("low", "unknown", "warning", "ok").find(s => s == checkout.state || s == journal.state).getOrElse("unknown")
   def admissible = state == "ok" || state == "warning"
   def requireReserve(): Unit =
     if !admissible then DraftIO.reject("DIRECTED_DISK_RESERVE",description)

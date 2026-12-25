@@ -39,7 +39,7 @@ final class ValidationEvidenceTest extends AnyWordSpec:
       Files.write(ValidationRun.base(p).resolve(hash),bytes)
       hash
     val stream = save(Array.emptyByteArray)
-    val waited = Execution(0,None,123,List(123),true,stream,stream,Some(save(data.toByteArray)),"refs","refs",100)
+    val waited = Execution(r.number("exit").intValue,None,123,List(123),true,stream,stream,Some(save(data.toByteArray)),"refs","refs",100)
     val candidate = Candidate(List(Revision("tree","tip")),"parent",Recipe("blob","recipe",List("run"),Map.empty,30),Map.empty)
     val v = Validation(1,"v",candidate,"ready",ValidationPhase.observed,Some(123),Some(waited))
     v.copy(phase = ValidationPhase.linked,receipt = Some(ValidationRun.receipt(p,v)))
@@ -55,6 +55,44 @@ final class ValidationEvidenceTest extends AnyWordSpec:
           assert(!result.green && result.receipt.exists(_.obj("verified_logs").keys.isEmpty),s"$scope $flag")
         assert(attempt(Num(2)).observation.exists(_.exit == 0))
       }
+    "refuse green when an explicit selection differs or the child was signalled" in fixture { p =>
+      assert(link(p,r = receipt.add("selected_commands",Arr(Str("tls")))).green)
+      for bad <- List(Arr(),Arr(Str("tls"),Str("missing")),Arr(Str("other")),Arr(Str("tls"),Str("tls"))) do
+        assert(!link(p,r = receipt.add("selected_commands",bad)).green,render(bad))
+      assert(!link(p,c = command.add("signal",Num(9))).green)
+    }
+    "share bounded failure output only under the frozen public grant and only on completed failure" in fixture { p =>
+      val red = receipt.updated("exit" -> Num(1),"all_selected_commands_green" -> Bool(false))
+      val failed = command.updated("exit" -> Num(3),"ok" -> Bool(false),"test_ok" -> Bool(false))
+      val bytes = "private prefix".getBytes(UTF_8) ++ Array.fill[Byte](9000)(-1) ++ "decisive assertion".getBytes(UTF_8)
+      val policy = DeliveryApproval("","",Map.empty,0,None,None,None,None,None,None,
+        evidence = Some(EvidencePolicy.select(Some("""["tls"]"""))))
+      val shared = p.copy(delivery = Some(policy))
+      assert(link(p,red,failed,bytes).receipt.forall(!_.contains("failure_excerpts")))
+      val failure = link(shared,red,failed,bytes)
+      val result = failure.receipt.getOrElse(fail("missing failure evidence"))
+      val shown = result.obj("failure_excerpts").obj("tls").text("tail")
+      assert(failure.complete && !failure.green && shown.length == 4096 && shown.endsWith("decisive assertion"))
+      assert(!shown.contains("private prefix") && result.obj("verified_logs").keys.isEmpty)
+      for (wrapper,lane) <- List((red.add("interrupted",Num(2)),failed),(red,failed.add("signal",Num(15))),
+          (red,failed.add("selection",Obj("missing" -> Arr(Str("expected"))))),(red,failed.add("exit",Num(-2)))) do
+        val partial = link(shared,wrapper,lane,bytes)
+        assert(Delivery(validations = List(partial)).incomplete && partial.receipt.forall(!_.contains("failure_excerpts")))
+      assert(!Delivery(validations = List(failure)).incomplete)
+    }
+    "verify an old inline index from the archive without trusting its prior explanation" in fixture { p =>
+      val v = link(p)
+      val current = v.receipt.getOrElse(fail("missing current receipt"))
+      val original = current.records("commands").map(c =>
+        Obj(c.fields.filterNot((k,_) => Set("interrupted","truncated","incomplete","log_truncated")(k))))
+      val historical = current.remove("commands").remove("verified_logs").updated("commands" -> Arr(original*),
+        "diagnostic_tails" -> Obj.empty,"verified_logs" -> Obj("tls" -> Str("verified\n")))
+      Files.write(ValidationRun.base(p).resolve(identityHash(historical)),render(historical,compact = true).getBytes(UTF_8))
+      ValidationRun.verify(p,v.copy(receipt = Some(parse(render(historical)))),archived = true)
+      val bad = historical.add("verified_logs",Obj("tls" -> Str("forged")))
+      assert(intercept[DraftIO.Rejected](ValidationRun.verify(p,v.copy(receipt = Some(bad)),archived = true))
+        .problem.message.contains("historical lane"))
+    }
     "verify a late complete line past malformed bytes without journalling the log" in fixture { p =>
       val log = Array.fill[Byte](32 * 1024 * 1024)(-1) ++ "verified\nlate result\n".getBytes(UTF_8)
       val checked = link(p,log = log)

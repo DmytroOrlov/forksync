@@ -206,7 +206,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     destination <- direct(proposal.destination)
     _ <- ensure(destination.forall(_ == proposal.fork), "DIRECTED_DESTINATION_MOVED", "choose an absent destination or one at F0")
     work <- direct(proposal.work)
-    refs <- retained(proposal)
+    refs <- directRefs(proposal.namespace)
     _ <- ensure(work.isEmpty && refs.isEmpty, "GIT_BRANCH_CONFLICT", "the assigned preparation refs are already in use")
   yield proposal.copy(previous = destination)
 
@@ -225,10 +225,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
   def verifyStatus(s: Preparation): Result[DraftObservation] = for
     _ <- verifyEvidence(s)
     position <- observe(s)
-    _ <- if s.plan.delivery.isEmpty then F.unit else io {
-      DeliveryRun.replay(s)
-      s.delivery.promotion.foreach(intent => DeliveryRun.check(intent.gate == DeliveryRun.decision(s),"promotion proof changed"))
-    }
+    _ <- if s.plan.delivery.isEmpty then F.unit else io(DeliveryRun.replay(s)).void
+    _ <- if s.delivery.promotion.isEmpty then F.unit else F.fromEither(DeliveryRun.decision(s)).void
     _ <- F.traverse(s.delivery.candidate.toList)(c => Series.verify(this,s.plan,c,c.tip.tree))
     result <- s.turn match
       case None => F.pure(position)
@@ -266,10 +264,10 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     _ <- ensure(files == p.inputs, "DIRECTED_AUTHORITY_CHANGED", "tracked project authority differs from F0")
   yield ()
 
-  private def retained(p: DraftPlan): Result[Map[String, String]] = for
-    refs <- cmd("for-each-ref", "--format=%(refname) %(objectname) %(symref)", p.namespace)
+  private def directRefs(prefixes: String*): Result[Map[String,String]] = for
+    refs <- cmd((List("for-each-ref", "--format=%(refname) %(objectname) %(symref)") ++ prefixes)*)
     _ <- ensure(refs.error.isEmpty && refs.output.linesIterator.forall(_.endsWith(" ")),
-      "GIT_RETENTION_CHANGED", "unexpected symbolic or broken retention ref")
+      "GIT_RETENTION_CHANGED", "unexpected symbolic or broken branch or retention ref")
   yield refs.output.linesIterator.map(line => line.takeWhile(_ != ' ') -> line.dropWhile(_ != ' ').trim).toMap
 
   def observe(s: Preparation): Result[DraftObservation] =
@@ -281,10 +279,14 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
         "GIT_CHECKOUT_CHANGED", "this is not the original checkout")
       _ <- io(protect((List(heads(p.source), heads(p.destination), heads(p.work), p.namespace) ++ expected.keys)
         .flatMap(ref => List(ref, "logs/" + ref))))
-      source <- direct(p.source)
-      dest <- direct(p.destination)
-      work <- direct(p.work)
-      refs <- retained(p)
+      // Observe all three tips and retention together. A dangling symref
+      // can be absent from for-each-ref, so never infer absence from it.
+      snapshot <- directRefs(p.namespace,heads(p.source),heads(p.destination),heads(p.work))
+      branch = (name: String) => snapshot.get(heads(name)).fold(direct(name))(id => F.pure(Option(id)))
+      source <- branch(p.source)
+      dest <- branch(p.destination)
+      work <- branch(p.work)
+      refs = snapshot.filter((name,_) => name == p.namespace || name.startsWith(p.namespace + "/"))
       _ <- ensure(p.source == p.destination || source.contains(p.fork), "GIT_ORIGINAL_BRANCH_MOVED", "the source branch moved from F0")
       promoted = s.delivery.promotion.nonEmpty && s.delivery.candidate.exists(c => dest.contains(c.tip.commit))
       _ <- ensure(promoted || !s.delivery.accepted && (dest.contains(p.fork) || (s.step == Destination && dest == p.previous)),
@@ -328,7 +330,10 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
 
   def initialEvidence(p: DraftPlan, candidate: Option[Candidate] = None, checkpoint: Option[Revision] = None): Result[Array[Byte]] =
     val context = if p.delivery.isDefined then "--unified=3" else "--unified=1000000"
-    val format = List("--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--binary")
+    // Keep exact object identities. Repeating base85 payloads for every
+    // role and history view obscures the surrounding reviewable changes.
+    val binary = if p.delivery.exists(_.evidence.isDefined) then "--full-index" else "--binary"
+    val format = List("--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", binary)
     for
       ignored <- optional("check-ignore", "--no-index", "--", Invocation.statePath)
       _ <- ensure(ignored.isDefined, "DIRECTED_INPUT_COLLISION", "the state locator must be ignored at the active checkpoint")
@@ -339,7 +344,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
       history <- if p.history.ids.isEmpty then F.pure(Array.emptyByteArray)
         else cmd((List("show", "--no-walk=unsorted", "--format=fuller") ++ format ++ p.history.ids ++ List("--"))*).map(_.bytes)
       current <- F.traverse(checkpoint.toList.filterNot(r => candidate.exists(_.tip == r))) { r =>
-        cmd((List("diff") ++ Series.splitFormat ++ List("--no-renames","--binary",p.endpoint,r.commit,"--"))*).map(v =>
+        cmd((List("diff") ++ Series.splitFormat ++ List("--no-renames",binary,p.endpoint,r.commit,"--"))*).map(v =>
           ("E to current checkpoint " + r.commit + "\n").getBytes(UTF_8) ++ v.bytes)
       }
       actual <- F.traverse(candidate.toList.flatMap(_.commits)) { r =>

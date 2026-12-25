@@ -143,7 +143,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     val status = if state.exists(_.delivery.accepted) then "accepted" else if problem.security then "security_failure" else "hold"
     val base = state.fold(Obj.empty)(s => fields(s))
     val detail = problem.message + state.fold("")(s => " | " + summary(s, None, verified = false))
-    val action = state.map(next).orElse(problem.action)
+    val action = problem.action.orElse(state.map(next))
     val blocker = Obj("code" -> Str(problem.code), "message" -> Str(problem.message))
     val payload = base.updated("status" -> Str(status), "detail" -> Str(detail), "blocker" -> blocker,
       "diagnostics" -> Arr(blocker), "next_action" -> action.map(Str(_)).getOrElse(Null))
@@ -157,8 +157,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     else if s.turn.exists(t => t.stopping && !t.released) then
       "reconcile the stop with forksync-scala resume --run-id " + s.plan.id + checkout
     else if s.hold.exists(d => Set("DIRECTED_PROGRESS_UNVERIFIED","DIRECTED_VETO_OPEN","DIRECTED_HISTORY_CONFLICT",
-        "DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED","DIRECTED_BUDGET","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
-        released(s) && s.delivery.promotion.isEmpty then
+        "DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED","DIRECTED_BUDGET","DIRECTED_VALIDATION_INCOMPLETE","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
+        s.writersReleased && s.delivery.promotion.isEmpty then
       "preserve this checkpoint and inspect the blocker. Further work needs a new plan"
     else if s.delivery.pendingValidation.exists(_.phase == ValidationPhase.launch_possible) then
       "inspect private validation streams and outstanding writers. An unknown exit cannot be retried"
@@ -173,11 +173,14 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         else s.turn.fold(s.operation)(t => t.purpose.label + " " + t.phase.code)
       val current = s.delivery.candidate.filter(c => s.anchor == c.tip).map(c => "candidate " + c.tip.commit.take(12))
         .orElse(s.checkpoint.map(r => "checkpoint " + r.text("commit").take(12))).getOrElse("draft pending")
-      val release = if released(s) then "writers released" else "release unverified"
+      val release = if s.writersReleased then "writers released" else "release unverified"
       val remaining = s.turn.flatMap(_.stopReason).getOrElse(s.turn.flatMap(_.lastBusy)
         .flatMap(_.field("reason").asString).getOrElse(""))
-      val cost = if s.delivery.accepted then "" else if s.turn.exists(_.sent) then " | possibly billed, no resend" else " | continuation may incur cost"
-      return s"$op | ${p.id} | $current | ${p.destination} ${tip.orElse(s.delivery.acceptedPair(p).map(_.text("accepted_fork"))).fold("unverified")(_.take(12))} | $release | ${s.time.fold(0L)(_.measure(false).spentMs/1000)}s active | ${s.allTurns.count(_.reserved)} turns, ${s.delivery.validations.count(_.charged)} full runs$cost $remaining".trim
+      val cost = if s.delivery.accepted then ""
+        else if s.turn.exists(_.sent) then " | possibly billed, no resend"
+        else if s.delivery.incomplete || s.historicalHold.isDefined || s.remainingMs <= 0 then " | no continuation authorized"
+        else " | continuation may incur cost"
+      return s"$op | ${p.id} | $current | ${p.destination} ${tip.orElse(s.delivery.acceptedPair(p).map(_.text("accepted_fork"))).fold("unverified")(_.take(12))} | $release | ${s.time.fold(0L)(_.measure(false).spentMs/1000)}s active | ${s.reservations} turns, ${s.charges} full runs$cost $remaining".trim
     val state = if s.step != DraftStep.Prepared then "preparation pending at " + s.step.name
       else if verified then "activated draft" else "last recorded activation"
     val checkpoint = s.draft.fold("") { d =>
@@ -192,7 +195,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       case None => summary + " | implementation has not started"
       case Some(t) =>
         val phase = t.result.fold(t.phase.code)(r => r.outcome + " / " + r.report)
-        val release = if t.released then "writer released" else "writer release unverified"
+        val release = if s.writersReleased then "writer released" else "writer release unverified"
         val cost = if t.sent then "possibly billed, no resend"
           else if t.clock.exists(_.remaining(p.engineering.admissionSeconds) <= 0) then "unsent, allowance expired"
           else "unsent, resume may incur cost"
@@ -207,9 +210,6 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         val obligations = if remaining.isEmpty then "" else remaining.mkString(" | remaining: ", ", ", "")
         val activity = t.lastBusy.flatMap(_.field("reason").asString).fold("")(r => s" | last activity $r")
         s"$summary | IMPLEMENT $phase | $saved | $release | $cost$activity$obligations | validation and acceptance outstanding"
-
-  private def released(s: Preparation) =
-    s.turn.forall(_.released) && !s.delivery.pendingValidation.exists(_.charged)
 
   private def fields(s: Preparation): Obj =
     val p = s.plan
@@ -230,9 +230,9 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         .orElse(s.effects.find(_.observed.isEmpty).map(e => Obj("effect_id" -> Str(e.id), "kind" -> Str(e.kind)))).getOrElse(Null))
       .merge(s.turn.fold(Obj.empty) { t =>
         val stage = t.phase.code
-        Obj("stage" -> Str(stage), "writer_released" -> Bool(t.released), "possibly_billed" -> Bool(t.sent),
+        Obj("stage" -> Str(stage), "writer_released" -> Bool(s.writersReleased), "possibly_billed" -> Bool(t.sent),
           "diagnostic_directory" -> Str(java.nio.file.Path.of(p.checkout,".git","forksync-directed",p.id).toString),
-          "implementation" -> t.fields.select("message","session","admission","lastBusy","clock","delta","stopped","stopReason","cancellations","revision")
+          "implementation" -> t.fields.select("message","session","admission","peers","lastBusy","clock","delta","stopped","stopReason","cancellations","revision")
             .add("result",if p.delivery.isEmpty then t.fields.field("result") else
               t.fields.field("result").asObject.map(_.select("report","outcome","messagesHash")).getOrElse(Null))
             .updated("request_sha256" -> Str(t.requestHash), "acknowledged" -> Bool(t.acknowledgement.isDefined),
@@ -240,7 +240,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       })
 
       .merge(p.delivery.fold(Obj.empty) { _ =>
-        Obj("accepted" -> s.delivery.acceptedPair(p).getOrElse(Null),"writer_released" -> Bool(released(s)),
+        Obj("accepted" -> s.delivery.acceptedPair(p).getOrElse(Null),"writer_released" -> Bool(s.writersReleased),
           "possibly_billed" -> Bool(s.allTurns.exists(_.sent)), "checkout_returned" -> Bool(s.delivery.done),
           "diagnostic_directory" -> Str(ValidationRun.base(p).toString),
           "validation_exit" -> s.delivery.validations.lastOption.flatMap(_.observation).map(o => Num(o.exit)).getOrElse(Null),
@@ -272,4 +272,4 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     fields(s).updated("destination_tip" -> tip.map(Str(_)).getOrElse(Null), "owner" -> lock.owner.getOrElse(Null),
       "detail" -> Str(detail), "status" -> Str(if s.delivery.accepted then "accepted" else "hold"),
       "blocker" -> Obj("code" -> Str(problem.code), "message" -> Str(problem.message)),
-      "next_action" -> Str(lock.warning.getOrElse("preserve the current work and inspect the checkout before continuing")))
+      "next_action" -> Str(lock.warning.orElse(problem.action).getOrElse("preserve the current work and inspect the checkout before continuing")))

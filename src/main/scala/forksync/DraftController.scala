@@ -54,8 +54,9 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
       for
         journal <- start
         initial <- io(journal.enter())
+        _ <- F.fromEither(initial.historicalHold.map(DraftFailure(_,Some(initial))).toLeft(()))
         result <- (for
-          _ <- local.verifyEvidence(initial)
+          _ <- if initial.delivery.done then F.unit else local.verifyEvidence(initial)
           _ <- io(initial.plan.runtime.filter(_ => !initial.turn.exists(_.sent) && initial.delivery.promotion.isEmpty).foreach(_.verify(lock.repo.root)))
           preparation = new PreparationRun(lock, git, local, journal, terminal)
           result <- initial.plan.runtime match

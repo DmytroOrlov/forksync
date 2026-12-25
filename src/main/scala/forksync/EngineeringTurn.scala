@@ -59,6 +59,9 @@ final case class EngineeringTurn(
   def unreserved = phase == ClosingIdle || phase == IdleExpired
   def withdrawn = phase == ClosingUnsent || phase == Expired || unreserved
   def released = Set(Checkpoint, Complete, Expired, IdleExpired)(phase)
+  // Launch can be a historical spawn intent. PreparingRuntime precedes
+  // the exclusive Starting commit and cannot yet have a writer.
+  def possibleWriter = !released && at(Launch) && phase != PreparingRuntime
   def complete = Set(Complete, Expired, IdleExpired)(phase)
   def sent = Set(PossiblyDispatched, Acknowledged, Terminal, Closing, Checkpoint, Complete)(phase)
   def reserved = sent || Set(Prepared, ClosingUnsent, Expired)(phase)
@@ -76,11 +79,17 @@ final case class EngineeringTurn(
     case ClosingUnsent => phase == ClosingUnsent || phase == Expired
     case ClosingIdle => unreserved
     case _ => stage == phase
+  def busy(ids: List[String],reason: String,detail: List[String]): EngineeringTurn =
+    val sample = Obj("reason" -> Str(reason),"observed_ms" -> Num(System.currentTimeMillis()),
+      "sessions" -> Arr(ids.map(Str(_))*),"detail" -> Arr(detail.map(Str(_))*),"pending" -> Bool(true))
+    copy(peers = (peers ++ ids.filterNot(_ == session)).distinct.sorted,lastBusy = Some(sample))
+  def unresolved = lastBusy.exists(_.field("pending") == Bool(true))
+  def drained = if !unresolved then this else copy(lastBusy = lastBusy.map(_.add("pending",Bool(false))))
   def requestHash = digest(prompt.getBytes(UTF_8))
   def metadata = Obj("forksync_attempt_id" -> Str(attempt), "forksync_request_hash" -> Str(requestHash))
   def body = Obj("id" -> Str(message), "text" -> Str(prompt), "metadata" -> metadata,
     "delivery" -> Str("steer"), "resume" -> Bool(true))
-  def fields: Obj = parse(this.toJson)
+  lazy val fields: Obj = parse(this.toJson)
   def retained(p: DraftPlan, r: Revision) = f"${p.namespace}/provisional/${number}%04d-${r.commit}"
   def checkpoint(p: DraftPlan, d: Provisional) = revision.filter(_ => complete).map { r =>
     Obj("checkpoint_id" -> Str(p.id + ":" + number), "batch_id" -> Str(p.id), "kind" -> Str("implement"), "seq" -> Num(number),
@@ -133,16 +142,21 @@ object EngineeringTurn:
   import Phase.*
   def id(prefix: String) = prefix + UUID.randomUUID().toString.replace("-", "")
   def decode(value: Obj, p: DraftPlan, d: Provisional): EngineeringTurn =
-    def check(ok: Boolean): Unit = if !ok then throw InvalidEvidence("IMPLEMENT evidence")
     val raw = render(value, compact = true)
     val t = raw.fromJson[EngineeringTurn].fold(_ => throw InvalidEvidence("IMPLEMENT turn"), identity)
-    check(render(t.fields, compact = true) == raw)
+    if render(t.fields, compact = true) != raw then throw InvalidEvidence("IMPLEMENT encoding")
+    validate(t,p,d)
+    t
+
+  def validate(t: EngineeringTurn,p: DraftPlan,d: Provisional): Unit =
+    def check(ok: Boolean): Unit = if !ok then throw InvalidEvidence("IMPLEMENT evidence")
     check(t.session.matches("ses_[0-9a-f]{32}") && t.message.matches("msg_[0-9a-f]{32}") &&
       t.attempt.matches("[0-9a-f]{32}") && t.dispatch.isDefined == p.delivery.isDefined && t.prompt == Invocation.prompt(p,d,t.dispatch) && t.elapsedMs >= 0)
     check(List(t.inputsHash, t.refsHash, t.indexHash).forall(_.matches("[0-9a-f]{64}")))
     check((t.phase == Publishing || t.at(Launch)) == t.locatorKeys.nonEmpty && t.cursor.forall(_ >= 0))
     check(t.reserved == t.emptySequence.isDefined && t.emptySequence.forall(_ >= 0))
     check(t.sent || !t.stopping)
+    check(!t.released || !t.unresolved)
     check(t.stopReason.forall(Set("operator stop","turn deadline expired")))
     check(t.at(Ready) == t.generation.isDefined && t.at(Ready) == t.clock.isDefined)
     t.clock.foreach(c => check(c.epochMs > 0 && c.epochMs <= 253402300799999L && c.monotonicMs > 0 &&
@@ -162,7 +176,7 @@ object EngineeringTurn:
     check((t.revision.isEmpty || t.released && t.delta.exists(_.nonEmpty)) &&
       (!t.complete || t.revision.isDefined == t.delta.exists(_.nonEmpty)))
     t.revision.foreach(r => check(List(r.commit, r.tree).forall(_.matches(s"[a-f0-9]{${p.fork.length}}"))))
-    t
+
   def positive(t: EngineeringTurn, p: DraftPlan, now: Long) =
     Obj("session_id" -> Str(t.session), "message_id" -> Str(t.message), "request_hash" -> Str(t.requestHash),
       "authority_sha256" -> Str(p.hash), "observed_ms" -> Num(now), "quiescent" -> Bool(true),

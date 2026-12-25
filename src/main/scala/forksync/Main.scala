@@ -63,8 +63,9 @@ options:
         def matches(name: String) = key.length > 2 && name.startsWith(key)
         if flag == "-h" || matches("--help") && value.isEmpty then Left(CliOutput.line(help))
         else if matches("--json") || matches("--help") then
-          if value.nonEmpty then invalid(s"argument ${if matches("--json") then "--json" else "-h/--help"}: ignored explicit argument '${value.get}'")
-          else loop(tail, options.copy(json = true), unknown)
+          value match
+            case Some(argument) => invalid(s"argument ${if matches("--json") then "--json" else "-h/--help"}: ignored explicit argument '$argument'")
+            case None => loop(tail, options.copy(json = true), unknown)
         else if matches("--checkout") then
           val path = value.orElse(tail.headOption.filter(s => !s.startsWith("-") || s == "-" || s.matches("-[0-9]+")))
           if path.isEmpty then invalid("argument --checkout: expected one argument")

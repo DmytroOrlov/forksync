@@ -137,7 +137,7 @@ private object NativeProcess:
             Thread.sleep(10)
         if waited != child then throw IOException("Git outcome unknown")
         val value = status.get(JAVA_INT, 0)
-        if (value & 127) == 0 then (value >> 8) & 255 else 128 + (value & 127)
+        if (value & 127) == 0 then (value >> 8) & 255 else -(value & 127)
       }
       def read(path: Path, limit: Int) = Using.resource(Files.newInputStream(path))(_.readNBytes(limit))
       ProcessOutput(code, read(out, 64 * 1024 * 1024 + 1), read(err, 4096))
@@ -195,7 +195,7 @@ private object NativeProcess:
     if result < 0 && state.get(JAVA_INT,0) != 4 then throw IOException("validation exit unavailable")
     Option.when(result == pid) {
       val value = status.get(JAVA_INT,0)
-      if (value & 127) == 0 then (value >> 8) & 255 else 128 + (value & 127)
+      if (value & 127) == 0 then (value >> 8) & 255 else -(value & 127)
     }
   }
 

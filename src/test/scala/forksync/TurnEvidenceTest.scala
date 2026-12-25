@@ -21,6 +21,21 @@ final class TurnEvidenceTest extends AnyWordSpec:
   private def result(parts: Arr, extra: List[Obj] = Nil) =
     ImplementResult.terminal(p,t,List(user,assistant.add("content",parts)) ++ extra :+ idle,"hash").report
 
+  "The active allowance" should {
+    "permit cleanup but never mint more time after a rollback or overflow" in {
+      val paused = ActiveTime(500,Some(2000)).measure(false,2500)
+      assert(paused.measure(true,9000).measure(false,9100) == ActiveTime(1100,None))
+      val lost = ActiveTime(300,Some(2000)).measure(false,1000)
+      assert(lost.measure(true,3000).clockLost.contains(true))
+      assert(ActiveTime(Long.MaxValue-5,Some(10)).measure(true,20).clockLost.contains(true))
+      val plan = p.copy(delivery = Some(DeliveryApproval("","",Map.empty,0,None,None,None,None,None,None)))
+      val s = Preparation(plan,DraftStep.Destination,None,time = Some(lost))
+      assert(s.remainingMs == 0 && s.writersReleased)
+      assert(!s.copy(turn = Some(t)).writersReleased)
+      assert(s.copy(turn = Some(t.copy(phase = Phase.PreparingRuntime))).writersReleased)
+    }
+  }
+
   "A terminal answer" should {
     "require the actual decision after all tools, allowing trailing whitespace and completed compaction" in {
       assert(result(Arr(decision,tool,blank)) == "incomplete")
@@ -59,6 +74,10 @@ final class TurnEvidenceTest extends AnyWordSpec:
       assert(facts("matched") != facts("denied"))
       val observation = Progress.observations("/fixture",List(read("src/owner","use verified roots")),Nil)
       assert(observation.map(_.field("excerpt")) == List(Str("use verified roots")))
+      val same = List(read("./src//./owner","use verified roots"))
+      assert(Progress.observations("/fixture",same,Nil) == observation)
+      assert(Progress.observations("/fixture",same,Nil,canonicalPaths = false).map(_.text("path")) == List("src//./owner"))
+      assert(Progress.observations("/fixture",List(read("./NODE_MODULES/.forksync-inputs/history.json","generated")),Nil).isEmpty)
     }
 
     "bind recipe argv, interpreter and package, denying an unapproved variant and preflight evidence" in {

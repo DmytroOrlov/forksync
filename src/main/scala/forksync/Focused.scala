@@ -31,6 +31,13 @@ object Focused:
   def recipe(cmd: String) = cmd.startsWith(prefix)
   def planOnly(cmd: String) = recipe(cmd) && cmd.endsWith("/n.py --quick")
 
+  def verifyDirectories(commands: List[String]): Unit =
+    commands.filter(recipe).foreach { cmd =>
+      val dir = Path.of(cmd.stripPrefix(prefix).takeWhile(_ != ' '))
+      if !Files.isDirectory(dir) || dir.toRealPath() != dir then
+        reject("DIRECTED_AUTHORITY_CHANGED","the approved focused working directory is missing or redirected")
+    }
+
   // Freeze cwd, tool paths, clean environment, interpreter and F0 recipe
   // into one exact native permission. No evaluation of a model's argv.
   final case class Check(workdir: String,argv: List[String]) derives JsonDecoder

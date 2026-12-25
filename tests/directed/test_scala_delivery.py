@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import sqlite3
 import subprocess
 import time
@@ -380,6 +381,62 @@ class ScalaDelivery(unittest.TestCase):
                 finally:
                     cleanup(journal, env)
 
+    def test_distinct_missing_questions_and_repeated_veto(self):
+        cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        with DisposableRepository() as repo:
+            _, original, target, _ = fixture(repo)
+            journal = repo.path / ".git/forksync-directed"
+            inputs = repo.path / "node_modules/.forksync-inputs"
+
+            def respond(body):
+                state = json.loads((inputs / "batch-state.json").read_bytes())
+                n = state["turn"]
+                refs = {f["owner"]: f["ref"] for f in state["open_findings"]}
+                if state["role"] == "implement":
+                    answer = dict(schema_version="forksync-implement-result/1", status="ready_for_acceptance",
+                        summary="Identify the two independent checks.", remaining_obligations=[], blockers=[],
+                        knowledge_proposals={}, findings_addressed=list(refs.values()))
+                    if n == 3:
+                        answer.update(observations={ref: ["verified"] for ref in refs.values()},
+                                      operations={ref: [dict(lane=name)] for name, ref in refs.items()})
+                else:
+                    answer = dict(review_ref=state["review_ref"], purpose=state["purpose"], verdict="findings",
+                        findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
+                        validation_assessment="Need evidence for an independent owner.")
+                    if n == 2:
+                        answer["findings"] = [dict(id=name, owner=name, requirement="Preserve " + name,
+                            evidence="Unclear behavior", required_outcome="Verify the owner",
+                            decisive_verification="Check the expected result", runtime=True, blocking=True,
+                            observations=[], operations=[]) for name in ("tls", "approval")]
+                    else:
+                        for name, ref in refs.items():
+                            control = state["resolution_bases"][ref]
+                            self.assertEqual(control["operations"], [dict(lane=name)])
+                            self.assertEqual(control["observations"], ["verified"])
+                        answer["missing_evidence"] = [refs["tls" if n == 4 else "approval"]]
+                return ProviderReply(text=json.dumps(answer))
+
+            with ScriptedProvider(respond) as provider:
+                env = profile(repo, provider)
+                env["FORKSYNC_MAX_MODEL_TURNS"] = "9"
+                def invoke(*args, answer=""):
+                    result = subprocess.run([cli, *args, "--json"], input=answer, cwd=repo.path, env=env,
+                                            capture_output=True, text=True, timeout=420)
+                    self.assertEqual(result.returncode, 3, result.stderr[-900:])
+                    data = json.loads(result.stdout)
+                    self.assertEqual(data["blocker"]["code"], "DIRECTED_VETO_OPEN", data["detail"])
+                    self.assertEqual(data["consumption"]["turns"], 8)
+                    self.assertEqual(data["consumption"]["validation_runs"], 0)
+                    self.assertEqual(repo.rev_parse(DEST), original[-1])
+                    self.assertEqual(len(provider.requests), 8)
+                    return data["run_id"]
+                try:
+                    batch = invoke("run", "--target", target, "--series", "single", "--deliver", answer="y\n")
+                    for _ in range(2):
+                        invoke("resume", "--run-id", batch)
+                finally:
+                    cleanup(journal, env)
+
     def test_contradictory_check_survives_correction_and_restart(self):
         cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
         command = "grep -x verified shared"
@@ -495,8 +552,9 @@ class ScalaDelivery(unittest.TestCase):
                 repo.write("docs/fork/" + name + ".md", b"Maintain formatter behavior.\n")
             repo.write(".specify/memory/constitution.md", b"Keep assertions.\n")
             recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]').replace(
-                b"head, tree =", b'if len(sys.argv)>1:\n    assert sys.argv[1:]==["--quick","node","--version"] and Path.cwd().name=="probe"\n    print("package control")\n    sys.exit(0)\nhead, tree =')
+                b"head, tree =", b'if len(sys.argv)>1:\n    assert sys.argv[1:]==["--quick","node","--version"] and Path.cwd().name=="probe"\n    subprocess.run([os.environ["NODE_BIN"], "--version"], check=True)\n    assert os.environ["LANG"] == "C.UTF-8" and Path("../../fmt.py").exists()\n    print("package control")\n    sys.exit(0)\nhead, tree =')
             repo.write("script/n.py", recipe)
+            evolved = recipe.replace(b"commands = []", b'assert os.path.isabs(os.environ["NODE_BIN"])\ncommands = []')
             repo.write("text", text.replace(b"start", b"first"))
             repo.write("status", text.replace(b"start", b"temporary"))
             one = repo.commit("Document conventions")
@@ -523,12 +581,15 @@ class ScalaDelivery(unittest.TestCase):
                 if state["role"] == "implement":
                     if n == 1 and fresh:
                         return ProviderReply(tool_calls=(
+                            ToolCall("recipe", "write", dict(path="script/n.py", content=evolved.decode())),
                             ToolCall("guide", "write", dict(path="guide.md", content="Formatter convention\n")),
                             ToolCall("test", "write", dict(path="test_format.py", content=(
                                 'from fmt import fmt\nassert fmt(" hello ") == "hello"\n'
                                 'import sys\nsys.stdout.buffer.write(b"\\xff" * (16 * 1024 * 1024) + b"\\npassed\\n")\n')))))
                     if n == 3 and fresh:
                         exits.append(state["latest_validation"]["exit_code"])
+                        failure = state["latest_validation"]["failure_excerpts"]["format"]
+                        checks.append("AssertionError" in failure["tail"] and not state["latest_validation"]["verified_logs"])
                         return ProviderReply(tool_calls=(ToolCall("repair", "write",
                             dict(path="fmt.py", content="def fmt(value): return value.strip()\n")),))
                     return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
@@ -536,6 +597,8 @@ class ScalaDelivery(unittest.TestCase):
                         blockers=[], knowledge_proposals={}, findings_addressed=[],
                         owners={"guide.md": 1, "test_format.py": 3, "status": 2})))
                 if n == 2 and fresh:
+                    checks.append((inputs / "candidate-recipe.py").read_bytes() == evolved and
+                                  (inputs / "n.py").read_bytes() == recipe)
                     return ProviderReply(tool_calls=(ToolCall("package", "shell", dict(
                         command=state["approved_commands"][0], description="Check the package")) ,))
                 if n == 2:
@@ -543,6 +606,9 @@ class ScalaDelivery(unittest.TestCase):
                 if state["purpose"] == "final":
                     exits.append(state["latest_validation"]["exit_code"])
                     checks.append(state["latest_validation"]["verified_logs"]["format"]["bytes"] > 16 * 1024 * 1024)
+                    checks.append(state["latest_validation"]["recipe_sha256"] == hashlib.sha256(evolved).hexdigest())
+                    checks.append("AssertionError" in state["prior_failures"][0]["failure_excerpts"]["format"]["tail"])
+                    checks.append(not json.loads((inputs / "history.json").read_bytes())["focused_commands"][0]["applicable"])
                 return ProviderReply(text=json.dumps(dict(review_ref=state["review_ref"], purpose=state["purpose"],
                     verdict="pass", findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
                     validation_assessment="Review formatting assertions.")))
@@ -550,6 +616,8 @@ class ScalaDelivery(unittest.TestCase):
             with ScriptedProvider(respond) as provider:
                 env = profile(repo, provider)
                 env.update(FORKSYNC_MAX_MODEL_TURNS="6", PATH="/opt/homebrew/bin:/usr/bin:/bin",
+                           FORKSYNC_TOOL_PATHS=json.dumps({"NODE_BIN": shutil.which("node")}),
+                           FORKSYNC_PUBLIC_FAILURE_LOGS='["format"]',
                            FORKSYNC_RECIPE_CHECKS=json.dumps([dict(workdir="packages/probe", argv=["--quick", "node", "--version"])]))
                 def invoke(*args, answer=""):
                     result = subprocess.run(["/usr/bin/time", "-l", cli, *args, "--json"], cwd=repo.path, env=env,
@@ -563,7 +631,7 @@ class ScalaDelivery(unittest.TestCase):
                     data = invoke("run", "--target", target, "--deliver", answer="y\n")
                     self.assertEqual(data["consumption"]["validation_runs"], 2)
                     self.assertEqual(exits, [1, 0])
-                    self.assertEqual(checks, [True, True])
+                    self.assertEqual(checks, [True] * 7)
                     self.assertEqual(history, [1, 1, 2, 2, 3, 3, 4, 5])
                     chain = repo.text("rev-list", "--reverse", target + ".." + DEST).splitlines()
                     self.assertEqual(len(chain), 3)

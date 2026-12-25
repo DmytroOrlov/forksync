@@ -37,6 +37,13 @@ private object ValidationLog:
       result
     }
 
+  val displayBytes = 4096
+  // Only for explicitly public failure diagnostics. Decode after clipping.
+  // Never use this lossy display to match a control.
+  def tail(in: InputStream,size: Long): String =
+    in.skipNBytes((size - displayBytes).max(0L))
+    String(in.readNBytes(displayBytes),UTF_8)
+
   // Never interpret a clipped display as proof. Compare complete lines
   // byte-for-byte, with memory bounded by the longest requested line.
   def matching(in: InputStream,required: Set[String]): Set[String] =

@@ -11,17 +11,35 @@ private object DeliveryRun:
 
   def dispatch(s: Preparation): Dispatch = Review.dispatch(s,(v,needed) => ValidationRun.lines(s.plan,v,needed))
 
-  def replay(s: Preparation): Unit =
+  // Pre-index deliveries had a different evidence contract. A completed
+  // pair may seed a separately approved update after verification of the
+  // original inputs, chain, receipt and decision. Never use this projection
+  // to authorize any unfinished delivery, including a pending CAS.
+  private def historical(before: Preparation,t: EngineeringTurn): Boolean = t.dispatch.exists { x =>
+    val m = x.manifest
+    val p = before.plan
+    val d = before.delivery
+    !m.contains("knowledge_bases") && x.anchor == before.anchor && x.purpose.label == d.operation &&
+      m.field("authority_sha256") == Str(p.hash) && m.field("history_sha256") == Str(identityHash(d.fields)) &&
+      m.field("current_commit") == Str(x.anchor.commit) && m.field("current_tree") == Str(x.anchor.tree) &&
+      m.field("model") == p.engineering.binding && m.field("permissions") == p.deliveryPolicy.permissions(x.purpose) &&
+      m.field("latest_validation") == d.validations.lastOption.flatMap(_.receipt).getOrElse(Null)
+  }
+
+  def replay(s: Preparation): Map[String,List[String]] =
+    s.historicalHold.foreach(problem => throw Rejected(problem))
     val p = s.plan
     val d = s.delivery
     val repo = Checkout(java.nio.file.Path.of(p.checkout))
-    d.turns.zipWithIndex.foreach { (t,i) =>
+    val legacy = s.legacyDelivery && d.done
+    val messages = d.turns.zipWithIndex.map { (t,i) =>
       val before = s.copy(delivery = d.before(i),turn = None)
-      check(t.dispatch.contains(dispatch(before)) && t.released && t.sent && t.phase == Phase.Complete,
+      val matches = if legacy then historical(before,t) else t.dispatch.contains(dispatch(before))
+      check(matches && t.released && t.sent && t.phase == Phase.Complete,
         "retained role, purpose, scope or candidate differs from the original invocation")
       val input = new Invocation(repo,p,s.prepared,t.dispatch)
       input.verify(t)
-      input.messages(t)
+      t.session -> input.messages(t,archived = legacy).map(_.text("id"))
     }
     s.turn.foreach(t => check(t.dispatch.contains(dispatch(s.copy(turn = None))),
       "active dispatch differs from the original authority or current evidence"))
@@ -33,26 +51,28 @@ private object DeliveryRun:
       check(readiness.exists(t => t.purpose == Purpose.Readiness && t.message == v.readiness &&
         t.result.exists(_.report == "pass") && t.dispatch.exists(_.manifest.field("final_candidate") == v.candidate.fields)),
         "receipt has no corresponding readiness pass")
-      ValidationRun.verify(p,v)
+      ValidationRun.verify(p,v,archived = legacy)
     }
+    messages.groupMapReduce(_._1)(_._2)(_ ++ _)
 
-  def decision(s: Preparation): Obj =
+  // The same proof is required for a fresh CAS, a lost acknowledgement
+  // and a public claim that the recorded delivery is still verifiable.
+  def decision(s: Preparation): Either[Diagnostic,Obj] =
     val d = s.delivery
-    val candidate = d.candidate.getOrElse(throw InvalidEvidence("missing shape"))
-    val last = d.turns.lastOption.getOrElse(throw InvalidEvidence("missing final review"))
-    val v = d.validations.lastOption.getOrElse(throw InvalidEvidence("missing validation"))
-    val dispatch = last.dispatch.getOrElse(throw InvalidEvidence("missing review invocation"))
-    val decision = last.result.filter(_.report == "pass").flatMap(_.decision).getOrElse(throw InvalidEvidence("missing pass"))
-    val receipt = v.receipt.getOrElse(throw InvalidEvidence("missing receipt"))
-    check(candidate.tip == s.anchor && v.candidate == candidate && v.green && v.after < d.turns.size &&
-      Set(Purpose.Final,Purpose.Followup)(last.purpose) &&
-      dispatch.anchor == candidate.tip && dispatch.manifest.field("final_candidate") == candidate.fields &&
-      dispatch.manifest.field("latest_validation") == receipt,
-      "final independent acceptance and complete green receipt are required on this exact candidate")
-    Obj("authority" -> Str(s.plan.hash),"candidate" -> candidate.fields,"tip" -> Str(candidate.tip.commit),
+    val proof = for
+      candidate <- d.candidate if candidate.tip == s.anchor
+      last <- d.turns.lastOption if Set(Purpose.Final,Purpose.Followup)(last.purpose)
+      dispatch <- last.dispatch if dispatch.anchor == candidate.tip &&
+        dispatch.manifest.field("final_candidate") == candidate.fields
+      decision <- last.result.filter(_.report == "pass").flatMap(_.decision)
+      v <- d.validations.lastOption if v.green && v.candidate == candidate && v.after < d.turns.size
+      receipt <- v.receipt if dispatch.manifest.field("latest_validation") == receipt
+    yield Obj("authority" -> Str(s.plan.hash),"candidate" -> candidate.fields,"tip" -> Str(candidate.tip.commit),
       "review" -> Str(last.message),"manifest" -> Str(dispatch.hash),
       "decision" -> Str(identityHash(decision)),"receipt" -> Str(identityHash(receipt)),
       "knowledge" -> Obj(candidate.knowledge.toList.map((k,h) => k -> Str(h))*))
+    proof.filter(value => d.promotion.forall(_.gate == value)).toRight(Diagnostic("DIRECTED_DELIVERY_UNVERIFIED",
+      "matching final acceptance, complete green receipt and unchanged promotion proof required on this candidate"))
 
 
 private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2](
@@ -61,9 +81,9 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
   private type Result[A] = F[Diagnostic,A]
   private def io[A](body: => A): Result[A] = DraftIO[F,A](body)
   private def save(s: Preparation,d: Delivery) = io(journal.advance(s,d))
-  private def exact(s: Preparation): Result[String] = for
+  private def exact(s: Preparation): Result[(String,DraftObservation)] = for
     _ <- git.verifyEvidence(s)
-    _ <- io {
+    ids <- io {
       a.verify(lock.repo.root)
       s.plan.deliveryPolicy.verify(a)
       replay(s)
@@ -72,17 +92,14 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
       val input = new Invocation(lock.repo,s.plan,s.prepared,t.dispatch)
       val runtime = services.runtime(s.plan,input.privateRoot,terminal)
       for
-        ids <- io(s.delivery.turns.filter(_.session == t.session).flatMap { item =>
-          new Invocation(lock.repo,s.plan,s.prepared,item.dispatch).messages(item).map(_.text("id"))
-        })
-        current <- runtime.cursor(t,t.result.map(_.idle),ids)
+        current <- runtime.cursor(t,t.result.map(_.idle),ids.getOrElse(t.session,Nil))
         _ <- F.ifThenFail(!t.cursor.contains(current))(Diagnostic("DIRECTED_HISTORY_CONFLICT","owned session changed after release"))
       yield ()
     }
     refs <- git.refsHash(s.plan,s.prepared,None)
     _ <- F.ifThenFail(s.delivery.turns.exists(_.refsHash != refs))(Diagnostic("DIRECTED_REF_CHANGED","Git refs changed since admission"))
-    _ <- preparation.gate(s)
-  yield refs
+    observed <- preparation.gate(s)
+  yield (refs,observed)
 
   private def runTurn(s: Preparation): Result[Preparation] =
     val p = s.plan
@@ -90,24 +107,13 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
     for
       _ <- if s.turn.nonEmpty then
         val t = s.activeTurn
-        if t.sent || t.withdrawn then io(replay(s))
+        if t.sent || t.withdrawn then io(replay(s)).void
         else exact(s).void
       else for
+        _ <- F.fromEither(d.turns.lastOption.flatMap(Progress.blocked(d.turns,_)).orElse(s.modelLimit).toLeft(()))
         _ <- exact(s)
         _ <- io {
-          val policy = p.deliveryPolicy
           s.budget()
-          if policy.maxTurns.exists(_ <= d.turns.size) then reject("DIRECTED_BUDGET","model turn limit reached")
-          d.turns.lastOption.foreach { t =>
-            val r = t.result.getOrElse(throw InvalidEvidence("missing completed decision"))
-            if r.report == "correct_review" && d.turns.dropRight(1).lastOption.exists(_.result.exists(_.report == "correct_review")) then
-              reject("DIRECTED_VETO_OPEN","review evidence correction did not resolve the original objection")
-            Progress.blocked(d.turns,t).foreach(problem => throw Rejected(problem))
-            if r.report == "findings" && d.turns.dropRight(1).exists(old => old.purpose == t.purpose &&
-                old.dispatch.map(_.anchor) == t.dispatch.map(_.anchor) && old.result.exists(o => o.report == "findings" &&
-                  o.decision.map(_.field("findings")) == r.decision.map(_.field("findings")))) then
-              reject("DIRECTED_VETO_OPEN","repeated findings on the same candidate")
-          }
           terminal.notice(s"${p.id} | ${d.operation} | ${s.anchor.commit.take(12)} | Ctrl+C to stop")
         }
       yield ()
@@ -115,10 +121,9 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
       completed <- runner.run()
       state = completed.state
       turn = state.activeTurn
+      _ <- F.fromEither(turn.failure.orElse(Progress.blocked(d.turns,turn)).toLeft(()))
       _ <- io {
-        turn.failure.foreach(reason => throw Rejected(reason))
         val r = turn.result.getOrElse(throw InvalidEvidence("missing completed decision"))
-        Progress.blocked(d.turns,turn).foreach(problem => throw Rejected(problem))
         terminal.notice(s"${turn.purpose.label} | ${r.report} | writer released")
         new Invocation(lock.repo,p,state.prepared,turn.dispatch).retain(turn)
       }
@@ -152,8 +157,7 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
         val ref = c.retained(p)
         for
           _ <- Series.verify(git,p,c,item.anchor.tree)
-          _ <- exact(s)
-          o <- preparation.gate(s)
+          (_,o) <- exact(s)
           verify = List(p.source,p.destination).distinct.map(b => s"verify refs/heads/$b ${p.fork}\n").mkString
           retain = if o.retained.contains(ref) then "verify" else "create"
           commands = verify + s"$retain $ref ${c.tip.commit}\nupdate refs/heads/${p.work} ${c.tip.commit} ${item.anchor.commit}\n"
@@ -181,7 +185,7 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
           v.readiness == last.message && v.after == d.turns.size,"validation intent differs from readiness"))
       }
       _ <- Series.verify(git,s.plan,candidate,current.anchor.tree)
-      refs <- exact(current)
+      (refs,_) <- exact(current)
     yield refs
     d.pendingValidation match
       case None => gate(s).flatMap { _ =>
@@ -198,12 +202,10 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
     def gate(): Result[Obj] = for
       _ <- Series.verify(git,p,candidate,s.anchor.tree)
       _ <- exact(s)
-      proof <- io {
-        val value = decision(s)
-        check(d.promotion.forall(_.gate == value),"promotion decision differs from the saved intent")
+      proof <- F.fromEither(decision(s))
+      _ <- io {
         s.budget()
         terminal.checkStop()
-        value
       }
     yield proof
     // CAS acknowledgement can be lost. Once the intended tip is present
@@ -223,9 +225,9 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
               _ <- preparation.write(s,List("update-ref","--no-deref","refs/heads/" + p.destination,tip,p.fork))
             yield ()
           }
+          _ <- F.fromEither(decision(s))
           _ <- io {
             lock.verify()
-            check(decision(s) == intent.gate,"the approved local ref update is unresolved")
             replay(s)
           }
           _ <- Series.verify(git,p,candidate,s.anchor.tree)
@@ -242,7 +244,9 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
   yield done
 
   def drive(s: Preparation): Result[PreparedDraft] =
-    if s.delivery.done then preparation.gate(s).map(PreparedDraft(s,_))
+    if s.delivery.done then git.verifyStatus(s).map(PreparedDraft(s,_))
+    else if s.delivery.incomplete then F.fail(Diagnostic("DIRECTED_VALIDATION_INCOMPLETE",
+      "full execution incomplete or inconsistent. Preserve the observed exit and inspect the private archive. No repair, repeat or promotion authorized"))
     else
       val step = if s.turn.nonEmpty then runTurn(s) else s.delivery.operation match
         case "shape" => shape(s)

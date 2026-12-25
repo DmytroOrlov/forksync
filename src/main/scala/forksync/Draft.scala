@@ -120,11 +120,25 @@ object DraftStep:
 final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None, turn: Option[EngineeringTurn] = None,
     delivery: Delivery = Delivery(), time: Option[ActiveTime] = None):
   def measure(running: Boolean = true): Preparation = copy(time = time.map(_.measure(running)))
-  def remainingMs: Long = plan.delivery.flatMap(_.activeSeconds).fold(Long.MaxValue)(s =>
-    s * 1000L - time.fold(Long.MaxValue)(_.measure(true).spentMs))
+  def remainingMs: Long = plan.delivery.fold(Long.MaxValue) { approval =>
+    time.map(_.measure(true)).filterNot(_.clockLost.contains(true)).fold(0L) { measured =>
+      approval.activeSeconds.fold(Long.MaxValue)(_ * 1000L - measured.spentMs)
+    }
+  }
   def budget(): Unit =
-    if remainingMs <= 0 then DraftIO.reject("DIRECTED_BUDGET","approved active time exhausted")
+    if remainingMs <= 0 then DraftIO.reject("DIRECTED_BUDGET","approved active time exhausted or clock unavailable")
+  def writersReleased = !turn.exists(_.possibleWriter) && !delivery.pendingValidation.exists(_.charged)
   def allTurns = delivery.turns ++ turn
+  def reservations = allTurns.count(_.reserved)
+  def charges = delivery.validations.count(_.charged)
+  def legacyDelivery = allTurns.exists(_.dispatch.exists(x => !x.manifest.contains("knowledge_bases"))) ||
+    allTurns.isEmpty && plan.delivery.exists(a => a.evidence.isEmpty && a.publicTools.isEmpty)
+  def historicalHold: Option[Diagnostic] = Option.when(legacyDelivery && !delivery.done)(
+    Diagnostic("DIRECTED_HISTORICAL_DELIVERY","unversioned or pre-index Scala delivery at " + operation +
+      ". This build cannot verify its original dispatch contract. Keep the checkout and private profile exclusive",
+      Some("preserve state.db, the batch directory and native database. Reconcile this run with its original ForkSync build. Never resend a possible prompt or rerun a lost wait")))
+  def modelLimit = Option.when(plan.delivery.flatMap(_.maxTurns).exists(_ <= reservations))(
+    Diagnostic("DIRECTED_BUDGET","model reservation allowance exhausted"))
   def prepared = draft.getOrElse(throw InvalidEvidence("missing provisional draft"))
   def activeTurn = turn.getOrElse(throw InvalidEvidence("missing active turn"))
   def anchor = delivery.anchor(prepared)
@@ -133,16 +147,16 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
   def checkpoints = draft.filter(_ => step == Activate || step == Prepared).toList.flatMap(d =>
     d.checkpoint(plan) :: allTurns.flatMap(_.checkpoint(plan, d)))
   def checkpoint = checkpoints.lastOption
-  def effects = draft.toList.flatMap(d => delivery.effects(plan,d) ++ turn.toList.flatMap(_.effects(plan,d)))
+  lazy val effects = draft.toList.flatMap(d => delivery.effects(plan,d) ++ turn.toList.flatMap(_.effects(plan,d)))
   def operation = effects.find(_.observed.isEmpty).fold(
     turn.fold(if step == Prepared && plan.delivery.nonEmpty then delivery.operation else step.name)(t => if t.withdrawn then "expired" else "implemented"))(_.kind)
   def pending = Option.when(step != Prepared)(step)
   def status = if delivery.accepted then "accepted" else if hold.isDefined then "hold" else "active"
   def blocker = hold.map(d => Obj("code" -> Str(d.code), "message" -> Str(d.message)))
   def effectId(operation: DraftStep) = plan.id.stripPrefix("b-") + "-" + operation.name
-  val consumption = Obj("turns" -> Num(allTurns.count(_.reserved)), "validation_runs" -> Num(delivery.validations.count(_.charged)),
+  val consumption = Obj("turns" -> Num(reservations), "validation_runs" -> Num(charges),
     "active_seconds" -> Num(time.fold(allTurns.map(_.elapsedMs).sum)(_.spentMs) / 1000))
-  def details: Obj = Obj("initial_branch" -> Str(plan.source),
+  lazy val details: Obj = Obj("initial_branch" -> Str(plan.source),
     "initial_destination" -> plan.previous.map(Str(_)).getOrElse(Null), "destination_expected" -> Str(plan.fork),
     "work_branch" -> Str(plan.work), "turns" -> Arr(allTurns.filter(_.result.nonEmpty).map(_.fields.required("result"))*), "findings" -> Obj.empty, "consumption" -> consumption,
     "blocker" -> blocker.getOrElse(Null),

@@ -54,6 +54,48 @@ final class ReviewHistoryTest extends AnyWordSpec:
   private val reviewed = append(ready,dispatch(ready),claim(ready,"scheduled"))
   private val validated = reviewed.copy(validations = List(validation(reviewed.turns.size)))
 
+  "A runtime evidence handoff" should {
+    "let the addressing turn fill absent and explicitly empty controls exactly once" in {
+      for lines <- List(None,Some(Arr()),question.get("observations"))
+          ops <- List(None,Some(Arr()),question.get("operations")) do
+        val f = (lines.map("observations" -> _) ++ ops.map("operations" -> _))
+          .foldLeft(question.remove("observations").remove("operations"))((o,e) => o.add(e._1,e._2))
+        val asked = finding(shape(Delivery()),Arr(Str("tls")),Arr(f))
+        def supply(x: Dispatch,keys: List[String]) =
+          val ref = x.manifest.records("open_findings").headOption.getOrElse(fail("missing finding")).text("ref")
+          val base = Obj("schema_version" -> Str("forksync-implement-result/1"),"summary" -> Str("investigated"),
+            "status" -> Str("ready_for_acceptance"),"findings_addressed" -> Arr(Str(ref)),
+            "blockers" -> Arr(),"remaining_obligations" -> Arr(),"knowledge_proposals" -> Obj.empty)
+          val body = keys.foldLeft(base)((o,k) => o.add(k,Obj(ref -> question.required(k))))
+          Review.decode(x,body,Obj.empty,raw,s"msg_${x.number}")
+        val x = dispatch(asked)
+        val fields = List("observations","operations")
+        val response = supply(x,fields.filter(k => !f.get(k).exists(_ != Arr())))
+        assert(response.report == "ready_for_acceptance",render(f))
+        val ready = shape(append(asked,x,response))
+        assert(claim(ready,"current",probe).report == "pass",render(f))
+        val again = dispatch(finding(ready,Arr(Str("T3.1")),Arr()))
+        for key <- fields do assert(supply(again,List(key)).report == "incomplete",key)
+      succeed
+    }
+  }
+
+  "The repeat guard" should {
+    "distinguish two open questions and reject an alias for the original one on unchanged evidence" in {
+      val other = question.updated("id" -> Str("other"),"owner" -> Str("second owner"))
+      val both = address(finding(shape(Delivery()),Arr(),Arr(question,other)))
+      val first = finding(both,Arr(Str("T3.1")),Arr())
+      val second = finding(address(first),Arr(Str("T5.2")),Arr())
+      val repeated = finding(address(second),Arr(Str("msg_1:other")),Arr())
+      def blocker(d: Delivery) = d.turns.lastOption.flatMap(Progress.blocked(d.turns,_))
+      assert(blocker(first).isEmpty)
+      assert(blocker(second).isEmpty)
+      assert(blocker(repeated).exists(_.code == "DIRECTED_VETO_OPEN"))
+      val fresh = finding(ready,Arr(),Arr(question.add("id",Str("renamed"))))
+      assert(blocker(fresh).exists(_.code == "DIRECTED_VETO_OPEN"))
+    }
+  }
+
   "A correction on the same candidate" should {
     "keep a contrary check from a rejected report, but allow a new successful observation" in {
       for bad <- List(probe.copy(exit = Some(1)),probe.copy(output = ""),probe.copy(complete = false)) do

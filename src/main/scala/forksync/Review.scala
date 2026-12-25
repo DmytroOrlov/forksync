@@ -35,8 +35,10 @@ private object Review:
         val responses = history.filter { (_,report) =>
           report.decision.flatMap(_.field("findings_addressed").asArray).exists(_.contains(Str(id)))
         }
-        def pinned(key: String) = f.get(key).orElse(responses.iterator.flatMap(_._2.decision)
+        def pinned(key: String) = f.get(key).filterNot(_ == Arr()).orElse(responses.iterator.flatMap(_._2.decision)
           .flatMap(_.field(key).asObject.flatMap(_.get(id))).nextOption()).getOrElse(Arr())
+        val lines = pinned("observations")
+        val operations = pinned("operations")
         val reopened = history.reverseIterator.collectFirst {
           case (turn,report) if turn.purpose.review && turn.dispatch.exists(_.anchor == s.anchor) &&
               report.report == "findings" && report.decision.exists(_.field("missing_evidence").asArray.exists(_.contains(Str(id)))) =>
@@ -44,8 +46,8 @@ private object Review:
         }
         f.updated("reopened" -> reopened.map(Num(_)).getOrElse(Null),"id" -> Str(id),"origin" -> Str(t.message),"original_candidate" -> t.dispatch.map(x => Str(x.anchor.commit)).getOrElse(Null),
           "addressed_by" -> responses.lastOption.filter(_._1.number > reopened.getOrElse(0)).map(x => Str(x._1.message)).getOrElse(Null),
-          "observations" -> pinned("observations"),"operations" -> pinned("operations"),
-          "pinned_lines" -> Bool(pinned("observations") != Arr()),"pinned_operations" -> Bool(pinned("operations") != Arr()))
+          "observations" -> lines,"operations" -> operations,
+          "pinned_lines" -> Bool(lines != Arr()),"pinned_operations" -> Bool(operations != Arr()))
       }
     }.sortBy(_.text("id")).zipWithIndex.map((f,i) => f.add("ref",Str(s"T$n.${i+1}")))
     val notes = history.flatMap { (t,r) =>
@@ -56,9 +58,16 @@ private object Review:
       val from = notes.filter(_._1 == text)
       s"K${i+1}" -> Obj("text" -> text,"documents" -> array(from.map(_._2).distinct),"turns" -> array(from.map(_._3)))
     }
+    val policy = p.deliveryPolicy
+    val current = policy.evidence.isDefined
+    val candidate = progress.candidate.filter(_.tip == s.anchor)
+    val qualifying = policy.focused.filter(cmd => !current || !Focused.recipe(cmd) ||
+      candidate.exists(_.recipe.sha256 == p.input("script/n.py").sha256))
     val focused = history.flatMap { (t,r) =>
       r.focused.toList.flatMap(_.zipWithIndex.map { (c,i) =>
-        val applicable = t.dispatch.exists(_.anchor == s.anchor) && t.revision.isEmpty && t.delta.contains(Nil) &&
+        val shaped = candidate.exists(c => t.dispatch.exists(_.manifest.field("final_candidate") == c.fields))
+        val applicable = (!current || shaped && qualifying.contains(c.command)) &&
+          t.dispatch.exists(_.anchor == s.anchor) && t.revision.isEmpty && t.delta.contains(Nil) &&
           !r.tools.exists(Set("edit","write","patch","apply_patch")) &&
           t.released && r.outcome == "succeeded"
         c.fact.updated("assistant" -> Str(c.assistant),"tool" -> Str(c.call),"turn" -> Str(t.message),"number" -> Num(t.number),
@@ -67,8 +76,6 @@ private object Review:
           "applicable" -> Bool(applicable),"ref" -> Str(s"W${t.number}.${i+1}"))
       })
     }
-    val policy = p.delivery.getOrElse(throw InvalidEvidence("missing delivery approval"))
-    val candidate = progress.candidate.filter(_.tip == s.anchor)
     val validation = progress.validations.lastOption.filter(v => v.green && candidate.contains(v.candidate))
     val needed = open.filter(_.field("runtime") == Bool(true)).flatMap(ReviewEvidence.controls(_,p.checkout))
       .flatMap(c => c.lanes.map(_ -> c.line)).groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
@@ -80,12 +87,12 @@ private object Review:
     val dispositions = array(Option.when(changed.nonEmpty)("applied").toList ++ List("covered","rejected","deferred"))
     val questions = open.map { f =>
       val basis = if f.field("runtime") == Bool(true) then
-        ReviewEvidence.offer(f,focused,policy.focused,purpose,p.checkout,validation.map(_.after),logs)
+        ReviewEvidence.offer(f,focused,qualifying,purpose,p.checkout,validation.map(_.after),logs)
       else Arr(Str("candidate"))
       f.text("ref") -> basis
     } ++ proposals.map((k,_) => k -> dispositions)
     val previous = history.lastOption.map(_._2)
-    val manifest = Obj("authority_sha256" -> Str(p.hash),"turn" -> Num(n),"role" -> Str(purpose.role),
+    val base = Obj("authority_sha256" -> Str(p.hash),"turn" -> Num(n),"role" -> Str(purpose.role),
       "purpose" -> Str(purpose.label),"scope" -> Str("whole selected update including every reference, frozen obligation and applicable evidence"),
       "review_purpose" -> (if purpose.review then Str(purpose.label) else Null),
       "current_commit" -> Str(s.anchor.commit),"current_tree" -> Str(s.anchor.tree),"current_checkpoint" -> Str(s.anchor.commit),
@@ -98,11 +105,18 @@ private object Review:
       "remaining_obligations" -> array(previous.toList.flatMap(_.obligations)),
       "clarification" -> previous.filter(_.report == "clarify").flatMap(_.decision).getOrElse(Null),
       "history_sha256" -> Str(identityHash(progress.fields)),
-      "history_records" -> Arr(history.map { (t,r) => Obj("id" -> Str(t.message),"purpose" -> Str(t.purpose.label),
+      "history_records" -> Arr(history.map { (t,r) =>
+        val entry = Obj("id" -> Str(t.message),"purpose" -> Str(t.purpose.label),
         "status" -> Str(r.report),"result" -> r.decision.getOrElse(Null),
-        "discoveries" -> r.proof.flatMap(_.get("discoveries")).getOrElse(Arr()),"observations" -> array(r.observations.getOrElse(Nil))) }*),
+        "discoveries" -> r.proof.flatMap(_.get("discoveries")).getOrElse(Arr()),"observations" -> array(r.observations.getOrElse(Nil)))
+        if current then entry.add("obligations",array(r.obligations)) else entry
+      }*),
       "final_candidate" -> progress.candidate.filter(_.tip == s.anchor).map(_.fields).getOrElse(Null),
       "latest_validation" -> progress.validations.lastOption.flatMap(_.receipt).getOrElse(Null))
+    val manifest = if !current then base else
+      val failures = progress.validations.filterNot(_.green).flatMap(_.receipt)
+        .map(_.select("receipt_id","commit","recipe_sha256","exit_code","failure_excerpts"))
+      base.add("prior_failures",Arr(failures*))
     Dispatch(n,purpose,s.anchor,manifest)
 
   private def controls(ops: Json,lines: Json): Unit =
@@ -181,7 +195,10 @@ private object Review:
       }
       open.filter(f => addressed.contains(f.text("id")) && f.field("runtime") == Bool(true)).foreach { f =>
         def entries(k: String) = normalized.field(k).asObject.flatMap(_.get(f.text("id"))).getOrElse(f.field(k))
-        controls(entries("operations"),entries("observations"))
+        val ops = entries("operations")
+        val lines = entries("observations")
+        if m.contains("prior_failures") then check(ops != Arr() && lines != Arr())
+        controls(ops,lines)
       }
       answer(status,normalized,remaining ++ blockers)
 

@@ -15,7 +15,9 @@ private object Progress:
       source.updated("sha256" -> Str(id),"excerpt" -> Str(output.take(512)))
     }
 
-  def observations(checkout: String,assistants: List[Obj],checks: List[Focused]): List[Obj] =
+  // Indexed approvals before the evidence policy hashed the spelling
+  // returned by the tool. A replay must reproduce those discovery IDs.
+  def observations(checkout: String,assistants: List[Obj],checks: List[Focused],canonicalPaths: Boolean = true): List[Obj] =
     val reads = for
       message <- assistants
       part <- message.records("content")
@@ -23,8 +25,11 @@ private object Progress:
       state = part.obj("state") if state.field("status") == Str("completed")
       input <- state.field("input").asObject.toList
       path <- input.field("path").asString.orElse(input.field("filePath").asString).toList
-      relative = path.stripPrefix(checkout + "/").stripPrefix("./")
-      if relative.nonEmpty && !relative.startsWith("/") && !relative.split("/").exists(Set(".git","node_modules",".."))
+      raw = path.stripPrefix(checkout + "/")
+      relative = if canonicalPaths then raw.split("/",-1).filterNot(s => s.isEmpty || s == ".").mkString("/")
+        else raw.stripPrefix("./")
+      pathKey = if canonicalPaths then raw.toLowerCase(java.util.Locale.ROOT) else relative
+      if relative.nonEmpty && !pathKey.startsWith("/") && !pathKey.split("/").exists(Set(".git","node_modules",".."))
       content <- state.field("content").asArray.toList
       text = content.flatMap(_.asObject.flatMap(_.field("text").asString)).mkString("\n")
       if !text.contains(Invocation.locator)
@@ -33,10 +38,43 @@ private object Progress:
     val focused = checks.filter(_.success).flatMap(c => fact(c.fact.remove("output"),c.output))
     (reads ++ focused).distinctBy(_.text("sha256"))
 
+  // missing_evidence already contains canonical IDs. Local IDs on new
+  // findings, short refs and W numbers can all change between reports.
+  private case class Questions(blocking: Set[String],missing: Set[String],evidence: Set[String])
+  private def questions(t: EngineeringTurn): Option[Questions] = for
+    x <- t.dispatch
+    r <- t.result if r.report == "findings"
+    decision <- r.decision
+  yield
+    val m = x.manifest
+    val introduced = decision.records("findings").filter(_.field("blocking") == Bool(true)).map { f =>
+      t.message + ":" + f.text("id") -> identityHash(f.remove("id"))
+    }.toMap
+    val missing = decision.field("missing_evidence").asArray.toList.flatMap(_.toList.flatMap(_.asString)).toSet
+    val witnesses = m.records("focused_commands").map(w => w.text("ref") -> w).toMap
+    val evidence = for
+      f <- m.records("open_findings") if missing(f.text("id"))
+      offer = m.obj("resolution_bases").obj(f.text("ref"))
+      s <- offer.field("sources").asArray.toList.flatMap(_.toList.flatMap(_.asString))
+      source <- witnesses.get(s).flatMap(w => fact(w.select("command","workdir"),w.text("output")).map(_.text("sha256")))
+        .orElse(Option.when(s.startsWith("lane:"))(s)).toList
+    yield identityHash(f.select("id","operations","observations").add("source",Str(source)))
+    Questions(introduced.values.toSet,missing.map(k => introduced.getOrElse(k,k)),evidence.toSet)
+
   def blocked(history: List[EngineeringTurn],turn: EngineeringTurn): Option[Diagnostic] =
     val previous = history.filterNot(_.message == turn.message)
     val known = previous.filter(_.dispatch.map(_.anchor.tree) == turn.dispatch.map(_.anchor.tree))
       .flatMap(_.result.flatMap(_.observations).getOrElse(Nil)).toSet
     val novel = turn.result.flatMap(_.observations).exists(_.exists(v => !known(v)))
-    Option.when(turn.result.exists(_.report == "continue") && turn.revision.isEmpty && !novel)(
-      Diagnostic("DIRECTED_PROGRESS_UNVERIFIED","no new source observation or edit on this tree. Preserve the checkpoint and review the last report"))
+    turn.result.map(_.report) match
+      case Some("continue") if turn.revision.isEmpty && !novel =>
+        Some(Diagnostic("DIRECTED_PROGRESS_UNVERIFIED","no new source observation or edit on this tree. Preserve the checkpoint and review the last report"))
+      case Some("correct_review") if previous.lastOption.exists(_.result.exists(_.report == "correct_review")) =>
+        Some(Diagnostic("DIRECTED_VETO_OPEN","review evidence correction did not resolve the original objection"))
+      case Some("findings") =>
+        val repeated = questions(turn).exists { now =>
+          previous.exists(old => old.purpose == turn.purpose && old.dispatch.map(_.anchor) == turn.dispatch.map(_.anchor) &&
+            questions(old).contains(now))
+        }
+        Option.when(repeated)(Diagnostic("DIRECTED_VETO_OPEN","repeated questions on the same candidate without changed evidence"))
+      case _ => None

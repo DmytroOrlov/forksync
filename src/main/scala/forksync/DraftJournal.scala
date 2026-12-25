@@ -41,14 +41,14 @@ private[forksync] object DraftJournal:
       case Draft => Obj("anchor" -> Str(p.fork), "base" -> Str(p.base), "endpoint" -> Str(p.endpoint),
         "namespace" -> Str(p.namespace), "expected_refs" -> Obj.empty).merge(s.draft.fold(Obj.empty)(_.pinned))
       case Activate => Obj("branch" -> Str(p.work), "old" -> Str(p.source), "old_head" -> Str(p.fork),
-        "old_work_tip" -> Null, "new" -> Str(s.draft.get.commit))
+        "old_work_tip" -> Null, "new" -> Str(s.prepared.commit))
       case Prepared => throw InvalidEvidence("no effect after activation")
     data.add("authority_sha256", Str(p.hash))
 
   private def observed(s: Preparation, step: DraftStep): Obj = step match
     case Destination => Obj("destination_tip" -> Str(s.plan.fork))
-    case Draft => Obj("retained" -> Obj(s.draft.get.refs(s.plan).toList.map((name, oid) => name -> Str(oid))*))
-    case Activate => Obj("branch" -> Str(s.plan.work), "commit" -> Str(s.draft.get.commit), "tree" -> Str(s.draft.get.merge.tree))
+    case Draft => Obj("retained" -> Obj(s.prepared.refs(s.plan).toList.map((name, oid) => name -> Str(oid))*))
+    case Activate => Obj("branch" -> Str(s.plan.work), "commit" -> Str(s.prepared.commit), "tree" -> Str(s.prepared.merge.tree))
     case Prepared => throw InvalidEvidence("no effect after activation")
 
   private def decodeDraft(intent: Obj, width: Int): Option[Provisional] = intent.get("draft_commit").map { _ =>
@@ -99,7 +99,8 @@ private[forksync] object DraftJournal:
     val operation = field(row, "next_operation")
     val step = DraftStep.values.find(_.name == operation).getOrElse(Prepared)
     val details = field(row, "details_json")
-    val hold = parse(details).field("blocker").asObject.map(d => Diagnostic(d.text("code"), d.text("message")))
+    val data = parse(details)
+    val hold = data.field("blocker").asObject.map(d => Diagnostic(d.text("code"), d.text("message")))
     val sql = use(c.prepareStatement("SELECT *, typeof(created_at) AS created_type, typeof(completed_at) AS completed_type FROM effects WHERE batch_id=? ORDER BY rowid"))
     sql.setString(1,p.id)
     val rows = use(sql.executeQuery())
@@ -122,15 +123,19 @@ private[forksync] object DraftJournal:
       times(pending)
       if !pending && op == Draft then check(draft.nonEmpty)
       check(Option(rows.getString("observed_json")) == Option.unless(pending)(json(observed(s, op))))
-    val turn = parse(details).get("implementation").map { data =>
+    val turn = data.get("implementation").map { item =>
       check(step == Prepared && p.runtime.nonEmpty && draft.nonEmpty)
-      EngineeringTurn.decode(data.asObject.getOrElse(throw InvalidEvidence("turn")), p, draft.getOrElse(throw InvalidEvidence("missing draft")))
+      EngineeringTurn.decode(item.asObject.getOrElse(throw InvalidEvidence("turn")), p, draft.getOrElse(throw InvalidEvidence("missing draft")))
     }
     val delivery = p.delivery.fold(Delivery()) { _ =>
-      val history = parse(details).obj("delivery")
+      val history = data.obj("delivery")
       val progress = render(history,compact = true).fromJson[Delivery].fold(_ => throw InvalidEvidence("delivery"),identity)
       check(progress.turns.isEmpty || step == Prepared)
-      progress.turns.foreach(t => check(t.complete && t.sent && EngineeringTurn.decode(t.fields,p,draft.getOrElse(throw InvalidEvidence("missing draft"))) == t))
+      // The final canonical details comparison covers the original encoding.
+      progress.turns.foreach { t =>
+        check(t.complete && t.sent)
+        EngineeringTurn.validate(t,p,draft.getOrElse(throw InvalidEvidence("missing draft")))
+      }
       val all = progress.turns ++ turn
       check(all.zipWithIndex.forall((t,i) => t.number == i+1) && all.distinctBy(_.message) == all && all.distinctBy(_.attempt) == all)
       check(progress.shapes.forall(s => s.after > 0 && s.after <= progress.turns.size && (!s.adopted || s.candidate.nonEmpty)))
@@ -142,7 +147,7 @@ private[forksync] object DraftJournal:
       progress
     }
     val time = p.delivery.map { _ =>
-      val used = render(parse(details).obj("active_time")).fromJson[ActiveTime].fold(_ => throw InvalidEvidence("time"),identity)
+      val used = render(data.obj("active_time")).fromJson[ActiveTime].fold(_ => throw InvalidEvidence("time"),identity)
       check(used.spentMs >= 0 && (used.sinceMs.isDefined || delivery.done || hold.isDefined))
       used
     }
@@ -270,7 +275,10 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
     }
 
   def enter(): Preparation = withCurrent { (c,state) =>
-    if state.time.exists(_.sinceMs.isEmpty) && !state.delivery.done then
+    // Identify an incompatible pending delivery before even restarting
+    // its active clock. Reading the old journal grants no new authority.
+    if state.historicalHold.isDefined then state
+    else if state.time.exists(_.sinceMs.isEmpty) && !state.delivery.done then
       val active = state.measure()
       update(c,"UPDATE batches SET details_json=? WHERE batch_id=?",json(active.details),id)
       active
@@ -284,8 +292,7 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
   def stopped(problem: Diagnostic): Preparation = withCurrent { (c, actual) =>
     if actual.delivery.done || actual.plan.delivery.isEmpty && actual.pending.isEmpty && (actual.plan.runtime.isEmpty || actual.turn.exists(_.complete)) || problem.security then actual
     else
-      val possibleWriter = actual.turn.exists(t => !t.released && t.at(Phase.Launch)) || actual.delivery.pendingValidation.exists(_.charged)
-      val held = actual.copy(hold = Some(problem)).measure(possibleWriter)
+      val held = actual.copy(hold = Some(problem)).measure(!actual.writersReleased)
       update(c, "UPDATE batches SET status=?, details_json=? WHERE batch_id=?", held.status,json(held.details),id)
       held
   }

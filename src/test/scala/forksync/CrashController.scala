@@ -4,7 +4,7 @@ import distage.ModuleDef
 import java.nio.file.{Files,Path}
 import zio.{IO,ZIO}
 import scala.concurrent.duration.Deadline
-import zio.json.ast.Json.Obj
+import zio.json.ast.Json.{Arr,Obj,Str}
 
 /** Separate test JVM. The parent owns a fresh scripted checkout. Stop
   * after real SQLite commits, without finalizers or fabricated evidence.
@@ -28,6 +28,10 @@ object CrashController:
             export sqlite.{enter,current,verify,stopped,pin,complete}
             def record(s: Preparation,t: EngineeringTurn): Preparation =
               val saved = sqlite.record(s,t)
+              if t.phase == Phase.Prepared && t.unresolved && t.peers.contains("ses_late") then
+                if t.lastBusy.exists(_.get("reason").contains(Str("jobs"))) then crash("recursive")
+                else crash("late-" + t.number)
+              if t.phase == Phase.Complete && t.number == 3 then crash("drained")
               if t.number == 1 then
                 if t.phase == Phase.Checkpoint && t.revision.isDefined then crash("pinned")
                 crash(t.phase.code)
@@ -55,8 +59,23 @@ object CrashController:
                     crash("spawned")
                   }.orDie
                 }
+            // Only the active-map read following the reserved cursor sees
+            // this peer. Restart loses the injection, like the real map.
+            private var inject = false
+            override def cursor(t: EngineeringTurn,last: Option[String],expected: List[String]) =
+              super.cursor(t,last,expected).tap(_ => ZIO.succeed {
+                inject = t.phase == Phase.Prepared && stop == "late-" + t.number
+              })
             override def request(g: Generation,path: String,until: Deadline,operation: NativeRequest,cleanup: Boolean): IO[Diagnostic,Obj] =
-              super.request(g,path,until,operation,cleanup).tap(_ => ZIO.succeed {
+              if inject && path == "/session/active" then
+                ZIO.succeed(Obj("data" -> Obj("ses_late" -> Obj.empty)))
+              else if stop == "recursive" && path == "/experimental/job?sessionID=ses_late&descendants=true&status=running" then
+                ZIO.succeed(Obj("data" -> Arr(Obj("sessionID" -> Str("ses_grandchild"),"id" -> Str("still_running"),"status" -> Str("running")))))
+              else if path == "/experimental/job?sessionID=ses_late&descendants=true&status=running" then
+                ZIO.succeed(Obj("data" -> Arr()))
+              else if path.contains("still_running") || path.startsWith("/session/ses_late/interrupt") then
+                ZIO.dieMessage("never cancel an unrelated writer")
+              else super.request(g,path,until,operation,cleanup).tap(_ => ZIO.succeed {
                 if path == "/session" && operation != NativeRequest.Read then crash("created")
                 if path.endsWith("/prompt") then crash("received")
                 if operation == NativeRequest.Interrupt then crash("interrupt-sent")

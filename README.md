@@ -174,9 +174,12 @@ Python `forksync` command. On macOS arm64, use GraalVM 25 with sbt and
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
-sbt test
-sbt GraalVMNativeImage/packageBin
+sbt --batch --no-global testFull
+sbt --batch --no-global GraalVMNativeImage/packageBin
 ```
+
+See the [independent Scala qualification and operator notes](docs/scala-qualification.md)
+for verified boundaries, resource measurements and remaining risks.
 
 ### Prepare a Scala draft
 
@@ -288,10 +291,12 @@ forksync-scala status --json
 
 Read the plan before answering `y`. It includes the source, destination,
 ordered history, runtime, recipe and [limits](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings).
-One approval can spend multiple model turns and full checks. ForkSync applies
-the net fork change once on the selected endpoint. IMPLEMENT can repair a
-clean but behaviorally wrong merge. Operational checkpoints remain reachable
-under `refs/forksync/retained/scala/`.
+One approval can spend multiple model turns and full checks. New delivery
+approvals default to 16 model reservations. Set explicit time and validation
+allowances before approval. Each turn can include multiple provider requests.
+ForkSync applies the net fork change once on the selected endpoint.
+IMPLEMENT can repair a clean but behaviorally wrong merge. Operational
+checkpoints remain reachable under `refs/forksync/retained/scala/`.
 
 The roles have no shell access by default. An operator can approve
 [literal focused checks](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
@@ -304,7 +309,14 @@ through the frozen F0 recipe. The shaped candidate recipe has a separate
 readable copy. The role's protected input directory contains
 `changes-index.txt` with line numbers in `changes.patch`, including
 zero-context ownership boundaries before shaping and the actual
-parent-to-child diffs for review.
+parent-to-child diffs for review. New deliveries show object IDs for binary
+changes. The original objects remain reachable through retained Git refs.
+
+Only a complete failed execution with verified cleanup permits a repair.
+By default the roles see command metadata, hashes and outcomes. Set
+`FORKSYNC_PUBLIC_FAILURE_LOGS` only for command IDs whose failure output
+can be sent to the provider. See the [disclosure limits](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings).
+Never grant the model access to the private journal or runtime profile.
 
 The controller reconstructs one nonempty commit per reference unless you
 chose `--series single`. Independent ACCEPT reviews the actual diffs and

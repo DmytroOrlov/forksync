@@ -112,6 +112,7 @@ private object ContractStore:
     }
 
 private trait WriteContract extends ControllerSpec:
+  private def noJobs(sid: String): IO[Diagnostic,List[Obj]] = ZIO.succeed(Nil)
   private def session(store: ContractStore): IO[Diagnostic,Preparation] = session(store,store.initial)
   private def session(store: ContractStore,s: Preparation) =
     val x = DeliveryRun.dispatch(s)
@@ -140,12 +141,25 @@ private trait WriteContract extends ControllerSpec:
           duplicate <- admit.reserve(reserved,0)(_ => ZIO.dieMessage("double reservation")).either
           _ <- assertIO(duplicate.isLeft)
           posts <- Primitives2[IO].mkRef(0)
-          denied <- admit.submit(reserved)(ZIO.succeed(List("peer")),store.record(reserved,_))(
-            _ => ZIO.dieMessage("POST with active peer")).either
-          _ <- assertIO(denied.left.exists(_.code == "DIRECTED_WRITER_ACTIVE"))
+          denied <- admit.submit(reserved)(ZIO.succeed(List("ses_peer")),noJobs,store.record(reserved,_))(
+            _ => ZIO.dieMessage("POST with active peer"))
+          _ <- assertIO(denied.activeTurn.unresolved)
           active <- store.reopen
-          _ <- assertIO(active == reserved)
-          lost <- admit.submit(active)(ZIO.succeed(Nil),store.record(active,_)) { _ =>
+          _ <- assertIO(!active.activeTurn.sent && active.activeTurn.peers == List("ses_peer"))
+          _ <- ZIO.foreachDiscard(1 to 2) { _ =>
+            for
+              pending <- store.reopen
+              held <- admit.submit(pending)(ZIO.succeed(Nil),sid => if sid == "ses_peer" then
+                ZIO.succeed(List(Obj("id" -> Str("child"),"sessionID" -> Str("ses_grandchild")))) else noJobs(sid),
+                store.record(pending,_))(_ => ZIO.dieMessage("POST while recursive job alive"))
+              _ <- assertIO(!held.activeTurn.sent && held.activeTurn.unresolved && held.activeTurn.cancellations.isEmpty)
+            yield ()
+          }
+          retry <- store.reopen
+          unavailable <- admit.submit(retry)(ZIO.fail(Diagnostic("UNAVAILABLE","inventory lost")),_ => ZIO.succeed(Nil),
+            _ => ZIO.dieMessage("inventory unavailable"))(_ => ZIO.dieMessage("POST on missing inventory")).either
+          _ <- assertIO(unavailable.left.exists(_.code == "UNAVAILABLE"))
+          lost <- admit.submit(retry)(ZIO.succeed(Nil),_ => ZIO.succeed(Nil),store.record(retry,_)) { _ =>
             posts.update(_+1) *> ZIO.fail(Diagnostic("LOST","provider accepted, acknowledgement lost"))
           }.either
           _ <- assertIO(lost.left.exists(_.code == "LOST"))
@@ -154,7 +168,7 @@ private trait WriteContract extends ControllerSpec:
             for
               recovered <- store.reopen
               _ <- assertIO(recovered.activeTurn.sent && recovered.activeTurn.acknowledgement.isEmpty)
-              retry <- admit.submit(recovered)(ZIO.dieMessage("admission after marker"),store.record(recovered,_))(
+              retry <- admit.submit(recovered)(ZIO.dieMessage("admission after marker"),noJobs,store.record(recovered,_))(
                 _ => ZIO.dieMessage("second POST")).either
               _ <- assertIO(retry.isLeft)
             yield ()
@@ -169,7 +183,7 @@ private trait WriteContract extends ControllerSpec:
         for
           pending <- session(store)
           reserved <- admit.reserve(pending,0)(store.record(pending,_))
-          sent <- admit.submit(reserved)(ZIO.succeed(Nil),store.record(reserved,_))(s => ZIO.succeed(s))
+          sent <- admit.submit(reserved)(ZIO.succeed(Nil),noJobs,store.record(reserved,_))(s => ZIO.succeed(s))
           saved <- store.record(sent,sent.activeTurn.copy(stopReason = Some("operator stop")))
           restart <- store.reopen
           _ <- assertIO(saved == restart && restart.activeTurn.stopping && restart.activeTurn.stopped.isEmpty)
@@ -184,7 +198,7 @@ private trait WriteContract extends ControllerSpec:
       evidence: List[String] = Nil,decide: (EngineeringTurn,TurnResult) => TurnResult = (_,r) => r) = for
     pending <- session(store,s)
     reserved <- admit.reserve(pending,0)(store.record(pending,_))
-    sent <- admit.submit(reserved)(ZIO.succeed(Nil),store.record(reserved,_))(s => ZIO.succeed(s))
+    sent <- admit.submit(reserved)(ZIO.succeed(Nil),noJobs,store.record(reserved,_))(s => ZIO.succeed(s))
     result = TurnResult("succeeded","idle","0"*64,report,Nil,Nil,None,
       Some(Obj("knowledge_proposals" -> Obj.empty)),Some(evidence))
     seen <- store.record(sent,sent.activeTurn.copy(phase = Terminal,result = Some(decide(sent.activeTurn,result))))
@@ -229,7 +243,7 @@ private trait WriteContract extends ControllerSpec:
         for
           pending <- session(store)
           reserved <- admit.reserve(pending,0)(store.record(pending,_))
-          sent <- admit.submit(reserved)(ZIO.succeed(Nil),store.record(reserved,_))(s => ZIO.succeed(s))
+          sent <- admit.submit(reserved)(ZIO.succeed(Nil),noJobs,store.record(reserved,_))(s => ZIO.succeed(s))
           result = TurnResult("succeeded","idle","0"*64,"continue",Nil,List("write"),None)
           seen <- store.record(sent,sent.activeTurn.copy(phase = Terminal,result = Some(result)))
           _ <- store.record(seen,seen.activeTurn.copy(phase = Closing,delta = Some(List(change)),cursor = Some(3)))
@@ -348,7 +362,9 @@ private trait WriteContract extends ControllerSpec:
           linked <- store.advance(again,again.delivery.copy(validations = List(qualified)))
           finalTurn <- completed(store,admit,linked,"pass")
           reviewed <- retain(store,finalTurn)
-          proof = Promotion(DeliveryRun.decision(reviewed))
+          stale = reviewed.copy(delivery = reviewed.delivery.copy(validations = List(qualified.copy(receipt = Some(receipt.add("receipt_id",Str("other")))))))
+          _ <- assertIO(DeliveryRun.decision(stale).isLeft)
+          proof <- ZIO.fromEither(DeliveryRun.decision(reviewed)).map(Promotion(_))
           intent <- store.advance(reviewed,reviewed.delivery.copy(promotion = Some(proof)))
           _ <- admit.install(old,store.tip)(store.destination)(store.update(old,store.tip))
           recovered <- store.reopen
@@ -374,7 +390,7 @@ private trait WriteContract extends ControllerSpec:
           denied <- admit.reserve(elapsed(waiting),0)(_ => ZIO.dieMessage("reserved after expiry")).either
           _ <- assertIO(denied.left.exists(_.code == "DIRECTED_BUDGET"))
           reserved <- admit.reserve(waiting,0)(store.record(waiting,_))
-          expired <- admit.submit(elapsed(reserved))(ZIO.succeed(Nil),_ => ZIO.dieMessage("marked after expiry"))(
+          expired <- admit.submit(elapsed(reserved))(ZIO.succeed(Nil),noJobs,_ => ZIO.dieMessage("marked after expiry"))(
             _ => ZIO.dieMessage("sent after expiry")).either
           _ <- assertIO(expired.left.exists(_.code == "DIRECTED_BUDGET"))
           restored <- store.reopen

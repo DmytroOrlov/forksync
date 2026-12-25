@@ -30,9 +30,12 @@ verified green receipt on its accepted tip. Inherited red is disabled.
 `FORKSYNC_MAX_MODEL_TURNS`, `FORKSYNC_MAX_VALIDATION_RUNS` and
 `FORKSYNC_ACTIVE_SECONDS` are optional positive integers.
 `FORKSYNC_TURN_SECONDS` is optional and has the range 1–86400.
-Omitted delivery caps are unbounded on first use. Repeated approvals show the
-prior selections by default. A recorded hold with released writers pauses
-active time. Unknown time after controller loss counts conservatively.
+The first delivery defaults to 16 model reservations. A reservation can
+involve multiple tool exchanges and provider calls. Other omitted delivery
+caps are unbounded. Repeated approvals show the previous caps by default.
+Resume always uses the existing approval. Changing settings cannot raise its
+limits, add shell permissions or authorize log disclosure. A recorded hold
+with released writers pauses active time. Unknown time after controller loss counts conservatively.
 Startup, per-request, admission, reconciliation and shutdown bounds remain
 in force. The private generation disables home memory. Other services retain
 their own settings. The controller never switches models automatically.
@@ -44,8 +47,12 @@ receive the exact grants shown in the plan. Clarification receives none.
 This opts the private generation into direct tools with Code Mode disabled.
 Only approve trusted, read-only foreground checks from the checkout root.
 The supported forms are literal `grep` and `python3 path/to/check.py` with
-simple space-separated arguments. Shell syntax, wildcards, absolute paths,
-hidden components, dependency paths and the full recipe are excluded.
+single ASCII spaces. Each token matches `[a-zA-Z0-9_./:@+-]+`. A grep grant
+needs at least one argument. Python requires a relative path ending in
+`.py` immediately after `python3`. That path cannot start with a dash or
+end in a file named `n.py`. No token can start with a slash or contain a
+path component beginning with a dot or named `node_modules`. Shell syntax
+and wildcards are excluded.
 The scripts run with the operator's privileges and may change during
 engineering. Inspect them before granting access. The controller does
 not infer safe commands from model output.
@@ -66,21 +73,40 @@ The example test path is illustrative. Use an existing package and test.
 The accepted arguments are a standalone quick preflight or a quick or
 extended invocation of `bun run test`, `bun run typecheck`, `cargo test`,
 `node --version` or `bun --version`. Only literal relative test paths or
-filters are supported. No additional flags or shell expansions. The native
+filters are supported. Use the same literal token alphabet as above. Each
+relative path or filter must have nonempty components and cannot start
+with a dash. The checkout root can be selected as `.`. Package directories
+must already exist with no symlink redirection. No additional flags or
+shell expansions. The native
 shell grant is the complete command shown at approval, run from the root.
 It uses `/usr/bin/env -i -C` with the selected directory, public environment,
 absolute interpreter and frozen F0 recipe. The check sees current working
 sources. A shell exit records the wrapper result. Child exit and command-time
 source remain unknown. Preflight alone cannot witness a control. Only the
-controller invokes the full shaped recipe.
+controller invokes the full shaped recipe. A check through a different F0
+recipe remains useful for investigation. It cannot witness a control on a
+candidate whose recipe has changed. Only unchanged, already shaped sources
+qualify for focused citations.
 
 For tools outside the recipe's default locations, `FORKSYNC_TOOL_PATHS`
 accepts a JSON object such as `{"NODE_BIN":"/absolute/path/to/node"}`.
-Each public uppercase `*_BIN` value must identify an executable. The
-resolved paths and SHA-256 digests are part of approval. These overrides
+Keys must match `[A-Z][A-Z0-9_]*_BIN`. Each value must identify an absolute executable
+outside the editable checkout. The resolved paths and SHA-256 digests are
+part of approval. These overrides
 and recipe checks must be selected afresh for a new batch. Use a simple
 absolute PATH without spaces for recipe checks. Never put secrets into
 these settings or the command. Approve only trusted local code.
+
+`FORKSYNC_PUBLIC_FAILURE_LOGS` accepts a JSON array such as `["unit"]`.
+It defaults to `[]` on every new approval. Select at most four distinct
+command IDs matching `[a-zA-Z0-9._-]{1,100}`. For each complete red run
+both roles and their provider may receive the final 4096 original bytes of
+each named failing log. Malformed UTF-8 is replaced for display. Earlier
+failure excerpts remain available on later turns of that batch. The setting
+does not expose the wrapper streams, arbitrary ZIP members or command
+environment values. Approve only logs that are public even on failure,
+including tracebacks. Command arguments, paths, selection metadata, approved
+environment settings, project files and focused output must also be public.
 
 ## Who supplies each input
 

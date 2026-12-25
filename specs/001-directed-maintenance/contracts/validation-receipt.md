@@ -30,8 +30,18 @@ names in `.git/forksync-directed/<batch-id>/`. The current Scala
 and digest. For each requested control ForkSync compares the complete
 line against the original member bytes, then checks the producer digest.
 The role sees the pinned observations and eligible sources per control in
-`resolution_bases`. Raw log content stays private. A display limit never
-determines whether a line was produced.
+`resolution_bases`. Raw logs stay private except for explicitly approved
+[public failure excerpts](config.md#scala-delivery-settings). Excerpts are
+diagnostics and never establish a control. A display limit never determines
+whether a line was produced.
+
+A complete nonzero exit requires an actual failed lane. An interrupted,
+timed out, signalled, truncated or inconsistent execution cannot authorize
+another turn. If the receipt supplies `selected_commands` or `selected`,
+each must list exactly the unique command IDs in `commands.json`. The
+project owns the interpretation of individual tests and expected selection.
+A command's `selection` must have no reported error, missing or unexpected
+items. An absent inventory supplies no additional coverage proof.
 
 ## Invocation and evidence (FR-010)
 

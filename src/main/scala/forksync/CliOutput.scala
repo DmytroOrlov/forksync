@@ -128,7 +128,7 @@ object CliOutput:
         lines += "Pending validation stderr: " + quoted(path)
       for report <- p.field("implementation_hold").asObject do
         lines += "IMPLEMENT reported (not independently verified):"
-        val blockers = report.required("reported_blockers").asArray.get
+        val blockers = report.required("reported_blockers").asArray.getOrElse(throw InvalidEvidence("reported blockers"))
         blockers.take(3).foreach(b => lines += "  - " + bounded(b))
         if blockers.size > 3 then lines += "  More reported blockers in the retained report."
         evidencePath(report, "report").foreach(path => lines += "IMPLEMENT report: " + quoted(Str(path)))

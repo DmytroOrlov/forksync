@@ -72,6 +72,9 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   Run the shaped script/n.py with ${interpreter.path} (${d.interpreterHash}), ${validationSeconds}s, after readiness. Require complete exit zero.
   Environment ${d.environment.toList.sorted.mkString(" ")}
   Public tool SHA-256 ${d.publicTools.getOrElse(Map.empty).toList.sorted.mkString(" ")}
+  ${d.evidence.toList.flatMap(_.publicFailureLogs) match
+    case Nil => "Command logs stay private."
+    case ids => s"Share the last ${ValidationLog.displayBytes} bytes of failed public logs ${ids.mkString(", ")} with both roles and provider. Approve only credential-free output."}
   Recipe checks use frozen F0 n.py on working sources. Shell exit only. A quick preflight runs no tests.
   Multiple potentially billable turns and full runs including repairs. Cost unknown. Limits ${render(deliveryFields(d).obj("limits"))}
   Unset limits are unbounded. Active time pauses on a recorded stop with released writers. Only local delivery. No push.

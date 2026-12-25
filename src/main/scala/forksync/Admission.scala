@@ -3,6 +3,7 @@ package forksync
 import izumi.functional.bio.{F,IO2}
 import JournalJson.*
 import Phase.*
+import zio.json.ast.Json.Obj
 
 /** The effect belongs to the caller that committed its marker, never to
   * a caller that happened to read it. Work before these commits may be
@@ -17,22 +18,34 @@ private[forksync] final class Admission[F[+_,+_]: IO2]:
       case Some(t) if t.phase == Session && sequence >= 0 =>
         val prior = s.delivery.turns.filter(_.session == t.session).lastOption
         if prior.exists(_.cursor != Some(sequence)) then F.fail(Diagnostic("DIRECTED_HISTORY_CONFLICT","owned session cursor changed"))
-        else if s.remainingMs <= 0 || s.plan.delivery.flatMap(_.maxTurns).exists(_ <= s.allTurns.count(_.reserved)) then
-          F.fail(Diagnostic("DIRECTED_BUDGET","model reservation allowance exhausted"))
-        else commit(t.copy(phase = Prepared,emptySequence = Some(sequence)))
+        else for
+          _ <- F.fromEither(s.modelLimit.toLeft(()))
+          _ <- F.ifThenFail(s.remainingMs <= 0)(Diagnostic("DIRECTED_BUDGET","active allowance exhausted before reservation"))
+          saved <- commit(t.copy(phase = Prepared,emptySequence = Some(sequence)))
+        yield saved
       case _ => F.fail(invalid)
 
-  def submit(s: Preparation)(inventory: => Result[List[String]], commit: EngineeringTurn => Result[Preparation])
+  // Carry the identity through every restart. Even the last inventory
+  // before the dispatch marker can introduce a previously unknown writer.
+  def running(sessions: List[String],jobs: String => Result[List[Obj]]): Result[List[(String,List[Obj])]] =
+    F.traverse(sessions)(sid => jobs(sid).map(rows => sid -> rows)).map(_.filter(_._2.nonEmpty))
+
+  def submit(s: Preparation)(inventory: => Result[List[String]], jobs: String => Result[List[Obj]],
+      commit: EngineeringTurn => Result[Preparation])
       (send: Preparation => Result[Preparation]): Result[Preparation] =
     s.turn match
       case Some(t) if t.phase == Prepared =>
         for
+          live <- running(t.session :: t.peers,jobs)
           active <- inventory
-          _ <- F.ifThenFail(active.nonEmpty)(Diagnostic("DIRECTED_WRITER_ACTIVE","private service active at final admission. No prompt sent"))
-          _ <- F.ifThenFail(s.remainingMs <= 0)(Diagnostic("DIRECTED_BUDGET","active allowance exhausted before dispatch"))
-          marker <- commit(t.copy(phase = PossiblyDispatched,
-            admission = Some(EngineeringTurn.positive(t,s.plan,System.currentTimeMillis()))))
-          result <- send(marker)
+          result <- if active.nonEmpty then commit(t.busy(active,"active",Nil))
+            else if live.nonEmpty then commit(t.busy(live.map(_._1),"jobs",live.flatMap(_._2.map(_.text("id")))))
+            else for
+              _ <- F.ifThenFail(s.remainingMs <= 0)(Diagnostic("DIRECTED_BUDGET","active allowance exhausted before dispatch"))
+              marker <- commit(t.drained.copy(phase = PossiblyDispatched,
+                admission = Some(EngineeringTurn.positive(t,s.plan,System.currentTimeMillis()))))
+              result <- send(marker)
+            yield result
         yield result
       case _ => F.fail(invalid)
 
@@ -43,7 +56,7 @@ private[forksync] final class Admission[F[+_,+_]: IO2]:
     else for
       space <- capacity
       _ <- F.ifThenFail(!space.admissible)(Diagnostic("DIRECTED_DISK_RESERVE",space.description))
-      _ <- F.ifThenFail(s.remainingMs <= 0 || s.plan.delivery.flatMap(_.maxRuns).exists(_ <= s.delivery.validations.count(_.charged)))(
+      _ <- F.ifThenFail(s.remainingMs <= 0 || s.plan.delivery.flatMap(_.maxRuns).exists(_ <= s.charges))(
         Diagnostic("DIRECTED_BUDGET","validation allowance exhausted"))
       charged <- commit(v.copy(phase = ValidationPhase.launch_possible,output = Some(output)))
     yield charged
