@@ -34,8 +34,11 @@ enum RepositoryLock:
     case Held(_) => Some("repository lock held; do not start another controller")
     case Unknown => Some("repository lock state unknown; do not start another controller")
 
-enum BatchState:
-  case Active, Hold, Accepted, Retired
+enum BatchState(val code: String):
+  case Active extends BatchState("active")
+  case Hold extends BatchState("hold")
+  case Accepted extends BatchState("accepted")
+  case Retired extends BatchState("retired")
 
 final case class Blocker(code: String, message: Option[String], nextAction: Option[String], stopped: Boolean)
 

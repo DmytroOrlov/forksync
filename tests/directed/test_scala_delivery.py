@@ -1,4 +1,5 @@
 """Public delivery across two endpoints, using only private disposable services."""
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -20,7 +21,8 @@ POLICY = b"""1. Validation infrastructure and fork docs
 4. Generation telemetry
 5. External-directory approval revert and its direct regression tests
 """
-RECIPE = b'''import hashlib, json, os, subprocess, sys, zipfile
+RECIPE = b'''from contextlib import closing
+import hashlib, json, os, subprocess, sys, zipfile
 from pathlib import Path
 head, tree = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD^{tree}"], text=True).split()
 source = dict(head=head, tree=tree)
@@ -130,6 +132,14 @@ class ScalaDelivery(unittest.TestCase):
 
             def decide(body):
                 state = json.loads((inputs / "batch-state.json").read_bytes())
+                index = (inputs / "changes-index.txt").read_text()
+                self.assertIn("U0 to F0", index)
+                self.assertEqual((inputs / "n.py").read_bytes(), RECIPE)
+                if state["final_candidate"]:
+                    self.assertEqual((inputs / "candidate-recipe.py").read_bytes(), RECIPE)
+                    self.assertEqual(index.count("Actual parent-to-child "), 5)
+                else:
+                    self.assertIn("hunk 1 ", index)
                 n = state["turn"]
                 key = state["batch_id"], n
                 initial = state["E"] == first
@@ -221,6 +231,9 @@ class ScalaDelivery(unittest.TestCase):
                             raise errors[0]
                         self.assertEqual(result.returncode, 0, result.stderr[-1800:] + result.stdout[-1200:])
                         self.assertEqual(result.stderr.count("Approve this exact plan?"), 1)
+                        for role in ["implement", "accept"]:
+                            path = Path(__file__).resolve().parents[2] / "src/forksync/directed/instructions" / (role + "-v8.md")
+                            self.assertIn(role.upper() + " v8 " + hashlib.sha256(path.read_bytes()).hexdigest(), result.stderr)
                         data = json.loads(result.stdout)
                         self.assertEqual(data["consumption"]["turns"], turns)
                         self.assertEqual(data["consumption"]["validation_runs"], runs)
@@ -255,7 +268,7 @@ class ScalaDelivery(unittest.TestCase):
                         self.assertIn("accepted", invoke("status").stdout)
                         self.assertEqual(repo.text("status", "--porcelain"), "")
                         self.assertFalse(inputs.exists())
-                        with sqlite3.connect(env["OPENCODE_DB"]) as db:
+                        with closing(sqlite3.connect(env["OPENCODE_DB"])) as db:
                             native_ids = {row[0] for row in db.execute("SELECT id FROM session_message WHERE type='user'")}
                         self.assertTrue({t["message"] for t in data["turns"]} <= native_ids)
                         print("Delivery", target, chain, "elapsed", round(time.monotonic()-since, 1),
@@ -265,6 +278,20 @@ class ScalaDelivery(unittest.TestCase):
                         if target == first:
                             env.pop("FORKSYNC_MODEL")
                             env.pop("FORKSYNC_OPENCODE")
+                            before = repo.text("show-ref"), len(provider.requests), set(repo.root.glob("*.zip"))
+                            preview = invoke("run", "--target", second, "--deliver", "--json", answer="n\n")
+                            self.assertEqual(preview.returncode, 3, preview.stderr[-900:])
+                            self.assertEqual(json.loads(preview.stdout)["blocker"]["code"], "DIRECTED_APPROVAL_REQUIRED")
+                            self.assertIn("U0  " + first, preview.stderr)
+                            self.assertIn("F0  " + tip, preview.stderr)
+                            self.assertIn("E=T " + second, preview.stderr)
+                            self.assertIn("\n    ".join(chain), preview.stderr)
+                            self.assertIn("reuse exact green receipt from " + data["run_id"], preview.stderr)
+                            self.assertIn(DEST, preview.stderr)
+                            self.assertEqual((repo.text("show-ref"), len(provider.requests), set(repo.root.glob("*.zip"))), before)
+                            previous = json.loads(invoke("status", "--json").stdout)
+                            for key in ["run_id", "accepted", "consumption", "last_validation"]:
+                                self.assertEqual(previous[key], data[key], key)
                     self.assertEqual(len({r[1] for r in reviews[:5]}), 3)
                     self.assertEqual(len({r[2] for r in reviews[:5]}), 1)
                     self.assertEqual(reviews[4], reviews[5])
@@ -274,7 +301,7 @@ class ScalaDelivery(unittest.TestCase):
                             self.assertEqual(json.loads(evidence.read("receipt.json"))["exit"], 0)
                             for c in json.loads(evidence.read("commands.json")):
                                 self.assertEqual(hashlib.sha256(evidence.read(c["log"])).hexdigest(), c["sha256"])
-                    with sqlite3.connect(env["OPENCODE_DB"]) as db:
+                    with closing(sqlite3.connect(env["OPENCODE_DB"])) as db:
                         ids = db.execute("SELECT id FROM session_message WHERE type='user'").fetchall()
                     self.assertEqual(len(ids), 12)
                     self.assertEqual(len(set(ids)), len(ids))
@@ -343,12 +370,227 @@ class ScalaDelivery(unittest.TestCase):
                         cwd=repo.path, env=env, input="y\n", capture_output=True, text=True, timeout=420)
                     self.assertEqual(result.returncode, 0, result.stderr[-1600:] + result.stdout[-800:])
                     self.assertEqual(turns, [1, 1, 2, 2, 3, 4, 5, 5, 6])
-                    self.assertTrue(all(checks))
+                    self.assertEqual(checks, [True] * 6)
                     data = json.loads(result.stdout)
                     self.assertEqual(data["consumption"]["validation_runs"], 1)
                     self.assertEqual(repo.rev_parse("HEAD^"), target)
                     self.assertEqual(repo.rev_parse(DEST), repo.rev_parse("HEAD"))
                     self.assertEqual(repo.rev_parse("main"), original[-1])
                     self.assertEqual(repo.text("status", "--porcelain"), "")
+                finally:
+                    cleanup(journal, env)
+
+    def test_contradictory_check_survives_correction_and_restart(self):
+        cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        command = "grep -x verified shared"
+        with DisposableRepository() as repo:
+            _, original, target, _ = fixture(repo)
+            inputs = repo.path / "node_modules/.forksync-inputs"
+            journal = repo.path / ".git/forksync-directed"
+            attempts, offers = [], []
+
+            def respond(body):
+                state = json.loads((inputs / "batch-state.json").read_bytes())
+                n = state["turn"]
+                fresh = n not in attempts
+                attempts.append(n)
+                ids = [f["ref"] for f in state["open_findings"]]
+                if n == 1 and fresh:
+                    return ProviderReply(tool_calls=tuple(ToolCall("w" + str(i), "write", dict(path=k, content=v))
+                        for i, (k, v) in enumerate([("new.py", 'def allow(x): return x != "bad"\n'),
+                                                    ("test_tls.py", TLS), ("test_approval.py", APPROVAL)])))
+                if n in (1, 3):
+                    return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
+                        status="ready_for_acceptance", summary="Inspect behavior.", remaining_obligations=[],
+                        blockers=[], knowledge_proposals={}, findings_addressed=ids)))
+                if n == 5 and fresh:
+                    return ProviderReply(tool_calls=(ToolCall("negative", "shell", dict(
+                        command=command, description="Check exact line in shared")),))
+                verdict = dict(review_ref=state["review_ref"], purpose=state["purpose"], verdict="pass",
+                    findings=[], missing_evidence=[], resolved_finding_ids=ids, knowledge_proposals={},
+                    validation_assessment="Check exact line from declared producers.")
+                if n == 2:
+                    verdict.update(verdict="findings", findings=[dict(id="tls", blocking=True, runtime=True,
+                        owner="TLS", requirement="Verify the line", evidence="Missing control",
+                        required_outcome="Confirm exact value", decisive_verification="Check the resulting line",
+                        observations=["verified"], operations=[dict(command=command), dict(lane="tls")])])
+                else:
+                    offers.append(state["resolution_bases"][ids[0]]["sources"])
+                    verdict.update(resolutions={ids[0]: dict(basis="scheduled" if n == 4 else "lane:tls",
+                        explanation="Cite original profile result.")})
+                return ProviderReply(text=json.dumps(verdict))
+
+            with ScriptedProvider(respond) as provider:
+                env = profile(repo, provider)
+                env.update(FORKSYNC_FOCUSED_COMMANDS=json.dumps([command]), FORKSYNC_MAX_MODEL_TURNS="8")
+                def invoke(*args, answer=""):
+                    result = subprocess.run([cli, *args, "--json"], cwd=repo.path / "docs", env=env, input=answer,
+                                            capture_output=True, text=True, timeout=360)
+                    self.assertIn(result.returncode, [0, 3], result.stderr[-1200:] + result.stdout[-800:])
+                    return json.loads(result.stdout)
+                try:
+                    first = invoke("run", "--target", target, "--series", "single", "--deliver", answer="y\n")
+                    self.assertEqual(first["blocker"]["code"], "DIRECTED_VETO_OPEN", first["detail"])
+                    self.assertIn("lane:tls", offers[1])
+                    self.assertNotIn("lane:tls", offers[2])
+                    self.assertEqual(attempts, [1, 1, 2, 3, 4, 5, 5, 6])
+                    for view in (invoke("status"), invoke("resume", "--run-id", first["run_id"]),
+                                 invoke("resume", "--run-id", first["run_id"])):
+                        self.assertEqual(view["blocker"]["code"], "DIRECTED_VETO_OPEN", view["detail"])
+                        self.assertEqual(view["consumption"]["validation_runs"], 1)
+                        self.assertEqual([t["result"] for t in view["turns"]][-2:], ["correct_review"] * 2)
+                        self.assertTrue(view["writer_released"])
+                        self.assertEqual(repo.rev_parse(DEST), original[-1])
+                    self.assertEqual(len(provider.requests), 8)
+                    self.assertEqual(len(list(repo.root.glob("*.zip"))), 1)
+                    self.assertEqual(len(list(journal.glob("b-*/turn-*/messages.json"))), 6)
+                finally:
+                    cleanup(journal, env)
+
+    def test_generated_inputs_do_not_pay_for_another_turn(self):
+        cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        with DisposableRepository() as repo:
+            _, original, target, _ = fixture(repo)
+            journal = repo.path / ".git/forksync-directed"
+            def respond(body):
+                if len(body["messages"]) == 1 or not any(m["role"] == "tool" for m in body["messages"]):
+                    return ProviderReply(tool_calls=(ToolCall("read_state", "read",
+                        dict(path="node_modules/.forksync-inputs/batch-state.json")),))
+                return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
+                    status="continue", summary="Looking around.", remaining_obligations=["Investigate."],
+                    blockers=[], knowledge_proposals={}, findings_addressed=[])))
+
+            with ScriptedProvider(respond) as provider:
+                env = profile(repo, provider)
+                env.update(FORKSYNC_MAX_MODEL_TURNS="2")
+                try:
+                    args = ["run", "--target", target, "--deliver"]
+                    for index in range(3):
+                        result = subprocess.run([cli, *args, "--json"], cwd=repo.path, env=env, input="y\n" if not index else "",
+                                                capture_output=True, text=True, timeout=120)
+                        self.assertEqual(result.returncode, 3, result.stderr[-600:])
+                        data = json.loads(result.stdout)
+                        self.assertEqual(data["blocker"]["code"], "DIRECTED_PROGRESS_UNVERIFIED", data["detail"])
+                        self.assertEqual(data["consumption"]["turns"], 1)
+                        self.assertEqual(data["consumption"]["validation_runs"], 0)
+                        self.assertTrue(data["writer_released"])
+                        self.assertEqual(data["checkpoint_count"], 1)
+                        self.assertEqual(repo.rev_parse(DEST), original[-1])
+                        args = ["resume", "--run-id", data["run_id"]]
+                    self.assertEqual(len(provider.requests), 2)
+                finally:
+                    cleanup(journal, env)
+
+    def test_projected_prefixes_and_repair_on_three_commits(self):
+        cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        with DisposableRepository() as repo:
+            sep = b"\n".join(str(i).encode() for i in range(20))
+            text = b"start\n" + sep + b"\nend\n"
+            repo.write(".gitignore", b"node_modules/\n")
+            repo.write("packages/probe/README", b"Read a test version\n")
+            repo.write("text", text)
+            repo.write("status", text)
+            base = repo.commit("Initial")
+            for name in ("contract", "keepers", "seams", "validation"):
+                repo.write("docs/fork/" + name + ".md", b"Maintain formatter behavior.\n")
+            repo.write(".specify/memory/constitution.md", b"Keep assertions.\n")
+            recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]').replace(
+                b"head, tree =", b'if len(sys.argv)>1:\n    assert sys.argv[1:]==["--quick","node","--version"] and Path.cwd().name=="probe"\n    print("package control")\n    sys.exit(0)\nhead, tree =')
+            repo.write("script/n.py", recipe)
+            repo.write("text", text.replace(b"start", b"first"))
+            repo.write("status", text.replace(b"start", b"temporary"))
+            one = repo.commit("Document conventions")
+            repo.write("text", text.replace(b"start", b"first").replace(b"end", b"second"))
+            repo.write("status", text.replace(b"end", b"done"))
+            two = repo.commit("Refine conventions")
+            repo.write("fmt.py", b'def fmt(value): return value\n')
+            three = repo.commit("Add formatter")
+            repo.switch("incoming", create_from=base)
+            incoming = text.replace(b"\n10\n", b"\nother\n")
+            repo.write("text", incoming)
+            repo.write("status", text.replace(b"start", b"upstream"))
+            target = repo.commit("Upstream")
+            repo.switch("main")
+            journal = repo.path / ".git/forksync-directed"
+            inputs = repo.path / "node_modules/.forksync-inputs"
+            history, exits, checks = [], [], []
+
+            def respond(body):
+                state = json.loads((inputs / "batch-state.json").read_bytes())
+                n = state["turn"]
+                fresh = n not in history
+                history.append(n)
+                if state["role"] == "implement":
+                    if n == 1 and fresh:
+                        return ProviderReply(tool_calls=(
+                            ToolCall("guide", "write", dict(path="guide.md", content="Formatter convention\n")),
+                            ToolCall("test", "write", dict(path="test_format.py", content=(
+                                'from fmt import fmt\nassert fmt(" hello ") == "hello"\n'
+                                'import sys\nsys.stdout.buffer.write(b"\\xff" * (16 * 1024 * 1024) + b"\\npassed\\n")\n')))))
+                    if n == 3 and fresh:
+                        exits.append(state["latest_validation"]["exit_code"])
+                        return ProviderReply(tool_calls=(ToolCall("repair", "write",
+                            dict(path="fmt.py", content="def fmt(value): return value.strip()\n")),))
+                    return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
+                        status="ready_for_acceptance", summary="Respect input conventions.", remaining_obligations=[],
+                        blockers=[], knowledge_proposals={}, findings_addressed=[],
+                        owners={"guide.md": 1, "test_format.py": 3, "status": 2})))
+                if n == 2 and fresh:
+                    return ProviderReply(tool_calls=(ToolCall("package", "shell", dict(
+                        command=state["approved_commands"][0], description="Check the package")) ,))
+                if n == 2:
+                    checks.append("package control" in str(body["messages"][-1]["content"]))
+                if state["purpose"] == "final":
+                    exits.append(state["latest_validation"]["exit_code"])
+                    checks.append(state["latest_validation"]["verified_logs"]["format"]["bytes"] > 16 * 1024 * 1024)
+                return ProviderReply(text=json.dumps(dict(review_ref=state["review_ref"], purpose=state["purpose"],
+                    verdict="pass", findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
+                    validation_assessment="Review formatting assertions.")))
+
+            with ScriptedProvider(respond) as provider:
+                env = profile(repo, provider)
+                env.update(FORKSYNC_MAX_MODEL_TURNS="6", PATH="/opt/homebrew/bin:/usr/bin:/bin",
+                           FORKSYNC_RECIPE_CHECKS=json.dumps([dict(workdir="packages/probe", argv=["--quick", "node", "--version"])]))
+                def invoke(*args, answer=""):
+                    result = subprocess.run(["/usr/bin/time", "-l", cli, *args, "--json"], cwd=repo.path, env=env,
+                                            input=answer, capture_output=True, text=True, timeout=360)
+                    peak = [line.strip() for line in result.stderr.splitlines() if "maximum resident set size" in line]
+                    print(args[0], peak, flush=True)
+                    self.assertEqual(result.returncode, 0, result.stderr[-1500:] + result.stdout[-800:])
+                    return json.loads(result.stdout)
+                try:
+                    start = time.monotonic()
+                    data = invoke("run", "--target", target, "--deliver", answer="y\n")
+                    self.assertEqual(data["consumption"]["validation_runs"], 2)
+                    self.assertEqual(exits, [1, 0])
+                    self.assertEqual(checks, [True, True])
+                    self.assertEqual(history, [1, 1, 2, 2, 3, 3, 4, 5])
+                    chain = repo.text("rev-list", "--reverse", target + ".." + DEST).splitlines()
+                    self.assertEqual(len(chain), 3)
+                    for parent, commit, prior in zip([target, *chain[:-1]], chain, [one, two, three], strict=True):
+                        self.assertEqual(repo.text("rev-list", "-1", "--parents", commit), commit + " " + parent)
+                        self.assertEqual(metadata(repo, commit), metadata(repo, prior))
+                    self.assertEqual(repo.git("show", chain[0] + ":text").stdout, incoming.replace(b"start", b"first"))
+                    self.assertEqual(repo.git("show", chain[1] + ":text").stdout,
+                                     incoming.replace(b"start", b"first").replace(b"end", b"second"))
+                    self.assertEqual(repo.git("show", chain[0] + ":status").stdout, text.replace(b"start", b"upstream"))
+                    self.assertEqual(repo.git("show", chain[1] + ":status").stdout,
+                                     text.replace(b"start", b"upstream").replace(b"end", b"done"))
+                    self.assertEqual(repo.git("show", chain[0] + ":guide.md").stdout, b"Formatter convention\n")
+                    self.assertEqual(repo.rev_parse("HEAD^{tree}"), data["current_checkpoint"]["tree"])
+                    self.assertEqual(repo.text("status", "--porcelain"), "")
+                    files = list(journal.glob("b-*/turn-*/inputs/batch-state.json"))
+                    self.assertEqual(len(files), 5)
+                    largest = max(p.stat().st_size for p in files)
+                    self.assertLess(largest, 128 * 1024)
+                    elapsed = time.monotonic() - start
+                    timings = []
+                    for args in [("status",), ("resume", "--run-id", data["run_id"])]:
+                        start = time.monotonic()
+                        self.assertEqual(invoke(*args)["accepted"], data["accepted"])
+                        timings.append(round(time.monotonic() - start, 2))
+                    self.assertEqual(len(provider.requests), 8)
+                    print("Three commits", round(elapsed, 2), "status/resume", timings, "state bytes", largest,
+                          "db bytes", (journal/"state.db").stat().st_size, flush=True)
                 finally:
                     cleanup(journal, env)

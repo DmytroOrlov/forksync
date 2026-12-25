@@ -8,6 +8,9 @@ import JournalJson.*
 
 final case class Disk(checkout: Disk.Space, journal: Disk.Space, observedAt: Double):
   val state = List("low", "unknown", "warning", "ok").find(s => s == checkout.state || s == journal.state).get
+  def admissible = state == "ok" || state == "warning"
+  def requireReserve(): Unit =
+    if !admissible then DraftIO.reject("DIRECTED_DISK_RESERVE",description)
   def description: String = s"disk $state | checkout: ${checkout.description}; journal: ${journal.description}"
   def fields: Obj = Obj("state" -> Str(state), "observed_at" -> Num(observedAt),
     "locations" -> Obj("checkout" -> checkout.fields, "journal" -> journal.fields))
@@ -61,7 +64,7 @@ object StatusReport:
     val open = details.obj("findings").values.count(_.asObject.getOrElse(throw InvalidEvidence("findings")).text("status") != "closed")
     val base = Obj(
       "batch_id" -> Str(batch.id), "operation" -> Str(batch.operation), "role" -> role.getOrElse(Null),
-      "status" -> Str(batch.state.toString.toLowerCase(java.util.Locale.ROOT)), "activity" -> activity.fields,
+      "status" -> Str(batch.state.code), "activity" -> activity.fields,
       "owner" -> lock.owner.getOrElse(Null), "destination_tip" -> tip.map(Str(_)).getOrElse(Null),
       "destination_expected" -> details.field("destination_expected"), "work_branch" -> details.field("work_branch"),
       "checkpoint_count" -> Num(batch.checkpoints.size),

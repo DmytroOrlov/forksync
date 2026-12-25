@@ -24,29 +24,34 @@ Confirm the unchanged readiness decision with status ready_for_acceptance and on
 Use the complete current finding list for a requested ID correction. Preserve every valid proposal and claim.
 Veto with status hold and blockers if unsure. One JSON object, no trailing text.
 Checkpoint ${current.commit}. Data ${render(m.select("clarification","open_findings","latest_validation"))}"""
+    val navigation = if !m.contains("knowledge_bases") then "" else
+      "\nUse changes-index.txt for line offsets in changes.patch. E to checkpoint uses zero context in owner order. " +
+      "Read n.py here for frozen F0, script/n.py in the checkout for working sources and candidate-recipe.py here when shaped for the protected execution copy. " +
+      "latest_validation.verified_logs indexes complete successful logs by digest and size. Per-control lane offers are exact matches over all original bytes. " +
+      "Absence from a display does not establish a negative. Report unavailable evidence explicitly."
     val (body,identity,guidance) = if purpose.review then
       val candidate = m.obj("final_candidate")
-      (p.delivery.get.accept,s"Final candidate: ${current.commit} (tree ${current.tree}, parent ${candidate.text("parent")})",
+      (p.deliveryPolicy.accept,s"Final candidate: ${current.commit} (tree ${current.tree}, parent ${candidate.text("parent")})",
        s"""Review reference ${x.ref}. Read changes.patch including EACH actual parent-to-child diff against its corresponding reference and the contract. Misplaced code or tests block readiness even if the final tree matches.
 Read batch-state.json for resolution_bases, original questions, actual recipe and any applicable profile results. Use the exact references. A readiness pass permits only validation. Final review requires complete green execution. Use pass, findings or hold under forksync-accept-result/6. Supply resolutions for every required key on pass.
 {"review_ref":"${x.ref}","purpose":"${purpose.label}","verdict":"hold","findings":[],"missing_evidence":["Describe blocker"],"resolved_finding_ids":[],"validation_assessment":null,"knowledge_proposals":{}}
 Each finding needs id, requirement, owner, evidence, required_outcome, decisive_verification and boolean blocking.""")
-    else (p.runtime.get.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",
+    else (p.engineering.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",
       """Use continue with concrete obligations and new evidence, hold with blockers or ready_for_acceptance after all repairs. Include every blocking ID in findings_addressed at readiness. For a series, use owners for new or ambiguous paths. Use a one-based slot, an array per zero-context hunk (nested per deleted then added line), or reference for a connected mixed history. Keep prior assignments and explain transfers.
 {"schema_version":"forksync-implement-result/1","status":"hold","summary":"Describe actual result","remaining_obligations":[],"blockers":["Describe blocker"],"findings_addressed":[],"knowledge_proposals":{}}""")
     s"""$body
 ## Controller invocation
 Batch: ${p.id}  Role: ${purpose.role}  Purpose: ${purpose.label}
 $identity
-Batch state: $statePath
-Review the entire approved scope. Read frozen documents, history and changes.patch there. ${p.delivery.get.checks} No subagents, Git writes, live services or full validation. Controller alone executes the full profile. Use only the sources in resolution_bases for runtime citations. Use only keepers and seams for nonblank knowledge proposals.
+Batch state: $statePath$navigation
+Review the entire approved scope. Read frozen documents, history and changes.patch there. ${p.deliveryPolicy.checks} No subagents, Git writes, live services or full validation. Controller alone executes the full profile. Use only the sources in resolution_bases for runtime citations. Use only keepers and seams for nonblank knowledge proposals.
 End with one complete JSON object after all tools (forksync-text/2), alone or in a JSON fence. Replace example content.
 $guidance
 """
 
   private def singlePrompt(p: DraftPlan,d: Provisional): String =
     val fence = "```"
-    s"""${p.runtime.get.instruction}
+    s"""${p.engineering.instruction}
 ## Controller invocation
 Batch: ${p.id}  Role: implement  Purpose: implement
 Current checkpoint: ${d.commit} (tree ${d.merge.tree})
@@ -60,6 +65,39 @@ ${fence}json
 {"schema_version":"forksync-implement-result/1","status":"hold","summary":"A required check could not run.","remaining_obligations":[],"findings_addressed":[],"blockers":["The required test environment is unavailable."],"knowledge_proposals":{}}
 $fence
 """
+
+  // Keep the patch byte-exact. Index only its headings. Even a very long
+  // binary or generated line does not need to be decoded or copied here.
+  def index(patch: Array[Byte]): Array[Byte] =
+    val markers = List("U0 to ","Ordered references","Actual parent-to-child ","commit ","diff --git ","E to current checkpoint ")
+      .map(_.getBytes(UTF_8))
+    val out = new java.io.ByteArrayOutputStream()
+    var start = 0
+    var line = 1
+    var split = false
+    var hunk = 0
+    while start < patch.length do
+      var end = start
+      while end < patch.length && patch(end) != 10 do end += 1
+      def begins(marker: Array[Byte]) = end-start >= marker.length &&
+        java.util.Arrays.equals(patch,start,start+marker.length,marker,0,marker.length)
+      val header = markers.find(begins)
+      val boundary = split && end-start >= 3 && patch(start) == 64 && patch(start+1) == 64 && patch(start+2) == 32
+      if header.nonEmpty || boundary then
+        val label = if boundary then
+          hunk += 1
+          s"hunk $hunk "
+        else
+          hunk = 0
+          if begins(markers.last) then split = true
+          if begins(markers(2)) then split = false
+          ""
+        out.write(s"$line $label".getBytes(UTF_8))
+        out.write(patch,start,end-start)
+        out.write(10)
+      start = end+1
+      line += 1
+    out.toByteArray
 
   def write(path: Path, bytes: Array[Byte]): Unit =
     Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
@@ -79,7 +117,7 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
   private val batch = repo.journal.resolve(p.id)
   val privateRoot: Path = dispatch.fold(batch)(x => batch.resolve("turn-" + x.number))
   private val archive = privateRoot.resolve("inputs")
-  private val runtime = p.runtime.get
+  private val runtime = p.engineering
   private val docs = p.inputs.map(i => i.path -> (locator + "/" + Path.of(i.path).getFileName)).toMap
   private def bytes(s: String) = s.getBytes(UTF_8)
 
@@ -117,12 +155,22 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
       "manifest_sha256" -> Str(x.hash),"limits" -> p.config.obj("runtime").obj("limits"),"validation_recipe" -> recipe,
       "review_ref" -> (if x.purpose.review then Str(x.ref) else Null),"proposals" -> Str(locator + "/history.json"))
   }
-  private val history = dispatch.fold("""{"turns":[],"focused_commands":[]}""") { x =>
+  private lazy val history = dispatch.fold("""{"turns":[],"focused_commands":[]}""") { x =>
     render(Obj("turns" -> x.manifest.required("history_records"),"proposals" -> x.manifest.required("proposal_index"),"focused_commands" -> x.manifest.required("focused_commands")))
   }
-  private val files = p.inputs.map(i => Path.of(i.path).getFileName.toString -> Base64.getDecoder.decode(i.content)).toMap ++
-    Map("batch-state.json" -> bytes(render(state)), "history.json" -> bytes(history))
-  def hash(patch: Array[Byte]): String = identityHash(Obj((files + ("changes.patch" -> patch)).toList.map((k,v) => k -> Str(digest(v)))*))
+  private val indexed = dispatch.exists(_.manifest.contains("knowledge_bases"))
+  private lazy val copyOfRecipe = dispatch.filter(_ => indexed).flatMap(_.manifest.field("final_candidate").asObject).map { c =>
+    val path = batch.resolve("recipe-" + c.text("commit") + ".py")
+    regular(path)
+    val data = Files.readAllBytes(path)
+    if digest(data) != c.obj("recipe").text("sha256") then reject("DIRECTED_RECIPE_CHANGED","candidate recipe copy changed")
+    "candidate-recipe.py" -> data
+  }
+  private lazy val files = p.inputs.map(i => Path.of(i.path).getFileName.toString -> Base64.getDecoder.decode(i.content)).toMap ++
+    Map("batch-state.json" -> bytes(render(state)), "history.json" -> bytes(history)) ++ copyOfRecipe
+  private def material(patch: Array[Byte]) = files + ("changes.patch" -> patch) ++
+    Option.when(indexed)("changes-index.txt" -> index(patch))
+  def hash(patch: Array[Byte]): String = identityHash(Obj(material(patch).toList.map((k,v) => k -> Str(digest(v)))*))
 
   // Publication is a single non-replacing rename. Journal the private name
   // and inode identities first. A partial, unrecorded temp is never adopted.
@@ -132,7 +180,7 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     mkdir(root.getParent)
     if dispatch.nonEmpty then mkdir(batch)
     val staging = Files.createTempDirectory(repo.journal, ".inputs-")
-    for (name, data) <- files + ("changes.patch" -> patch) do write(staging.resolve(name), data)
+    for (name, data) <- material(patch) do write(staging.resolve(name), data)
     staging.getFileName.toString :: keys(staging)
 
   def publish(t: EngineeringTurn): List[String] =
@@ -151,7 +199,7 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     if dir != archive then directory(root.getParent)
     directory(dir)
     val paths = children(dir).sortBy(_.getFileName.toString)
-    if paths.map(_.getFileName.toString).toSet != files.keySet + "changes.patch" then unsafe("unexpected files at the protected state locator")
+    if paths.map(_.getFileName.toString).toSet != (files.keySet + "changes.patch" ++ Option.when(indexed)("changes-index.txt")) then unsafe("unexpected files at the protected state locator")
     val owner = Files.getOwner(repo.journal)
     val owned = Option.unless(dir == archive)(root.getParent).toList ++ (dir :: paths)
     for path <- owned do
@@ -161,8 +209,9 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
 
   private def check(t: EngineeringTurn, dir: Path): Unit =
     val identities = if dir == archive then t.locatorKeys.drop(1) else t.locatorKeys
-    if identities != keys(dir) || files.exists((n, b) => !Files.readAllBytes(dir.resolve(n)).sameElements(b)) ||
-        hash(Files.readAllBytes(dir.resolve("changes.patch"))) != t.inputsHash then
+    def actual = identityHash(Obj(children(dir).map(path => path.getFileName.toString -> Str(ImplementAuthority.hash(path)))*))
+    if identities != keys(dir) || actual != t.inputsHash ||
+        files.exists((n, b) => !Files.readAllBytes(dir.resolve(n)).sameElements(b)) then
       reject("DIRECTED_EVIDENCE_CHANGED", "protected invocation files changed. Preserve the checkout")
 
   def verify(t: EngineeringTurn): Unit =

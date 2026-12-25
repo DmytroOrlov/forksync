@@ -50,6 +50,38 @@ The scripts run with the operator's privileges and may change during
 engineering. Inspect them before granting access. The controller does
 not infer safe commands from model output.
 
+A delivery can also approve individual checks via `FORKSYNC_RECIPE_CHECKS`.
+The value is a JSON list of literal working directories and argument arrays.
+For example, after checking the project guide and package scripts, select
+only the entries needed for the planned run.
+
+```json
+[
+  {"workdir":".","argv":["--quick"]},
+  {"workdir":"packages/core","argv":["--quick","bun","run","test","test/example.test.ts"]}
+]
+```
+
+The example test path is illustrative. Use an existing package and test.
+The accepted arguments are a standalone quick preflight or a quick or
+extended invocation of `bun run test`, `bun run typecheck`, `cargo test`,
+`node --version` or `bun --version`. Only literal relative test paths or
+filters are supported. No additional flags or shell expansions. The native
+shell grant is the complete command shown at approval, run from the root.
+It uses `/usr/bin/env -i -C` with the selected directory, public environment,
+absolute interpreter and frozen F0 recipe. The check sees current working
+sources. A shell exit records the wrapper result. Child exit and command-time
+source remain unknown. Preflight alone cannot witness a control. Only the
+controller invokes the full shaped recipe.
+
+For tools outside the recipe's default locations, `FORKSYNC_TOOL_PATHS`
+accepts a JSON object such as `{"NODE_BIN":"/absolute/path/to/node"}`.
+Each public uppercase `*_BIN` value must identify an executable. The
+resolved paths and SHA-256 digests are part of approval. These overrides
+and recipe checks must be selected afresh for a new batch. Use a simple
+absolute PATH without spaces for recipe checks. Never put secrets into
+these settings or the command. Approve only trusted local code.
+
 ## Who supplies each input
 
 | Source | Inputs for a first OpenCode update |

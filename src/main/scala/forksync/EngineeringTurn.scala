@@ -6,9 +6,25 @@ import zio.json.*
 import zio.json.ast.Json.*
 import JournalJson.*
 
-enum Phase derives JsonCodec:
-  case Inputs, Launch, Ready, Session, Prepared, PossiblyDispatched, Acknowledged, Terminal, Closing, Checkpoint, Complete
-  case ClosingUnsent, Expired, Publishing, Starting, ClosingIdle, IdleExpired
+enum Phase(val code: String) derives JsonCodec:
+  @jsonHint("Inputs") case Inputs extends Phase("Inputs")
+  @jsonHint("Launch") case Launch extends Phase("Launch")
+  @jsonHint("Ready") case Ready extends Phase("Ready")
+  @jsonHint("Session") case Session extends Phase("Session")
+  @jsonHint("Prepared") case Prepared extends Phase("Prepared")
+  @jsonHint("PossiblyDispatched") case PossiblyDispatched extends Phase("PossiblyDispatched")
+  @jsonHint("Acknowledged") case Acknowledged extends Phase("Acknowledged")
+  @jsonHint("Terminal") case Terminal extends Phase("Terminal")
+  @jsonHint("Closing") case Closing extends Phase("Closing")
+  @jsonHint("Checkpoint") case Checkpoint extends Phase("Checkpoint")
+  @jsonHint("Complete") case Complete extends Phase("Complete")
+  @jsonHint("ClosingUnsent") case ClosingUnsent extends Phase("ClosingUnsent")
+  @jsonHint("Expired") case Expired extends Phase("Expired")
+  @jsonHint("Publishing") case Publishing extends Phase("Publishing")
+  @jsonHint("PreparingRuntime") case PreparingRuntime extends Phase("PreparingRuntime")
+  @jsonHint("Starting") case Starting extends Phase("Starting")
+  @jsonHint("ClosingIdle") case ClosingIdle extends Phase("ClosingIdle")
+  @jsonHint("IdleExpired") case IdleExpired extends Phase("IdleExpired")
 
 final case class Generation(pid: Int, start: String, uid: Int, port: Int, leaseKey: String, passwordHash: String) derives JsonCodec
 final case class FileDelta(path: String, mode: String, sha256: String) derives JsonCodec
@@ -31,9 +47,12 @@ final case class EngineeringTurn(
     emptySequence: Option[Long] = None, admission: Option[Obj] = None, acknowledgement: Option[Obj] = None, result: Option[TurnResult] = None,
     stopped: Option[List[FileDelta]] = None, cancellations: Map[String, String] = Map.empty,
     delta: Option[List[FileDelta]] = None, cursor: Option[Long] = None, revision: Option[Revision] = None,
-    elapsedMs: Long = 0L, dispatch: Option[Dispatch] = None
+    elapsedMs: Long = 0L, dispatch: Option[Dispatch] = None, stopReason: Option[String] = None
 ) derives JsonCodec:
   import Phase.*
+  def stopping = stopReason.nonEmpty || cancellations.nonEmpty || stopped.nonEmpty
+  def owned = generation.getOrElse(throw InvalidEvidence("missing generation"))
+  def allowance = clock.getOrElse(throw InvalidEvidence("missing turn clock"))
   def purpose = dispatch.fold(Purpose.Implement)(_.purpose)
   def number = dispatch.fold(1)(_.number)
   def parent(d: Provisional) = dispatch.fold(d.commit)(_.anchor.commit)
@@ -46,7 +65,7 @@ final case class EngineeringTurn(
   def at(stage: Phase): Boolean = stage match
     case Inputs => true
     case Launch => phase != Inputs && phase != Publishing
-    case Ready => at(Launch) && phase != Launch && phase != Starting
+    case Ready => at(Launch) && phase != Launch && phase != Starting && phase != PreparingRuntime
     case Session => phase == Session || reserved
     case Prepared => reserved
     case PossiblyDispatched => sent
@@ -68,11 +87,14 @@ final case class EngineeringTurn(
       "commit" -> Str(r.commit), "tree" -> Str(r.tree), "parent" -> Str(parent(d)), "retained_ref" -> Str(retained(p,r)))
   }
   def failure: Option[Diagnostic] = if withdrawn then
-    Some(Diagnostic("DIRECTED_DEADLINE", "original reservation expired without dispatch"))
+    Some(Diagnostic("DIRECTED_DEADLINE", if unreserved then "generation closed before reservation. No prompt or charge"
+      else "original reservation expired without dispatch"))
+  else if stopping then Some(Diagnostic("DIRECTED_TURN_STOPPED",stopReason.getOrElse("stop requested") +
+    (if released then ". Writer released. Inspect preserved work" else ". Release unverified. Reconcile this stop first")))
   else result.flatMap { r =>
     if r.outcome != "succeeded" then Some(Diagnostic("DIRECTED_TURN_STOPPED", s"native turn ${r.outcome}"))
     else r.report match
-      case "continue" if delta.exists(_.isEmpty) && !r.tools.exists(Set("read","glob","grep")) && !r.focused.exists(_.exists(_.success)) =>
+      case "continue" if dispatch.isEmpty && delta.exists(_.isEmpty) && !r.tools.exists(Set("read","glob","grep")) =>
         Some(Diagnostic("DIRECTED_PROGRESS_UNVERIFIED", "continuation has no edit or new source observation"))
       case "incomplete" => Some(Diagnostic("DIRECTED_RESULT_INCOMPLETE", "missing or conflicting " + purpose.role.toUpperCase(java.util.Locale.ROOT) + " report"))
       case "hold" if purpose.review => Some(Diagnostic("DIRECTED_ACCEPT_HOLD","ACCEPT reported a blocker"))
@@ -91,11 +113,11 @@ final case class EngineeringTurn(
     val start = row("inputs", Launch, data.select("inputsHash", "refsHash", "indexHash").merge(
       if phase == Publishing then data.select("locatorKeys") else Obj.empty), data.select("locatorKeys"))
     val launch = row("runtime_launch", Ready, Obj("old" -> Str("absent")).merge(
-      if phase == Starting then Obj("start_possible" -> Bool(true)) else Obj.empty), data.select("generation", "clock"))
+      if phase == Starting then Obj("start_possible" -> Bool(true)) else if phase == PreparingRuntime then Obj("start_possible" -> Bool(false)) else Obj.empty), data.select("generation", "clock"))
     val reused = dispatch.exists(x => x.purpose.review && x.manifest.records("history_records").exists(r =>
       Set("readiness","final","final_followup")(r.text("purpose"))))
     val create = row("session", if unreserved then ClosingIdle else Prepared, Obj("old" -> Str(if reused then "verified" else "absent"), "possibly_created" -> Bool(at(Session) || unreserved && cursor.nonEmpty)),
-      if unreserved then Obj("reserved" -> Bool(false)) else Obj("binding" -> p.runtime.get.binding, "empty_sequence" -> Num(emptySequence.get)))
+      if unreserved then Obj("reserved" -> Bool(false)) else Obj("binding" -> p.engineering.binding, "empty_sequence" -> Num(emptySequence.getOrElse(throw InvalidEvidence("missing reserved cursor")))))
     val submit = row("prompt", if withdrawn then ClosingUnsent else Closing, data.select("attempt", "message", "clock", "admission", "acknowledgement", "cancellations")
       .updated("request_hash" -> Str(requestHash), "sent" -> Bool(sent), "turns_reserved" -> Num(1)),
       if withdrawn then Obj("dispatched" -> Bool(false)) else data.select("result", "delta", "cursor"))
@@ -120,7 +142,8 @@ object EngineeringTurn:
     check(List(t.inputsHash, t.refsHash, t.indexHash).forall(_.matches("[0-9a-f]{64}")))
     check((t.phase == Publishing || t.at(Launch)) == t.locatorKeys.nonEmpty && t.cursor.forall(_ >= 0))
     check(t.reserved == t.emptySequence.isDefined && t.emptySequence.forall(_ >= 0))
-    check(t.sent || t.cancellations.isEmpty && t.stopped.isEmpty)
+    check(t.sent || !t.stopping)
+    check(t.stopReason.forall(Set("operator stop","turn deadline expired")))
     check(t.at(Ready) == t.generation.isDefined && t.at(Ready) == t.clock.isDefined)
     t.clock.foreach(c => check(c.epochMs > 0 && c.epochMs <= 253402300799999L && c.monotonicMs > 0 &&
       c.monotonicMs < Long.MaxValue / 1000000L && c.boot.matches("[A-Fa-f0-9-]{36}")))
@@ -130,8 +153,8 @@ object EngineeringTurn:
       val stamp = a.number("observed_ms")
       check(stamp.scale == 0 && stamp.signum > 0 && stamp.precision <= 15 && a == positive(t,p,stamp.longValue))
       val when = a.number("observed_ms").longValue
-      val start = t.clock.get.epochMs
-      check(when >= start && when - start < p.runtime.get.admissionSeconds * 1000L)
+      val start = t.allowance.epochMs
+      check(when >= start && when - start < p.engineering.admissionSeconds * 1000L)
     }
     check((t.phase != Acknowledged || t.acknowledgement.isDefined) && (t.sent || t.acknowledgement.isEmpty))
     t.acknowledgement.foreach(a => check(matchesAck(t,a)))
@@ -144,7 +167,7 @@ object EngineeringTurn:
     Obj("session_id" -> Str(t.session), "message_id" -> Str(t.message), "request_hash" -> Str(t.requestHash),
       "authority_sha256" -> Str(p.hash), "observed_ms" -> Num(now), "quiescent" -> Bool(true),
       "active" -> Obj.empty, "running_jobs" -> Arr(), "inbox" -> Arr(), "permissions_pending" -> Arr(),
-      "history" -> t.dispatch.fold[zio.json.ast.Json](Arr())(_.manifest.field("history_sha256")), "empty_sequence" -> Num(t.emptySequence.get), "generation" -> Num(t.generation.get.pid), "checkpoint_refs" -> Str(t.refsHash),
+      "history" -> t.dispatch.fold[zio.json.ast.Json](Arr())(_.manifest.field("history_sha256")), "empty_sequence" -> Num(t.emptySequence.getOrElse(throw InvalidEvidence("missing reserved cursor"))), "generation" -> Num(t.owned.pid), "checkpoint_refs" -> Str(t.refsHash),
       "index_sha256" -> Str(t.indexHash), "inputs_sha256" -> Str(t.inputsHash), "disk_reserve" -> Bool(true))
   def matchesAck(t: EngineeringTurn, ack: Obj) = ack.field("id") == Str(t.message) &&
     ack.field("sessionID") == Str(t.session) && ack.field("type") == Str("user")

@@ -13,6 +13,23 @@ import zio.json.ast.Json.*
 import JournalJson.*
 
 final class NativeReaderTest extends AnyWordSpec:
+  "Native HTTP operations" should {
+    "check method, body, status and byte limit before decoding text" in {
+      def response(s: String) = ProcessOutput(0,s.getBytes(UTF_8),Array.emptyByteArray)
+      assert(NativeRequest.Read.method == "GET" && NativeRequest.Read.bodyConfig.isEmpty)
+      assert(NativeRequest.Submit(Obj.empty).bodyConfig.contains("data-binary"))
+      assert(NativeRequest.Interrupt.method == "POST" && NativeRequest.Interrupt.bodyConfig.isEmpty)
+      assert(NativeRequest.Interrupt.decode(response("{}\n200")) == Obj.empty)
+      assert(NativeRequest.CancelJob.method == "POST" && NativeRequest.CancelJob.bodyConfig.isEmpty)
+      assert(NativeRequest.CancelJob.decode(response("\n204")) == Obj.empty)
+      intercept[DraftIO.Rejected](NativeRequest.CancelJob.decode(response("{}\n204")))
+      intercept[DraftIO.Rejected](NativeRequest.CancelJob.decode(response("{}\n200")))
+      val cut = Array.fill[Byte](ImplementAuthority.responseBytes+5)(0xc3.toByte)
+      val invalid = intercept[DraftIO.Rejected](NativeRequest.Read.decode(ProcessOutput(0,cut,Array.emptyByteArray)))
+      assert(invalid.problem.code == "RUNTIME_RESPONSE_TOO_LARGE")
+    }
+  }
+
   "The retained runtime reader" should {
     "enforce one deadline even when the response keeps streaming" in {
       val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
@@ -51,26 +68,38 @@ final class NativeReaderTest extends AnyWordSpec:
           val database = Files.createFile(profile.root.resolve("opencode.db"))
           Using.resource(Files.newInputStream(database)) { _ =>
             val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
-            val calls = StatusFixture.run(Primitives2[IO].mkRef(Vector.empty[String]))
             val pid = ProcessHandle.current().pid().toInt
+            val location = java.net.URLEncoder.encode(fork.root.toString, UTF_8)
+            val script = List(
+              "/api/info" -> Obj("version" -> Str("fixture"), "pid" -> Num(pid), "tlsCaMode" -> Str("bundled")),
+              "/api/experimental/job?sessionID=session&descendants=true&status=running" -> Obj("data" -> Arr(Obj.empty)),
+              ("/api/shell?location%5Bdirectory%5D=" + location) ->
+                Obj("location" -> Obj("directory" -> Str(fork.root.toString)), "data" -> Arr()),
+              "/api/session/session/message?limit=200&order=desc" -> Obj("data" -> Arr(), "cursor" -> Obj.empty))
+            val steps = StatusFixture.run(Primitives2[IO].mkRef[Either[String,List[(String,Obj)]]](Right(script)))
+            def verifyScript() = assert(StatusFixture.run(steps.get) == Right(Nil))
             server.createContext("/", exchange => {
-              val uri = exchange.getRequestURI
-              StatusFixture.run(calls.update(_ :+ (exchange.getRequestMethod + " " + uri)))
-              val response = uri.getPath match
-                case "/api/info" => Obj("version" -> Str("fixture"), "pid" -> Num(pid), "tlsCaMode" -> Str("bundled"))
-                case "/api/experimental/job" => Obj("data" -> Arr(Obj.empty))
-                case "/api/shell" => Obj("location" -> Obj("directory" -> Str(fork.root.toString)), "data" -> Arr())
-                case "/api/session/session/message" => Obj("data" -> Arr(), "cursor" -> Obj.empty)
-                case _ => Obj.empty
-              val bytes = response.toString.getBytes(UTF_8)
-              val authenticated = Option(exchange.getRequestHeaders.getFirst("Authorization")).contains("Basic b3BlbmNvZGU6ZHVtbXk=")
-              exchange.sendResponseHeaders(if authenticated then 200 else 401, bytes.length.toLong)
+              val uri = exchange.getRequestURI.toASCIIString
+              val method = exchange.getRequestMethod
+              val auth = Option(exchange.getRequestHeaders.getFirst("Authorization")).contains("Basic b3BlbmNvZGU6ZHVtbXk=")
+              val empty = Using.resource(exchange.getRequestBody)(_.read() < 0)
+              val response = StatusFixture.run(steps.modify { remaining =>
+                remaining match
+                  case Right((expected,value) :: rest) if method == "GET" && uri == expected && auth && empty =>
+                    (Some(value),Right(rest))
+                  case _ =>
+                    val problem = remaining.fold(identity,rest =>
+                      s"unexpected $method $uri auth=$auth empty=$empty, expected ${rest.headOption.map(_._1)}")
+                    (None,Left(problem))
+              })
+              val bytes = response.fold("unplanned request")(_.toString).getBytes(UTF_8)
+              exchange.sendResponseHeaders(if response.isDefined then 200 else 400, bytes.length.toLong)
               Using.resource(exchange.getResponseBody)(_.write(bytes))
             })
             server.start()
             try
               val observations = new Observations[IO]
-              val process = observations.process(StatusFixture.processId(pid)).get
+              val process = observations.process(StatusFixture.processId(pid)).getOrElse(fail(s"missing test process $pid"))
               val root = profile.root
               val dir = Files.createDirectory(root.resolve("launch"))
               val credential = Files.writeString(root.resolve("password"), "dummy")
@@ -98,9 +127,7 @@ final class NativeReaderTest extends AnyWordSpec:
               assert(activity.text("unavailable_reason") == "AUTH_CURRENT_TURN_MISSING")
               assert(activity.obj("session_inventory").field("running_jobs") == Num(1))
               assert(activity.obj("session_inventory").text("shell_observation") == "no matching shell listed")
-              val requests = StatusFixture.run(calls.get)
-              assert(requests.size == 4 && requests.forall(_.startsWith("GET ")))
-              assert(requests.last == "GET /api/session/session/message?limit=200&order=desc")
+              verifyScript()
               assert(!activity.toString.contains("dummy"))
 
               val defect = IllegalArgumentException("private")
@@ -112,7 +139,7 @@ final class NativeReaderTest extends AnyWordSpec:
               Files.writeString(credential, "changed")
               val rejected = StatusFixture.run(PromptActivity.observe(batch, intent, observations)).fields
               assert(rejected.text("unavailable_reason") == "DIRECTED_EVIDENCE_CHANGED")
-              assert(StatusFixture.run(calls.get) == requests)
+              verifyScript()
             finally server.stop(0)
           }
         }

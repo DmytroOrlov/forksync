@@ -1,8 +1,10 @@
 """Opt-in public CLI qualification. Only disposable profiles and a loopback provider."""
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import sqlite3
 import subprocess
@@ -18,6 +20,53 @@ from tests.support.runtime_fixture import ProviderReply, ScriptedProvider, ToolC
 @unittest.skipUnless(os.environ.get("FORKSYNC_NATIVE_TEST") and os.environ.get("FORKSYNC_SCALA_TEST"),
                      "requires independent OpenCode and Scala executables on macOS")
 class ScalaImplement(unittest.TestCase):
+    def test_draft_only_from_a_subdirectory(self):
+        from tests.directed.test_scala_delivery import fixture
+        cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        with DisposableRepository() as repo:
+            _, history, target, _ = fixture(repo)
+            args = [cli, "run", "--target", target, "--json"]
+            env = dict(PATH=os.environ["PATH"], HOME=str(repo.root / "home"), FORKSYNC_STATE=str(repo.root / "legacy.db"))
+            options = dict(cwd=repo.path / "docs", env=env)
+            refs = repo.text("show-ref")
+            with subprocess.Popen(args, **options, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as proc:
+                try:
+                    plan = b""
+                    while b"Approve this exact plan?" not in plan:
+                        self.assertTrue(select.select([proc.stderr], [], [], 30)[0], plan)
+                        chunk = os.read(proc.stderr.fileno(), 4096)
+                        self.assertTrue(chunk, plan)
+                        plan += chunk
+                    proc.stdin.write(b"y")
+                    proc.stdin.flush()
+                    proc.send_signal(signal.SIGINT)
+                    self.assertEqual(proc.wait(timeout=20), 3)
+                    self.assertEqual(json.load(proc.stdout)["blocker"]["code"], "DIRECTED_INTERRUPTED")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+            self.assertEqual(repo.text("show-ref"), refs)
+            self.assertFalse((repo.path / ".git/forksync-directed").exists())
+
+            def call(argv, code, answer=""):
+                result = subprocess.run(argv, **options, input=answer, text=True, capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                return result.stdout
+
+            draft = json.loads(call(args, 1, "y\n"))
+            self.assertIn("implementation has not started", call([cli, "status"], 0))
+            refs = repo.text("show-ref")
+            resume = [cli, "resume", "--run-id", draft["run_id"], "--json"]
+            for result in [draft, json.loads(call([cli, "directed", "status", "--json"], 0)),
+                           json.loads(call(resume, 1)), json.loads(call(resume, 1))]:
+                self.assertEqual(result["current_checkpoint"], draft["current_checkpoint"])
+                self.assertEqual(result["checkpoint_count"], 1)
+                self.assertNotIn("implementation", result)
+                self.assertNotIn("accepted", result)
+            self.assertEqual(repo.text("show-ref"), refs)
+            self.assertEqual(repo.rev_parse("forksync/maintenance"), history[-1])
+
     def test_recover_native_edit_once(self):
         cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
         executable = Path(os.environ["FORKSYNC_NATIVE_TEST"]).resolve(strict=True)
@@ -71,7 +120,7 @@ class ScalaImplement(unittest.TestCase):
             journal = repo.path / ".git/forksync-directed"
             try:
                 declined = subprocess.run(args, input="n\n", **options)
-                self.assertEqual(declined.returncode, 3)
+                self.assertEqual(declined.returncode, 3, declined.stdout + declined.stderr)
                 self.assertFalse(journal.exists() or provider.requests)
                 with subprocess.Popen(args, cwd=options["cwd"], env=env, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) as controller:
@@ -88,7 +137,7 @@ class ScalaImplement(unittest.TestCase):
                 state = journal / "state.db"
                 before = state.read_bytes(), repo.text("show-ref")
                 status = subprocess.run([cli, "status", "--json"], **options)
-                self.assertEqual(status.returncode, 0)
+                self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
                 self.assertEqual(before, (state.read_bytes(), repo.text("show-ref")))
                 held = json.loads(status.stdout)
                 self.assertEqual(held["uncheckpointed_paths"], ["new.py"])
@@ -110,7 +159,7 @@ class ScalaImplement(unittest.TestCase):
                 self.assertEqual(list(repo.root.glob("legacy.db*")), [legacy])
                 self.assertEqual(legacy.read_bytes(), original)
                 self.assertEqual(len(provider.requests), 2)
-                with sqlite3.connect(database) as db:
+                with closing(sqlite3.connect(database)) as db:
                     messages = db.execute("SELECT id FROM session_message WHERE type='user'").fetchall()
                 self.assertEqual(messages, [(held["implementation"]["message"],)])
             finally:

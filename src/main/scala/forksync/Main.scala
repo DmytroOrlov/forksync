@@ -1,6 +1,6 @@
 package forksync
 
-import distage.Injector
+import distage.*
 import java.nio.charset.StandardCharsets.UTF_8
 import zio.{ExitCode, IO, Task, UIO, ZIO, ZIOAppDefault}
 
@@ -25,9 +25,9 @@ object Main extends ZIOAppDefault:
       StatusOptions.parse(flags) match
         case Left(output) => ZIO.succeed(output)
         case Right(options) =>
-          Injector[Task]().produceRun(ForkSync.module[IO]) { (app: ForkSync[IO]) =>
+          ForkSync.run { (app: ForkSync[IO]) =>
             options.run(app)
-          }.catchAll(e => ZIO.succeed(CliOutput.error(s"distage: ${e.getMessage}")))
+          }.catchAll(_ => ZIO.succeed(CliOutput.error("status dependencies unavailable")))
     case List("--help" | "-h") => ZIO.succeed(CliOutput.line(DraftCli.usage))
     case _ => ZIO.succeed(CliOutput.error(DraftCli.usage, 64))
 

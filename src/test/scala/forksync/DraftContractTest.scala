@@ -11,14 +11,20 @@ import zio.json.ast.Json.*
 import JournalJson.*
 import StatusFixture.repository
 
-final class DraftContractTest extends AnyWordSpec:
-  // Run Main in a fresh JVM so approval, signals, lock release and recovery
-  // cross the same process boundary as the installed command.
-  private val classpath =
+object TestClasspath:
+  private val fromLoader =
     Iterator.iterate(Option(getClass.getClassLoader))(_.flatMap(c => Option(c.getParent)))
       .takeWhile(_.isDefined).flatten.collect { case loader: URLClassLoader => loader }
       .flatMap(_.getURLs).filter(_.getProtocol == "file").map(url => Path.of(url.toURI).toString)
       .toList.distinct.mkString(java.io.File.pathSeparator)
+
+  val value = if fromLoader.nonEmpty then fromLoader else sys.props("java.class.path")
+  def main(args: Array[String]): Unit = println("FORKSYNC_CRASH_CLASSPATH=" + value)
+
+final class DraftContractTest extends AnyWordSpec:
+  // Run Main in a fresh JVM so approval, signals, lock release and recovery
+  // cross the same process boundary as the installed command.
+  private val classpath = TestClasspath.value
 
   private class Fork(val f: StatusFixture, count: Int = 5):
     val root = f.root
@@ -69,7 +75,7 @@ final class DraftContractTest extends AnyWordSpec:
         val bin = Files.createDirectories(root.resolve(".git/test-bin"))
         // Only the child CLI sees this shim. Stop after the actual Git
         // mutation and before the controller gets the exit status.
-        val real = env.get("PATH").split(":").map(p => Path.of(p, "git")).find(p => Files.isExecutable(p)).get
+        val real = env.get("PATH").split(":").map(p => Path.of(p, "git")).find(p => Files.isExecutable(p)).getOrElse(fail("missing git binary"))
         val wrapper = Files.writeString(bin.resolve("git"), s"""#!/bin/sh
 unset TELEGRAM TELEGRAM_CHAT_ID
 case " $$* " in
@@ -114,10 +120,10 @@ if [ "$$step" = "$kind" ]; then kill -INT "$$PPID"; fi
         val c = use(config.createConnection("jdbc:sqlite:" + db.toUri.toASCIIString + "?mode=ro"))
         val r = use(use(c.createStatement()).executeQuery(query))
         assert(r.next())
-        Option(r.getString(1)).get
+        Option(r.getString(1)).getOrElse(fail("empty SQL result"))
       }.get
 
-    def verify(target: String, result: Obj): Unit =
+    def verify(target: String, result: Obj): org.scalatest.Assertion =
       val head = git("rev-parse", "HEAD")
       val checkpoint = result.obj("current_checkpoint")
       assert(git("symbolic-ref", "HEAD") == "refs/heads/" + result.text("work_branch"))
@@ -271,7 +277,7 @@ if [ "$$step" = "$kind" ]; then kill -INT "$$PPID"; fi
     "accept a terminal decision only in one unambiguous final text part" in {
       val result = """{"schema_version":"forksync-implement-result/1","status":"continue","summary":"Edited","remaining_obligations":["test"],"blockers":[],"findings_addressed":[],"knowledge_proposals":{}}"""
       val prefix = "Changed π.\n\n"
-      val valid = ImplementResult.report(List(prefix + result), 1).get
+      val valid = ImplementResult.report(List(prefix + result), 1).getOrElse(fail("missing report"))
       assert(valid._1 == "continue" && valid._2 == List("test"))
       assert(valid._3.field("start_byte") == Num(prefix.getBytes(UTF_8).length))
       for bad <- List(List(result, result), List(result + " after"), List(result.dropRight(1), "}"),
@@ -358,7 +364,7 @@ if [ "$$step" = "$kind" ]; then kill -INT "$$PPID"; fi
         assert(r.cli(r.run(bad), 3).obj("blocker").text("code") == "DIRECTED_TARGET_INVALID")
       val blobs = (1 to 1000).map(i => Files.writeString(r.root.resolve(".git/blob" + i), s"example $i").toString)
       val objects = r.git((List("hash-object", "-w") ++ blobs)*).linesIterator.toList
-      val prefix = objects.groupBy(_.take(4)).find(_._2.size > 1).get._1
+      val prefix = objects.groupBy(_.take(4)).find(_._2.size > 1).getOrElse(fail("no ambiguous prefix"))._1
       assert(r.cli(r.run(prefix), 3).obj("blocker").text("code") == "DIRECTED_TARGET_AMBIGUOUS")
       for chosen <- List(r.base, r.refs.head.take(12), r.fork + "," + r.fork) do
         r.cli(r.run(target, "--series", chosen), 3)
@@ -427,7 +433,7 @@ if [ "$$step" = "$kind" ]; then kill -INT "$$PPID"; fi
       def parseMerge(text: String, code: Int = 1) =
         MergeEvidence.parse(text.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), code, 40)
       val raw = tree + "\u0000" + stage + "\u0000" + message
-      val parsed = parseMerge(raw).toOption.get
+      val parsed = parseMerge(raw).fold(e => fail(s"merge evidence: $e"),identity)
       assert(parsed.stages == List(Stage(path, "100644", 3, oid)))
       assert(parsed.fields.records("stages").head.text("path") == "dGFiCWxpbmUK/w==")
       assert(parseMerge(raw, 0).isLeft && parseMerge(raw.dropRight(1)).isLeft)

@@ -21,6 +21,18 @@ replay and promotion. After release, repair a failed check on a changed
 premise. The same failed tree cannot spend another full run. Only a new
 readiness pass can authorize execution on a repaired candidate.
 
+A signal number, a truncation flag or an unrecognized interruption value
+rules out a green result. Positive lane evidence requires exit zero and
+both `ok` and `test_ok` true. Every archive member must pass integrity
+checks. Retained archive and stream objects live under their SHA-256
+names in `.git/forksync-directed/<batch-id>/`. The current Scala
+`verified_logs` index stores each successful lane's log name, byte count
+and digest. For each requested control ForkSync compares the complete
+line against the original member bytes, then checks the producer digest.
+The role sees the pinned observations and eligible sources per control in
+`resolution_bases`. Raw log content stays private. A display limit never
+determines whether a line was produced.
+
 ## Invocation and evidence (FR-010)
 
 Freeze the validation authority, authorized recipe path, environment and original F0 recipe. At shaping use `prepare_validation` and `verify_validation` to pin the exact candidate recipe and retain both sets of metadata. IMPLEMENT may adapt the tracked recipe within that authority. Preserve the protected controller copies.

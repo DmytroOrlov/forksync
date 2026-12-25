@@ -10,12 +10,32 @@ import zio.json.ast.Json.*
 import DraftIO.*
 import JournalJson.*
 
+private[forksync] enum NativeRequest(val method: String,val expected: Int):
+  case Read extends NativeRequest("GET",200)
+  case Submit(body: Obj) extends NativeRequest("POST",200)
+  case Interrupt extends NativeRequest("POST",200)
+  case CancelJob extends NativeRequest("POST",204)
+
+  def bodyConfig: String = this match
+    case Submit(data) => "data-binary = " + render(Str(render(data,compact = true))) + "\n"
+    case _ => ""
+
+  def decode(response: ProcessOutput): Obj =
+    val limit = ImplementAuthority.responseBytes
+    if response.code == 63 || response.stdout.length > limit + 4 then
+      reject("RUNTIME_RESPONSE_TOO_LARGE","native HTTP response exceeded the bound")
+    val suffix = s"\n$expected".getBytes(UTF_8)
+    if response.code != 0 || !response.stdout.endsWith(suffix) || expected == 204 && response.stdout.length != suffix.length then
+      reject("RUNTIME_HTTP_UNKNOWN","unexpected OpenCode response. Preserve the original operation")
+    if expected == 204 then Obj.empty
+    else parse(UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(response.stdout,0,response.stdout.length - suffix.length)).toString)
+
 /** One process group per approved batch. A disconnected controller can
   * recognize the same server by its generation, listener, lease and DB.
   */
-private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
+private[forksync] class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
     p: DraftPlan, root: Path, terminal: DraftTerminal):
-  private val a = p.runtime.get
+  private val a = p.engineering
   private val repo = Path.of(p.checkout)
   private val lease = root.resolve("lease")
   private val password = root.resolve("password")
@@ -44,13 +64,22 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
         if r.code == 0 && value.matches("[A-Fa-f0-9-]{36}") then F.pure(value) else F.fail(unknown)
       }
 
+  // Publication precedes the spawn marker. In PreparingRuntime no
+  // controller could have passed that marker, even if a rename succeeded.
+  def prepare(): Result[Unit] = io {
+    if !exists(root) then
+      val tmp = Files.createTempDirectory(root.getParent,".generation-")
+      for dir <- List("config","config/opencode","tmp") do mkdir(tmp.resolve(dir))
+      write(tmp.resolve("config/opencode/opencode.json"),render(a.config,compact = true))
+      write(tmp.resolve("password"),EngineeringTurn.id("") + EngineeringTurn.id(""))
+      NativeProcess.moveExclusive(tmp,root)
+    directory(root)
+    ensure(children(root).map(_.getFileName.toString).toSet == Set("config","tmp","password") &&
+      read(config) == render(a.config,compact = true) && read(password).matches("[a-f0-9]{64}"))
+  }
+
   def start(): Result[Unit] = io {
-    if exists(root) then unsafe("private runtime directory already exists")
-    mkdir(root)
-    for dir <- List("config", "config/opencode", "tmp") do mkdir(root.resolve(dir))
-    write(config, render(a.config, compact = true))
-    val secret = EngineeringTurn.id("") + EngineeringTurn.id("")
-    write(password, secret)
+    val secret = read(password)
     val builder = command(a.executable.path, "--tls-ca-mode=bundled", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
     val env = builder.environment()
     a.profile.foreach((name,bound) => env.put(name, bound.path))
@@ -68,7 +97,7 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
   }
 
   def discover(): Result[Generation] =
-    val until = 20.seconds.fromNow
+    val until = ImplementAuthority.startupSeconds.seconds.fromNow
     val output = root.resolve("stdout")
     def waitReady(): Result[Unit] = for
       ready <- io {
@@ -128,7 +157,7 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
       _ <- io(ensure(info.positiveInt("pid") == g.pid && info.field("version") == Str(a.version) && info.field("tlsCaMode") == Str("bundled")))
     yield ()
 
-  def family(g: Generation, until: Deadline, closeIdle: Boolean): Result[Set[Int]] =
+  def family(g: Generation, until: Deadline, closeIdle: Boolean, cleanup: Boolean = false): Result[Set[Int]] =
     def members = io {
       verify(g)
       NativeProcess.family(g.pid)
@@ -148,7 +177,7 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
           process <- io(NativeProcess.observe(child))
           stopped <- process match
             case Some(identity) if identity.executable.endsWith("/opencode-pty") =>
-              NativeReader.lsof[F](child,List("-Fn"),until.timeLeft,Some(() => terminal.isStopped)).leftMap(_ => unknown)
+              NativeReader.lsof[F](child,List("-Fn"),until.timeLeft,Option.unless(cleanup)(() => terminal.isStopped)).leftMap(_ => unknown)
                 .flatMap(fields => io(ShellOwner.closeIdle(a,g,child,identity,fields)))
             case _ => F.pure(Option.empty[Path])
           result <- stopped.fold[Result[Set[Int]]](F.pure(children))(file => released(child,file))
@@ -158,32 +187,26 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
   // macOS curl reads the private basic-auth value and request from stdin.
   // No rc file, proxy, redirection or retries. max-time bounds the entire
   // exchange, including headers and a peer trickling bytes indefinitely.
-  def request(g: Generation, path: String, until: Deadline, post: Option[Obj] = None,
-              cleanup: Boolean = false, noContent: Boolean = false): Result[Obj] =
+  def request(g: Generation, path: String, until: Deadline, operation: NativeRequest = NativeRequest.Read,
+              cleanup: Boolean = false): Result[Obj] =
     val error = Diagnostic("RUNTIME_HTTP_UNKNOWN", "OpenCode request outcome unknown. Preserve the original operation")
     for
-      _ <- if post.nonEmpty then endpoint(g,until,cleanup) else F.unit
+      _ <- if operation != NativeRequest.Read then endpoint(g,until,cleanup) else F.unit
       params <- io {
         verify(g)
         if !cleanup then terminal.checkStop()
-        val ms = until.timeLeft.toMillis.min(10000L)
+        val ms = until.timeLeft.toMillis.min(ImplementAuthority.requestSeconds * 1000L)
         if ms <= 0 then reject("DIRECTED_DEADLINE", "approved wait expired. No new work admitted")
         val url = s"http://127.0.0.1:${g.port}/api$path"
-        val args = List("/usr/bin/curl", "-q", "--config", "-", "--noproxy", "*", "--globoff", "--no-location", "--retry", "0",
-          "--silent", "--max-filesize", "8388608", "--max-time", (ms / 1000.0).toString, "--header", "Content-Type: application/json",
+        val args = List("/usr/bin/curl", "-q", "--request", operation.method, "--config", "-", "--noproxy", "*", "--globoff", "--no-location", "--retry", "0",
+          "--silent", "--max-filesize", ImplementAuthority.responseBytes.toString, "--max-time", (ms / 1000.0).toString, "--header", "Content-Type: application/json",
           "--write-out", "\\n%{response_code}", url)
         val auth = Base64.getEncoder.encodeToString(("opencode:" + read(password)).getBytes(UTF_8))
-        val body = post.fold("")(data => "data-binary = " + render(Str(render(data, compact = true))) + "\n")
-        (command(args*), "header = \"Authorization: Basic " + auth + "\"\n" + body, ms)
+        (command(args*), "header = \"Authorization: Basic " + auth + "\"\n" + operation.bodyConfig, ms)
       }
       (builder, input, ms) = params
-      response <- ProcessOutput.run[F](builder, ms.millis, 8388613, 1024, input, Some(() => !cleanup && terminal.isStopped)).leftMap(_ => error)
-      value <- io {
-        val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(response.stdout)).toString
-        if response.code == 63 then reject("RUNTIME_RESPONSE_TOO_LARGE","native HTTP response exceeded the bound")
-        if response.code != 0 || !text.endsWith(if noContent then "\n204" else "\n200") then throw Rejected(error)
-        if noContent then Obj.empty else parse(text.dropRight(4))
-      }
+      response <- ProcessOutput.run[F](builder, ms.millis, ImplementAuthority.responseBytes + 5, 1024, input, Some(() => !cleanup && terminal.isStopped)).leftMap(_ => error)
+      value <- io(operation.decode(response))
     yield value
 
   // Only v2 metadata for our own session. Do not copy the profile or
@@ -240,7 +263,7 @@ private[forksync] final class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Te
   }
 
   def shutdown(g: Generation): Result[Unit] =
-    val until = 10.seconds.fromNow
+    val until = ImplementAuthority.shutdownSeconds.seconds.fromNow
     def waitReleased(): Result[Unit] = gone(g).flatMap { absent =>
       if absent then F.unit else if until.isOverdue() then F.fail(unknown)
       else Temporal2[F].sleep(40.millis).flatMap(_ => waitReleased())

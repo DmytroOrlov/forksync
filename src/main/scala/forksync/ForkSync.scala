@@ -19,20 +19,26 @@ object SnapshotError:
 
 final case class Status(report: Obj, disk: Disk)
 
-final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal: Journal[F], observations: Observations[F]):
+private[forksync] trait StatusSource[F[+_,+_]]:
+  def open(checkout: Option[String]): F[GitError,Checkout]
+  def read(repo: Checkout): F[SnapshotError,Snapshot]
+  def lock(repo: Checkout): F[SnapshotError,RepositoryLock]
+  def inspect(repo: Checkout,snapshot: Snapshot,lock: RepositoryLock): F[GitError | SnapshotError,Status]
+
+final class ForkSync[F[+_, +_]: IO2](source: StatusSource[F]):
   def status(checkout: Option[String]): F[GitError | SnapshotError, Status] =
-    git.open(checkout).flatMap(repo => observe(repo, allowRefresh = true))
+    source.open(checkout).flatMap(repo => observe(repo, allowRefresh = true))
 
   // A controller can acquire, commit and release between two free lock
   // samples. Re-read the decision evidence inside the ownership checks.
   // Never keep a transaction or a lock open across Git or runtime calls.
   private def observe(repo: Checkout, allowRefresh: Boolean): F[GitError | SnapshotError, Status] =
     for
-      lock      <- readLock(repo)
-      snapshot  <- journal.read(repo)
-      report    <- inspect(repo, snapshot, lock)
-      latest    <- journal.read(repo)
-      finalLock <- readLock(repo)
+      lock      <- source.lock(repo)
+      snapshot  <- source.read(repo)
+      report    <- source.inspect(repo, snapshot, lock)
+      latest    <- source.read(repo)
+      finalLock <- source.lock(repo)
       result    <-
         if snapshot == latest && lock == finalLock then F.pure(report)
         else if allowRefresh && !snapshot.hasDispatchedPrompt then observe(repo, allowRefresh = false)
@@ -43,10 +49,14 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
             Some(s"$caution and retry status before taking action"))))
     yield result
 
-  private def readLock(repo: Checkout): F[SnapshotError, RepositoryLock] =
+private[forksync] final class LocalStatus[F[+_,+_]: IO2: BlockingIO2](
+    git: GitRepository[F],journal: Journal[F],observations: Observations[F]) extends StatusSource[F]:
+  def open(checkout: Option[String]) = git.open(checkout)
+  def read(repo: Checkout) = journal.read(repo)
+  def lock(repo: Checkout): F[SnapshotError, RepositoryLock] =
     BlockingIO2[F].syncBlocking(observations.lock(repo.gitDir)).catchAll(SnapshotError.fromEvidence[F])
 
-  private def inspect(repo: Checkout, snapshot: Snapshot, lock: RepositoryLock): F[GitError | SnapshotError, Status] =
+  def inspect(repo: Checkout, snapshot: Snapshot, lock: RepositoryLock): F[GitError | SnapshotError, Status] =
     val current: F[Diagnostic | Throwable, Obj] = snapshot match
       case Snapshot.Missing => F.syncThrowable(StatusReport.beforeBatch(StatusReport.fresh, lock))
       case Snapshot.BeforeBatch(local) => Measurement.report(local, repo, observations, lock, git)
@@ -66,11 +76,29 @@ final class ForkSync[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F], journal
       case error: Throwable => SnapshotError.fromEvidence[F](error)
     }
 
+/** Runtime identity and the private directory exist only under the
+  * acquired repository lock. Construct clients lazily. Releasing a client
+  * never kills a server with a possibly outstanding operation.
+  */
+private[forksync] class Services[F[+_,+_]: izumi.functional.bio.Async2: BlockingIO2: izumi.functional.bio.Fork2: izumi.functional.bio.Temporal2](
+    val admission: Admission[F]):
+  def runtime(p: DraftPlan,dir: java.nio.file.Path,terminal: DraftTerminal) = new OpenCode[F](p,dir,terminal)
+  def open(lock: WriteLock,id: String): DraftStore = DraftJournal.open(lock,id)
+  def capacity(repo: Checkout) = Disk.observe(repo)
+  def validation(lock: WriteLock,journal: DraftStore,terminal: DraftTerminal,git: DraftGit[F]) =
+    new ValidationRun(lock,journal,terminal,git,this)
+
 object ForkSync:
+  def run[A](body: distage.Functoid[zio.Task[A]],overrides: distage.Module = distage.Module.empty): zio.Task[A] =
+    distage.Injector[zio.Task]().produceRun(module[zio.IO].overriddenBy(overrides))(body)
+
   def module[F[+_, +_]: TagKK]: ModuleDef = new ModuleDef {
     make[GitRepository[F]]
     make[Journal[F]]
     make[Observations[F]]
+    make[StatusSource[F]].from[LocalStatus[F]]
+    make[Admission[F]]
+    make[Services[F]]
     make[DraftController[F]]
     make[ForkSync[F]]
   }

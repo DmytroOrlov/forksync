@@ -298,6 +298,14 @@ The roles have no shell access by default. An operator can approve
 in advance. Approve only trusted read-only checks. Project scripts run with
 the local account's privileges. A finding never adds command permissions.
 
+Use [delivery settings](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
+to bind public tool paths or allow a specific foreground package check
+through the frozen F0 recipe. The shaped candidate recipe has a separate
+readable copy. The role's protected input directory contains
+`changes-index.txt` with line numbers in `changes.patch`, including
+zero-context ownership boundaries before shaping and the actual
+parent-to-child diffs for review.
+
 The controller reconstructs one nonempty commit per reference unless you
 chose `--series single`. Independent ACCEPT reviews the actual diffs and
 recipe. A readiness pass permits the full check. Final acceptance must cover
@@ -315,7 +323,12 @@ forksync-scala resume --run-id "$RUN_ID"
 ```
 
 An uncertain send or lost validation exit can block further action. Preserve
-the private diagnostics. An accepted update with checkout return pending has
+the private diagnostics under `.git/forksync-directed/`, including the
+journal, sidecars and batch directory. A stop request and each attempted
+cancellation are durable before transmission. Resume reconciles a recorded
+stop before it can process another turn. If launch was possible and the
+private generation cannot be identified, keep the checkout exclusive.
+A missing PID cannot authorize another start. An accepted update with checkout return pending has
 already moved the branch. Resume can finish returning to it. Exit 0 from
 delivery means the checkout is back on the destination. Inspect the result
 and approve the next endpoint separately.
@@ -378,6 +391,8 @@ FORKSYNC_NATIVE_TEST="$(command -v opencode)" FORKSYNC_SCALA_TEST="$PWD/target/n
   PYTHONPATH=src:. python -m unittest tests.directed.test_scala_implement
 ```
 
+See [Scala controller and process recovery](specs/001-directed-maintenance/testing.md#scala-controller-and-process-recovery)
+for the shared suites, external lock control, delivery and crash tests.
 
 [ForkSync](src/main/scala/forksync/ForkSync.scala) coordinates
 the read using the [Izumi BIO example](https://github.com/7mind/distage-example/tree/9ffb0066281c9b9233bb38966c5880c52e4dccf1/bifunctor-tagless)

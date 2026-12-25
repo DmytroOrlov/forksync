@@ -28,13 +28,15 @@ final case class DraftPlan(id: String, checkout: String, repository: String, con
   val qualification =
     val original = Obj("status" -> Str("unmeasured"), "commit" -> Str(fork), "tree" -> Str(tree))
     if runtime.isEmpty then original
-    else if delivery.exists(_.baseline.isDefined) then
-      original.updated("status" -> Str("measured"),"f0_measurement" -> Str("reused"),
-        "receipt" -> delivery.get.baseline.get,"exit_code" -> Num(0),"required_final_exit" -> Num(0),
+    else delivery.flatMap(_.baseline) match
+      case Some(receipt) => original.updated("status" -> Str("measured"),"f0_measurement" -> Str("reused"),
+        "receipt" -> receipt,"exit_code" -> Num(0),"required_final_exit" -> Num(0),
         "allow_inherited_preexisting" -> Bool(false),"recipe" -> input("script/n.py").fields,"guide" -> input("docs/fork/validation.md").fields)
-    else original.updated("f0_measurement" -> Str("deferred"), "exit_code" -> Null, "required_final_exit" -> Num(0),
+      case None => original.updated("f0_measurement" -> Str("deferred"), "exit_code" -> Null, "required_final_exit" -> Num(0),
       "allow_inherited_preexisting" -> Bool(false), "recipe" -> input("script/n.py").fields,
       "guide" -> input("docs/fork/validation.md").fields)
+  def engineering = runtime.getOrElse(throw InvalidEvidence("missing engineering approval"))
+  def deliveryPolicy = delivery.getOrElse(throw InvalidEvidence("missing delivery approval"))
   def input(path: String) = inputs.find(_.path == path).getOrElse(throw InvalidEvidence(path))
   val config: Obj =
     val common = Obj("checkout" -> Str(checkout), "project_id" -> Str("scala"),
@@ -101,16 +103,32 @@ enum DraftStep(val name: String):
   case Activate extends DraftStep("activate")
   case Prepared extends DraftStep("prepared")
 
+  def next: Option[DraftStep] = this match
+    case Destination => Some(Draft)
+    case Draft => Some(Activate)
+    case Activate => Some(Prepared)
+    case Prepared => None
+
+object DraftStep:
+  def prefix(through: DraftStep): List[DraftStep] =
+    def loop(at: DraftStep): List[DraftStep] =
+      if at == Prepared then Nil
+      else if at == through then List(at)
+      else at :: at.next.toList.flatMap(loop)
+    loop(Destination)
+
 final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None, turn: Option[EngineeringTurn] = None,
     delivery: Delivery = Delivery(), time: Option[ActiveTime] = None):
   def measure(running: Boolean = true): Preparation = copy(time = time.map(_.measure(running)))
   def remainingMs: Long = plan.delivery.flatMap(_.activeSeconds).fold(Long.MaxValue)(s =>
-    s * 1000L - time.get.measure(true).spentMs)
+    s * 1000L - time.fold(Long.MaxValue)(_.measure(true).spentMs))
   def budget(): Unit =
     if remainingMs <= 0 then DraftIO.reject("DIRECTED_BUDGET","approved active time exhausted")
   def allTurns = delivery.turns ++ turn
-  def anchor = delivery.anchor(draft.get)
-  def workingDraft = draft.get.copy(commit = anchor.commit,merge = draft.get.merge.copy(tree = anchor.tree))
+  def prepared = draft.getOrElse(throw InvalidEvidence("missing provisional draft"))
+  def activeTurn = turn.getOrElse(throw InvalidEvidence("missing active turn"))
+  def anchor = delivery.anchor(prepared)
+  def workingDraft = prepared.copy(commit = anchor.commit,merge = prepared.merge.copy(tree = anchor.tree))
   import DraftStep.*
   def checkpoints = draft.filter(_ => step == Activate || step == Prepared).toList.flatMap(d =>
     d.checkpoint(plan) :: allTurns.flatMap(_.checkpoint(plan, d)))
@@ -132,4 +150,4 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
     "draft" -> draft.map(d => Obj("commit" -> Str(d.commit), "tree" -> Str(d.merge.tree),
       "clean" -> Bool(d.merge.clean), "evidence_sha256" -> Str(d.digest))).getOrElse(Null)).merge(
       turn.fold(Obj.empty)(t => Obj("implementation" -> t.fields, "turn_sha256" -> Str(identityHash(t.fields))))).merge(
-        plan.delivery.fold(Obj.empty)(_ => Obj("active_time" -> parse(time.get.toJson), "delivery" -> delivery.fields, "delivery_sha256" -> Str(identityHash(delivery.fields)))))
+        plan.delivery.fold(Obj.empty)(_ => Obj("active_time" -> parse(time.getOrElse(throw InvalidEvidence("active_time")).toJson), "delivery" -> delivery.fields, "delivery_sha256" -> Str(identityHash(delivery.fields)))))

@@ -55,6 +55,10 @@ object JournalJson:
     check(value)
     if ambiguousNumber.findFirstIn(text).isDefined then restoreNumbers(text, value) else value
 
+  def positive(value: Json): Option[Int] = value.asNumber.map(_.value)
+    .filter(n => n.scale == 0 && n.signum > 0 && n.compareTo(java.math.BigDecimal.valueOf(Int.MaxValue)) <= 0)
+    .map(_.intValueExact)
+
   extension (o: Obj)
     def field(key: String): Json = o.get(key).getOrElse(Null)
     def required(key: String): Json =
@@ -63,7 +67,7 @@ object JournalJson:
     def obj(key: String): Obj = required(key).asObject.getOrElse(throw InvalidEvidence(key))
     def number(key: String): java.math.BigDecimal =
       required(key).asNumber.map(_.value).getOrElse(throw InvalidEvidence(key))
-    def positiveInt(key: String): Int = ProcessId.decode(required(key)).map(_.value).getOrElse(throw InvalidEvidence(key))
+    def positiveInt(key: String): Int = positive(required(key)).getOrElse(throw InvalidEvidence(key))
     def records(key: String): List[Obj] =
       required(key).asArray.getOrElse(throw InvalidEvidence(key)).toList.map(
         _.asObject.getOrElse(throw InvalidEvidence(key)))

@@ -13,12 +13,7 @@ final case class ProcessId private (value: Int)
 
 object ProcessId:
   def decode(value: Json): Option[ProcessId] =
-    for
-      number <- value.asNumber
-      n = number.value
-      // Python distinguishes an integer PID from a numerically equal JSON float.
-      if n.scale == 0 && n.signum > 0 && n.compareTo(java.math.BigDecimal.valueOf(Int.MaxValue)) <= 0
-    yield ProcessId(n.intValueExact)
+    JournalJson.positive(value).map(ProcessId(_))
 
 final case class ProcessIdentity(start: String, uid: Int, group: Int, executable: String):
   def matches(record: Obj): Boolean =

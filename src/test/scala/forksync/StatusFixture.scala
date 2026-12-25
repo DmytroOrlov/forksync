@@ -1,6 +1,7 @@
 package forksync
 
-import distage.{Injector, ModuleDef}
+import distage.ModuleDef
+import org.scalatest.Assertions.fail
 import java.lang.foreign.{Arena, FunctionDescriptor, Linker, MemoryLayout}
 import java.lang.foreign.ValueLayout.{ADDRESS, JAVA_INT}
 import java.nio.file.{Files, Path}
@@ -23,7 +24,9 @@ object StatusFixture:
   val authorityHash = "4082bfb51e2b834fbda9bd8e5a2704904a636162cfdd91e31d5d14ff334ecea9"
   val receipt = evidence("receipt")
 
-  def processId(pid: Int): ProcessId = ProcessId.decode(Num(pid)).get
+  extension (result: CliOutput)
+    def stdoutText: String = result.stdout.getOrElse(fail(s"missing CLI stdout (exit ${result.code}, ${result.stderr.mkString(" ")})"))
+  def processId(pid: Int): ProcessId = ProcessId.decode(Num(pid)).getOrElse(fail(s"invalid PID $pid"))
 
   def repository[A](test: StatusFixture => A): A =
     val dir = Files.createTempDirectory("fork status ").toRealPath()
@@ -36,6 +39,8 @@ object StatusFixture:
 
   def cli(flags: String*): CliOutput = run(Main.dispatch("status" :: flags.toList))
 
+import StatusFixture.stdoutText
+
 final class StatusFixture(val root: Path):
   val repo = Checkout(root)
   private val repository = new GitRepository[IO]
@@ -44,7 +49,7 @@ final class StatusFixture(val root: Path):
   val db: Path = repo.journal.resolve("state.db")
 
   def status(flags: String*): CliOutput = StatusFixture.cli((Seq("--checkout", root.toString) ++ flags)*)
-  def jsonStatus(): Obj = parse(status("--json").stdout.get)
+  def jsonStatus(): Obj = parse(status("--json").stdoutText)
 
   def contents: Map[Path, String] =
     Using.resource(Files.walk(root)) { paths =>
@@ -80,7 +85,7 @@ final class StatusFixture(val root: Path):
 
   def runningMeasurement(): Unit =
     val pid = ProcessHandle.current().pid().toInt
-    val current = new Observations[IO]().process(StatusFixture.processId(pid)).get
+    val current = new Observations[IO]().process(StatusFixture.processId(pid)).getOrElse(fail(s"missing status process $pid"))
     measurement("running", Obj("process" -> Obj("pid" -> Num(pid), "owner_uid" -> Num(current.uid),
       "process_start" -> Str(current.start))))
 
@@ -124,29 +129,24 @@ final class StatusFixture(val root: Path):
   // hand. The writer runs synchronously here so the schedule needs no sleeps.
   def statusDuring(change: => Unit): Obj =
     val observations = new Observations[IO]:
-      private var changed = false
-      private def transition(): Unit =
-        if !changed then
-          changed = true
-          change
+      private lazy val transition = change
 
       override def groupAbsent(pid: ProcessId): Boolean =
         val absent = super.groupAbsent(pid)
-        transition()
+        transition
         absent
 
       override def activity(root: Path, batch: Batch): Task[Activity] =
-        super.activity(root, batch).tap(_ => zio.ZIO.attemptBlocking(transition()))
+        super.activity(root, batch).tap(_ => zio.ZIO.attemptBlocking(transition))
 
-    parse(statusWith(observations, json = true).stdout.get)
+    parse(statusWith(observations, json = true).stdoutText)
 
   def statusWith(observations: Observations[IO], json: Boolean): CliOutput =
-    val module = ForkSync.module[IO].overriddenBy(new ModuleDef {
-      make[Observations[IO]].fromValue(observations)
-    })
-    StatusFixture.run(Injector[Task]().produceRun(module) { (app: ForkSync[IO]) =>
+    StatusFixture.run(ForkSync.run({ (app: ForkSync[IO]) =>
       StatusOptions(Some(root.toString), json).run(app)
-    })
+    },new ModuleDef {
+      make[Observations[IO]].fromValue(observations)
+    }))
 
   def dirtyCheckout(): Unit = Files.createFile(root.resolve("temporary-work"))
   def restoreCheckout(): Unit = Files.delete(root.resolve("temporary-work"))

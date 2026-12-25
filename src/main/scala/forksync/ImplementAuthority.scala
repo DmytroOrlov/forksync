@@ -29,7 +29,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   val database = profile("OPENCODE_DB").path
   val validation = Obj("recipe" -> Str("script/n.py"), "authority" -> Str("docs/fork/validation.md"),
     "argv" -> Arr(Str(interpreter.path), Str("script/n.py")), "environment" -> Obj.empty,
-    "timeout_seconds" -> Num(7200), "interpreter" -> interpreter.fields)
+    "timeout_seconds" -> Num(validationSeconds), "interpreter" -> interpreter.fields)
   // No ambient project config, plugins or credential files. A scripted route
   // binds only a literal loopback origin and a public dummy provider setting.
   lazy val config: Obj =
@@ -49,8 +49,8 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
     "role" -> Str("implement"), "agent" -> Str("build"), "model" -> binding, "permissions" -> permissions,
     "instruction" -> Str(instruction), "instruction_sha256" -> Str(instructionHash), "validation" -> validation,
     "limits" -> Obj("quiescence_seconds" -> Num(quietSeconds), "turn_seconds" -> Num(turnSeconds),
-      "startup_seconds" -> Num(20), "request_seconds" -> Num(10), "shutdown_seconds" -> Num(10),
-      "max_prompt_bytes" -> Num(131072), "max_response_bytes" -> Num(8388608), "max_model_turns" -> Num(1)))
+      "startup_seconds" -> Num(startupSeconds), "request_seconds" -> Num(requestSeconds), "shutdown_seconds" -> Num(shutdownSeconds),
+      "max_prompt_bytes" -> Num(promptBytes), "max_response_bytes" -> Num(responseBytes), "max_model_turns" -> Num(1)))
 
   def deliveryFields(d: DeliveryApproval): Obj =
     fields.updated("limits" -> fields.obj("limits").updated("turn_seconds" -> d.turnSeconds.map(Num(_)).getOrElse(Null),
@@ -69,8 +69,10 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   Frozen F0 inputs
     ${p.inputs.map(i => s"${i.path}  ${i.sha256}").mkString("\n    ")}
   F0 ${d.predecessor.fold("explicitly defer measurement, exit unknown")(id => s"reuse exact green receipt from $id")}. No inherited-red waiver.
-  Run the shaped script/n.py with ${interpreter.path} (${d.interpreterHash}), 7200s, after readiness. Require complete exit zero.
+  Run the shaped script/n.py with ${interpreter.path} (${d.interpreterHash}), ${validationSeconds}s, after readiness. Require complete exit zero.
   Environment ${d.environment.toList.sorted.mkString(" ")}
+  Public tool SHA-256 ${d.publicTools.getOrElse(Map.empty).toList.sorted.mkString(" ")}
+  Recipe checks use frozen F0 n.py on working sources. Shell exit only. A quick preflight runs no tests.
   Multiple potentially billable turns and full runs including repairs. Cost unknown. Limits ${render(deliveryFields(d).obj("limits"))}
   Unset limits are unbounded. Active time pauses on a recorded stop with released writers. Only local delivery. No push.
   Authority ${p.hash}""".linesIterator.map(CliOutput.terminal).mkString("\n")
@@ -83,8 +85,8 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
     ${p.inputs.map(i => s"${i.path}  ${i.sha256}").mkString("\n    ")}
   Read, search and edit candidate files. Frozen inputs, governing paths and Git writes protected.
   Read Git evidence at ${Invocation.locator}/changes.patch. No shell or subagents.
-  Admission ${quietSeconds}s | turn ${turnSeconds}s | requests 10s | startup 20s | shutdown 10s
-  Full validation ${interpreter.path} script/n.py (7200s, no overrides) reserved for later.
+  Admission ${quietSeconds}s | turn ${turnSeconds}s | requests ${requestSeconds}s | startup ${startupSeconds}s | shutdown ${shutdownSeconds}s
+  Full validation ${interpreter.path} script/n.py (${validationSeconds}s, no overrides) reserved for later.
   Defer F0 measurement. Exit unknown. Require complete final exit zero.
   Authority ${p.hash}. One possible billable turn, including tool exchanges. Cost unknown.
 No second turn, full validation, acceptance, destination advancement or publication.""".linesIterator.map(CliOutput.terminal).mkString("\n")
@@ -97,6 +99,12 @@ No second turn, full validation, acceptance, destination advancement or publicat
         instructionHash != expectedInstruction then reject("DIRECTED_AUTHORITY_CHANGED", "approved executable or IMPLEMENT instruction changed")
 
 object ImplementAuthority:
+  val validationSeconds = 7200
+  val requestSeconds = 10
+  val shutdownSeconds = 10
+  val startupSeconds = 20
+  val promptBytes = 131072
+  val responseBytes = 8388608
   val locator = "node_modules/.forksync-inputs"
   val protectedPaths = List(".git", locator, "docs/fork/contract.md", "docs/fork/validation.md", "AGENTS.md", ".specify/memory/constitution.md")
   private def rule(action: String, resource: String, effect: String) =

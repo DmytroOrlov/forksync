@@ -7,7 +7,7 @@ import DraftStep.*
 final case class DraftFailure(problem: Diagnostic, current: Option[Preparation] = None)
 final case class PreparedDraft(state: Preparation, checkout: DraftObservation)
 
-final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](git: GitRepository[F]):
+final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](git: GitRepository[F],services: Services[F]):
   private def io[A](body: => A) = DraftIO[F, A](body)
 
   def prepare(request: DraftRequest, checkout: Option[String], terminal: DraftTerminal): F[DraftFailure, PreparedDraft] =
@@ -18,7 +18,7 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
     F.bracket(acquire)(lock => F.orTerminate(BlockingIO2[F].syncBlocking(NativeProcess.release(lock.fd)))) { lock =>
       val local = new DraftGit(git, lock.repo)
       val start = request match
-        case DraftRequest.Resume(id) => io(DraftJournal.open(lock, id))
+        case DraftRequest.Resume(id) => io(services.open(lock, id))
         case run: DraftRequest.Run =>
           for
             prior <- io {
@@ -33,7 +33,7 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
             runtime <- if run.implement || run.deliver then
               io(Invocation.preflight(lock.repo.root)).flatMap(_ => ImplementAuthority.select[F](lock.repo, terminal,prior.flatMap(_.plan.runtime))).map(Some(_))
             else F.pure(None)
-            approval <- io(Option.when(run.deliver)(DeliveryApproval.select(runtime.get,prior)))
+            approval <- io(Option.when(run.deliver)(DeliveryApproval.select(runtime.getOrElse(throw JournalJson.InvalidEvidence("missing runtime")),prior,selected)))
             plan = selected.copy(runtime = runtime, delivery = approval)
             _ <- io(terminal.approve(plan))
             again <- local.select(id, lock.identity, run,prior)
@@ -46,9 +46,9 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
                 a.verify(lock.repo.root)
               }
               terminal.checkStop()
-              approval.foreach(_.verify(runtime.get))
+              approval.foreach(_.verify(plan.engineering))
               DraftJournal.create(lock, plan,prior)
-              DraftJournal.open(lock, plan.id)
+              services.open(lock, plan.id)
             }
           yield journal
       for
@@ -61,19 +61,22 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
           result <- initial.plan.runtime match
             case None => preparation.drive(initial)
             case Some(authority) if initial.plan.delivery.nonEmpty =>
-              val runner = new DeliveryRun(lock,local,journal,preparation,terminal,authority)
+              val runner = new DeliveryRun(lock,local,journal,preparation,terminal,authority,services)
               // A completed CAS and a dirty checkout are independent facts.
               // Reconcile an existing promotion intent before checkout return.
               if initial.delivery.promotion.nonEmpty then runner.drive(initial)
               else preparation.drive(initial).flatMap(draft => runner.drive(draft.state))
             case Some(authority) =>
               preparation.drive(initial).flatMap(draft =>
-                new ImplementRun(lock,local,journal,preparation,terminal,draft.state,authority).run())
+                new ImplementRun(lock,local,journal,preparation,terminal,draft.state,authority,services).run())
         yield result).catchAll { error =>
           // Even the final SQLite commit may have succeeded before its
           // acknowledgement was lost. Never guess the recovery position.
           val reason = terminal.reason(error)
-          io(journal.stopped(reason)).catchAll(_ => F.pure(initial)).flatMap(now => F.fail(DraftFailure(reason, Some(now))))
+          io(journal.stopped(reason)).catchAll { failure =>
+            F.fail(DraftFailure(Diagnostic("DIRECTED_STOP_UNCONFIRMED",
+              reason.code + " / " + failure.code + ". Stop could not be confirmed. Preserve the journal and inspect status")))
+          }.flatMap(now => F.fail(DraftFailure(reason, Some(now))))
         }
       yield result
     }.catchAll {
@@ -82,7 +85,7 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
     }
 
 private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
-    lock: WriteLock, git: GitRepository[F], local: DraftGit[F], journal: DraftJournal, terminal: DraftTerminal
+    lock: WriteLock, git: GitRepository[F], local: DraftGit[F], journal: DraftStore, terminal: DraftTerminal
 ):
   private type Result[A] = F[Diagnostic, A]
   private def io[A](body: => A) = DraftIO[F, A](body)
@@ -185,12 +188,12 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
         case Draft =>
           for
             pinned <- if s.draft.isDefined then F.pure(s) else compute(s)
-            _ <- retain(pinned, pinned.draft.get)
+            _ <- retain(pinned, pinned.prepared)
             next <- advance(pinned)
           yield next
         case Activate =>
           for
-            observed <- activate(s, s.draft.get)
+            observed <- activate(s, s.prepared)
             completed <- io(journal.complete(s))
           yield PreparedDraft(completed, observed)
         case Prepared => gate(s).map(PreparedDraft(s, _))

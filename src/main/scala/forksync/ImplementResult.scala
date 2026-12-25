@@ -50,27 +50,14 @@ private[forksync] object ImplementResult:
       val echo = raw.get("previous_owners")
       check(echo.forall(v => slots > 0 && v == Obj.empty && raw.field("owners").asObject.isDefined))
       val value = raw.remove("previous_owners")
-      val status = value.text("status")
-      val fields = Set("schema_version","status","summary","remaining_obligations","findings_addressed","blockers","knowledge_proposals")
+      val Review.Implementation(status,remaining,blockers) = Review.implementation(value)
       val optional = Option.when(slots > 0 && status == "ready_for_acceptance")("owners").toSet
-      check(value.keys.toSet.subsetOf(fields ++ optional) && value.field("schema_version") == Str("forksync-implement-result/1"))
-      check(valid(value.text("summary")) && value.field("findings_addressed") == Arr())
-      def strings(key: String) = value.required(key).asArray.getOrElse(throw InvalidEvidence(key)).toList.map(v =>
-        v.asString.filter(valid).getOrElse(throw InvalidEvidence(key)))
-      val remaining = strings("remaining_obligations")
-      val blockers = strings("blockers")
-      val proposals = value.obj("knowledge_proposals")
-      check(proposals.keys.toSet.subsetOf(Set("seams","keepers")) && proposals.values.forall(_.asString.exists(valid)))
+      check(value.keys.toSet.subsetOf(Review.implKeys ++ optional) && value.field("findings_addressed") == Arr())
       value.get("owners").foreach { _ =>
         def slot(v: zio.json.ast.Json, level: Int): Boolean =
-          ProcessId.decode(v).exists(_.value <= slots) || (level > 0 && v.asArray.exists(xs => xs.nonEmpty && xs.forall(slot(_,level-1))))
+          positive(v).exists(_ <= slots) || (level > 0 && v.asArray.exists(xs => xs.nonEmpty && xs.forall(slot(_,level-1))))
         check(value.obj("owners").fields.forall((k,v) => valid(k) && !k.startsWith("/") && !k.split("/").exists(Set("..",".")) && (v == Str("reference") || slot(v,2))))
       }
-      check(status match
-        case "hold" => blockers.nonEmpty
-        case "continue" => remaining.nonEmpty && blockers.isEmpty
-        case "ready_for_acceptance" => remaining.isEmpty && blockers.isEmpty
-        case _ => false)
       (status, remaining ++ blockers, if echo.isEmpty then proof else proof.updated("ignored_input_echo" -> Str("previous_owners"),"result_sha256" -> Str(identityHash(value))))
     }
     catch case _: InvalidEvidence => None
@@ -111,7 +98,7 @@ private[forksync] object ImplementResult:
     requireLineage(assistants.nonEmpty || outcome != "succeeded")
     val attempts = List.newBuilder[Focused]
     val tools = assistants.flatMap { m =>
-      requireLineage(m.field("agent") == Str("build") && m.field("model") == p.runtime.get.binding &&
+      requireLineage(m.field("agent") == Str("build") && m.field("model") == p.engineering.binding &&
         m.obj("time").number("completed").signum > 0 && m.text("finish").nonEmpty)
       m.records("content").flatMap { part =>
         part.text("type") match
@@ -142,15 +129,13 @@ private[forksync] object ImplementResult:
         raw.copy(report = status,obligations = remaining,proof = Some(proof))
       }
       case Some(dispatch) =>
-        val reads = assistants.flatMap(_.records("content")).collect {
-          case part if part.field("type") == Str("tool") && part.obj("state").field("status") == Str("completed") &&
-              part.field("name").asString.exists(Set("read","glob","grep")) && part.obj("state").field("content") != Arr() =>
-            identityHash(Obj("tool" -> part.field("name"),"fact" -> part.obj("state").select("input","content")))
-        }
         val checks = attempts.result()
-        val facts = checks.filter(_.success).map(c => identityHash(c.fact))
-        val base = raw.copy(observations = Some((reads ++ facts).distinct),focused = Option.when(checks.nonEmpty)(checks))
-        decision.flatMap(extract).fold(base)((value,proof) => Review.decode(dispatch,value,proof,base))
+        val facts = Progress.observations(p.checkout,assistants,checks)
+        val base = raw.copy(observations = Some(facts.map(_.text("sha256"))),focused = Option.when(checks.nonEmpty)(checks))
+        decision.flatMap(extract).fold(base) { (value,proof) =>
+          val evidence = if facts.isEmpty then proof else proof.add("discoveries",Arr(facts*))
+          Review.decode(dispatch,value,evidence,base,t.message)
+        }
 
   private val mismatch = Diagnostic("DIRECTED_UNKNOWN_WORK",
     "workspace bytes do not match the native edit records. Preserve uncheckpointed work")

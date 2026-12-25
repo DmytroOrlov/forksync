@@ -16,6 +16,7 @@ lazy val `forksync-scala` = project.in(file("."))
     }.taskValue,
     libraryDependencies ++= Seq(
       "io.7mind.izumi" %% "distage-core" % "1.2.25",
+      "io.7mind.izumi" %% "distage-testkit-scalatest" % "1.2.25" % Test,
       "dev.zio" %% "zio" % "2.1.27",
       "dev.zio" %% "zio-json" % "1.1.3",
       "org.xerial" % "sqlite-jdbc" % "3.55.0.0",

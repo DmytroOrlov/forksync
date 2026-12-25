@@ -14,7 +14,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
     "accept both checkout forms, help and repeated JSON flags" in repository { fork =>
       val output = cli("--json", "--checkout=" + fork.root, "--json")
       assert(output.code == 0 && output.stderr.isEmpty)
-      assert(parse(output.stdout.get).text("command") == "directed status")
+      assert(parse(output.stdoutText).text("command") == "directed status")
       assert(cli("-h") == cli("--help"))
       assert(cli("--help").stdout.exists(_.startsWith("usage: forksync-scala status ")))
       assert(cli("--help") == StatusFixture.run(Main.dispatch(List("directed", "status", "--help"))))
@@ -50,7 +50,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
       val before = fork.contents
       val output = fork.status("--json")
       assert(output.code == 3)
-      assert(parse(output.stdout.get).obj("blocker").text("code") == "GIT_UNSUPPORTED_CONFIG")
+      assert(parse(output.stdoutText).obj("blocker").text("code") == "GIT_UNSUPPORTED_CONFIG")
       assert(fork.contents == before)
     }
 
@@ -60,7 +60,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
       assert(check(".git/HEAD").code == 5)
       Files.createDirectories(fork.root.resolve("linked"))
       Files.writeString(fork.root.resolve("linked/.git"), "gitdir: ../.git")
-      assert(parse(check("linked").stdout.get).obj("blocker").text("code") == "GIT_UNSUPPORTED_WORKTREE_LAYOUT")
+      assert(parse(check("linked").stdoutText).obj("blocker").text("code") == "GIT_UNSUPPORTED_WORKTREE_LAYOUT")
     }
   }
 
@@ -81,10 +81,10 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.initialize()
       fork.batch("active", "implement")
       fork.prompt(sent = false)
-      def unreadable(): Unit =
+      def unreadable(): org.scalatest.Assertion =
         val result = fork.status("--json")
         assert(result.code == 2 && result.stderr.isEmpty)
-        assert(!result.stdout.get.contains("private"))
+        assert(!result.stdoutText.contains("private"))
 
       fork.sql("UPDATE effects SET effect_id=NULL")
       unreadable()
@@ -118,7 +118,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
       val result = fork.statusWith(changes, json = true)
       val human = fork.statusWith(changes, json = false)
       assert(result.code == 3 && human.code == 3)
-      assert(parse(result.stdout.get).obj("blocker").text("code") == "DIRECTED_STATUS_CHANGED")
+      assert(parse(result.stdoutText).obj("blocker").text("code") == "DIRECTED_STATUS_CHANGED")
       assert(human.stderr.exists(_.contains("retry status")))
       assert(!List(result, human).exists(_.toString.contains("repeat admission")))
     }
@@ -129,7 +129,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
         fork.sql(s"UPDATE effects SET created_at=$value")
         val result = fork.status("--json")
         assert(result.code == 2 && result.stderr.isEmpty)
-        assert(!parse(result.stdout.get).contains("pending_effect_started_at"))
+        assert(!parse(result.stdoutText).contains("pending_effect_started_at"))
       fork.sql("UPDATE effects SET created_at=0")
       assert(fork.jsonStatus().field("pending_effect_started_at") == Num(0.0))
     }
@@ -140,8 +140,8 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.sql("""UPDATE batches SET details_json=replace(details_json,'"active_seconds":1.25','"active_seconds":1e400')""")
 
       val result = fork.status("--json")
-      assert(result.code == 2 && parse(result.stdout.get).text("status") == "failed")
-      assert(parse(result.stdout.get).text("detail").endsWith("(ValueError)"))
+      assert(result.code == 2 && parse(result.stdoutText).text("status") == "failed")
+      assert(parse(result.stdoutText).text("detail").endsWith("(ValueError)"))
       assert(fork.status().code == 2)
     }
 
@@ -150,14 +150,14 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.batch("active", "implement")
       fork.sql("UPDATE batches SET details_json='{}'")
       val malformed = fork.status("--json")
-      assert(malformed.code == 2 && parse(malformed.stdout.get).text("detail").endsWith("(ValueError)"))
+      assert(malformed.code == 2 && parse(malformed.stdoutText).text("detail").endsWith("(ValueError)"))
 
       fork.sql("DELETE FROM batches")
 
       val observations = new Observations[IO]:
         override def lock(gitDir: Path): RepositoryLock = throw IllegalStateException("private")
       val failed = fork.statusWith(observations, json = true)
-      assert(failed.code == 6 && parse(failed.stdout.get).text("status") == "fatal")
+      assert(failed.code == 6 && parse(failed.stdoutText).text("status") == "fatal")
       assert(failed.stdout.exists(_.contains("IllegalStateException")) && !failed.toString.contains("private"))
     }
 
@@ -165,7 +165,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.prepareValidation()
       val interrupted = new Observations[IO]:
         override def activity(root: Path, batch: Batch): Task[Activity] = ZIO.interrupt
-      val app = new ForkSync[IO](new GitRepository[IO], new Journal[IO], interrupted)
+      val app = new ForkSync[IO](new LocalStatus(new GitRepository[IO],new Journal[IO],interrupted))
       val result = StatusFixture.run(StatusOptions(Some(fork.root.toString), json = true).run(app).exit)
       assert(result.causeOption.exists(_.isInterruptedOnly))
     }
@@ -244,24 +244,24 @@ final class StatusTechnicalTest extends AnyWordSpec:
         val file = fork.repo.gitDir.resolve("forksync/controller.lock")
         Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(1000))
         val observations = new Observations[IO]:
-          private var acquired = false
-          private var released = false
+          private val acquire = Iterator.single(() => {
+            controller.acquire()
+            Files.writeString(file, """{"token":"new owner"}""")
+            fork.restoreCheckout()
+          })
+          private val release = Iterator.single(() => {
+            fork.dirtyCheckout()
+            controller.release()
+          })
 
           override def groupAbsent(pid: ProcessId): Boolean =
-            if !acquired then
-              controller.acquire()
-              acquired = true
-              Files.writeString(file, """{"token":"new owner"}""")
-              fork.restoreCheckout()
+            acquire.nextOption().foreach(_())
             super.groupAbsent(pid)
 
           override def lock(gitDir: Path): RepositoryLock =
             // The checkout is clean only while locked. Recreate the change
             // just before the second lock sample, leaving the receipt alone.
-            if acquired && !released then
-              fork.dirtyCheckout()
-              controller.release()
-              released = true
+            if !acquire.hasNext then release.nextOption().foreach(_())
             super.lock(gitDir)
 
         val result = fork.statusWith(observations, json = false)
@@ -275,17 +275,16 @@ final class StatusTechnicalTest extends AnyWordSpec:
       fork.initialize()
       fork.batch("active", "implement")
       fork.prompt(sent = true)
-      var polls = 0
+      val first = Iterator.single(() => fork.sql("UPDATE effects SET created_at=456"))
       val observations = new Observations[IO]:
         override def activity(root: Path, batch: Batch): Task[Activity] =
           super.activity(root, batch).tap(_ => ZIO.attemptBlocking {
-            polls += 1
-            fork.sql("UPDATE effects SET created_at=456")
+            first.nextOption().getOrElse(fail("unexpected second runtime poll"))()
           })
 
       val result = fork.statusWith(observations, json = true)
-      assert(polls == 1 && result.code == 3)
-      assert(parse(result.stdout.get).text("next_action").contains("retry status"))
+      assert(!first.hasNext && result.code == 3)
+      assert(parse(result.stdoutText).text("next_action").contains("retry status"))
     }
 
     "refuse unsafe lock paths and never treat stale metadata as a held lock" in repository { fork =>
@@ -313,7 +312,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
     "retain the distinction between integers and exponent notation without editing quoted data" in {
       val record = parse("""{"pid":999999e0,"groups":[1.2E+1,123],"note":"\"999999e0, $1"}""")
       assert(ProcessId.decode(record.field("pid")).isEmpty)
-      assert(record.field("groups").asArray.get.flatMap(ProcessId.decode).map(_.value).toList == List(123))
+      assert(record.field("groups").asArray.getOrElse(fail("missing groups")).flatMap(ProcessId.decode).map(_.value).toList == List(123))
       assert(record.text("note") == "\"999999e0, $1")
     }
 
@@ -356,7 +355,7 @@ final class StatusTechnicalTest extends AnyWordSpec:
     "observe the kernel process generation and reject impossible groups on macOS" in {
       assume(System.getProperty("os.name") == "Mac OS X")
       val observations = new Observations[IO]
-      val process = observations.process(processId(ProcessHandle.current().pid().toInt)).get
+      val process = observations.process(processId(ProcessHandle.current().pid().toInt)).getOrElse(fail("missing current process"))
       assert(process.start.matches("[0-9]+[.][0-9]{6}"))
       assert(!observations.groupAbsent(processId(process.group)))
       assert(observations.groupAbsent(processId(999999)))

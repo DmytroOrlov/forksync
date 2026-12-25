@@ -9,6 +9,7 @@ import DraftIO.*
 import JournalJson.*
 
 private object Series:
+  val splitFormat = List("--no-color","--no-ext-diff","--no-textconv","-U0")
   private case class Entry(mode: String, oid: String)
   private case class Change(path: String, old: Entry, next: Entry)
   private case class Reference(parent: String, author: String, encoding: String, message: String)
@@ -24,7 +25,7 @@ private object Series:
   // Keep the original raw bytes. Decoding the message as UTF-8 or using
   // commit-tree would change some legitimate encodings and final newlines.
   private def commit(p: DraftPlan, parent: String, tree: String, ref: Option[Reference]) =
-    val who = s"ForkSync Controller <controller@forksync.invalid> ${p.delivery.get.approvedMs / 1000} +0000"
+    val who = s"ForkSync Controller <controller@forksync.invalid> ${p.deliveryPolicy.approvedMs / 1000} +0000"
     val meta = ref.getOrElse(Reference(parent,"author " + who,"",s"Maintain fork on ${p.endpoint}\n"))
     s"tree $tree\nparent $parent\n${meta.author}\ncommitter $who${meta.encoding}\n\n${meta.message}".getBytes(ISO_8859_1)
 
@@ -64,12 +65,12 @@ private object Series:
       val guarded = ImplementAuthority.protectedPaths.toSet
       if inputs.filter(i => guarded(i.path)) != p.inputs.filter(i => guarded(i.path)) then
         reject("DIRECTED_AUTHORITY_CHANGED","the shaped candidate changes protected governing material")
-      val item = inputs.find(_.path == "script/n.py").get
+      val item = inputs.find(_.path == "script/n.py").getOrElse(throw InvalidEvidence("missing recipe"))
       val path = Path.of(p.checkout,".git","forksync-directed",p.id,"recipe-" + tip.commit + ".py")
       if create && !exists(path) then Invocation.write(path,java.util.Base64.getDecoder.decode(item.content))
       regular(path)
       if digest(Files.readAllBytes(path)) != item.sha256 then reject("DIRECTED_RECIPE_CHANGED","the protected recipe differs")
-      val r = Recipe(item.blob,item.sha256,List(p.runtime.get.interpreter.path,path.toString),p.delivery.get.environment,7200)
+      val r = Recipe(item.blob,item.sha256,List(p.engineering.interpreter.path,path.toString),p.deliveryPolicy.environment,ImplementAuthority.validationSeconds)
       r -> inputs.filterNot(_.path == item.path).map(i => i.path -> i.sha256).toMap
     }
   yield pair
@@ -80,7 +81,7 @@ private final class Series[F[+_,+_]: IO2: BlockingIO2](git: DraftGit[F], writes:
   private val refs = p.history.ids
   private type Result[A] = F[Diagnostic,A]
   private def io[A](body: => A): Result[A] = DraftIO[F,A](body)
-  private def issue(reason: String): Nothing = reject("DIRECTED_SERIES_ASSIGNMENT",reason)
+  private def issue(reason: String) = Diagnostic("DIRECTED_SERIES_ASSIGNMENT",reason)
   private def write(args: List[String],bytes: Array[Byte] = Array.emptyByteArray,index: Option[Path] = None) =
     writes.writeBytes(s,args,bytes,index).flatMap { result =>
       if result.code != 0 then F.fail(Diagnostic("DIRECTED_SHAPE_UNKNOWN","could not construct the approved Git objects"))
@@ -101,42 +102,46 @@ private final class Series[F[+_,+_]: IO2: BlockingIO2](git: DraftGit[F], writes:
     changes <- delta(p.endpoint,merged.tree)
   yield slot -> (merged.paths.toSet,changes.map(c => c.path -> c.next).toMap)
 
-  private def slot(value: Json) = ProcessId.decode(value).map(_.value).filter(_ <= refs.size)
+  private def slot(value: Json) = JournalJson.positive(value).filter(_ <= refs.size)
   private val hunk = """(?m)^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@""".r
+  private def divide(name: String,owners: List[Json],diff: Array[Byte],original: Array[Byte],result: Array[Byte])
+      : Either[Diagnostic,List[(Int,Array[Byte])]] =
+    def lines(bytes: Array[Byte]) = """[^\n]*\n|[^\n]+$""".r.findAllIn(String(bytes,ISO_8859_1)).toVector
+    val left = lines(original)
+    val right = lines(result)
+    val hunks = hunk.findAllMatchIn(String(diff,ISO_8859_1)).toList
+    if owners.length != hunks.length || hunks.isEmpty then return Left(issue(s"$name needs ${hunks.size} hunk owners or one whole-file owner"))
+    val out = List.newBuilder[(Int,String)]
+    var offset = 0
+    val work = hunks.zip(owners).iterator
+    while work.hasNext do
+      val (m,o) = work.next()
+      val n = Option(m.group(2)).fold(1)(_.toInt)
+      val count = Option(m.group(4)).fold(1)(_.toInt)
+      val a = m.group(1).nn.toInt - (if n == 0 then 0 else 1)
+      val b = m.group(3).nn.toInt - (if count == 0 then 0 else 1)
+      val assignments = o.asArray.fold(List.fill(n+count)(o))(_.toList).flatMap(slot)
+      if assignments.size != n+count || o.asArray.exists(_.size != n+count) then return Left(issue(s"expected ${n+count} line owners for $name"))
+      out ++= left.slice(offset,a).map(0 -> _)
+      out ++= assignments.take(n).map(-_).zip(left.slice(a,a+n))
+      out ++= assignments.drop(n).zip(right.slice(b,b+count))
+      offset = a+n
+    out ++= left.drop(offset).map(0 -> _)
+    val records = out.result()
+    val used = records.map(_._1.abs).filter(_ > 0).distinct.sorted
+    val steps = used.map(i => i -> records.collect { case (k,line) if k >= 0 && k <= i || k < -i => line }.mkString.getBytes(ISO_8859_1))
+    if steps.isEmpty || !steps.last._2.sameElements(result) then return Left(issue("hunks do not reproduce the checkpoint"))
+    Right(steps)
+
   private def split(c: Change,owners: List[Json]): Result[Map[Int,Entry]] = for
     ids <- F.traverse(List(c.old,c.next)) { e =>
       if e.mode == "000000" then put("blob",Array.emptyByteArray)
       else if Set("100644","100755")(e.mode) then F.pure(e.oid)
-      else io[String](issue("split requires regular text"))
+      else F.fail(issue("split requires regular text"))
     }
-    diff <- git.cmd("diff","--no-color","--no-ext-diff","--no-textconv","-U0",ids.head,ids.last)
+    diff <- git.cmd((List("diff") ++ splitFormat ++ List(ids.head,ids.last))*)
     blobs <- git.objects(ids,"blob")
-    data <- io {
-      def lines(bytes: Array[Byte]) = """[^\n]*\n|[^\n]+$""".r.findAllIn(String(bytes,ISO_8859_1)).toVector
-      val left = lines(blobs.head)
-      val right = lines(blobs.last)
-      val hunks = hunk.findAllMatchIn(String(diff.bytes,ISO_8859_1)).toList
-      if owners.length != hunks.length || hunks.isEmpty then issue(s"${MergeEvidence.display(c.path).value} needs ${hunks.size} hunk owners or one whole-file owner")
-      val out = List.newBuilder[(Int,String)]
-      var offset = 0
-      for (m,o) <- hunks.zip(owners) do
-        val n = Option(m.group(2)).fold(1)(_.toInt)
-        val count = Option(m.group(4)).fold(1)(_.toInt)
-        val a = m.group(1).nn.toInt - (if n == 0 then 0 else 1)
-        val b = m.group(3).nn.toInt - (if count == 0 then 0 else 1)
-        val assignments = o.asArray.fold(List.fill(n+count)(o))(_.toList).flatMap(slot)
-        if assignments.size != n+count || o.asArray.exists(_.size != n+count) then issue(s"expected ${n+count} line owners for ${MergeEvidence.display(c.path).value}")
-        out ++= left.slice(offset,a).map(0 -> _)
-        out ++= assignments.take(n).map(-_).zip(left.slice(a,a+n))
-        out ++= assignments.drop(n).zip(right.slice(b,b+count))
-        offset = a+n
-      out ++= left.drop(offset).map(0 -> _)
-      val records = out.result()
-      val used = records.map(_._1.abs).filter(_ > 0).distinct.sorted
-      val steps = used.map(i => i -> records.collect { case (k,line) if k >= 0 && k <= i || k < -i => line }.mkString.getBytes(ISO_8859_1))
-      if steps.isEmpty || !steps.last._2.sameElements(blobs.last) then issue("hunks do not reproduce the checkpoint")
-      steps
-    }
+    data <- F.fromEither(divide(MergeEvidence.display(c.path).value,owners,diff.bytes,blobs.head,blobs.last))
     entries <- F.traverse(data.init) { (i,bytes) =>
       put("blob",bytes).map(id => i -> Entry(if c.next.mode == "000000" then c.old.mode else c.next.mode,id))
     }
@@ -168,15 +173,15 @@ private final class Series[F[+_,+_]: IO2: BlockingIO2](git: DraftGit[F], writes:
         else choice match
           case Some(Str("reference")) if connected && h.size > 1 => F.pure(exact.updated(h.last._1,c.next))
           case Some(Arr(items)) => split(c,items.toList)
-          case Some(v) if slot(v).nonEmpty => F.pure(Map(slot(v).get -> c.next))
+          case Some(v) => F.pure(slot(v).map(_ -> c.next).toMap)
           case _ => F.pure(Map.empty)
       result.map(m => (c.path,h.map(_._1),m))
     }
-    slots <- io {
+    slots <- {
       val missing = resolved.collect { case (name,hints,m) if m.isEmpty => MergeEvidence.display(name).value + hints.mkString(" [",",","]") }
       val extra = shape.owners.keys.toSet -- changes.map(c => MergeEvidence.display(c.path).value)
-      if missing.nonEmpty || extra.nonEmpty then issue(s"Assign paths (historical slots) ${missing.mkString(", ")}. Remove absent paths ${extra.toList.sorted.mkString(", ")}")
-      (1 to refs.size).map(i => resolved.flatMap((name,_,m) => m.get(i).map(name -> _)).toMap).toList
+      if missing.nonEmpty || extra.nonEmpty then F.fail(issue(s"Assign paths (historical slots) ${missing.mkString(", ")}. Remove absent paths ${extra.toList.sorted.mkString(", ")}"))
+      else F.pure((1 to refs.size).map(i => resolved.flatMap((name,_,m) => m.get(i).map(name -> _)).toMap).toList)
     }
   yield slots
 
@@ -186,7 +191,8 @@ private final class Series[F[+_,+_]: IO2: BlockingIO2](git: DraftGit[F], writes:
     trees <- if refs.isEmpty then F.pure(List(shape.anchor.tree)) else for
       updates <- assignments(sources)
       dir <- io(Files.createTempDirectory(Path.of(p.checkout,".git","forksync-directed",p.id),"index-"))
-      index = Some(dir.resolve("index"))
+      path = dir.resolve("index")
+      index = Some(path)
       _ <- write(List("read-tree",p.endpoint),index = index)
       result <- F.traverse(updates) { changes =>
         val data = changes.toList.sortBy(_._1).map { (path,e) =>
@@ -196,17 +202,14 @@ private final class Series[F[+_,+_]: IO2: BlockingIO2](git: DraftGit[F], writes:
         write(List("update-index","-z","--index-info"),data.getBytes(ISO_8859_1),index).flatMap(_ => write(List("write-tree"),index = index))
       }
       _ <- io {
-        Files.delete(index.get)
+        Files.delete(path)
         Files.delete(dir)
       }
     yield result
     endpoint <- git.cmd("rev-parse",p.endpoint + "^{tree}")
-    _ <- io {
-      trees.zip(endpoint.output :: trees.init).zipWithIndex.foreach { case ((tree,previous),i) =>
-        if tree == previous then issue(s"Empty responsibility for slot ${i+1}. Assign a nonempty change to every reference.")
-      }
-      if trees.last != shape.anchor.tree then reject("DIRECTED_SERIES_TREE","reconstruction differs from the finished tree")
-    }
+    empty = trees.zip(endpoint.output :: trees.init).indexWhere((tree,previous) => tree == previous)
+    _ <- F.ifThenFail(empty >= 0)(issue(s"Empty responsibility for slot ${empty+1}. Assign a nonempty change to every reference."))
+    _ <- F.ifThenFail(trees.last != shape.anchor.tree)(Diagnostic("DIRECTED_SERIES_TREE","reconstruction differs from the finished tree"))
     chain <- F.foldLeft(trees.zipWithIndex)(List.empty[Revision]) { case (chain,(tree,i)) =>
       val parent = chain.headOption.fold(p.endpoint)(_.commit)
       put("commit",commit(p,parent,tree,sources.lift(i))).map(id => Revision(tree,id) :: chain)

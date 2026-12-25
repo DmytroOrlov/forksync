@@ -195,7 +195,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     _ <- ensure(prior.forall(s => s.plan.endpoint == upstream && s.delivery.candidate.exists(_.tip.commit == start.head) &&
         start.branch == s.plan.destination && (!request.explicitDestination || request.destination == start.branch)),
       "DIRECTED_PAIR_INVALID","the next update must start on the returned destination at the accepted upstream and tip")
-    defaults = prior.map(s => if s.plan.history == History.Single then "single" else s.delivery.candidate.get.commits.map(_.commit).mkString(","))
+    defaults = prior.flatMap(s => s.delivery.candidate.map(c =>
+      if s.plan.history == History.Single then "single" else c.commits.map(_.commit).mkString(",")))
     history <- series(upstream, start.head, request.series.orElse(defaults))
     files <- inputs(start.head)
     proposal = DraftPlan(id, repo.root.toString, identity, start.config, start.branch, upstream, start.head,
@@ -211,8 +212,10 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
 
   def verifyEvidence(s: Preparation): Result[Unit] = for
     _ <- verifyPlan(s.plan)
-    _ <- F.traverse(s.delivery.turns.filter(_.revision.nonEmpty)) { t =>
-      verifyRevision(t.dispatch.get.anchor.commit,t.revision.get)
+    _ <- F.traverse(s.delivery.turns.flatMap(t => t.revision.map(r => (t,r)))) { (t,revision) =>
+      t.dispatch match
+        case Some(x) => verifyRevision(x.anchor.commit,revision)
+        case None => F.fail(Diagnostic("DIRECTED_EVIDENCE_CHANGED","missing checkpoint dispatch"))
     }
     _ <- s.draft match
       case None => F.unit
@@ -231,7 +234,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
       case None => F.pure(position)
       case Some(t) =>
         val d = s.workingDraft
-        val input = new Invocation(repo,s.plan,s.draft.get,t.dispatch)
+        val input = new Invocation(repo,s.plan,s.prepared,t.dispatch)
         for
           _ <- io {
             if t.at(Phase.Launch) then input.verify(t)
@@ -324,26 +327,35 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
   yield ()
 
   def initialEvidence(p: DraftPlan, candidate: Option[Candidate] = None, checkpoint: Option[Revision] = None): Result[Array[Byte]] =
+    val context = if p.delivery.isDefined then "--unified=3" else "--unified=1000000"
     val format = List("--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--binary")
     for
       ignored <- optional("check-ignore", "--no-index", "--", Invocation.statePath)
       _ <- ensure(ignored.isDefined, "DIRECTED_INPUT_COLLISION", "the state locator must be ignored at the active checkpoint")
       tracked <- cmd("ls-files", "-z", "--", Invocation.locator)
       _ <- ensure(tracked.bytes.isEmpty, "DIRECTED_INPUT_COLLISION", "the state locator must not be tracked")
-      delta <- cmd((List("diff", "--unified=1000000") ++ format ++ List(p.base, p.fork, "--"))*)
-      incoming <- cmd((List("diff", "--unified=1000000") ++ format ++ List(p.base, p.endpoint, "--"))*)
+      delta <- cmd((List("diff", context) ++ format ++ List(p.base, p.fork, "--"))*)
+      incoming <- cmd((List("diff", context) ++ format ++ List(p.base, p.endpoint, "--"))*)
       history <- if p.history.ids.isEmpty then F.pure(Array.emptyByteArray)
         else cmd((List("show", "--no-walk=unsorted", "--format=fuller") ++ format ++ p.history.ids ++ List("--"))*).map(_.bytes)
       current <- F.traverse(checkpoint.toList.filterNot(r => candidate.exists(_.tip == r))) { r =>
-        cmd((List("diff") ++ format ++ List(p.endpoint,r.commit,"--"))*).map(v =>
+        cmd((List("diff") ++ Series.splitFormat ++ List("--no-renames","--binary",p.endpoint,r.commit,"--"))*).map(v =>
           ("E to current checkpoint " + r.commit + "\n").getBytes(UTF_8) ++ v.bytes)
       }
       actual <- F.traverse(candidate.toList.flatMap(_.commits)) { r =>
         cmd((List("show","--format=fuller") ++ format ++ List(r.commit,"--"))*).map(v =>
           ("Actual parent-to-child " + r.commit + "\n").getBytes(UTF_8) ++ v.bytes)
       }
-    yield "U0 to F0\n".getBytes(UTF_8) ++ delta.bytes ++ "U0 to E\n".getBytes(UTF_8) ++ incoming.bytes ++
-      "Ordered references\n".getBytes(UTF_8) ++ history ++ current.flatten ++ actual.flatten
+    yield
+      val chunks = List("U0 to F0\n".getBytes(UTF_8),delta.bytes,"U0 to E\n".getBytes(UTF_8),incoming.bytes,
+        "Ordered references\n".getBytes(UTF_8),history) ++ current ++ actual
+      val evidence = new Array[Byte](chunks.map(_.length).sum)
+      var start = 0
+      chunks.foreach { chunk =>
+        System.arraycopy(chunk,0,evidence,start,chunk.length)
+        start += chunk.length
+      }
+      evidence
 
   // Only these two exact changes are permitted to the entire ref set.
   // Normalize the work ref and omit its new retention name after checking

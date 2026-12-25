@@ -1,0 +1,515 @@
+"""Physical controls. All databases, providers, checkouts and signals are local to the test."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import sqlite3
+import subprocess
+import threading
+import time
+import unittest
+from uuid import uuid4
+
+from forksync.project_inputs import Limits
+from forksync.runtime.authority import trusted_config_document
+from forksync.runtime.native import NativeHTTPClient, NativeProcess, identify_executable
+from tests.directed.test_scala_delivery import cleanup, fixture, profile, DEST, RECIPE
+from tests.runtime.test_role_authority import build_profile
+from tests.support.git_fixture import DisposableRepository
+from tests.support.runtime_fixture import ProviderReply, ScriptedProvider, ToolCall
+
+
+def report(status="ready_for_acceptance"):
+    return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
+        status=status, summary="Check the repository", remaining_obligations=[],
+        blockers=["stop here"] if status == "hold" else [], knowledge_proposals={}, findings_addressed=[])))
+
+
+@unittest.skipUnless(os.environ.get("FORKSYNC_NATIVE_TEST") and os.environ.get("FORKSYNC_SCALA_TEST"),
+                     "requires independent OpenCode and Scala executables on macOS")
+class NativeControls(unittest.TestCase):
+    def setUp(self):
+        self.cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        self.repo = self.enterContext(DisposableRepository())
+        _, self.original, self.target, _ = fixture(self.repo)
+        self.journal = self.repo.path / ".git/forksync-directed"
+
+    def start(self, responder):
+        self.provider = self.enterContext(ScriptedProvider(responder))
+        self.env = profile(self.repo, self.provider)
+        self.addCleanup(cleanup, self.journal, self.env)
+        self.args = ["run", "--target", self.target, "--series", "single", "--deliver"]
+
+    def invoke(self, *args, answer=""):
+        result = subprocess.run([self.cli, *args, "--json"], cwd=self.repo.path, env=self.env,
+                                text=True, capture_output=True, input=answer, timeout=100)
+        self.assertIn(result.returncode, [0, 3], result.stderr[-500:] + result.stdout[-500:])
+        return json.loads(result.stdout)
+
+    def test_due_maintenance(self):
+        maintenance = threading.Event()
+        def respond(body):
+            text = json.dumps(body)
+            if "Daily maintenance of your personal workspace" in text:
+                maintenance.set()
+                return ProviderReply(text="Maintenance observed.")
+            if "fixture-source" in text:
+                return ProviderReply(text="Transcript fixture.")
+            if "unrelated-fixture" in text:
+                return ProviderReply(text="Unrelated session.")
+            unrelated_message("during")
+            return report("hold")
+
+        self.start(respond)
+        repo = self.repo
+        key = "plugin:" + "opencode.home-memory".encode("utf-16-be").hex() + ":state/global"
+        binary = identify_executable(Path(self.env["FORKSYNC_OPENCODE"]), maintained_roots=(repo.path,))
+        control = repo.root / "control"
+        cfg = control / "config/opencode"
+        cfg.mkdir(parents=True)
+        document = trusted_config_document(build_profile(self.provider.base_url))
+        document["agents"] = {"title": {"disabled": True}}
+        (cfg / "opencode.json").write_text(json.dumps(document))
+        env = {k: v for k, v in self.env.items() if not k.startswith("FORKSYNC")}
+        env.update(OPENCODE_PASSWORD=secrets.token_urlsafe(32), XDG_CONFIG_HOME=str(cfg.parent),
+                   OPENCODE_CONFIG_DIR=str(cfg), OPENCODE_DISABLE_MODELS_FETCH="1",
+                   OPENCODE_CONFIG_PROJECT_DISABLE="1", OPENCODE_DISABLE_CLAUDE_CODE="1", TMPDIR=str(control))
+        def server(tag):
+            return NativeProcess.start(binary, environment=env, work_directory=control,
+                                       log_directory=control / tag, limits=Limits())
+        def ready(client):
+            client.wait_for_model(repo.path, provider_id="scripted", model_id="script-model",
+                                  variant="xhigh", deadline_seconds=20)
+        with server("seed") as process:
+            client = process.client
+            ready(client)
+            sid = "ses_" + uuid4().hex
+            client.create_session(session_id=sid, location=repo.path, agent="build",
+                model=dict(providerID="scripted", id="script-model", variant="xhigh"), permissions=[])
+            client.prompt(sid, text="fixture-source", message_id="msg_" + uuid4().hex)
+            client.wait(sid, deadline_seconds=20)
+        database = self.env["OPENCODE_DB"]
+        with closing(sqlite3.connect(database)) as db:
+            self.assertEqual(db.execute("UPDATE kv SET value=? WHERE key=?", ('{"last":1}', key)).rowcount, 1)
+            db.commit()
+        self.assertEqual(len(self.provider.requests), 1)
+        # A second native process uses another database and profile. It must
+        # serve work while the controlled prompt is still awaiting its reply.
+        other = repo.root / "other"
+        other.mkdir()
+        isolated = dict(env, OPENCODE_DB=str(other / "other.db"), OPENCODE_PASSWORD=secrets.token_urlsafe(32))
+        for variable in ("HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "TMPDIR"):
+            (other / variable).mkdir()
+            isolated[variable] = str(other / variable)
+        marker = "ses_" + uuid4().hex
+        with NativeProcess.start(binary, environment=isolated, work_directory=other,
+                                 log_directory=other / "logs", limits=Limits()) as independent:
+            peer = independent.client
+            ready(peer)
+            peer.create_session(session_id=marker, location=other, agent="build",
+                model=dict(providerID="scripted", id="script-model", variant="xhigh"), permissions=[])
+
+            def unrelated_message(when):
+                peer.prompt(marker, text="unrelated-fixture " + when, message_id="msg_" + uuid4().hex)
+                peer.wait(marker, deadline_seconds=20)
+
+            unrelated_message("before")
+            result = self.invoke(*self.args, answer="y\n")
+            unrelated_message("after")
+            self.assertEqual(peer.get_session(marker)["id"], marker)
+        self.assertEqual(result["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD", result["detail"])
+        self.assertTrue(result["writer_released"])
+        self.assertFalse(maintenance.is_set())
+        self.assertEqual(len(self.provider.requests), 5)
+        self.assertEqual(sum("unrelated-fixture" in json.dumps(r) for r in self.provider.requests), 3)
+        with closing(sqlite3.connect(database)) as db:
+            self.assertEqual(json.loads(db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()[0]), {"last": 1})
+        with server("positive") as process:
+            ready(process.client)
+            self.assertTrue(maintenance.wait(15), "a normal launch must consume the same due watermark")
+        self.assertEqual(len(self.provider.requests), 6)
+
+    def crash(self, boundary, target):
+        cp = os.environ.get("FORKSYNC_CRASH_CLASSPATH")
+        if not cp:
+            self.skipTest("requires Test/fullClasspath with the test-only crash controller")
+        args = ["java", "--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow",
+                "-cp", cp, "forksync.CrashController", boundary, target]
+        proc = subprocess.run(args, cwd=self.repo.path, env=self.env, input="y\n" if target == self.target else "",
+                              capture_output=True, text=True, timeout=160)
+        self.assertEqual(proc.returncode, 77, boundary + " " + proc.stderr[-1200:] + proc.stdout[-600:])
+        with closing(sqlite3.connect(f"file:{self.journal}/state.db?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT batch_id, details_json FROM batches").fetchone()
+            self.assertLessEqual(db.execute("SELECT count(*) FROM effects WHERE status='pending'").fetchone()[0], 1)
+        return row[0], json.loads(row[1])
+
+    def responding(self, body):
+        inputs = self.repo.path / "node_modules/.forksync-inputs"
+        state = json.loads((inputs / "batch-state.json").read_bytes())
+        if state["role"] == "implement":
+            if not (self.repo.path / "test_format.py").exists():
+                return ProviderReply(tool_calls=(ToolCall("write", "write",
+                    dict(path="test_format.py", content='print("ok")\n')),))
+            return report()
+        return ProviderReply(text=json.dumps(dict(review_ref=state["review_ref"], purpose=state["purpose"],
+            verdict="pass", findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
+            validation_assessment="Inspect one test.")))
+
+    def configure(self):
+        self.repo.write("script/n.py", RECIPE.replace(b'["tls", "approval"]', b'["format"]'))
+        self.fork = self.repo.commit("Test one command")
+        self.start(self.responding)
+
+    def test_restart_across_durable_writes(self):
+        self.configure()
+        target = self.target
+        for boundary in ["Publishing", "PreparingRuntime", "generation", "created", "Prepared", "received", "pinned",
+                         "shape", "preparing", "observed", "before-cas", "after-cas", "after-return"]:
+            target, state = self.crash(boundary, target)
+            if boundary in ("Publishing", "PreparingRuntime", "generation", "created", "Prepared"):
+                self.assertFalse(self.provider.requests)
+            if boundary in ("created", "Prepared", "received", "pinned", "shape"):
+                self.assertEqual(len(list(self.journal.glob("b-*/turn-*/launch.json"))), 1)
+            if boundary in ("pinned", "shape"):
+                self.assertEqual(len(self.provider.requests), 2)
+            if boundary in ("preparing", "observed", "before-cas", "after-cas", "after-return"):
+                self.assertEqual(state["consumption"]["validation_runs"], int(boundary != "preparing"))
+            if boundary in ("after-cas", "after-return"):
+                self.assertNotEqual(self.repo.rev_parse(DEST), self.fork)
+            else:
+                self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+        tip = self.repo.rev_parse(DEST)
+        for _ in range(2):
+            data = self.invoke("resume", "--run-id", target)
+            self.assertEqual(data["status"], "accepted", data["detail"])
+            self.assertEqual(data["consumption"]["turns"], 3)
+            self.assertEqual(data["checkpoint_count"], 2)
+            self.assertTrue(data["checkout_returned"])
+            self.assertEqual(data["accepted"]["accepted_fork"], tip)
+            self.assertEqual(self.repo.rev_parse("HEAD"), tip)
+        self.assertEqual(len(self.provider.requests), 4)
+        self.assertEqual(len(list(self.repo.root.glob("*.zip"))), 1)
+        self.assertEqual(self.repo.text("reflog", "show", "--format=%H", DEST).splitlines(), [tip, self.fork])
+        with closing(sqlite3.connect(self.env["OPENCODE_DB"])) as db:
+            ids = db.execute("SELECT id FROM session_message WHERE type='user'").fetchall()
+        self.assertEqual(sorted(ids), sorted((t["message"],) for t in data["turns"]))
+
+    def uncertain(self, phase, code, reserved=0):
+        self.configure()
+        batch, _ = self.crash(phase, self.target)
+        for _ in range(2):
+            result = self.invoke("resume", "--run-id", batch)
+            self.assertEqual(result["blocker"]["code"], code, result["detail"])
+            self.assertEqual(result["consumption"]["turns"], reserved)
+            self.assertEqual(result["possibly_billed"], phase == "PossiblyDispatched")
+            self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+            self.assertFalse(self.provider.requests)
+            self.assertEqual(len(list(self.journal.glob("b-*/turn-*/launch.json"))), int(phase != "Starting"))
+
+    def test_no_second_generation(self):
+        self.uncertain("Starting", "DIRECTED_RUNTIME_UNRECONCILED")
+
+    def test_server_owns_lease_but_controller_lost_pid(self):
+        from forksync.runtime.native import observe_process
+        self.configure()
+        batch, _ = self.crash("spawned", self.target)
+        folder = self.journal / batch / "turn-1"
+        lease = folder / "lease"
+
+        def holder():
+            ids = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-t", str(lease)], text=True).splitlines()
+            self.assertEqual(len(ids), 1, ids)
+            observed = observe_process(int(ids[0]))
+            self.assertEqual(observed.executable_realpath, Path(self.env["FORKSYNC_OPENCODE"]))
+            self.assertEqual(observed.owner_uid, os.getuid())
+            return observed
+
+        owner = holder()
+        try:
+            for _ in range(2):
+                result = self.invoke("resume", "--run-id", batch)
+                self.assertEqual(result["blocker"]["code"], "DIRECTED_RUNTIME_UNRECONCILED", result["detail"])
+                self.assertFalse(result["writer_released"] or result["possibly_billed"])
+                self.assertFalse((folder / "launch.json").exists())
+                self.assertEqual(holder(), owner)
+            self.assertTrue(json.loads((folder / "stdout").read_text().splitlines()[0])["url"].startswith("http://127.0.0.1:"))
+            self.assertEqual(len(self.provider.requests), 0)
+            self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+        finally:
+            if holder() == owner:
+                os.kill(owner.pid, signal.SIGTERM)
+
+    def test_empty_session_intent(self):
+        self.uncertain("Session", "DIRECTED_DEADLINE")
+
+    def test_no_resend_after_marker(self):
+        self.uncertain("PossiblyDispatched", "DIRECTED_PROMPT_UNKNOWN", 1)
+
+    def test_no_relaunch_without_wait(self):
+        self.configure()
+        batch, _ = self.crash("launch_possible", self.target)
+        for _ in range(2):
+            result = self.invoke("resume", "--run-id", batch)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_EXIT_LOST")
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertFalse(result["writer_released"])
+            self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+            self.assertFalse(list(self.repo.root.glob("*.zip")))
+        self.assertEqual(len(self.provider.requests), 3)
+
+    def test_ctrl_c_during_an_authenticated_edit(self):
+        self.stopped_edit("operator stop")
+
+    def test_active_allowance_expires_during_an_authenticated_edit(self):
+        self.stopped_edit("turn deadline expired")
+
+    def stopped_edit(self, reason):
+        waiting, release = threading.Event(), threading.Event()
+
+        def respond(body):
+            if not (self.repo.path / "retained").exists():
+                return ProviderReply(tool_calls=(ToolCall("write", "write",
+                    dict(path="retained", content="unfinished work\n")),))
+            waiting.set()
+            release.wait(50)
+            return report()
+
+        self.start(respond)
+        if reason == "turn deadline expired":
+            self.env["FORKSYNC_ACTIVE_SECONDS"] = "25"
+        with subprocess.Popen([self.cli, *self.args, "--json"], cwd=self.repo.path, env=self.env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            try:
+                process.stdin.write("y\n")
+                process.stdin.flush()
+                self.assertTrue(waiting.wait(50))
+                if reason == "operator stop":
+                    process.send_signal(signal.SIGINT)
+                out, err = process.communicate(timeout=45)
+                self.assertEqual(process.returncode, 3, err[-900:] + out[-600:])
+            finally:
+                release.set()
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate(timeout=5)
+        first = json.loads(out)
+        self.assertEqual(first["implementation"]["stopReason"], reason, first["detail"])
+        self.assertEqual(first["implementation"]["cancellations"], {"session": first["implementation"]["session"]})
+        for _ in range(2):
+            resumed = self.invoke("resume", "--run-id", first["run_id"])
+            self.assertEqual(resumed["blocker"]["code"], "DIRECTED_TURN_STOPPED", resumed["detail"])
+            self.assertTrue(resumed["writer_released"])
+            self.assertEqual(resumed["consumption"]["turns"], 1)
+            self.assertEqual((self.repo.path / "retained").read_text(), "unfinished work\n")
+            self.assertEqual(self.repo.rev_parse(DEST), self.original[-1])
+        self.assertEqual(len(self.provider.requests), 2)
+
+    def test_interrupt_reply_lost_with_live_descendant(self):
+        cp = os.environ.get("FORKSYNC_CRASH_CLASSPATH")
+        if not cp:
+            self.skipTest("requires Test/fullClasspath with the test-only crash controller")
+        live = self.repo.root / "descendant"
+        self.repo.write("probe.py", b"""import subprocess, sys
+subprocess.run([sys.executable, "-c", "import time,os,pathlib; pathlib.Path('../descendant').write_text(str(os.getpid())); time.sleep(35)"])
+""")
+        before = self.repo.commit("Test interruption")
+        def respond(body):
+            if not (self.repo.path / "retained").exists():
+                return ProviderReply(tool_calls=(ToolCall("write", "write",
+                    dict(path="retained", content="unfinished work\n")),))
+            if not live.exists():
+                return ProviderReply(tool_calls=(ToolCall("probe", "shell",
+                    dict(command="python3 probe.py", description="Check the active child")),))
+            return report()
+
+        self.start(respond)
+        self.env["FORKSYNC_FOCUSED_COMMANDS"] = '["python3 probe.py"]'
+        args = ["java", "--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow",
+                "-cp", cp, "forksync.CrashController", "interrupt-sent", self.target]
+        with subprocess.Popen(args, cwd=self.repo.path, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as process:
+            try:
+                process.stdin.write("y\n")
+                process.stdin.flush()
+                until = time.monotonic() + 55
+                while process.poll() is None and not live.exists() and time.monotonic() < until:
+                    time.sleep(.05)
+                self.assertTrue(live.exists(), "approved foreground command did not start its child")
+                pid = int(live.read_text())
+                os.kill(pid, 0)
+                process.send_signal(signal.SIGINT)
+                out, err = process.communicate(timeout=25)
+                self.assertEqual(process.returncode, 77, err[-900:] + out[-600:])
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate(timeout=5)
+        first = self.invoke("status")
+        self.assertEqual(first["implementation"]["stopReason"], "operator stop", first["detail"])
+        self.assertEqual(first["implementation"]["cancellations"], {"session": first["implementation"]["session"]})
+        for _ in range(2):
+            resumed = self.invoke("resume", "--run-id", first["run_id"])
+            self.assertEqual(resumed["blocker"]["code"], "DIRECTED_TURN_STOPPED", resumed["detail"])
+            self.assertTrue(resumed["writer_released"])
+            self.assertEqual(resumed["implementation"]["cancellations"], first["implementation"]["cancellations"])
+            self.assertEqual((self.repo.path / "retained").read_text(), "unfinished work\n")
+            self.assertEqual(self.repo.rev_parse(DEST), before)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.assertEqual(len(self.provider.requests), 2)
+
+    def test_archive_survives_without_controller_wait(self):
+        ready, release = self.repo.root / "written", self.repo.root / "release"
+        recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]').replace(b"print(archive)", b"""print(archive, flush=True)
+import time
+parent = Path.cwd().parent
+(parent / 'written').touch()
+while not (parent / 'release').exists():
+    time.sleep(.05)
+""")
+        self.repo.write("script/n.py", recipe)
+        fork = self.repo.commit("Archive before process exit")
+        self.start(self.responding)
+        with subprocess.Popen([self.cli, *self.args, "--json"], cwd=self.repo.path, env=self.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            try:
+                process.stdin.write("y\n")
+                process.stdin.flush()
+                until = time.monotonic() + 120
+                while not ready.exists() and process.poll() is None and time.monotonic() < until:
+                    time.sleep(.1)
+                self.assertTrue(ready.exists(), "wrapper did not finish writing its archive")
+                process.kill()
+                process.communicate(timeout=10)
+                state = self.invoke("status")
+                self.assertEqual(state["validation_phase"], "launch_possible")
+                self.assertIsNone(state["validation_exit"])
+            finally:
+                release.touch()
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate(timeout=5)
+        for _ in range(2):
+            result = self.invoke("resume", "--run-id", state["run_id"])
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_VALIDATION_EXIT_LOST", result["detail"])
+            self.assertEqual(result["consumption"]["validation_runs"], 1)
+            self.assertIsNone(result["last_validation"])
+            self.assertEqual(self.repo.rev_parse(DEST), fork)
+        self.assertEqual(len(list(self.repo.root.glob("*.zip"))), 1)
+        self.assertEqual(len(self.provider.requests), 3)
+
+    def test_reserved_turn_never_dispatches_while_peer_active(self):
+        waiting, release = threading.Event(), threading.Event()
+
+        def respond(body):
+            if "peer-script" in json.dumps(body):
+                waiting.set()
+                release.wait(50)
+            return ProviderReply(text="done")
+
+        self.start(respond)
+        self.env["FORKSYNC_QUIET_SECONDS"] = "15"
+        batch, state = self.crash("Prepared", self.target)
+        turn = state["implementation"]
+        root = self.journal / batch / "turn-1"
+        client = NativeHTTPClient(password=(root / "password").read_text(),
+            port=turn["generation"]["port"], deadline_seconds=10, max_response_bytes=1 << 20)
+        peer, mid = "ses_" + uuid4().hex, "msg_" + uuid4().hex
+        (self.repo.root / "other").mkdir()
+        client.create_session(session_id=peer, location=self.repo.root / "other", agent="build",
+            model=dict(providerID="scripted", id="script-model", variant="xhigh"), permissions=[])
+        try:
+            client.prompt(peer, text="peer-script", message_id=mid)
+            self.assertTrue(waiting.wait(10))
+            held = self.invoke("resume", "--run-id", batch)
+            self.assertFalse(held["possibly_billed"], held["detail"])
+            self.assertEqual(held["consumption"]["turns"], 1)
+            self.assertIn(peer, held["implementation"]["lastBusy"]["sessions"])
+            self.assertEqual(held["implementation"]["cancellations"], {})
+            self.assertEqual(client.get_session(peer)["id"], peer)
+        finally:
+            release.set()
+        client.wait(peer, deadline_seconds=15)
+        for _ in range(2):
+            stopped = self.invoke("resume", "--run-id", batch)
+            self.assertTrue(stopped["writer_released"], stopped["detail"])
+            self.assertEqual(stopped["blocker"]["code"], "DIRECTED_DEADLINE")
+            self.assertFalse(stopped["possibly_billed"])
+        with closing(sqlite3.connect(self.env["OPENCODE_DB"])) as db:
+            ids = db.execute("SELECT id FROM session_message WHERE type='user'").fetchall()
+        self.assertEqual(ids, [(mid,)])
+        self.assertEqual(len(self.provider.requests), 1)
+
+    def test_paginated_history_and_denied_shell(self):
+        def respond(body):
+            index = len(self.provider.requests)
+            if index == 1:
+                return ProviderReply(tool_calls=(ToolCall("denied", "shell",
+                    dict(command="grep -x other shared", description="Deliberately outside grant")),))
+            if index <= 201:
+                return ProviderReply(tool_calls=(ToolCall("r" + str(index), "read", dict(path="shared")),))
+            return report("hold")
+
+        self.start(respond)
+        self.env.update(FORKSYNC_FOCUSED_COMMANDS='["grep -x generation shared"]', FORKSYNC_MAX_MODEL_TURNS="1")
+        result = subprocess.run([self.cli, *self.args, "--json"], cwd=self.repo.path, env=self.env,
+                                text=True, capture_output=True, input="y\n", timeout=360)
+        self.assertEqual(result.returncode, 3, result.stderr[-500:])
+        outcome = json.loads(result.stdout)
+        self.assertEqual(outcome["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD", outcome["detail"])
+        self.assertEqual(outcome["consumption"]["turns"], 1)
+        self.assertEqual(len(self.provider.requests), 202)
+        root = self.journal / outcome["run_id"] / "turn-1"
+        rows = json.loads((root / "messages.json").read_bytes())["data"]
+        with closing(sqlite3.connect(self.env["OPENCODE_DB"])) as db:
+            ids = db.execute("SELECT id FROM session_message WHERE session_id=? ORDER BY seq",
+                             (outcome["implementation"]["session"],)).fetchall()
+        self.assertGreater(len(ids), 200)
+        self.assertEqual([(r["id"],) for r in rows], ids)
+        self.assertEqual(len(ids), len(set(ids)))
+        shells = [p for r in rows if r["type"] == "assistant" for p in r["content"] if p.get("name") == "shell"]
+        self.assertEqual([p["state"]["status"] for p in shells], ["error"])
+        self.assertEqual(self.invoke("status")["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD")
+        self.assertEqual(self.repo.rev_parse(DEST), self.original[-1])
+
+
+@unittest.skipUnless(os.environ.get("FORKSYNC_CRASH_CLASSPATH"), "requires the isolated Scala Test classpath")
+class ExternalOwnership(unittest.TestCase):
+    def test_scala_borrows_a_lock_from_another_process(self):
+        import fcntl
+
+        with DisposableRepository() as repo:
+            repo.write("readme", b"External lock control\n")
+            repo.commit("Owner")
+            folder = repo.path / ".git/forksync"
+            folder.mkdir()
+            path = folder / "controller.lock"
+            path.touch()
+
+            def contents():
+                return {p: p.read_bytes() for p in repo.path.rglob("*") if p.is_file()}
+            original = contents()
+
+            def trial(held):
+                result = subprocess.run(["java", "--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow",
+                    "-cp", os.environ["FORKSYNC_CRASH_CLASSPATH"], "org.scalatest.tools.Runner", "-oW",
+                    "-s", "forksync.ControllerContracts"], env=dict(os.environ, FORKSYNC_PROVIDED_CHECKOUT=str(repo.path)),
+                    text=True, capture_output=True, timeout=100)
+                output = result.stdout + result.stderr
+                expected = "observe the externally held lock and leave it with its owner"
+                self.assertIn(expected, output, output[-800:])
+                self.assertIn("canceled 0", output)
+                self.assertEqual(result.returncode == 0, held, output[-1000:])
+                if not held:
+                    self.assertIn(expected + " *** FAILED", output)
+                    self.assertIn("failed 1,", output)
+                self.assertEqual(contents(), original)
+
+            with path.open("r+") as writer:
+                fcntl.flock(writer, fcntl.LOCK_EX)
+                trial(True)
+                with path.open("r") as verifier, self.assertRaises(BlockingIOError):
+                    fcntl.flock(verifier, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            trial(False)

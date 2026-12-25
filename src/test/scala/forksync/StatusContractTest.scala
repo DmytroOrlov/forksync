@@ -3,7 +3,7 @@ package forksync
 import org.scalatest.wordspec.AnyWordSpec
 import zio.json.ast.Json.*
 import JournalJson.*
-import StatusFixture.repository
+import StatusFixture.{repository,stdoutText}
 
 final class StatusContractTest extends AnyWordSpec:
   "Directed status" should {
@@ -180,7 +180,7 @@ final class StatusContractTest extends AnyWordSpec:
       val before = fork.contents
 
       val result = fork.status("--json")
-      val status = parse(result.stdout.get)
+      val status = parse(result.stdoutText)
 
       assert(result.code == 0 && result.stderr.isEmpty)
       assert(status.text("status") == "hold" && status.field("exit_code") == Num(0))
@@ -536,7 +536,7 @@ final class StatusContractTest extends AnyWordSpec:
       val result = fork.status("--json")
 
       assert(result.code == 3)
-      assert(parse(result.stdout.get).obj("blocker").text("code") == "DIRECTED_AUTHORITY_CHANGED")
+      assert(parse(result.stdoutText).obj("blocker").text("code") == "DIRECTED_AUTHORITY_CHANGED")
       assert(result.stderr == List("Next: reconcile the recorded evidence before resuming"))
     }
   }

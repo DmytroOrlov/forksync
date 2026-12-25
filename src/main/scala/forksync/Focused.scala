@@ -1,6 +1,6 @@
 package forksync
 
-import java.nio.file.Path
+import java.nio.file.{Files,Path}
 import zio.json.*
 import zio.json.ast.Json.*
 import DraftIO.*
@@ -11,13 +11,13 @@ import JournalJson.*
   */
 final case class Focused(command: String, workdir: String, output: String, exit: Option[Int],
     complete: Boolean, assistant: String, call: String) derives JsonCodec:
-  def success = complete && exit.contains(0)
+  def success = complete && exit.contains(0) && !Focused.planOnly(command)
   def fact: Obj = Obj("command" -> Str(command),"workdir" -> Str(workdir),"output" -> Str(output),
     "exit_code" -> exit.map(Num(_)).getOrElse(Null),"exit_scope" -> Str("shell"),
     "child_exit_code" -> Null,"source_at_command" -> Null,"success" -> Bool(success))
 
 object Focused:
-  private val word = """[a-zA-Z0-9_./:+-]+""".r
+  private val word = """[a-zA-Z0-9_./:@+-]+""".r
   private def direct(s: String) = s.split(" ",-1).toList
   private def safe(s: String) =
     val words = direct(s)
@@ -26,6 +26,39 @@ object Focused:
       case "grep" :: tail => tail.nonEmpty
       case "python3" :: path :: _ => !path.startsWith("-") && path.endsWith(".py") && path.split("/").last != "n.py"
       case _ => false)
+
+  private val prefix = "/usr/bin/env -i -C "
+  def recipe(cmd: String) = cmd.startsWith(prefix)
+  def planOnly(cmd: String) = recipe(cmd) && cmd.endsWith("/n.py --quick")
+
+  // Freeze cwd, tool paths, clean environment, interpreter and F0 recipe
+  // into one exact native permission. No evaluation of a model's argv.
+  final case class Check(workdir: String,argv: List[String]) derives JsonDecoder
+  def native(raw: String,checkout: String,python: String,env: Map[String,String]): List[String] =
+    def invalid = reject("DIRECTED_SETTINGS_INVALID","expected literal focused --quick or --extended checks in an existing checkout directory")
+    def relative(path: String) = word.matches(path) && !path.startsWith("-") &&
+      path.split("/",-1).forall(s => s.nonEmpty && !s.startsWith(".") && s != "node_modules")
+    val bindings = env.toList.sorted.map((k,v) => k + "=" + v)
+    if !List(checkout,python).forall(s => word.matches(s) && Path.of(s).isAbsolute) ||
+        !bindings.forall(_.matches("[A-Z0-9_]+=[a-zA-Z0-9_./:@+-]*")) then
+      reject("DIRECTED_SETTINGS_INVALID","focused recipe needs absolute literal paths and a PATH without whitespace or shell syntax")
+    val items = raw.fromJson[List[Check]].getOrElse(invalid)
+    if items.distinct != items then invalid
+    items.map { item =>
+      if item.workdir != "." && !relative(item.workdir) then invalid
+      val dir = Path.of(checkout).resolve(item.workdir).normalize()
+      if !Files.isDirectory(dir) || dir.toRealPath() != dir then invalid
+      item.argv match
+        case List("--quick") => ()
+        case ("--quick" | "--extended") :: tail => tail match
+          case List("node","--version") | List("bun","--version") => ()
+          case "bun" :: "run" :: ("test" | "typecheck") :: paths if paths.forall(relative) => ()
+          case "cargo" :: "test" :: filters if filters.forall(relative) => ()
+          case _ => invalid
+        case _ => invalid
+      val script = Path.of(checkout,Invocation.locator,"n.py")
+      prefix + (List(dir.toString) ++ bindings ++ List(python,script.toString) ++ item.argv).mkString(" ")
+    }
 
   def approve(value: String): List[String] =
     value.fromJson[List[String]].toOption.filter(xs => xs.distinct == xs && xs.forall(safe)).getOrElse(
@@ -59,4 +92,5 @@ object Focused:
       if arg.length >= 2 && "'\"".contains(arg.head) && arg.head == arg.last then arg.tail.init else arg
     }
     root(checkout,op.get("workdir").fold(".")(_.asString.getOrElse(""))) &&
-      args.forall(word.matches) && args == direct(check.text("command")) && root(checkout,check.text("workdir"))
+      args.forall(a => word.matches(a) || recipe(check.text("command")) && a.matches("[A-Z0-9_]+=[a-zA-Z0-9_./:@+-]*")) &&
+      args == direct(check.text("command")) && root(checkout,check.text("workdir"))

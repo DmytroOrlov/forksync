@@ -23,28 +23,29 @@ private object Review:
     check(notes.keys.toSet.subsetOf(documents) && notes.values.forall(_.asString.exists(nonblank)))
     notes
 
-  def dispatch(s: Preparation): Dispatch =
+  def dispatch(s: Preparation, read: (Validation,Map[String,Set[String]]) => Map[String,Set[String]]): Dispatch =
     val progress = s.delivery
     val p = s.plan
     val n = progress.turns.size + 1
     val purpose = Purpose.values.find(_.label == progress.operation).getOrElse(throw InvalidEvidence("purpose"))
     val history = progress.turns.flatMap(t => t.result.map(r => (t,r)))
     val open = history.flatMap { (t,r) =>
-      if r.report != "findings" then Nil else r.decision.get.records("findings").filter(_.field("blocking") == Bool(true)).map { f =>
+      if r.report != "findings" then Nil else r.decision.toList.flatMap(_.records("findings")).filter(_.field("blocking") == Bool(true)).map { f =>
         val id = t.message + ":" + f.text("id")
-        val response = history.reverseIterator.find { (_,report) =>
+        val responses = history.filter { (_,report) =>
           report.decision.flatMap(_.field("findings_addressed").asArray).exists(_.contains(Str(id)))
         }
-        def pinned(key: String) = f.get(key).orElse(response.flatMap(_._2.decision.flatMap(_.field(key).asObject.flatMap(_.get(id))))).getOrElse(Arr())
+        def pinned(key: String) = f.get(key).orElse(responses.iterator.flatMap(_._2.decision)
+          .flatMap(_.field(key).asObject.flatMap(_.get(id))).nextOption()).getOrElse(Arr())
         val reopened = history.reverseIterator.collectFirst {
           case (turn,report) if turn.purpose.review && turn.dispatch.exists(_.anchor == s.anchor) &&
               report.report == "findings" && report.decision.exists(_.field("missing_evidence").asArray.exists(_.contains(Str(id)))) =>
             turn.number
         }
-        f.updated("reopened" -> reopened.map(Num(_)).getOrElse(Null),"id" -> Str(id),"origin" -> Str(t.message),"original_candidate" -> Str(t.dispatch.get.anchor.commit),
-          "addressed_by" -> response.map(x => Str(x._1.message)).getOrElse(Null),
+        f.updated("reopened" -> reopened.map(Num(_)).getOrElse(Null),"id" -> Str(id),"origin" -> Str(t.message),"original_candidate" -> t.dispatch.map(x => Str(x.anchor.commit)).getOrElse(Null),
+          "addressed_by" -> responses.lastOption.filter(_._1.number > reopened.getOrElse(0)).map(x => Str(x._1.message)).getOrElse(Null),
           "observations" -> pinned("observations"),"operations" -> pinned("operations"),
-          "pinned_lines" -> Bool(f.contains("observations")),"pinned_operations" -> Bool(f.contains("operations")))
+          "pinned_lines" -> Bool(pinned("observations") != Arr()),"pinned_operations" -> Bool(pinned("operations") != Arr()))
       }
     }.sortBy(_.text("id")).zipWithIndex.map((f,i) => f.add("ref",Str(s"T$n.${i+1}")))
     val notes = history.flatMap { (t,r) =>
@@ -58,41 +59,48 @@ private object Review:
     val focused = history.flatMap { (t,r) =>
       r.focused.toList.flatMap(_.zipWithIndex.map { (c,i) =>
         val applicable = t.dispatch.exists(_.anchor == s.anchor) && t.revision.isEmpty && t.delta.contains(Nil) &&
+          !r.tools.exists(Set("edit","write","patch","apply_patch")) &&
           t.released && r.outcome == "succeeded"
         c.fact.updated("assistant" -> Str(c.assistant),"tool" -> Str(c.call),"turn" -> Str(t.message),"number" -> Num(t.number),
           "receipt_sha256" -> Str(r.messagesHash),"index" -> Num(i),"fact_sha256" -> Str(identityHash(c.fact)),
+          "review" -> Bool(t.purpose.review),"addressed" -> r.decision.map(_.field("findings_addressed")).getOrElse(Null),
           "applicable" -> Bool(applicable),"ref" -> Str(s"W${t.number}.${i+1}"))
       })
     }
-    val witnesses = focused.filter(f => f.field("applicable") == Bool(true) && f.field("success") == Bool(true))
-    val policy = p.delivery.get
+    val policy = p.delivery.getOrElse(throw InvalidEvidence("missing delivery approval"))
+    val candidate = progress.candidate.filter(_.tip == s.anchor)
+    val validation = progress.validations.lastOption.filter(v => v.green && candidate.contains(v.candidate))
+    val needed = open.filter(_.field("runtime") == Bool(true)).flatMap(ReviewEvidence.controls(_,p.checkout))
+      .flatMap(c => c.lanes.map(_ -> c.line)).groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
+    val logs = validation.fold(Map.empty[String,Set[String]])(v => read(v,needed))
+    val changed = documents.filter { name =>
+      val path = s"docs/fork/$name.md"
+      candidate.flatMap(_.knowledge.get(path)).exists(_ != p.input(path).sha256)
+    }
+    val dispositions = array(Option.when(changed.nonEmpty)("applied").toList ++ List("covered","rejected","deferred"))
     val questions = open.map { f =>
       val basis = if f.field("runtime") == Bool(true) then
-        val available = witnesses.filter(w => f.field("reopened") == Null ||
-          w.number("number").intValue > f.number("reopened").intValue)
-        val commands = if policy.focused.isEmpty then Nil else "current" :: available.map(_.text("ref"))
-        val lane = if purpose == Purpose.Readiness then List("scheduled") else
-          Option.when(f.field("reopened") == Null)("lane").toList
-        Obj("sources" -> array(commands ++ lane),
-          "observations" -> f.field("observations"),"operations" -> f.field("operations"))
+        ReviewEvidence.offer(f,focused,policy.focused,purpose,p.checkout,validation.map(_.after),logs)
       else Arr(Str("candidate"))
       f.text("ref") -> basis
-    } ++ proposals.map((k,_) => k -> array(List("applied","covered","rejected","deferred")))
+    } ++ proposals.map((k,_) => k -> dispositions)
     val previous = history.lastOption.map(_._2)
     val manifest = Obj("authority_sha256" -> Str(p.hash),"turn" -> Num(n),"role" -> Str(purpose.role),
       "purpose" -> Str(purpose.label),"scope" -> Str("whole selected update including every reference, frozen obligation and applicable evidence"),
       "review_purpose" -> (if purpose.review then Str(purpose.label) else Null),
       "current_commit" -> Str(s.anchor.commit),"current_tree" -> Str(s.anchor.tree),"current_checkpoint" -> Str(s.anchor.commit),
-      "model" -> p.runtime.get.binding,"permissions" -> policy.permissions(purpose),
+      "model" -> p.engineering.binding,"permissions" -> policy.permissions(purpose),
       "checkout" -> Str(p.checkout),"focused_commands" -> Arr(focused*),"approved_commands" -> array(policy.focused),"series" -> Bool(p.history.ids.nonEmpty),
       "previous_owners" -> progress.owners,"previous_owners_sha256" -> Str(identityHash(progress.owners)),
       "series_issue" -> progress.shapes.lastOption.flatMap(_.issue).map(Str(_)).getOrElse(Null),
+      "knowledge_bases" -> dispositions,"changed_knowledge" -> array(changed.toList.sorted),
       "open_findings" -> Arr(open*),"resolution_bases" -> Obj(questions*),"proposal_index" -> Obj(proposals*),
       "remaining_obligations" -> array(previous.toList.flatMap(_.obligations)),
       "clarification" -> previous.filter(_.report == "clarify").flatMap(_.decision).getOrElse(Null),
       "history_sha256" -> Str(identityHash(progress.fields)),
       "history_records" -> Arr(history.map { (t,r) => Obj("id" -> Str(t.message),"purpose" -> Str(t.purpose.label),
-        "status" -> Str(r.report),"result" -> r.decision.getOrElse(Null),"observations" -> array(r.observations.getOrElse(Nil))) }*),
+        "status" -> Str(r.report),"result" -> r.decision.getOrElse(Null),
+        "discoveries" -> r.proof.flatMap(_.get("discoveries")).getOrElse(Arr()),"observations" -> array(r.observations.getOrElse(Nil))) }*),
       "final_candidate" -> progress.candidate.filter(_.tip == s.anchor).map(_.fields).getOrElse(Null),
       "latest_validation" -> progress.validations.lastOption.flatMap(_.receipt).getOrElse(Null))
     Dispatch(n,purpose,s.anchor,manifest)
@@ -111,18 +119,34 @@ private object Review:
         item.get("workdir").foreach(string)
       item.get("controls").fold(expected) { values =>
         val ids = values.asArray.getOrElse(throw InvalidEvidence("controls")).map(v =>
-          ProcessId.decode(v).getOrElse(throw InvalidEvidence("control")).value)
-        check(ids.nonEmpty && ids.distinct == ids && (observations.isEmpty || ids.toSet.subsetOf(expected)))
+          positive(v).getOrElse(throw InvalidEvidence("control")))
+        check(ids.nonEmpty && ids.distinct == ids && ids.toSet.subsetOf(expected))
         ids.toSet
       }
     }
     if ops != Arr() then check(expected.subsetOf(covered.toSet))
 
-  private val implKeys = Set("schema_version","status","summary","remaining_obligations","blockers","findings_addressed","knowledge_proposals")
+  val implKeys = Set("schema_version","status","summary","remaining_obligations","blockers","findings_addressed","knowledge_proposals")
   private val ready = "ready_for_acceptance"
   private val schema = Str("forksync-implement-result/1")
 
-  def decode(x: Dispatch, raw: Obj, proof: Obj, base: TurnResult): TurnResult =
+  // The one-turn contract keeps its original list semantics and owner
+  // checks. Delivery additionally normalizes the current set of findings.
+  final case class Implementation(status: String,remaining: List[String],blockers: List[String])
+  def implementation(value: Obj): Implementation =
+    check(value.field("schema_version") == schema)
+    string(value.required("summary"))
+    proposals(value)
+    def list(key: String) = value.required(key).asArray.getOrElse(throw InvalidEvidence(key)).toList.map(string)
+    val result = Implementation(value.text("status"),list("remaining_obligations"),list("blockers"))
+    check(result.status match
+      case "continue" => result.remaining.nonEmpty && result.blockers.isEmpty
+      case "hold" => result.blockers.nonEmpty
+      case "ready_for_acceptance" => result.remaining.isEmpty && result.blockers.isEmpty
+      case _ => false)
+    result
+
+  def decode(x: Dispatch, raw: Obj, proof: Obj, base: TurnResult, origin: String): TurnResult =
     val m = x.manifest
     val open = m.records("open_findings")
     val ids = open.map(_.text("id")).toSet
@@ -132,32 +156,24 @@ private object Review:
       val list = strings(v).map(resolve)
       check(list.distinct == list)
       list
-    def answer(status: String,value: Obj,reasons: List[String] = Nil) =
-      val attribution = proof.add("result_sha256",Str(identityHash(value)))
+    def answer(status: String,value: Obj,reasons: List[String] = Nil, witnesses: Option[Obj] = None) =
+      val attribution = witnesses.fold(proof)(w => proof.add("witnesses",w)).add("result_sha256",Str(identityHash(value)))
       base.copy(report = status,obligations = reasons,decision = Some(value),proof = Some(
         if raw.contains("previous_owners") then attribution.add("ignored_input_echo",Str("previous_owners")) else attribution))
 
     def engineering(v: Obj): TurnResult =
-      val status = v.text("status")
+      val Implementation(status,remaining,blockers) = implementation(v)
       val allowed = implKeys ++ Option.when(status == ready && m.field("series") == Bool(true))("owners") ++
         (if open.nonEmpty then Set("observations","operations") else Set.empty)
-      check(v.keys.toSet.subsetOf(allowed) && v.field("schema_version") == schema)
-      string(v.required("summary"))
-      proposals(v)
+      check(v.keys.toSet.subsetOf(allowed) && remaining.distinct == remaining && blockers.distinct == blockers)
       v.get("owners").foreach(_ => check(v.obj("owners").keys.forall(nonblank)))
-      val remaining = strings(v.field("remaining_obligations"))
-      val blockers = strings(v.field("blockers"))
       val addressed = expand(v.field("findings_addressed"))
-      check(status match
-        case "continue" => remaining.nonEmpty && blockers.isEmpty
-        case "hold" => blockers.nonEmpty
-        case "ready_for_acceptance" => remaining.isEmpty && blockers.isEmpty && addressed.toSet == ids
-        case _ => false)
+      check(status != ready || addressed.toSet == ids)
       val normalized = List("observations","operations").foldLeft(v.add("findings_addressed",array(addressed))) { (obj,key) =>
         if !v.contains(key) then obj else
           val entries = v.obj(key).fields.toList.map((k,value) => resolve(k) -> value)
           check(entries.map(_._1).distinct.size == entries.size && entries.forall { (id,values) =>
-            val f = open.find(_.text("id") == id).get
+            val f = open.find(_.text("id") == id).getOrElse(throw InvalidEvidence("stale finding"))
             addressed.contains(id) && f.field("runtime") == Bool(true) && values.asArray.exists(_.nonEmpty) &&
               f.field(if key == "operations" then "pinned_operations" else "pinned_lines") == Bool(false)
           })
@@ -169,56 +185,32 @@ private object Review:
       }
       answer(status,normalized,remaining ++ blockers)
 
-    def verifyPass(v: Obj): Unit =
-      string(v.required("validation_assessment"))
-      check(expand(v.field("resolved_finding_ids")).toSet == ids)
-      val known = m.obj("proposal_index").values.map(_.asObject.get.field("text")).toSet
+    def verifyPass(v: Obj): Either[String,Obj] =
+      val known = m.obj("proposal_index").values.flatMap(_.asObject.map(_.field("text"))).toSet
       val fresh = proposals(v).fields.filterNot((_,text) => known(text)).map(_._1)
       val needed = m.obj("resolution_bases").keys.toSet ++ fresh
       val resolutions = if v.contains("resolutions") then v.obj("resolutions") else Obj.empty
-      check(needed == resolutions.keys.toSet)
-      check(open.forall(_.field("addressed_by") != Null))
-      resolutions.fields.foreach { (key,item) =>
-        val r = item.asObject.getOrElse(throw InvalidEvidence("resolution"))
-        check(r.keys.toSet == Set("basis","explanation"))
-        string(r.required("explanation"))
-        val basis = r.required("basis")
-        open.find(_.text("ref") == key) match
-          case None => check(Set("applied","covered","rejected","deferred")(string(basis)))
-          case Some(f) if f.field("runtime") != Bool(true) => check(basis == Str("candidate"))
-          case Some(f) =>
-            val lines = strings(f.required("observations"))
-            val ops = f.records("operations")
-            check(lines.nonEmpty && ops.nonEmpty && f.field("addressed_by") != Null)
-            controls(f.required("operations"),f.required("observations"))
-            val selected = basis.asString.fold(basis.asArray.getOrElse(throw InvalidEvidence("basis")).map(string).toList)(b => List.fill(lines.size)(b))
-            check(selected.size == lines.size)
-            val attempts = base.focused.toList.flatten.map(_.fact)
-            lines.zip(selected).zipWithIndex.foreach { case ((line,source),i) =>
-              val allowed = ops.filter(_.get("controls").forall(_.asArray.exists(_.contains(Num(i+1)))))
-              def declared(c: Obj) = allowed.exists(o => o.contains("command") && Focused.matches(c,o,m.text("checkout")))
-              def observed(c: Obj) = c.field("success") == Bool(true) && c.text("output").linesIterator.contains(line)
-              check(attempts.filter(declared).forall(observed))
-              if basis == Str("scheduled") then check(x.purpose == Purpose.Readiness && allowed.exists(_.contains("lane")))
-              else if source.startsWith("lane:") then
-                val lane = source.drop(5)
-                check(x.purpose != Purpose.Readiness && f.field("reopened") == Null && allowed.exists(_.field("lane") == Str(lane)))
-                val receipt = m.obj("latest_validation")
-                check(receipt.field("commit") == Str(x.anchor.commit) && receipt.obj("verified_logs").get(lane)
-                  .exists(_.asString.exists(_.linesIterator.contains(line))))
-              else
-                check(m.obj("resolution_bases").obj(key).field("sources").asArray.exists(_.contains(Str(source))))
-                if source == "current" then check(attempts.exists(declared))
-                else
-                  val evidence = m.records("focused_commands")
-                  val index = evidence.indexWhere(_.field("ref") == Str(source))
-                  check(index >= 0)
-                  val cited = evidence(index)
-                  check(cited.field("applicable") == Bool(true) && declared(cited) && observed(cited))
-                  check(evidence.filter(c => c.field("turn") == cited.field("turn") && declared(c)).forall(observed))
-                  check(evidence.drop(index+1).filter(c => c.field("applicable") == Bool(true) && declared(c)).forall(observed))
-            }
-      }
+      val keys = resolutions.keys.toSet
+      for
+        _ <- Either.cond(v.field("validation_assessment").asString.exists(nonblank),(),"Supply a specific validation assessment")
+        _ <- Either.cond(expand(v.field("resolved_finding_ids")).toSet == ids,(),"Resolve every original blocking finding")
+        _ <- Either.cond(needed == keys,(),s"Missing resolutions ${(needed -- keys).toList.sorted}. Unexpected ${(keys -- needed).toList.sorted}")
+        _ <- open.find(_.field("addressed_by") == Null).toLeft(()).left.map(f => f.text("ref") + " needs an IMPLEMENT response")
+        proof <- resolutions.fields.toList.foldLeft[Either[String,Obj]](Right(Obj.empty)) { case (prior,(key,item)) =>
+          for
+            acc <- prior
+            r <- item.asObject.filter(_.keys.toSet == Set("basis","explanation")).toRight(s"$key requires basis and explanation")
+            _ <- Either.cond(r.field("explanation").asString.exists(nonblank),(),s"$key requires a nonempty explanation")
+            basis = r.field("basis")
+            witnesses <- open.find(_.text("ref") == key) match
+              case None => Either.cond(m.field("knowledge_bases").asArray.exists(_.contains(basis)),Nil,
+                s"$key needs a valid disposition. Applied requires a changed Keepers or Seams hash")
+              case Some(f) if f.field("runtime") != Bool(true) =>
+                Either.cond(basis == Str("candidate"),Nil,s"$key requires candidate evidence")
+              case Some(f) => ReviewEvidence.verify(x,f,basis,base.focused.getOrElse(Nil))
+          yield acc.add(key,Obj("basis" -> basis,"witnesses" -> Arr(witnesses*)))
+        }
+      yield proof
 
     def acceptance(v: Obj): TurnResult =
       val keys = Set("review_ref","purpose","verdict","findings","missing_evidence","resolved_finding_ids","validation_assessment","knowledge_proposals")
@@ -247,18 +239,17 @@ private object Review:
           check(missing.nonEmpty || v.field("validation_assessment") != Null)
           answer(verdict,normalized,missing)
         case "findings" =>
-          val evidence = missing.map(k => if blocking.exists(_.text("id") == k) then k else resolve(k))
+          val introduced = blocking.map(f => (origin + ":" + f.text("id")) -> f).toMap
+          val evidence = missing.map(k => if introduced.contains(origin + ":" + k) then origin + ":" + k else resolve(k))
           check((blocking.nonEmpty || evidence.nonEmpty) && evidence.distinct == evidence && evidence.forall { id =>
-            !resolved.contains(id) && (blocking ++ open).exists(f => f.text("id") == id && f.field("runtime") == Bool(true))
+            !resolved.contains(id) && introduced.get(id).orElse(open.find(_.text("id") == id)).exists(_.field("runtime") == Bool(true))
           })
           answer(verdict,normalized.add("missing_evidence",array(evidence)),blocking.map(_.text("required_outcome")) ++ evidence)
         case "pass" =>
           check(blocking.isEmpty && missing.isEmpty)
-          try
-            verifyPass(v)
-            answer(verdict,normalized)
-          catch case _: InvalidEvidence =>
-            answer("correct_review",normalized,List("Supply a specific assessment and resolve every dispatched question using its exact allowed evidence and log lines."))
+          verifyPass(v) match
+            case Right(witnesses) => answer(verdict,normalized,witnesses = Some(witnesses))
+            case Left(reason) => answer("correct_review",normalized,List(reason))
         case _ => throw InvalidEvidence("verdict")
 
     try

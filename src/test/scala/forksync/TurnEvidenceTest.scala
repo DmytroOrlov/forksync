@@ -31,6 +31,58 @@ final class TurnEvidenceTest extends AnyWordSpec:
     }
   }
 
+  "Attribution" should {
+    "reject an incomplete last compaction, split envelope, extra user and another session or model" in {
+      assert(result(Arr(decision),List(Obj("type" -> Str("compaction"),"id" -> Str("c"),"status" -> Str("pending")))) == "incomplete")
+      val raw = decision.text("text")
+      assert(result(Arr(decision.add("text",Str(raw.take(24))),decision.add("text",Str(raw.drop(24))))) == "incomplete")
+      intercept[DraftIO.Rejected](result(Arr(decision),List(user.add("id",Str("foreign")))))
+      val reply = assistant.add("content",Arr(decision))
+      for bad <- List(reply.add("sessionID",Str("different")),reply.remove("model").add("model",Obj.empty),reply.add("id",Str(t.message))) do
+        withClue(render(bad)) {
+          intercept[DraftIO.Rejected](ImplementResult.terminal(p,t,List(user,bad,idle),"hash"))
+        }
+    }
+  }
+
+  "Investigation" should {
+    "ignore generated inputs, empty output, plan-only checks and changing clocks or request IDs" in {
+      def read(path: String,text: String) = assistant.add("content",Arr(tool.updated("name" -> Str("read"),
+        "state" -> Obj("status" -> Str("completed"),"input" -> Obj("path" -> Str(path)),
+          "content" -> Arr(Obj("text" -> Str(text)))))))
+      def shell(text: String) = Focused("grep record log",".",text,Some(0),true,"assistant","one")
+      def facts(text: String) = Progress.observations("/fixture",Nil,List(shell(text))).map(_.text("sha256"))
+      assert(Progress.observations("/fixture",List(read(Invocation.statePath,"turn one"),
+        read("/fixture/"+Invocation.locator+"/history.json","generated")),List(shell("  "))).isEmpty)
+      assert(facts("12:01:02 request_id=abc").isEmpty)
+      assert(facts("matched 12:01:02 request_id=abc") == facts("matched 12:01:03 request_id=bcd"))
+      assert(facts("matched") != facts("denied"))
+      val observation = Progress.observations("/fixture",List(read("src/owner","use verified roots")),Nil)
+      assert(observation.map(_.field("excerpt")) == List(Str("use verified roots")))
+    }
+
+    "bind recipe argv, interpreter and package, denying an unapproved variant and preflight evidence" in {
+      val root = java.nio.file.Files.createTempDirectory("checks-").toRealPath()
+      val pkg = java.nio.file.Files.createDirectory(root.resolve("package"))
+      try
+        def approve(args: String) = Focused.native(s"""[{"workdir":"package","argv":[$args]}]""",
+          root.toString,"/tools/python@3",Map("PATH" -> "/bin")).headOption.getOrElse(fail("missing grant"))
+        val quick = approve("\"--quick\"")
+        val cmd = approve("\"--quick\",\"bun\",\"run\",\"test\",\"unit.test.ts\"")
+        assert(cmd.startsWith("/usr/bin/env -i -C " + pkg + " PATH=/bin /tools/python@3 "))
+        assert(!Focused(quick,".","observed",Some(0),true,"a","c").success)
+        intercept[DraftIO.Rejected](approve("\"--full\""))
+        intercept[DraftIO.Rejected](approve("\"--quick\",\"bun\",\"run\",\"test\",\"*.ts\""))
+        val grant = DeliveryApproval("","",Map.empty,0,None,None,None,None,None,None,List(cmd))
+        val wrong = Obj("id" -> Str("call"),"state" -> Obj("status" -> Str("completed"),
+          "input" -> Obj("command" -> Str(cmd+" other"))))
+        intercept[DraftIO.Rejected](Focused.read(p.copy(delivery = Some(grant)),"a",wrong))
+      finally
+        java.nio.file.Files.delete(pkg)
+        java.nio.file.Files.delete(root)
+    }
+  }
+
   "Native edit replay" should {
     val root = java.nio.file.Path.of("/fixture")
     def write(path: String, text: String) = tool.add("state",Obj("status" -> Str("completed"),
@@ -44,7 +96,9 @@ final class TurnEvidenceTest extends AnyWordSpec:
 
     "require both files at the exact modes even if the remaining path is authentic" in {
       val saved = edits(tool,write("new.py","print(1)\n"))
-      saved.attribute(List(first,second),original)
+      assert(saved.attribute(List(first,second),original) == Map(
+        "fork.txt" -> ImplementResult.FileContent("100644","changed\n"),
+        "new.py" -> ImplementResult.FileContent("100644","print(1)\n")))
       for change <- List(List(first),List(second),Nil,List(first.copy(mode = "100755"),second),
                          List(first,second.copy(sha256 = first.sha256))) do
         intercept[DraftIO.Rejected](saved.attribute(change,original))
@@ -52,9 +106,11 @@ final class TurnEvidenceTest extends AnyWordSpec:
 
     "preserve executable mode, repeated writes and net-zero changes" in {
       val exec = original.updated("fork.txt",ImplementResult.FileContent("100755","original\n"))
-      edits(tool).attribute(List(first.copy(mode = "100755")),exec)
-      edits(tool,write("fork.txt","original\n")).attribute(Nil,exec)
-      edits(write("fork.txt","intermediate"),tool).attribute(List(first),original)
+      assert(edits(tool).attribute(List(first.copy(mode = "100755")),exec) ==
+        Map("fork.txt" -> ImplementResult.FileContent("100755","changed\n")))
+      assert(edits(tool,write("fork.txt","original\n")).attribute(Nil,exec) == exec)
+      assert(edits(write("fork.txt","intermediate"),tool).attribute(List(first),original) ==
+        Map("fork.txt" -> ImplementResult.FileContent("100644","changed\n")))
     }
 
     "consume a move source and reject incomplete hunks" in {
@@ -63,7 +119,8 @@ final class TurnEvidenceTest extends AnyWordSpec:
       val change = edits(Obj("type" -> Str("tool"),"name" -> Str("edit"),"state" -> Obj(
         "status" -> Str("completed"),"metadata" -> Obj("files" -> Arr(record)))))
       assert(change.paths == List("fork.txt","new.py"))
-      change.attribute(List(FileDelta("fork.txt","deleted",""),second),original)
+      assert(change.attribute(List(FileDelta("fork.txt","deleted",""),second),original) ==
+        Map("new.py" -> ImplementResult.FileContent("100644","print(1)\n")))
       intercept[DraftIO.Rejected](change.attribute(List(second),original))
       intercept[DraftIO.Rejected](ImplementResult.replay("original\n",record.text("patch").replace("+1,1","+1,2")))
     }
@@ -75,10 +132,12 @@ final class TurnEvidenceTest extends AnyWordSpec:
         "status" -> Str("completed"),"metadata" -> Obj("files" -> Arr(files*)))))
       val add = record("empty","empty","added")
       val remove = record("empty","empty","deleted")
-      patch(add).attribute(List(delta("empty","100644","")),Map.empty)
-      patch(add,remove).attribute(Nil,Map.empty)
-      patch(record("fork.txt","new.py","modified")).attribute(
-        List(FileDelta("fork.txt","deleted",""),delta("new.py","100644","original\n")),original)
+      assert(patch(add).attribute(List(delta("empty","100644","")),Map.empty) ==
+        Map("empty" -> ImplementResult.FileContent("100644","")))
+      assert(patch(add,remove).attribute(Nil,Map.empty).isEmpty)
+      assert(patch(record("fork.txt","new.py","modified")).attribute(
+        List(FileDelta("fork.txt","deleted",""),delta("new.py","100644","original\n")),original) ==
+        Map("new.py" -> ImplementResult.FileContent("100644","original\n")))
       intercept[DraftIO.Rejected](patch(add.add("additions",Num(1))))
       intercept[DraftIO.Rejected](patch(remove).attribute(Nil,Map.empty))
     }
@@ -89,8 +148,10 @@ final class TurnEvidenceTest extends AnyWordSpec:
     val line = "observed"
     val question = Obj("id" -> Str("msg_a:tls"),"ref" -> Str(ref),"runtime" -> Bool(true),"addressed_by" -> Str("msg_b"),
       "observations" -> Arr(Str(line)), "operations" -> Arr(Obj("lane" -> Str("tls"),"controls" -> Arr(Num(1)))))
+    def offer(f: Obj) = ReviewEvidence.offer(f,Nil,List("grep -x observed file","grep -x refused file"),Purpose.Final,
+      "/fixture",Some(3),Map("tls" -> Set(line,"refused"),"other" -> Set(line)))
     val manifest = Obj("open_findings" -> Arr(question),"proposal_index" -> Obj.empty,
-      "resolution_bases" -> Obj(ref -> Arr(Str("lane"))),
+      "resolution_bases" -> Obj(ref -> offer(question)),
       "latest_validation" -> Obj("commit" -> Str("tip"),"verified_logs" -> Obj("tls" -> Str(line),"other" -> Str(line))))
     val dispatch = Dispatch(4,Purpose.Final,Revision("tree","tip"),manifest)
     val raw = TurnResult("succeeded","idle","hash","incomplete",Nil,Nil,None)
@@ -98,7 +159,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
       "findings" -> Arr(),"missing_evidence" -> Arr(),"resolved_finding_ids" -> Arr(Str(ref)),
       "knowledge_proposals" -> Obj.empty, "validation_assessment" -> Str("Passed."),
       "resolutions" -> Obj(ref -> Obj("basis" -> Str(basis),"explanation" -> Str("Verified on the TLS path."))))
-    def review(reply: Obj) = Review.decode(dispatch,reply,Obj.empty,raw).report
+    def review(reply: Obj) = Review.decode(dispatch,reply,Obj.empty,raw,"msg").report
 
     "require the operation bound to the exact observation on final review" in {
       assert(review(pass("lane:other")) == "correct_review")
@@ -113,10 +174,10 @@ final class TurnEvidenceTest extends AnyWordSpec:
       val opts = Arr(Obj("command" -> Str("grep -x 'observed' file")),Obj("lane" -> Str("tls")))
       val m = manifest.remove("open_findings").remove("resolution_bases").updated("checkout" -> Str("/fixture"),
         "open_findings" -> Arr(question.remove("operations").add("operations",opts)),
-        "resolution_bases" -> Obj(ref -> Obj("sources" -> Arr(Str("current"),Str("lane")))))
+        "resolution_bases" -> Obj(ref -> offer(question.add("operations",opts))))
       val x = dispatch.copy(manifest = m)
       def cite(basis: String,checks: Focused*) = Review.decode(x,pass(basis).add("review_ref",Str(x.ref)),
-        Obj.empty,raw.copy(focused = Some(checks.toList))).report
+        Obj.empty,raw.copy(focused = Some(checks.toList)),"msg").report
       assert(cite("current",check) == "pass")
       assert(cite("current",check.copy(command = "grep -x observed other")) == "correct_review")
       assert(cite("current",check.copy(workdir = "elsewhere")) == "correct_review")
@@ -132,12 +193,12 @@ final class TurnEvidenceTest extends AnyWordSpec:
         val finding = question.remove("observations").remove("operations").updated(
           "observations" -> Arr(Str(line),Str("refused")),"operations" -> Arr(Obj("lane" -> Str("tls")),probe))
         val m = manifest.remove("open_findings").remove("resolution_bases").updated("open_findings" -> Arr(finding),
-          "checkout" -> Str("/fixture"),"resolution_bases" -> Obj(ref -> Obj("sources" -> Arr(Str("lane"),Str("current")))))
+          "checkout" -> Str("/fixture"),"resolution_bases" -> Obj(ref -> offer(finding)))
         val x = dispatch.copy(manifest = m)
         val response = pass("lane:tls").remove("resolutions").updated("review_ref" -> Str(x.ref),
           "resolutions" -> Obj(ref -> Obj("basis" -> Arr(Str("lane:tls"),Str("current")),
             "explanation" -> Str("The lane recorded the first result and the isolated command the second."))))
-        Review.decode(x,response,Obj.empty,raw.copy(focused = Some(List(check)))).report
+        Review.decode(x,response,Obj.empty,raw.copy(focused = Some(List(check))),"msg").report
       assert(mixed(direct.add("controls",Arr(Num(2)))) == "pass")
       assert(mixed(direct) == "correct_review")
       assert(mixed(direct.add("controls",Arr(Num(1)))) == "correct_review")
@@ -148,17 +209,17 @@ final class TurnEvidenceTest extends AnyWordSpec:
       val x = Dispatch(4,Purpose.Implement,Revision("tree","tip"),Obj("open_findings" -> Arr(f)))
       val v = parse(decision.text("text")).updated("findings_addressed" -> Arr(Str(ref)),
         "operations" -> Obj(ref -> question.required("operations")))
-      val response = Review.decode(x,v,Obj.empty,raw)
+      val response = Review.decode(x,v,Obj.empty,raw,"msg")
       assert(response.report == "ready_for_acceptance")
-      assert(response.decision.get.obj("operations").keys.toSet == Set("msg_a:tls"))
+      assert(response.decision.getOrElse(fail(s"no operations: $response")).obj("operations").keys.toSet == Set("msg_a:tls"))
     }
     "retain valid proposal siblings through a restricted confirmation" in {
       val original = parse(decision.text("text")).add("knowledge_proposals",Obj("keepers" -> Str("Preserve"),"seams" -> Arr()))
       val ask = Obj("fields" -> Arr(Str("knowledge_proposals")),"original" -> original)
       val clarify = Dispatch(2,Purpose.Clarify,Revision("tree","checkpoint"),Obj("open_findings" -> Arr(),"clarification" -> ask))
-      def confirm(reply: Obj) = Review.decode(clarify,reply,Obj.empty,raw)
+      def confirm(reply: Obj) = Review.decode(clarify,reply,Obj.empty,raw,"msg")
       val patch = Obj("status" -> Str("ready_for_acceptance"),"knowledge_proposals" -> Obj("seams" -> Str("Moved.")))
-      assert(confirm(patch).decision.get.obj("knowledge_proposals").field("keepers") == Str("Preserve"))
+      assert(confirm(patch).decision.getOrElse(fail(s"missing confirmation: ${confirm(patch)}")).obj("knowledge_proposals").field("keepers") == Str("Preserve"))
       assert(confirm(patch.add("summary",Str("Changed."))).report == "incomplete")
       assert(confirm(Obj("status" -> Str("hold"),"blockers" -> Arr(Str("Insufficient evidence")))).report == "hold")
     }

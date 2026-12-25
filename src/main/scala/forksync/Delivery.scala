@@ -12,7 +12,7 @@ import DraftIO.*
 final case class DeliveryApproval(accept: String, interpreterHash: String, environment: Map[String,String],
     approvedMs: Long, maxTurns: Option[Int], maxRuns: Option[Int], activeSeconds: Option[Int],
     turnSeconds: Option[Int], predecessor: Option[String], baseline: Option[Obj],
-    focused: List[String] = Nil) derives JsonCodec:
+    focused: List[String] = Nil, publicTools: Option[Map[String,String]] = None) derives JsonCodec:
   def permissions(purpose: Purpose): Arr =
     if purpose == Purpose.Clarify then purpose.permissions else
       Arr((purpose.permissions.elements.toList ++ focused.map(cmd =>
@@ -21,25 +21,40 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     "Only these literal foreground checks at checkout root are approved " + render(Arr(focused.map(Str(_))*))
   def fields = parse(this.toJson)
   def verify(a: ImplementAuthority): Unit =
+    for (name,hash) <- publicTools.toList.flatMap(_.toList) do
+      val path = Path.of(environment.getOrElse(name,throw InvalidEvidence("tool path")))
+      if !Files.isExecutable(path) || ImplementAuthority.hash(path) != hash then
+        reject("DIRECTED_AUTHORITY_CHANGED",s"approved validation executable $name differs")
     if interpreterHash != ImplementAuthority.hash(Path.of(a.interpreter.path)) || digest(accept.getBytes(UTF_8)) != DeliveryApproval.hash then
       reject("DIRECTED_AUTHORITY_CHANGED","approved interpreter or ACCEPT body differs")
 
 object DeliveryApproval:
   val hash = "cda5fa9a40ae258550082beac0222f728663d034ecc71123bfbc9e51fc28603e"
-  def select(a: ImplementAuthority, prior: Option[Preparation]): DeliveryApproval =
+  def select(a: ImplementAuthority, prior: Option[Preparation],plan: DraftPlan): DeliveryApproval =
     val body = Using.resource(Option(getClass.getResourceAsStream("/accept-v8.md")).getOrElse(
       reject("DIRECTED_INSTRUCTION_MISSING","missing packaged ACCEPT v8")))(in => String(in.readAllBytes(),UTF_8))
     def cap(key: String, previous: Option[Int]) = sys.env.get(key).map(v =>
       v.toIntOption.filter(_ > 0).getOrElse(reject("DIRECTED_SETTINGS_INVALID",s"$key must be positive"))).orElse(previous)
     val old = prior.flatMap(_.plan.delivery)
+    val tools = sys.env.get("FORKSYNC_TOOL_PATHS").map { raw =>
+      val entries = raw.fromJson[Map[String,String]].getOrElse(reject("DIRECTED_SETTINGS_INVALID","expected public tool path map"))
+      entries.map { (name,value) =>
+        val path = Path.of(value)
+        if !name.matches("[A-Z][A-Z0-9_]*_BIN") || !path.isAbsolute || !Files.isRegularFile(path) || !Files.isExecutable(path) then
+          reject("DIRECTED_SETTINGS_INVALID","expected a public *_BIN variable and absolute executable path")
+        name -> path.toRealPath().toString
+      }
+    }
     val env = Map("HOME" -> a.profile("HOME").path, "PATH" -> sys.env.getOrElse("PATH","/usr/bin:/bin"),
       "LANG" -> "C.UTF-8","PYTHONDONTWRITEBYTECODE" -> "1","GIT_CONFIG_GLOBAL" -> "/dev/null",
-      "GIT_CONFIG_NOSYSTEM" -> "1","GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1","GIT_OPTIONAL_LOCKS" -> "0")
+      "GIT_CONFIG_NOSYSTEM" -> "1","GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1","GIT_OPTIONAL_LOCKS" -> "0") ++ tools.getOrElse(Map.empty)
+    val checks = sys.env.get("FORKSYNC_FOCUSED_COMMANDS").fold(old.toList.flatMap(_.focused).filterNot(Focused.recipe))(
+      Focused.approve) ++ sys.env.get("FORKSYNC_RECIPE_CHECKS").toList.flatMap(Focused.native(_,plan.checkout,a.interpreter.path,env))
     val approval = DeliveryApproval(body,ImplementAuthority.hash(Path.of(a.interpreter.path)),env,System.currentTimeMillis(),
       cap("FORKSYNC_MAX_MODEL_TURNS",old.flatMap(_.maxTurns)),cap("FORKSYNC_MAX_VALIDATION_RUNS",old.flatMap(_.maxRuns)),
       cap("FORKSYNC_ACTIVE_SECONDS",old.flatMap(_.activeSeconds)),cap("FORKSYNC_TURN_SECONDS",old.flatMap(_.turnSeconds)),
       prior.map(_.plan.id),prior.flatMap(_.delivery.validations.lastOption.flatMap(_.summary)),
-      sys.env.get("FORKSYNC_FOCUSED_COMMANDS").fold(old.toList.flatMap(_.focused))(Focused.approve))
+      checks,tools.map(_.map((k,v) => k -> ImplementAuthority.hash(Path.of(v)))))
     approval.verify(a)
     approval
 
@@ -74,7 +89,7 @@ final case class Recipe(blob: String, sha256: String, argv: List[String], env: M
   def fields = parse(this.toJson).updated("recipe" -> Str("script/n.py"), "command" -> Str(argv.map(Rejections.quote).mkString(" ")))
 
 final case class Candidate(commits: List[Revision], parent: String, recipe: Recipe, knowledge: Map[String,String]) derives JsonCodec:
-  def tip = commits.last
+  def tip = commits.lastOption.getOrElse(throw InvalidEvidence("empty candidate series"))
   def fields = Obj("commit" -> Str(tip.commit),"parent" -> Str(parent),"tree" -> Str(tip.tree),
     "series" -> Arr(commits.map(r => Str(r.commit))*),"recipe" -> recipe.fields)
   def retained(p: DraftPlan) = p.namespace + "/shaped/" + tip.commit
@@ -84,10 +99,13 @@ final case class Shape(after: Int, anchor: Revision, owners: Obj, candidate: Opt
   def finished = adopted || issue.isDefined
   def effect(p: DraftPlan) =
     val intent = parse(this.toJson).remove("adopted").remove("issue").add("authority_sha256",Str(p.hash))
-    TurnEffect(p.id + "-shape-" + after,"shape",intent,Option.when(finished)(issue.fold(candidate.get.fields)(e => Obj("issue" -> Str(e)))))
+    TurnEffect(p.id + "-shape-" + after,"shape",intent,issue.map(e => Obj("issue" -> Str(e))).orElse(candidate.filter(_ => adopted).map(_.fields)))
 
-enum ValidationPhase derives JsonCodec:
-  case preparing, launch_possible, observed, linked
+enum ValidationPhase(val code: String) derives JsonCodec:
+  @jsonHint("preparing") case preparing extends ValidationPhase("preparing")
+  @jsonHint("launch_possible") case launch_possible extends ValidationPhase("launch_possible")
+  @jsonHint("observed") case observed extends ValidationPhase("observed")
+  @jsonHint("linked") case linked extends ValidationPhase("linked")
 
 final case class Validation(after: Int, id: String, candidate: Candidate, readiness: String,
     phase: ValidationPhase = ValidationPhase.preparing, pid: Option[Int] = None,
@@ -117,10 +135,10 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
   def fields = parse(this.toJson)
   def accepted = promotion.exists(_.acceptedMs.nonEmpty)
   def done = promotion.exists(_.returned)
-  def acceptedPair(p: DraftPlan): Option[Obj] = promotion.filter(_.acceptedMs.nonEmpty).map { m =>
+  def acceptedPair(p: DraftPlan): Option[Obj] = promotion.flatMap(m => m.acceptedMs.map { ms =>
     Obj("project_id" -> Str("scala"),"batch_id" -> Str(p.id),"accepted_upstream" -> Str(p.endpoint),
-      "accepted_fork" -> m.gate.required("tip"),"knowledge" -> m.gate.required("knowledge"),"updated_at" -> Num(m.acceptedMs.get))
-  }
+      "accepted_fork" -> m.gate.required("tip"),"knowledge" -> m.gate.required("knowledge"),"updated_at" -> Num(ms))
+  })
   def effects(p: DraftPlan,d: Provisional) = turns.zipWithIndex.flatMap { (t,n) =>
     t.effects(p,d) ++ shapes.filter(_.after == n+1).map(_.effect(p)) ++ validations.filter(_.after == n+1).map(_.effect(p))
   } ++ promotion.toList.flatMap(_.effects(p))

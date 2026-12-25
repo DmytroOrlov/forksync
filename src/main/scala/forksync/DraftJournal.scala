@@ -110,7 +110,7 @@ private[forksync] object DraftJournal:
         check(seconds.isFinite && seconds > 0 && seconds < 253402300800L)
       check(Option(rows.getString("completed_at")).isEmpty == pending)
     var draft = Option.empty[Provisional]
-    for op <- List(Destination, Draft, Activate) if op.ordinal <= step.ordinal do
+    for op <- DraftStep.prefix(step) do
       val pending = op == step
       check(rows.next() && field(rows, "batch_id") == p.id && field(rows, "kind") == op.name)
       val record = field(rows, "intent_json")
@@ -124,13 +124,13 @@ private[forksync] object DraftJournal:
       check(Option(rows.getString("observed_json")) == Option.unless(pending)(json(observed(s, op))))
     val turn = parse(details).get("implementation").map { data =>
       check(step == Prepared && p.runtime.nonEmpty && draft.nonEmpty)
-      EngineeringTurn.decode(data.asObject.getOrElse(throw InvalidEvidence("turn")), p, draft.get)
+      EngineeringTurn.decode(data.asObject.getOrElse(throw InvalidEvidence("turn")), p, draft.getOrElse(throw InvalidEvidence("missing draft")))
     }
     val delivery = p.delivery.fold(Delivery()) { _ =>
       val history = parse(details).obj("delivery")
       val progress = render(history,compact = true).fromJson[Delivery].fold(_ => throw InvalidEvidence("delivery"),identity)
       check(progress.turns.isEmpty || step == Prepared)
-      progress.turns.foreach(t => check(t.complete && t.sent && EngineeringTurn.decode(t.fields,p,draft.get) == t))
+      progress.turns.foreach(t => check(t.complete && t.sent && EngineeringTurn.decode(t.fields,p,draft.getOrElse(throw InvalidEvidence("missing draft"))) == t))
       val all = progress.turns ++ turn
       check(all.zipWithIndex.forall((t,i) => t.number == i+1) && all.distinctBy(_.message) == all && all.distinctBy(_.attempt) == all)
       check(progress.shapes.forall(s => s.after > 0 && s.after <= progress.turns.size && (!s.adopted || s.candidate.nonEmpty)))
@@ -243,7 +243,20 @@ private[forksync] object DraftJournal:
     if header.length != 72 || ByteBuffer.wrap(header).getInt(68) != applicationId then
       reject("DIRECTED_FOREIGN_BATCH", "resume requires a Scala draft. Existing directed state was left intact")
 
-private[forksync] final class DraftJournal private (lock: WriteLock, id: String, dbKey: String):
+/** Each transition returns only after commit. A caller which did not
+  * observe its return must open the store again before deciding anything.
+  */
+private[forksync] trait DraftStore:
+  def enter(): Preparation
+  def current(): Preparation
+  def verify(expected: Preparation): Unit
+  def stopped(problem: Diagnostic): Preparation
+  def pin(s: Preparation,draft: Provisional): Preparation
+  def complete(s: Preparation): Preparation
+  def record(s: Preparation,turn: EngineeringTurn): Preparation
+  def advance(s: Preparation,progress: Delivery): Preparation
+
+private[forksync] final class DraftJournal private (lock: WriteLock, id: String, dbKey: String) extends DraftStore:
   import DraftJournal.*
 
   private def withCurrent[A](body: (Connection, Preparation) => A): A =
@@ -289,11 +302,7 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
   // transaction nor the one pinning a draft spans a Git call or user input.
   def complete(s: Preparation): Preparation = withCurrent { (c, actual) =>
     check(actual == s)
-    val next = s.step match
-      case Destination => Draft
-      case Draft => Activate
-      case Activate => Prepared
-      case Prepared => throw InvalidEvidence("already activated")
+    val next = s.step.next.getOrElse(throw InvalidEvidence("already activated"))
     val updated = s.copy(step = next, hold = None).measure()
     update(c, "UPDATE effects SET status='completed', observed_json=?, completed_at=unixepoch('subsec') WHERE status='pending'",
       json(observed(s, s.step)))
@@ -316,7 +325,7 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
     check(actual == s && s.step == Prepared && s.plan.runtime.isDefined)
     if !s.delivery.accepted && next.delivery.accepted then
       update(c,"INSERT INTO accepted_state VALUES('scala',?) ON CONFLICT(project_id) DO UPDATE SET value_json=excluded.value_json",
-        json(next.delivery.acceptedPair(s.plan).get))
+        json(next.delivery.acceptedPair(s.plan).getOrElse(throw InvalidEvidence("missing accepted pair"))))
     val previous = s.effects
     val effects = next.effects
     check(effects.startsWith(previous.takeWhile(_.observed.isDefined)) &&

@@ -15,14 +15,14 @@ import Phase.*
   * PossiblyDispatched can enter postPrompt. Recovery has no such edge.
   */
 private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](
-    lock: WriteLock, git: DraftGit[F], journal: DraftJournal, preparation: PreparationRun[F],
-    terminal: DraftTerminal, initial: Preparation, a: ImplementAuthority):
+    lock: WriteLock, git: DraftGit[F], journal: DraftStore, preparation: PreparationRun[F],
+    terminal: DraftTerminal, initial: Preparation, a: ImplementAuthority,services: Services[F]):
   private val p = initial.plan
   private val d = initial.workingDraft
-  private val dispatchInfo = initial.turn.flatMap(_.dispatch).orElse(p.delivery.map(_ => Review.dispatch(initial)))
-  private val input = new Invocation(lock.repo,p,initial.draft.get,dispatchInfo)
+  private val dispatchInfo = initial.turn.flatMap(_.dispatch).orElse(p.delivery.map(_ => DeliveryRun.dispatch(initial)))
+  private val input = new Invocation(lock.repo,p,initial.prepared,dispatchInfo)
   private val files = input.privateRoot
-  private val runtime = new OpenCode[F](p,files,terminal)
+  private val runtime = services.runtime(p,files,terminal)
   private val busy = Diagnostic("DIRECTED_WRITER_ACTIVE", "private session, job or process still active. Keep this checkout exclusive")
   private val changed = Diagnostic("DIRECTED_UNKNOWN_WORK", "unexplained workspace, index or ref change. Preserve the edits")
   private val uncertain = Diagnostic("DIRECTED_PROMPT_UNKNOWN", "the original request may have reached OpenCode. Reconcile only, never resend")
@@ -33,7 +33,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
   private def now = System.currentTimeMillis()
   private def deadline(t: EngineeringTurn, admitting: Boolean): Deadline =
     val seconds = if admitting then a.admissionSeconds else p.delivery.fold(a.turnSeconds)(_.turnSeconds.getOrElse(Int.MaxValue))
-    t.clock.get.remaining(seconds).min(initial.remainingMs).max(0L).millis.fromNow
+    t.allowance.remaining(seconds).min(initial.remainingMs).max(0L).millis.fromNow
 
   private def save(s: Preparation, t: EngineeringTurn): Result[Preparation] = io {
     val elapsed = t.clock.fold(0L)(c => math.max(t.elapsedMs, now - c.epochMs))
@@ -42,12 +42,11 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   private def boundaries(s: Preparation, requireDisk: Boolean = false): Result[DraftObservation] = for
     _ <- git.verifyEvidence(s)
-    t = s.turn.get
+    t = s.activeTurn
     _ <- io {
       input.verify(t)
       if requireDisk then a.verify(lock.repo.root)
-      if requireDisk && Set("unknown","low")(Disk.observe(lock.repo).state) then
-        reject("DIRECTED_DISK_RESERVE", "insufficient or unknown disk reserve")
+      if requireDisk then services.capacity(lock.repo).requireReserve()
     }
     refs <- git.refsHash(p,d,s.turn)
     _ <- F.ifThenFail(refs != t.refsHash)(changed)
@@ -61,32 +60,43 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     evidence <- patch
     index <- git.indexHash()
     refs <- git.refsHash(p,d,None)
-    t = EngineeringTurn(Inputs, previous.lastOption.fold(EngineeringTurn.id("ses_"))(_.session), EngineeringTurn.id("msg_"), EngineeringTurn.id(""),
-      Invocation.prompt(p,d,dispatchInfo), input.hash(evidence), refs, index, dispatch = dispatchInfo)
+    t <- io(EngineeringTurn(Inputs, previous.lastOption.fold(EngineeringTurn.id("ses_"))(_.session), EngineeringTurn.id("msg_"), EngineeringTurn.id(""),
+      Invocation.prompt(p,d,dispatchInfo), input.hash(evidence), refs, index, dispatch = dispatchInfo))
     _ <- io {
       terminal.checkStop()
       Invocation.preflight(lock.repo.root)
-      if t.prompt.getBytes(UTF_8).length > 131072 || t.prompt.contains('\u0000') then reject("DIRECTED_PROMPT_INVALID","invalid prompt size or content")
+      if t.prompt.getBytes(UTF_8).length > ImplementAuthority.promptBytes || t.prompt.contains('\u0000') then reject("DIRECTED_PROMPT_INVALID","invalid prompt size or content")
     }
     started <- save(initial,t)
     staged <- stage(started,evidence)
   yield staged
 
   private def stage(s: Preparation, patch: Array[Byte]): Result[Preparation] = for
-    t = s.turn.get
+    t = s.activeTurn
     keys <- io(input.prepare(patch,t))
     pending <- save(s,t.copy(phase = Publishing, locatorKeys = keys))
   yield pending
 
   private def launch(s: Preparation): Result[Preparation] = for
-    _ <- boundaries(s, requireDisk = true)
-    // An older Launch may already own a server. An existing generation
-    // directory, even without launch.json, is never permission to spawn.
+    _ <- boundaries(s,requireDisk = true)
+    _ <- io(s.budget())
     started <- io(exists(files))
-    pending <- if started then F.pure(s) else for
-      intent <- save(s,s.turn.get.copy(phase = Starting))
-      _ <- runtime.start()
-    yield intent
+    next <- if started then discover(s)
+      else save(s,s.activeTurn.copy(phase = PreparingRuntime))
+  yield next
+
+  private def spawn(s: Preparation): Result[Preparation] = for
+    _ <- boundaries(s,requireDisk = true)
+    _ <- runtime.prepare()
+    _ <- io {
+      s.budget()
+      terminal.checkStop()
+    }
+    // Only the live caller crossing this commit can enter native spawn.
+    // Older Starting records remain ambiguous, even without launch.json.
+    pending <- save(s,s.activeTurn.copy(phase = Starting))
+    _ <- io(pending.budget())
+    _ <- runtime.start()
     ready <- discover(pending)
   yield ready
 
@@ -114,7 +124,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
   private val previous = initial.delivery.turns.filter(t => t.purpose.review && dispatchInfo.exists(_.purpose.review))
   private def priorIdle = previous.lastOption.flatMap(_.result.map(_.idle))
   private def priorRows = previous.flatMap { old =>
-    new Invocation(lock.repo,p,initial.draft.get,old.dispatch).messages(old)
+    new Invocation(lock.repo,p,initial.prepared,old.dispatch).messages(old)
   }
   private def cursor(t: EngineeringTurn): Result[Long] = for
     ids <- io((priorRows ++ t.result.toList.flatMap(_ => input.messages(t))).map(_.text("id")))
@@ -126,7 +136,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
   private def messages(t: EngineeringTurn, until: Deadline, cleanup: Boolean = false): Result[List[Obj]] =
     def pages(cursor: Option[String], seen: Set[String], acc: List[Obj], size: Int, limit: Int): Result[List[Obj]] =
       val query = cursor.fold("order=desc")(c => "cursor=" + URLEncoder.encode(c,UTF_8))
-      runtime.request(t.generation.get,session(t) + s"/message?limit=$limit&$query",until,cleanup = cleanup).attempt.flatMap {
+      runtime.request(t.owned,session(t) + s"/message?limit=$limit&$query",until,cleanup = cleanup).attempt.flatMap {
         case Left(e) => if e.code == "RUNTIME_RESPONSE_TOO_LARGE" && limit > 1 then pages(cursor,seen,acc,size,limit/2) else F.fail(e)
         case Right(response) => for
           data <- io {
@@ -178,7 +188,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     }
 
   private def remember(s: Preparation, ids: List[String], reason: String, detail: List[String]): Result[Preparation] =
-    val t = s.turn.get
+    val t = s.activeTurn
     val peers = (t.peers ++ ids.filterNot(_ == t.session)).distinct.sorted
     val sample = Obj("reason" -> Str(reason), "observed_ms" -> Num(now), "sessions" -> Arr(ids.map(Str(_))*),
       "detail" -> Arr(detail.map(Str(_))*))
@@ -187,8 +197,8 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
   // Busy observations are durable before the next read. A remembered peer's
   // recursive jobs must drain even if the active map is now empty.
   private def quiet(s: Preparation, until: Deadline, beforeSession: Boolean = false, cleanup: Boolean = false): Result[Preparation] =
-    val t = s.turn.get
-    val g = t.generation.get
+    val t = s.activeTurn
+    val g = t.owned
     def retry(ids: List[String], reason: String, detail: List[String] = Nil) = for
       saved <- remember(s,ids,reason,detail)
       _ <- F.ifThenFail(until.timeLeft < 200.millis)(busy)
@@ -209,7 +219,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
           }
         yield ()
         running <- F.traverse(mine ++ t.peers)(sid => jobs(g,sid,until,cleanup).map(rows => sid -> rows))
-        children <- runtime.family(g,until,closeIdle = t.phase == Terminal && !cleanup && !running.exists(_._2.nonEmpty))
+        children <- runtime.family(g,until,closeIdle = (t.phase == Terminal || cleanup) && !running.exists(_._2.nonEmpty),cleanup = cleanup)
         checked <- if running.exists(_._2.nonEmpty) then retry(running.filter(_._2.nonEmpty).map(_._1),"jobs",running.flatMap(_._2.map(_.text("id"))))
           else if children.nonEmpty then retry(Nil,"process",children.toList.map(_.toString))
           else for
@@ -223,65 +233,68 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   private def discover(s: Preparation): Result[Preparation] = for
     g <- runtime.discover()
-    _ <- runtime.authenticate(g,20.seconds.fromNow)
+    _ <- runtime.authenticate(g,ImplementAuthority.startupSeconds.seconds.fromNow)
     boot <- runtime.boot
     clock = TurnClock(now,System.nanoTime() / 1000000L,boot)
-    pending <- save(s,s.turn.get.copy(phase = Ready, generation = Some(g),clock = Some(clock)))
+    pending <- save(s,s.activeTurn.copy(phase = Ready, generation = Some(g),clock = Some(clock)))
   yield pending
 
   private def createSession(pending: Preparation): Result[Preparation] = for
-    g = pending.turn.get.generation.get
-    until = deadline(pending.turn.get,true)
+    g = pending.activeTurn.owned
+    until = deadline(pending.activeTurn,true)
     boot <- runtime.boot
-    _ <- F.ifThenFail(boot != pending.turn.get.clock.get.boot || until.isOverdue())(
+    _ <- F.ifThenFail(boot != pending.activeTurn.allowance.boot || until.isOverdue())(
       Diagnostic("DIRECTED_DEADLINE","original admission allowance unavailable"))
     _ <- runtime.authenticate(g,until)
     _ <- model(g,until)
     ready <- quiet(pending,until,beforeSession = true)
     _ <- boundaries(ready,requireDisk = true)
-    _ <- io(terminal.checkStop())
-    intent <- save(ready,ready.turn.get.copy(phase = Session))
+    _ <- io {
+      ready.budget()
+      terminal.checkStop()
+    }
+    intent <- save(ready,ready.activeTurn.copy(phase = Session))
     _ <- if previous.nonEmpty then F.unit else for
-      created <- runtime.request(g,"/session",until,Some(sessionBody(ready.turn.get)))
-      _ <- io(verifySession(ready.turn.get, created.obj("data")))
+      created <- runtime.request(g,"/session",until,NativeRequest.Submit(sessionBody(ready.activeTurn)))
+      _ <- io(verifySession(ready.activeTurn, created.obj("data")))
     yield ()
   yield intent
 
   private def reserve(s: Preparation): Result[Preparation] = for
-    t = s.turn.get
+    t = s.activeTurn
     until = deadline(t,true)
-    _ <- runtime.authenticate(t.generation.get,until)
-    observed <- runtime.request(t.generation.get,session(t),until)
+    _ <- runtime.authenticate(t.owned,until)
+    observed <- runtime.request(t.owned,session(t),until)
     _ <- io(verifySession(t,observed.obj("data")))
     sequence <- cursor(t)
-    _ <- io(terminal.checkStop())
-    _ <- F.ifThenFail(previous.lastOption.exists(_.cursor != Some(sequence)))(uncertain)
-    reserved <- save(s,t.copy(phase = Prepared,emptySequence = Some(sequence)))
+    _ <- io {
+      s.budget()
+      terminal.checkStop()
+      if until.isOverdue() then reject("DIRECTED_DEADLINE","admission expired before reservation")
+    }
+    reserved <- services.admission.reserve(s,sequence)(save(s,_))
   yield reserved
 
   // Expiry permits only observation and verified shutdown. The unsent
   // receipt and pending shutdown share one transaction, just as after idle.
-  private def withdraw(s: Preparation): Result[Preparation] =
-    val t = s.turn.get
-    withdrawIdle(s,t)
-
-  private def withdrawIdle(s: Preparation,t: EngineeringTurn): Result[Preparation] = for
+  private def withdraw(s: Preparation): Result[Preparation] = for
+    t = s.activeTurn
     present <- runtime.sessionExists(t.session)
     _ <- F.ifThenFail(t.reserved && !present || t.phase == Ready && present && previous.isEmpty)(uncertain)
     drained <- quiet(s,8.seconds.fromNow,beforeSession = !present)
     cursor <- if present then this.cursor(t).map(Some(_)) else F.pure(None)
     _ <- F.ifThenFail(t.reserved && t.emptySequence != cursor)(uncertain)
     _ <- io(terminal.checkStop())
-    saved <- save(drained,drained.turn.get.copy(phase = if t.reserved then ClosingUnsent else ClosingIdle,cursor = cursor))
+    saved <- save(drained,drained.activeTurn.copy(phase = if t.reserved then ClosingUnsent else ClosingIdle,cursor = cursor))
   yield saved
 
   private def dispatch(s: Preparation): Result[Preparation] =
-    val t = s.turn.get
+    val t = s.activeTurn
     val until = deadline(t,true)
-    val g = t.generation.get
+    val g = t.owned
     for
       boot <- runtime.boot
-      _ <- F.ifThenFail(boot != t.clock.get.boot || until.isOverdue())(Diagnostic("DIRECTED_DEADLINE","original admission allowance unavailable"))
+      _ <- F.ifThenFail(boot != t.allowance.boot || until.isOverdue())(Diagnostic("DIRECTED_DEADLINE","original admission allowance unavailable"))
       ready <- quiet(s,until)
       _ <- model(g,until)
       _ <- boundaries(ready,requireDisk = true)
@@ -290,37 +303,39 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         sequence <- cursor(t)
         _ <- F.ifThenFail(!t.emptySequence.contains(sequence))(
           Diagnostic("AUTH_ATTRIBUTION_AMBIGUOUS","native history changed after reservation"))
-        admitted <- io {
-          val current = finalSample.turn.get
+        next <- services.admission.submit(finalSample)(active(g,until,false),marker => io {
           lock.checkPriorWork()
-          s.budget()
-          input.verify(current)
+          input.verify(marker)
           terminal.checkStop()
-          if until.isOverdue() || Set("unknown","low")(Disk.observe(lock.repo).state) then reject("DIRECTED_ADMISSION_EXPIRED","admission time or disk reserve unavailable")
-          journal.record(finalSample,current.copy(phase = PossiblyDispatched, admission = Some(EngineeringTurn.positive(current,p,now))))
+          services.capacity(lock.repo).requireReserve()
+          if until.isOverdue() then reject("DIRECTED_ADMISSION_EXPIRED","admission time expired")
+          journal.record(finalSample,marker)
+        }) { admitted =>
+          for
+            // Durable admission first. A crash here is deliberately ambiguous.
+            _ <- io {
+              terminal.notice(s"${p.id} | dispatch ${t.purpose.label} ${t.message} | Ctrl+C to stop")
+              terminal.checkStop()
+              if until.isOverdue() then throw Rejected(uncertain)
+            }
+            response <- runtime.request(g,session(t) + "/prompt",until,NativeRequest.Submit(t.body))
+            ack <- io {
+              val value = response.obj("data")
+              ensure(EngineeringTurn.matchesAck(t,value),uncertain)
+              value
+            }
+            next <- save(admitted,admitted.activeTurn.copy(phase = Acknowledged, acknowledgement = Some(ack)))
+          yield next
         }
-        // Durable admission first. A crash here is deliberately ambiguous.
-        _ <- io {
-          terminal.notice(s"${p.id} | dispatch ${t.purpose.label} ${t.message} | Ctrl+C to stop")
-          terminal.checkStop()
-          if until.isOverdue() then throw Rejected(uncertain)
-        }
-        response <- runtime.request(g,session(t) + "/prompt",until,Some(t.body))
-        ack <- io {
-          val value = response.obj("data")
-          ensure(EngineeringTurn.matchesAck(t,value),uncertain)
-          value
-        }
-        next <- save(admitted,admitted.turn.get.copy(phase = Acknowledged, acknowledgement = Some(ack)))
       yield next
     yield result
 
   private def observe(s: Preparation): Result[Preparation] =
-    val t = s.turn.get
-    val g = t.generation.get
+    val t = s.activeTurn
+    val g = t.owned
     val ordinary = deadline(t,false)
-    val until = if initial.turn.exists(_.sent) || ordinary.isOverdue() then a.quietSeconds.seconds.min(12.seconds).fromNow else ordinary
-    def poll(current: Preparation): Result[Preparation] = for
+    val until = if t.stopping then 12.seconds.fromNow else ordinary
+    def poll(current: Preparation,notice: Deadline): Result[Preparation] = for
       ids <- active(g,until,false)
       sampled <- if ids.exists(_ != t.session) then remember(current,ids,"active",Nil) else F.pure(current)
       rows <- messages(t,until)
@@ -329,8 +344,18 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         if interval.nonEmpty then ImplementResult.correlate(t,interval)
       }
       observed <- if !rows.lastOption.exists(_.field("type") == Str("idle")) then
-        if ids.isEmpty && rows.isEmpty || until.timeLeft < 200.millis then F.fail(uncertain)
-        else waitBriefly.flatMap(_ => poll(sampled))
+        if ids.isEmpty && rows.isEmpty then F.fail(uncertain)
+        else if until.timeLeft < 200.millis then F.fail(Diagnostic("DIRECTED_DEADLINE","turn observation expired"))
+        else for
+          next <- if !notice.isOverdue() then F.pure(notice) else io {
+            val elapsed = (now - t.allowance.epochMs).max(0L)/1000L
+            val pending = if ids.contains(t.session) then "session active" else "waiting for terminal history"
+            terminal.notice(s"${t.purpose.label} | ${elapsed}s | $pending | possibly billed | $files | Ctrl+C to stop")
+            15.seconds.fromNow
+          }
+          _ <- waitBriefly
+          observed <- poll(sampled,next)
+        yield observed
       else for
         result <- io {
           val bytes = render(Obj("data" -> Arr(rows*)),compact = true).getBytes(UTF_8)
@@ -341,7 +366,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
           else Invocation.write(path,bytes)
           ImplementResult.terminal(p,t,rows,digest(bytes))
         }
-        next <- save(sampled,sampled.turn.get.copy(phase = Terminal,result = Some(result)))
+        next <- save(sampled,sampled.activeTurn.copy(phase = Terminal,result = Some(result)))
       yield next
     yield observed
     for
@@ -349,13 +374,13 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       _ <- runtime.authenticate(g,until)
       role <- runtime.request(g,session(t),until)
       _ <- io(verifySession(t,role.obj("data")))
-      result <- poll(s)
+      result <- poll(s,10.seconds.fromNow)
     yield result
 
   private def verifiedMessages(t: EngineeringTurn): List[Obj] = input.messages(t)
 
   private def checkDelta(s: Preparation): Result[List[FileDelta]] = for
-    t = s.turn.get
+    t = s.activeTurn
     actual <- git.delta(d,t)
     rows <- io {
       ensure(t.stopped.forall(_ == actual) && t.delta.forall(_ == actual),changed)
@@ -371,22 +396,21 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
   yield actual
 
   private def freeze(s: Preparation): Result[Preparation] = for
-    t = s.turn.get
+    t = s.activeTurn
     ordinary = deadline(t,false)
-    until = if p.delivery.isDefined && !initial.turn.exists(_.sent) && !ordinary.isOverdue() then ordinary
-      else a.quietSeconds.seconds.fromNow
+    until = if t.stopping then 12.seconds.fromNow else ordinary
     drained <- quiet(s,until)
     _ <- boundaries(drained)
     edits <- checkDelta(drained)
     cursor <- this.cursor(t)
     rows <- messages(t,until)
     _ <- io(ensure(rows == verifiedMessages(t),uncertain))
-    next <- save(drained,drained.turn.get.copy(phase = Closing,delta = Some(edits),cursor = Some(cursor)))
+    next <- save(drained,drained.activeTurn.copy(phase = Closing,delta = Some(edits),cursor = Some(cursor)))
   yield next
 
   private def close(s: Preparation): Result[Preparation] = for
-    t = s.turn.get
-    g = t.generation.get
+    t = s.activeTurn
+    g = t.owned
     absent = t.unreserved && t.cursor.isEmpty
     cursorCheck = () => if absent then runtime.sessionExists(t.session).flatMap(found => F.ifThenFail(found)(uncertain))
       else cursor(t).flatMap(c => F.ifThenFail(!t.cursor.contains(c))(uncertain))
@@ -405,7 +429,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     released <- runtime.gone(g)
     _ <- cursorCheck()
     _ <- F.ifThenFail(!released)(uncertain)
-    next <- save(current,current.turn.get.copy(phase = if t.unreserved then IdleExpired else if t.withdrawn then Expired else Checkpoint))
+    next <- save(current,current.activeTurn.copy(phase = if t.unreserved then IdleExpired else if t.withdrawn then Expired else Checkpoint))
   yield next
 
   private def write(s: Preparation, args: List[String], stdin: String = ""): Result[String] = for
@@ -415,7 +439,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
   yield String(r.stdout,UTF_8).stripSuffix("\n")
 
   private def checkpoint(s: Preparation): Result[Preparation] = for
-    t = s.turn.get
+    t = s.activeTurn
     _ <- boundaries(s)
     edits <- checkDelta(s)
     pinned <- if edits.isEmpty then F.pure(s) else for
@@ -444,29 +468,35 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       _ <- if observed.head == revision.commit then F.unit else write(intent,List("update-ref","--no-deref","--stdin"),command).void
       _ <- git.verifyRevision(d.commit,revision)
     yield intent
-    finished = pinned.turn.get.copy(phase = Complete)
+    finished = pinned.activeTurn.copy(phase = Complete)
     _ <- checkDelta(pinned)
     _ <- git.observe(pinned.copy(turn = Some(finished)))
     complete <- save(pinned,finished)
   yield complete
 
   private def drive(s: Preparation): Result[PreparedDraft] =
-    val t = s.turn.get
+    val t = s.activeTurn
     def advance(action: Result[Preparation]) = action.flatMap(drive)
     t.phase match
+      case PossiblyDispatched | Acknowledged | Terminal if t.stopping && t.stopped.isEmpty =>
+        advance(drainStop(s))
+      case PossiblyDispatched | Acknowledged | Terminal if !t.stopping && deadline(t,false).isOverdue() =>
+        advance(save(s,t.copy(stopReason = Some("turn deadline expired"))))
       case Inputs => advance(patch.flatMap(patch => stage(s,patch)))
       case Publishing => advance(io(input.publish(t)).flatMap(keys => save(s,t.copy(phase = Launch,locatorKeys = keys))))
       case Launch => advance(launch(s))
+      case PreparingRuntime => advance(spawn(s))
       case Starting => advance(discover(s))
       case Ready | Session | Prepared if deadline(t,true).isOverdue() => advance(withdraw(s))
       case Ready => advance(createSession(s))
-      case Session => advance(reserve(s))
+      case Session => advance(runtime.sessionExists(t.session).flatMap(found =>
+        if found then reserve(s) else withdraw(s)))
       case Prepared => advance(dispatch(s))
       case PossiblyDispatched | Acknowledged => advance(observe(s))
       case Terminal => advance(freeze(s))
       case Closing | ClosingUnsent | ClosingIdle => advance(close(s))
       case Checkpoint => advance(checkpoint(s))
-      case Expired | IdleExpired => F.fail(t.failure.get)
+      case Expired | IdleExpired => F.fail(t.failure.getOrElse(uncertain))
       case Complete =>
         for
           _ <- io {
@@ -481,8 +511,8 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         yield PreparedDraft(s,observation)
 
   private def stop(s: Preparation): Result[Unit] =
-    val t = s.turn.get
-    val g = t.generation.get
+    val t = s.activeTurn
+    val g = t.owned
     val until = 4.seconds.fromNow
     def authenticate(): Result[Unit] = for
       _ <- runtime.authenticate(g,until,cleanup = true)
@@ -514,12 +544,12 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
           _ <- authenticate()
           _ <- ancestor(owner,Set.empty)
           live <- jobs(g,t.session,until,true)
-          state = current.turn.get
+          state = current.activeTurn
           updated <- if !live.exists(_.text("id") == id) || state.cancellations.contains(id) then F.pure(current)
             else for
               _ <- F.ifThenFail(!live.exists(j => j.text("id") == id && j.text("sessionID") == owner))(uncertain)
               saved <- save(current,state.copy(cancellations = state.cancellations.updated(id,owner)))
-              _ <- runtime.request(g,s"/experimental/job/$id/cancel",until,Some(Obj.empty),cleanup = true,noContent = true)
+              _ <- runtime.request(g,s"/experimental/job/$id/cancel",until,NativeRequest.CancelJob,cleanup = true)
             yield saved
           next <- cancel(updated,tail)
         yield next
@@ -529,7 +559,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       requested <- if t.cancellations.contains("session") || !ids.contains(t.session) then F.pure(s)
         else for
           saved <- save(s,t.copy(cancellations = t.cancellations.updated("session",t.session)))
-          response <- runtime.request(g,session(t) + "/interrupt?resume=false",until,Some(Obj.empty),cleanup = true)
+          response <- runtime.request(g,session(t) + "/interrupt?resume=false",until,NativeRequest.Interrupt,cleanup = true)
           _ <- io(ensure(response.field("interrupted").asBoolean.nonEmpty,uncertain))
         yield saved
       live <- jobs(g,t.session,until,true)
@@ -537,32 +567,41 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       _ <- quiet(cancelled,until,cleanup = true)
     yield ()
 
+  private def drainStop(s: Preparation): Result[Preparation] = for
+    _ <- stop(s)
+    latest <- io(journal.current())
+    edits <- git.delta(d,latest.activeTurn)
+    saved <- save(latest,latest.activeTurn.copy(stopped = Some(edits)))
+  yield saved
+
   private def preserve(): Result[Unit] = for
     current <- io(journal.current())
     _ <- current.turn match
-      case Some(t) if terminal.isStopped && t.sent && !t.at(Closing) =>
-        // A transport failure can sample a live writer. Only a positively
-        // drained stop may freeze a comparison point for later attribution.
+      case Some(t) if t.sent && !t.released && !t.stopping =>
+        val reason = if terminal.isStopped then "operator stop" else "turn deadline expired"
         for
-          _ <- stop(current)
-          latest <- io(journal.current())
-          edits <- git.delta(d,t)
-          _ <- if t.stopped.nonEmpty then F.unit else save(latest,latest.turn.get.copy(stopped = Some(edits))).void
+          // Persist before the first ownership read. A failed inventory
+          // cannot let resume return to ordinary work.
+          intent <- save(current,t.copy(stopReason = Some(reason)))
+          _ <- if t.at(Closing) then F.unit else drainStop(intent).void
         yield ()
       case _ => F.unit
   yield ()
 
   def run(): Result[PreparedDraft] =
     val action = for
-      _ <- io(terminal.notice(s"${p.id} | ${dispatchInfo.fold("IMPLEMENT")(_.purpose.label)} ${initial.turn.fold("inputs")(_.phase.toString)} | Ctrl+C to stop"))
+      _ <- io(terminal.notice(s"${p.id} | ${dispatchInfo.fold("IMPLEMENT")(_.purpose.label)} ${initial.turn.fold("inputs")(_.phase.code)} | Ctrl+C to stop"))
       state <- if initial.turn.isDefined then F.pure(initial) else begin()
       _ <- io(state.turn.filter(_.at(Launch)).foreach(input.verify))
       result <- drive(state)
     yield result
     action.catchAll { problem =>
-      if terminal.isStopped then preserve().catchAll(_ => F.unit).flatMap(_ => F.fail(problem))
+      if terminal.isStopped then preserve().flatMap(_ => F.fail(problem))
       else io(journal.current()).flatMap { state =>
         state.turn match
+          case Some(t) if t.sent && !t.at(Closing) && !t.stopping &&
+              (deadline(t,false).isOverdue() || problem.code == "DIRECTED_DEADLINE") =>
+            preserve().flatMap(_ => F.fail(problem))
           case Some(t) if Set(Ready,Session,Prepared)(t.phase) && deadline(t,true).isOverdue() =>
             withdraw(state).flatMap(close).flatMap(_ => F.fail(problem))
           case _ => F.fail(problem)

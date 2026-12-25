@@ -1,6 +1,6 @@
 package forksync
 
-import distage.Injector
+import distage.*
 import java.nio.charset.StandardCharsets.UTF_8
 import sun.misc.Signal
 import zio.{IO, Task, UIO, ZIO}
@@ -18,7 +18,10 @@ final class DraftTerminal:
   def close(): Unit = { Signal.handle(interrupt, previous); () }
 
   private val interrupted = Diagnostic("DIRECTED_INTERRUPTED", "interrupted. Wait for any surviving writer before resuming")
-  def reason(error: Diagnostic): Diagnostic = if stopped && !error.security then interrupted else error
+  def reason(error: Diagnostic): Diagnostic =
+    if stopped && !error.security && error != interrupted then
+      error.copy(message = "Stop requested. " + error.message)
+    else error
   def isStopped = stopped
   def checkStop(): Unit = if stopped then throw DraftIO.Rejected(interrupted)
 
@@ -119,7 +122,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       case Right((request, checkout)) =>
         val fatal = failed("unexpected draft preparation failure. Inspect forksync-scala status", 6)
         ZIO.acquireReleaseWith(ZIO.succeed(new DraftTerminal))(t => ZIO.succeed(t.close())) { terminal =>
-          Injector[Task]().produceRun(ForkSync.module[IO]) { (app: DraftController[IO]) =>
+          ForkSync.run { (app: DraftController[IO]) =>
             app.prepare(request, checkout, terminal).fold(
               failure => failureOutput(command, json, failure),
               result => emit(command, json, report(result.state, result.checkout, RepositoryLock.Free(None)), if result.state.delivery.done then 0 else 1))
@@ -149,6 +152,14 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
   private def next(s: Preparation): String =
     val checkout = " --checkout " + Rejections.quote(s.plan.checkout)
     if s.delivery.done then "inspect git log " + Rejections.quote(s.plan.endpoint + ".." + s.plan.destination)
+    else if s.turn.exists(_.phase == Phase.Starting) && s.hold.exists(_.code == "DIRECTED_RUNTIME_UNRECONCILED") then
+      "inspect the private launch record and lease. Without a verified generation, no new spawn is safe"
+    else if s.turn.exists(t => t.stopping && !t.released) then
+      "reconcile the stop with forksync-scala resume --run-id " + s.plan.id + checkout
+    else if s.hold.exists(d => Set("DIRECTED_PROGRESS_UNVERIFIED","DIRECTED_VETO_OPEN","DIRECTED_HISTORY_CONFLICT",
+        "DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED","DIRECTED_BUDGET","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
+        released(s) && s.delivery.promotion.isEmpty then
+      "preserve this checkpoint and inspect the blocker. Further work needs a new plan"
     else if s.delivery.pendingValidation.exists(_.phase == ValidationPhase.launch_possible) then
       "inspect private validation streams and outstanding writers. An unknown exit cannot be retried"
     else if s.step == DraftStep.Prepared && (s.plan.runtime.isEmpty || s.turn.exists(t => t.complete && (t.failure.isDefined || s.plan.delivery.isEmpty))) then "forksync-scala status --json" + checkout
@@ -159,13 +170,14 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     if p.delivery.nonEmpty then
       val op = if s.delivery.done then "accepted locally, checkout returned"
         else if s.delivery.accepted then "accepted locally, checkout return pending"
-        else s.turn.fold(s.operation)(t => t.purpose.label + " " + t.phase.toString)
+        else s.turn.fold(s.operation)(t => t.purpose.label + " " + t.phase.code)
       val current = s.delivery.candidate.filter(c => s.anchor == c.tip).map(c => "candidate " + c.tip.commit.take(12))
         .orElse(s.checkpoint.map(r => "checkpoint " + r.text("commit").take(12))).getOrElse("draft pending")
       val release = if released(s) then "writers released" else "release unverified"
-      val remaining = s.allTurns.lastOption.toList.flatMap(_.result.toList.flatMap(_.obligations)).take(2).map(_.take(150)).mkString(" ")
+      val remaining = s.turn.flatMap(_.stopReason).getOrElse(s.turn.flatMap(_.lastBusy)
+        .flatMap(_.field("reason").asString).getOrElse(""))
       val cost = if s.delivery.accepted then "" else if s.turn.exists(_.sent) then " | possibly billed, no resend" else " | continuation may incur cost"
-      return s"$op | ${p.id} | $current | ${p.destination} ${tip.orElse(s.delivery.acceptedPair(p).map(_.text("accepted_fork"))).fold("unverified")(_.take(12))} | $release | ${s.allTurns.count(_.reserved)} turns, ${s.delivery.validations.count(_.charged)} full runs$cost $remaining".trim
+      return s"$op | ${p.id} | $current | ${p.destination} ${tip.orElse(s.delivery.acceptedPair(p).map(_.text("accepted_fork"))).fold("unverified")(_.take(12))} | $release | ${s.time.fold(0L)(_.measure(false).spentMs/1000)}s active | ${s.allTurns.count(_.reserved)} turns, ${s.delivery.validations.count(_.charged)} full runs$cost $remaining".trim
     val state = if s.step != DraftStep.Prepared then "preparation pending at " + s.step.name
       else if verified then "activated draft" else "last recorded activation"
     val checkpoint = s.draft.fold("") { d =>
@@ -179,10 +191,10 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     s.turn match
       case None => summary + " | implementation has not started"
       case Some(t) =>
-        val phase = t.result.fold(t.phase.toString)(r => r.outcome + " / " + r.report)
+        val phase = t.result.fold(t.phase.code)(r => r.outcome + " / " + r.report)
         val release = if t.released then "writer released" else "writer release unverified"
         val cost = if t.sent then "possibly billed, no resend"
-          else if t.clock.exists(_.remaining(p.runtime.get.admissionSeconds) <= 0) then "unsent, allowance expired"
+          else if t.clock.exists(_.remaining(p.engineering.admissionSeconds) <= 0) then "unsent, allowance expired"
           else "unsent, resume may incur cost"
         val saved = if t.complete then
           t.revision.fold("no edits")(r => s"checkpoint 1 ${r.commit.take(12)}")
@@ -217,12 +229,14 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       "pending_effect" -> s.pending.map(op => Obj("effect_id" -> Str(s.effectId(op)), "kind" -> Str(op.name)))
         .orElse(s.effects.find(_.observed.isEmpty).map(e => Obj("effect_id" -> Str(e.id), "kind" -> Str(e.kind)))).getOrElse(Null))
       .merge(s.turn.fold(Obj.empty) { t =>
-        val stage = t.phase.toString
+        val stage = t.phase.code
         Obj("stage" -> Str(stage), "writer_released" -> Bool(t.released), "possibly_billed" -> Bool(t.sent),
           "diagnostic_directory" -> Str(java.nio.file.Path.of(p.checkout,".git","forksync-directed",p.id).toString),
-          "implementation" -> t.fields.select("message","session","result","admission","lastBusy","clock","delta","stopped","cancellations","revision")
+          "implementation" -> t.fields.select("message","session","admission","lastBusy","clock","delta","stopped","stopReason","cancellations","revision")
+            .add("result",if p.delivery.isEmpty then t.fields.field("result") else
+              t.fields.field("result").asObject.map(_.select("report","outcome","messagesHash")).getOrElse(Null))
             .updated("request_sha256" -> Str(t.requestHash), "acknowledged" -> Bool(t.acknowledgement.isDefined),
-              "sent" -> Bool(t.sent), "phase" -> Str(stage), "model" -> p.runtime.get.binding))
+              "sent" -> Bool(t.sent), "phase" -> Str(stage), "model" -> p.engineering.binding))
       })
 
       .merge(p.delivery.fold(Obj.empty) { _ =>
@@ -231,7 +245,10 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
           "diagnostic_directory" -> Str(ValidationRun.base(p).toString),
           "validation_exit" -> s.delivery.validations.lastOption.flatMap(_.observation).map(o => Num(o.exit)).getOrElse(Null),
           "validation_streams" -> s.delivery.validations.lastOption.flatMap(_.output).map(name => Str(ValidationRun.base(p).resolve(name).toString)).getOrElse(Null),
-          "validation_phase" -> s.delivery.validations.lastOption.map(v => Str(v.phase.toString)).getOrElse(Null),
+          "validation_activity" -> s.delivery.pendingValidation.filter(_.phase == ValidationPhase.launch_possible)
+            .flatMap(_.output).flatMap(name => ValidationRun.lastEvent(ValidationRun.base(p).resolve(name).resolve("stderr")))
+            .map(Str(_)).getOrElse(Null),
+          "validation_phase" -> s.delivery.validations.lastOption.map(v => Str(v.phase.code)).getOrElse(Null),
           "turns" -> Arr(s.allTurns.map(t => Obj("role" -> Str(t.purpose.role),"purpose" -> Str(t.purpose.label),
             "message" -> Str(t.message),"session" -> Str(t.session),"sent" -> Bool(t.sent),
             "result" -> t.result.map(r => Str(r.report)).getOrElse(Null)))*))

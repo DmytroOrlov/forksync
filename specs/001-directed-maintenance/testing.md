@@ -47,6 +47,44 @@ package resources and historical runtime pins. Scripted sessions establish
 controller behavior. Native compatibility and real product usefulness need
 separate evidence.
 
+## Scala controller and process recovery
+
+Run on macOS with GraalVM 25 and a compatible native OpenCode build.
+Use absolute executable paths. The test harness creates its own Git
+repositories, private profiles and loopback provider. Leave live probes off.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+sbt --batch --no-global testFull
+sbt --batch --no-global GraalVMNativeImage/packageBin
+export FORKSYNC_NATIVE_TEST="$(command -v opencode)"
+export FORKSYNC_SCALA_TEST="$PWD/target/native/forksync-scala"
+FORKSYNC_CRASH_CLASSPATH="$(sbt --batch --no-global 'Test/runMain forksync.TestClasspath' |
+  sed -n 's/^FORKSYNC_CRASH_CLASSPATH=//p')"
+test -x "$FORKSYNC_NATIVE_TEST" && test -x "$FORKSYNC_SCALA_TEST" &&
+  test -n "$FORKSYNC_CRASH_CLASSPATH" || exit 1
+export FORKSYNC_CRASH_CLASSPATH
+PYTHONPATH=src:. .venv/bin/python -m unittest -v \
+  tests.directed.test_scala_implement tests.directed.test_scala_delivery \
+  tests.directed.test_scala_native_controls
+```
+
+[ControllerContracts](../../src/test/scala/forksync/DualContractTest.scala)
+uses fresh in-memory state or managed Git and file-backed SQLite per case.
+The [shared write tests](../../src/test/scala/forksync/WriteContract.scala)
+reopen the store and check pending effects independently. The
+[process tests](../../tests/directed/test_scala_native_controls.py)
+halt a separate test JVM at durable boundaries and recover through the
+packaged CLI. Only the test classpath includes that controller.
+
+The Provided case cancels in the ordinary aggregate without an external
+fixture. The Python harness owns a separate disposable checkout, holds its
+real lock and passes `FORKSYNC_PROVIDED_CHECKOUT` to a forked test runner.
+It checks the bytes and continued ownership, then releases the lock and
+requires precisely the borrowed-lock assertion to fail. The Scala reader
+only observes that checkout. Never supply an operator checkout.
+
 ## Focused recipe evidence
 
 Run `tests.directed.test_recipe_operations` and `tests.directed.test_runtime_sources`
