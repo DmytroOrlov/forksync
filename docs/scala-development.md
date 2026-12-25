@@ -139,6 +139,45 @@ explains what survived, what may have run and what continuing could cost.
 A checkpoint establishes which edits survived. The unresolved effect
 determines what may happen next.
 
+### Provider authentication failure
+
+On 25 December 2026 a supervised delivery stopped at checkpoint zero.
+OpenCode acknowledged the first IMPLEMENT prompt. Its next event was
+`idle` with `outcome=failed` and `error.type=provider.auth`. The diagnostic
+indicated an expired or revoked ChatGPT sign-in. Model discovery had
+succeeded. Listing a model cannot establish that its credentials will refresh.
+
+The verified transcript contained no assistant message. ForkSync recorded
+one reservation, no edits, no validation and released writers. The source
+and destination stayed at F0. Actual billing was unknown.
+
+OpenCode recorded the message 552 ms after admission and the failure
+247 ms later. The 120-second admission limit did not expire. ForkSync
+reported 31 active seconds across preparation, execution and cleanup.
+That clock starts after approval. The operator also waited at an earlier
+prompt that looked like progress output. We lack a full wall-clock trace.
+
+[Turn decoding](../src/main/scala/forksync/ImplementResult.scala) kept the
+outcome and transcript hash but dropped the error type from the public
+result. [Failure reporting](../src/main/scala/forksync/EngineeringTurn.scala)
+reduced it to `native turn failed`. Neither the terminal nor `status --json`
+explained how to recover. See the [current workaround](../README.md#deliver-a-selected-update-locally-with-scala).
+
+**Proposed fixes**
+
+- Mark prompts as waiting for input. Explain what Enter does.
+- When the verified terminal event reports `provider.auth`, show a safe
+  sign-in hint immediately while cleanup continues. Report writer release
+  only after verification. Preserve the same reason in plain and JSON
+  status after restart. Test with a secret in the error body and an unknown
+  error type. Never print raw provider responses or infer zero charges.
+- Treat recovery separately. Ordinary `resume` must never replay the old
+  message. For this confirmed failure with no edits, allow the operator
+  to approve a new turn with a fresh message ID. Verify writer release,
+  the unchanged checkpoint, remaining budget and fresh admission before
+  sending. Keep the original failure and count its reservation. Verify
+  that declining, ambiguous dispatch or repeated recovery sends nothing.
+
 ## From status to a real update
 
 1. **Prepare a real Git draft.** In a disposable clone, identify the

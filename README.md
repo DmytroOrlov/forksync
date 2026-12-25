@@ -291,9 +291,11 @@ forksync-scala run --target COMMIT --deliver
 ```
 
 On first use, ForkSync prompts for the trusted OpenCode executable and
-`provider/model#variant` if you have not supplied them. Check the resolved
-path, model, profile, target, series, destination, limits and permissions
-before answering `y`. Press Enter at the final approval prompt to decline.
+`provider/model#variant` if you have not supplied them. Each line ending
+in a bracketed default waits for input. Press Enter to use the default
+or type a replacement. Check the resolved path, model, profile, target,
+series, destination, limits and permissions before answering `y`. At the
+final approval prompt, Enter declines.
 
 By default, the first delivery allows 120 seconds for admission and up to
 16 model reservations. Each reservation can involve several paid requests.
@@ -344,6 +346,19 @@ command in the same clone.
 unset TELEGRAM TELEGRAM_CHAT_ID
 forksync-scala resume --run-id "$RUN_ID"
 ```
+
+**If IMPLEMENT ends with `native turn failed`**, check `forksync-scala status --json`.
+`Complete` means the controller finished recording the turn. The outcome
+can still be `failed`. For the first delivery turn, inspect the last
+`idle` event's `error.type` locally in
+`.git/forksync-directed/<run-id>/turn-1/messages.json`. Keep that file private.
+
+For [`provider.auth`](docs/scala-development.md#provider-authentication-failure),
+reconnect the provider in the same OpenCode profile. A completed failed
+turn stays failed on `resume`. If writers are released, no effect is pending
+and no edits need recovery, preserve the original clone and approve a fresh
+delivery in another dedicated clone. Check the source, target and series
+again. A new approval can incur charges.
 
 An uncertain send or lost validation exit can block further action. Preserve
 the private diagnostics under `.git/forksync-directed/`, including the
