@@ -39,9 +39,9 @@ On repeat, verify and reuse the receipt for the exact accepted fork tip.
 Neither path requires a full profile on the new upstream before IMPLEMENT.
 Run the full profile on the shaped candidate after independent readiness.
 
-Scala currently requires a complete green receipt and independent final
-ACCEPT to advance the destination. No environment setting or ordinary
-resume authorizes a nonzero result. The [review requirement](validation-receipt.md#review-of-a-reproduced-failure)
+Scala requires a complete green receipt and independent final ACCEPT for
+ordinary delivery. No environment setting or ordinary resume authorizes
+a new nonzero result. The [review requirement](validation-receipt.md#review-of-a-reproduced-failure)
 separates a usable local candidate from an accepted update.
 
 `FORKSYNC_MAX_MODEL_TURNS`, `FORKSYNC_MAX_VALIDATION_RUNS` and
@@ -137,6 +137,37 @@ does not expose the wrapper streams, arbitrary ZIP members or command
 environment values. Approve only logs that are public even on failure,
 including tracebacks. Command arguments, paths, selection metadata, approved
 environment settings, project files and focused output must also be public.
+
+### Targeted upstream comparisons
+
+Optionally supply `FORKSYNC_UPSTREAM_CHECKS` at plan time. Approve only
+public, trusted direct checks that can run in a clean checkout of E and
+whose process and children finish together. Each lane ID must be unique
+and explicitly listed in `FORKSYNC_PUBLIC_FAILURE_LOGS`. For example, a
+project with a stand-alone check on upstream could use
+
+```json
+[{"lane":"unit","workdir":".","argv":["/usr/bin/python3","tests/unit.py"],"seconds":120}]
+```
+
+Use a literal absolute executable outside the candidate, literal arguments
+and a relative working directory inside E. The controller resolves and
+hashes the executable. It uses the approved validation environment, a local
+detached checkout of E borrowing Git objects and no fork recipe or model
+command. The timeout must be 1–7200 seconds and is capped by remaining
+active time. Only failed operations with a grant can run, once each per
+batch. The comparison never replaces candidate validation. Both roles
+and their provider may see the command and last 4096 bytes of each
+comparison stream. Retain the complete streams privately.
+
+A check that needs other tools or setup can use an independently reviewed
+external executable that owns that procedure and cleanup. Do not select
+an operation that changes upstream files or leaves a service running.
+The controller verifies the checkout before and after each wait. If it
+cannot establish completion, selection, comparable evidence or required
+behavior, promotion remains blocked. Only the exact returned result can
+receive separate review permission. These grants are absent by default
+and are never inherited from the environment on resume.
 
 ## Who supplies each input
 

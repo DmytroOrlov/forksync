@@ -26,13 +26,15 @@ private trait ContractStore:
   def checkPersisted: Task[Unit]
 
 private object ContractStore:
+  val comparison = UpstreamCheck("width",".",List("/approved/probe"),15,"hash")
   private def body(name: String) = Using.resource(scala.io.Source.fromResource(name,getClass.getClassLoader))(_.mkString)
   def fixture(root: Path,identity: String,fork: String,endpoint: String): Preparation =
     val bound = BoundPath("/test","identity")
     val profile = List("HOME","XDG_CACHE_HOME","XDG_DATA_HOME","XDG_STATE_HOME","OPENCODE_DB").map(_ -> bound).toMap
     val runtime = ImplementAuthority(bound,"","fixture",profile,"scripted","script-model","xhigh",
       Some("http://127.0.0.1:1/v1"),120,3600,body("implement-v8.md"),bound)
-    val policy = DeliveryApproval(body("accept-v8.md"),"",Map.empty,123,Some(6),Some(1),None,None,None,None,List("grep observed file"))
+    val policy = DeliveryApproval(body("accept-v8.md"),"",Map.empty,123,Some(6),Some(1),None,None,None,None,List("grep observed file"),
+      evidence = Some(EvidencePolicy(List("width"))),execution = Some(ExecutionPolicy(Map.empty,List(comparison))))
     val p = DraftPlan("b-" + "0"*32,root.toString,identity,"","fork","a"*40,fork,"b"*40,endpoint,
       History.Single,"delivery",Some(fork),DraftPlan.required.map(ProjectInput(_,"","hash","")),Some(runtime),Some(policy))
     val tree = "c"*40
@@ -236,7 +238,7 @@ private trait WriteContract extends ControllerSpec:
     planned <- store.advance(ready,ready.delivery.copy(validations = List(v)))
   yield (planned,v)
 
-  private def linkedValidation(store: ContractStore,admit: Admission[IO],exit: Int) =
+  private def linkedValidation(store: ContractStore,admit: Admission[IO],exit: Int,compare: Boolean = false) =
     def green = ZIO.succeed(Disk(Disk.Space(100,50),Disk.Space(100,50),0))
     for
       (prepared,v) <- validation(store,admit)
@@ -247,8 +249,11 @@ private trait WriteContract extends ControllerSpec:
       observed <- store.advance(started,started.delivery.copy(validations = List(actual)))
       again <- store.reopen
       _ <- assertIO(again == observed && again.delivery.pendingValidation.contains(actual))
-      receipt = Obj("receipt_id" -> Str(v.id),"commit" -> Str(store.tip),"tree" -> Str(v.candidate.tip.tree),
+      basic = Obj("receipt_id" -> Str(v.id),"commit" -> Str(store.tip),"tree" -> Str(v.candidate.tip.tree),
         "exit_code" -> Num(exit),"execution_complete" -> Bool(true),"cleanup_verified" -> Bool(true))
+      receipt = if !compare then basic else basic.updated("compare_lanes" -> Arr(Str("width")),
+        "failure_excerpts" -> Obj("width" -> Obj("tail" -> Str("wrong width"))),
+        "commands" -> Arr(Obj("id" -> Str("width"),"ok" -> Bool(false),"test_ok" -> Bool(false))))
       qualified = actual.copy(phase = ValidationPhase.linked,receipt = Some(receipt))
       linked <- store.advance(again,again.delivery.copy(validations = List(qualified)))
     yield (linked,qualified,receipt)
@@ -431,6 +436,42 @@ private trait WriteContract extends ControllerSpec:
           returned <- store.reopen
           _ <- assertIO(returned.delivery.done && returned.delivery.acceptedPair(returned.plan).exists(pair =>
             pair.field("accepted_upstream") == Str(returned.plan.endpoint) && pair.field("accepted_fork") == Str(store.tip)))
+        yield ()
+    }
+
+    "keep a comparison separate from permission and require a fresh exact final assessment" in {
+      (store: ContractStore,admit: Admission[IO]) =>
+        val p = store.initial.plan
+        val probe = Comparison(2,"e-" + "7"*32,ContractStore.comparison,Revision("tree",p.endpoint))
+        val waited = Execution(3,None,123,List(123),true,"stdout","stderr",None,p.endpoint,p.endpoint,20)
+        val evidence = probe.copy(observation = Some(waited),stdoutTail = Some("wrong width"),stderrTail = Some(""))
+        def assess(t: EngineeringTurn,r: TurnResult) =
+          r.copy(decision = r.decision.map(_.add("validation_assessment",Str("Compared width and all other checks"))))
+        def transition(s: Preparation,scope: String,phase: ReviewPhase) =
+          store.advance(s,s.delivery.copy(returns = Some(List(ReviewReturn(3,scope,phase)))))
+        for
+          (linked,_,_) <- linkedValidation(store,admit,1,compare = true)
+          intent <- store.advance(linked,linked.delivery.copy(comparisons = Some(List(probe))))
+          pending <- store.reopen
+          _ <- assertIO(intent == pending && !pending.writersReleased && pending.delivery.pendingComparison.contains(probe))
+          compared <- store.advance(pending,pending.delivery.copy(comparisons = Some(List(evidence))))
+          _ <- assertIO(compared.writersReleased && compared.delivery.operation == "comparison")
+          checked <- completed(store,admit,compared,"reproduced",decide = assess).flatMap(retain(store,_))
+          scope = ReviewReturn.scope(p,checked.delivery).getOrElse(fail("missing comparison scope"))
+          returning <- transition(checked,scope,ReviewPhase.Returning)
+          _ <- transition(returning,scope,ReviewPhase.Returned)
+          paused <- store.reopen
+          _ <- assertIO(paused.delivery.awaiting && paused.delivery.permission.isEmpty && DeliveryRun.decision(paused).isLeft)
+          reactivating <- transition(paused,scope,ReviewPhase.Reactivating)
+          authorized <- transition(reactivating,scope,ReviewPhase.Authorized)
+          _ <- assertIO(authorized.delivery.operation == "final" && DeliveryRun.decision(authorized).isLeft)
+          reviewed <- completed(store,admit,authorized,"pass",decide = assess).flatMap(retain(store,_))
+          _ <- assertIO(DeliveryRun.decision(reviewed).isRight && reviewed.charges == 1)
+          _ <- assertIO(DeliveryRun.decision(reviewed.copy(delivery = reviewed.delivery.copy(returns = None))).isLeft)
+          other = evidence.copy(stdoutTail = Some("different failure"))
+          _ <- assertIO(DeliveryRun.decision(reviewed.copy(delivery = reviewed.delivery.copy(comparisons = Some(List(other))))).isLeft)
+          old <- store.destination
+          _ <- assertIO(old.contains(p.fork))
         yield ()
     }
 

@@ -236,11 +236,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
         for
           _ <- io {
             if t.at(Phase.Launch) then input.verify(t)
-            t.result.foreach { result =>
-              val path = input.privateRoot.resolve("messages.json")
-              DraftIO.regular(path)
-              if digest(Files.readAllBytes(path)) != result.messagesHash then throw JournalJson.InvalidEvidence("messages")
-            }
+            t.result.foreach(_ => input.messages(t))
           }
           hash <- refsHash(s.plan,d,s.turn)
           _ <- F.ifThenFail(hash != t.refsHash)(unknown)
@@ -308,7 +304,9 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
           possible.exists((_,r) => position.head == r.commit && position.tree == r.tree))
       original = position.branch == p.source && position.head == p.fork && position.tree == p.tree
       returned = s.delivery.accepted && position.branch == p.destination && promoted && dest.contains(position.head) && work == dest
-      _ <- ensure((active && !s.delivery.done) || returned || (s.step != Prepared && original), "DIRECTED_WORKSPACE_CHANGED",
+      review = s.delivery.handoff.map(_.phase)
+      parked = original && review.exists(_ != ReviewPhase.Authorized) && work.contains(s.anchor.commit)
+      _ <- ensure((active && !s.delivery.done && !s.delivery.awaiting) || parked || returned || (s.step != Prepared && original), "DIRECTED_WORKSPACE_CHANGED",
         "checkout differs from the approved source or recorded activation. Preserve the current work")
     yield DraftObservation(position.branch, position.head, active, dest, work, refs)
 

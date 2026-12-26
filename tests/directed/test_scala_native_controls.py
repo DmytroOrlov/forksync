@@ -45,8 +45,115 @@ class NativeControls(unittest.TestCase):
     def invoke(self, *args, answer="", timeout=100):
         result = subprocess.run([self.cli, *args, "--json"], cwd=self.repo.path, env=self.env,
                                 text=True, capture_output=True, input=answer, timeout=timeout)
-        self.assertIn(result.returncode, [0, 3], result.stderr[-500:] + result.stdout[-500:])
+        self.assertIn(result.returncode, [0, 1, 3], result.stderr[-500:] + result.stdout[-500:])
         return json.loads(result.stdout)
+
+    def test_quick_foreground(self):
+        self.check_shell(False)
+
+    def test_post_idle_shell(self):
+        self.check_shell(True)
+
+    def check_shell(self, delayed):
+        root = self.repo.root
+        self.repo.write("script/n.py", b"""import pathlib, sys, time
+assert sys.argv[1:] == ["--quick", "node", "--version"]
+pathlib.Path("../started").touch()
+deadline = time.monotonic() + 120
+while not pathlib.Path("../finish").exists():
+    if time.monotonic() > deadline:
+        sys.exit(1)
+    time.sleep(.05)
+print("job done")
+""")
+        fork = self.repo.commit("Bound the focused check")
+        prompts = []
+
+        def respond(body):
+            prompts.append(json.dumps(body))
+            if len(prompts) == 1:
+                inputs = self.repo.path / "node_modules/.forksync-inputs/batch-state.json"
+                command, = json.loads(inputs.read_bytes())["approved_commands"]
+                return ProviderReply(tool_calls=(ToolCall("foreground", "shell", dict(
+                    command=command, background=False, timeout=300 if delayed else 600000,
+                    description="Run the quick procedure")),))
+            return report("hold" if not delayed else "ready_for_acceptance")
+
+        self.start(respond)
+        self.env.update(PATH="/opt/homebrew/bin:/usr/bin:/bin", FORKSYNC_RECIPE_CHECKS=json.dumps([
+            dict(workdir=".", argv=["--quick", "node", "--version"])]))
+        with subprocess.Popen([self.cli, *self.args, "--json"], cwd=self.repo.path, env=self.env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            try:
+                process.stdin.write("y\n")
+                process.stdin.flush()
+                until = time.monotonic() + 55
+                while process.poll() is None and not (root / "started").exists() and time.monotonic() < until:
+                    time.sleep(.1)
+                self.assertTrue((root / "started").exists(), prompts[-1][-300:] if prompts else "no prompt")
+                self.assertIn("600000 ms", prompts[0])
+                with closing(sqlite3.connect(f"file:{self.journal}/state.db?mode=ro", uri=True)) as db:
+                    until = time.monotonic() + 14
+                    while time.monotonic() < until:
+                        turn = json.loads(db.execute("SELECT details_json FROM batches").fetchone()[0])["implementation"]
+                        waiting = (turn.get("lastBusy") or {}).get("reason") == "jobs"
+                        if (delayed and waiting) or (not delayed and (turn.get("activity") or {}).get("command")):
+                            break
+                        time.sleep(.1)
+                    if delayed:
+                        self.assertEqual(turn["phase"], "Terminal")
+                        self.assertEqual(turn["lastBusy"]["reason"], "jobs")
+                    version = db.execute("PRAGMA data_version").fetchone()[0]
+                    for _ in range(2):
+                        state = self.invoke("status")
+                        self.assertFalse(state["writer_released"], state["detail"])
+                        self.assertEqual(state["consumption"]["turns"], 1)
+                        timing = state["turns"][0]["timing"]
+                        self.assertGreater(timing["remaining_ms"], 0)
+                        if delayed:
+                            self.assertIsNotNone(timing["release_wait_ms"])
+                        else:
+                            self.assertEqual(timing["command"], "--quick node --version")
+                            self.assertIsNone(timing["previous_ms"])
+                    time.sleep(1)
+                    self.assertEqual(version, db.execute("PRAGMA data_version").fetchone()[0])
+                (root / "finish").touch()
+                out, err = process.communicate(timeout=45)
+            finally:
+                (root / "finish").touch(exist_ok=True)
+                if process.poll() is None:
+                    process.terminate()
+                    process.communicate(timeout=10)
+        state = json.loads(out)
+        private = self.journal / state["run_id"] / "turn-1"
+        original = json.loads((private / "messages.json").read_bytes())["data"]
+        part = next(p for m in original for p in m.get("content", []) if p["type"] == "tool")
+        print("shell", part.get("time"), part["state"].get("metadata"), state["detail"], flush=True)
+        self.assertEqual(process.returncode, 3, err[-900:])
+        self.assertEqual(state["checkpoint_count"], 1)
+        self.assertEqual(self.repo.rev_parse(DEST), fork)
+        self.assertTrue(state["writer_released"], state["detail"])
+        assert_released(self, private)
+        code = "DIRECTED_HISTORY_CONFLICT" if delayed else "DIRECTED_IMPLEMENT_HOLD"
+        self.assertEqual(state["blocker"]["code"], code, state["detail"])
+        self.assertIn("job done", prompts[-1])
+        self.assertGreaterEqual(state["timing"]["wall_ms"], state["timing"]["active_ms"])
+        if delayed:
+            self.assertIn("waiting for writer release", err)
+            appended = json.loads((private / "after-idle.json").read_bytes())["data"]
+            self.assertEqual(original, appended[:len(original)])
+            self.assertEqual([m["type"] for m in appended[len(original):]], ["synthetic", "assistant", "idle"])
+        else:
+            self.assertEqual(part["state"]["metadata"]["exit"], 0)
+            self.assertNotIn("shellID", part["state"]["metadata"])
+            measured, = state["turns"][0]["timing"]["focused"]
+            self.assertEqual(measured["duration_ms"], part["time"]["completed"] - part["time"]["ran"])
+            self.assertIn("shell exit 0", err)
+        for _ in range(2):
+            saved = self.invoke("status")
+            self.assertEqual(saved["blocker"]["code"], code, saved["detail"])
+            self.assertTrue(saved["writer_released"])
+        self.assertEqual(len(prompts), 3 if delayed else 2)
 
     def test_due_maintenance(self):
         maintenance = threading.Event()
@@ -374,6 +481,120 @@ class NativeControls(unittest.TestCase):
         self.assertEqual(self.repo.rev_parse(DEST), data["accepted"]["accepted_fork"])
         self.assertEqual(len(self.provider.requests), 5)
         self.assertEqual(len(list(self.repo.root.glob("*.zip"))), 1)
+
+    def test_receipt_bound_review(self):
+        self.check_upstream("same")
+
+    def test_different_assertion_on_upstream(self):
+        self.check_upstream("different")
+
+    def test_candidate_only_failure(self):
+        self.check_upstream("green")
+
+    def check_upstream(self, upstream):
+        import shutil
+        repo = self.repo
+        repo.switch("comparison", create_from=self.target)
+        repo.write("test_format.py", b"""from pathlib import Path
+if Path("script/n.py").exists():
+    print("assert width == 3, observed 2")
+    raise SystemExit(3)
+""" + {"green": b'print("ok")', "different": b'print("assert size == 1")\nraise SystemExit(3)',
+       "same": b'print("assert width == 3, observed 2")\nraise SystemExit(3)'}[upstream])
+        repo.write("test_other.py", b'print("ok")\n')
+        target = repo.commit("An upstream check without a fork recipe")
+        repo.write("next", b"next\n")
+        later = repo.commit("Future endpoint")
+        repo.switch("main")
+        recipe = RECIPE.replace(b'["tls", "approval"]', b'["format", "other"]').replace(
+            b'exit=result.returncode,', b'seconds=0.125, exit=result.returncode,')
+        repo.write("script/n.py", recipe)
+        fork = repo.commit("Run two lanes")
+        assessments = []
+
+        def respond(body):
+            state = json.loads((repo.path / "node_modules/.forksync-inputs/batch-state.json").read_bytes())
+            if state["purpose"] not in ("comparison", "final"):
+                return self.responding(body)
+            check, = state["upstream_comparisons"]
+            left = state["latest_validation"]["failure_excerpts"]["format"]["tail"]
+            right = check["stdoutTail"]
+            verdict = "reproduced" if state["purpose"] == "comparison" else "pass"
+            assessments.append((state["purpose"], state["allow_inherited_preexisting"],
+                                state.get("review_authorization"), left, right))
+            answer = json.loads(self.responding(body).text)
+            answer.update(verdict=verdict if left == right else "hold",
+                          validation_assessment="Compared the same width assertion and fixture. Other lane verified."
+                          if left == right else "The upstream assertion concerns a different condition.")
+            return ProviderReply(text=json.dumps(answer))
+
+        self.start(respond)
+        self.args[2] = target
+        checks = [dict(lane=name, argv=[shutil.which("python3"), f"test_{name}.py"], workdir=".", seconds=10)
+                  for name in ("format", "other")]
+        self.env.update(FORKSYNC_MAX_VALIDATION_RUNS="1", FORKSYNC_MAX_MODEL_TURNS="4",
+                        FORKSYNC_PUBLIC_FAILURE_LOGS='["format","other"]', FORKSYNC_UPSTREAM_CHECKS=json.dumps(checks))
+        result = self.invoke(*self.args, answer="y\n", timeout=250)
+        print(upstream, result["status"], result["detail"], flush=True)
+        self.assertEqual(result["consumption"]["validation_runs"], 1)
+        self.assertEqual(result["validation_exit"], 1)
+        self.assertEqual(result["timing"]["lanes"][0]["duration_ms"], 125)
+        self.assertTrue(result["writer_released"], result)
+        self.assertIsNone(result["accepted"])
+        self.assertEqual(repo.rev_parse(DEST), fork)
+        comparison, = result["upstream_comparisons"]
+        self.assertEqual(comparison["source"]["commit"], target)
+        self.assertEqual(comparison["check"]["lane"], "format")
+        self.assertEqual(comparison["observation"]["exit"], 0 if upstream == "green" else 3)
+        if upstream != "same":
+            self.assertEqual(result["status"], "hold")
+            expected = "DIRECTED_BUDGET" if upstream == "green" else "DIRECTED_ACCEPT_HOLD"
+            self.assertEqual(result["blocker"]["code"], expected)
+            self.assertIsNone(result["review_scope"])
+            return
+        self.assertEqual(result["status"], "review_required")
+        self.assertIn("width", result["assessment"])
+        self.assertEqual(repo.rev_parse("HEAD"), fork)
+        self.assertTrue(result["checkout_returned"])
+        self.assertEqual(repo.text("branch", "--show-current"), "main")
+        candidate = repo.rev_parse(result["candidate_ref"])
+        self.assertEqual(result["final_candidate"]["commit"], candidate)
+        self.assertEqual(repo.rev_parse(candidate + "^"), target)
+        resume = ["resume", "--run-id", result["run_id"]]
+        scope = result["review_scope"]
+        self.assertIn(scope, result["next_action"])
+        for args in (["status"], resume):
+            self.assertEqual(self.invoke(*args)["status"], "review_required")
+        wrong = self.invoke(*resume, "--review-reproduced", "0" * 64)
+        self.assertEqual(wrong["blocker"]["code"], "DIRECTED_REVIEW_SCOPE")
+        self.assertEqual(len(self.provider.requests), 3)
+        command = [*resume, "--review-reproduced", scope]
+        stream = self.journal / result["run_id"] / comparison["observation"]["stdout"]
+        original = stream.read_bytes()
+        stream.write_bytes(b"edited")
+        try:
+            refused = self.invoke(*command)
+            self.assertEqual(refused["status"], "hold")
+            self.assertEqual(repo.rev_parse(DEST), fork)
+            self.assertEqual(len(self.provider.requests), 3)
+        finally:
+            stream.write_bytes(original)
+        accepted = self.invoke(*command, timeout=160)
+        self.assertEqual(accepted["status"], "accepted", accepted["detail"])
+        self.assertEqual(accepted["last_validation"], result["last_validation"])
+        self.assertEqual(accepted["validation_exit"], 1)
+        self.assertEqual(accepted["consumption"]["validation_runs"], 1)
+        self.assertEqual(accepted["accepted"]["accepted_fork"], candidate)
+        self.assertEqual(repo.rev_parse(DEST), candidate)
+        self.assertEqual(repo.rev_parse("main"), fork)
+        self.assertEqual(len(self.provider.requests), 4)
+        self.assertEqual([a[:3] for a in assessments], [("comparison", False, None), ("final", True, scope)])
+        self.assertEqual(len(list(repo.root.glob("*.zip"))), 1)
+        self.assertEqual(self.invoke("status")["status"], "accepted")
+        proposal = subprocess.run([self.cli, "run", "--deliver", "--target", later], cwd=repo.path, env=self.env,
+                                  input="n\n", capture_output=True, text=True, timeout=50)
+        self.assertIn("reuse exact receipt from " + result["run_id"] + ", exit 1", proposal.stderr)
+        self.assertEqual(len(self.provider.requests), 4)
 
     def test_no_full_run_without_a_final_review_reservation(self):
         self.check_spending_hold(turns=2, runs=2, expected_runs=0)

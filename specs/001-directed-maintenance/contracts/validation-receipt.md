@@ -10,8 +10,8 @@ procedure must print a single absolute ZIP path to stdout. The archive must
 contain `receipt.json`, `commands.json` and the referenced command logs.
 Source is the exact `head` and `tree`. Require the actual recipe SHA-256,
 exit, explicit completion, empty pending list and cleanup records described
-below. The initial deferred F0 exit remains unknown. The current Scala
-promotion gate requires exit zero.
+below. The initial deferred F0 exit remains unknown. Ordinary Scala delivery requires
+exit zero. See the receipt-bound review below for a reproduced failure.
 
 The journal stores preparation before charging, launch possibility together
 with the charge, and the actual wait and immutable evidence before receipt
@@ -50,10 +50,11 @@ items. An absent inventory supplies no additional coverage proof.
 
 ### Review of a reproduced failure
 
-**Target for Scala under FR-011 and FR-012.** The current CLI retains the
-shaped candidate and receipt. The following handoff requires controller
-support for [separate review](#permission-to-assess-a-nonzero-exit), currently
-available only in Python. Existing approvals keep their promotion rules.
+Scala supports [separate review](#permission-to-assess-a-nonzero-exit)
+under FR-011 and FR-012 for [approved comparisons](config.md#targeted-upstream-comparisons).
+Existing approvals keep their promotion rules. A complete failed profile
+retains successful sibling lanes for their specific controls. The failed
+lane never supplies a positive witness.
 
 1. After a complete failed profile, reuse applicable evidence from clean
    upstream E. If missing, the controller runs only the affected check on
@@ -78,6 +79,16 @@ available only in Python. Existing approvals keep their promotion rules.
    final ACCEPT must account for all failures before the conditional update.
    Reuse the unchanged profile and preserve its nonzero exit. The next batch
    can reuse an accepted receipt and assessment without inheriting permission.
+
+The comparison intent precedes creation of the isolated checkout and
+process launch. A missing wait remains unresolved and forbids replay.
+The full receipt, clean E identity, exact comparison inputs, raw stream
+digests, observed exits, cleanup and independent assessment determine the
+scope shown by status. A return intent precedes switching to the original
+source. A matching explicit authorization precedes reactivating the work
+branch. Both switches are reconciled by observing the actual branch, tip,
+index and retained refs. Final review and conditional promotion recheck
+the original evidence. The accepted receipt keeps its observed exit.
 
 ## Invocation and evidence (FR-010)
 

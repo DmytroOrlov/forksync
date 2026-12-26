@@ -346,11 +346,37 @@ Never grant the model access to the private journal or runtime profile.
 
 The controller reconstructs one nonempty commit per reference unless you
 chose `--series single`. Independent ACCEPT reviews the actual diffs and
-recipe. A readiness pass permits the full check. Final acceptance must cover
-the exact tip and a complete green execution before the conditional local
-branch update. A changed tip requires a new check even with identical files.
+recipe. A readiness pass permits the full check. Ordinary delivery requires
+independent final acceptance of the exact tip and a complete green execution
+before the conditional local branch update. A changed tip requires a new check even with identical files.
 The [Scala receipt requirements](specs/001-directed-maintenance/contracts/validation-receipt.md#scala-local-delivery)
 describe what the project must produce.
+
+Use `status --json` to see wall and active time, model and writer waits,
+observed focused durations, remaining limits and native lane times. A slow
+warning compares with the most recent comparable execution in this batch
+or the previous accepted one. Missing observations stay unknown. Neither
+silence nor timing history changes a deadline.
+
+If a project has independently runnable upstream checks, approve
+[limited comparisons](specs/001-directed-maintenance/contracts/config.md#targeted-upstream-comparisons)
+with the plan. A complete failed profile can then lead to **review_required**
+(exit 1). The original checkout has been returned and the reviewed series
+is available at `candidate_ref`. The destination is still at F0. Inspect
+`git log`, `last_validation`, `upstream_comparisons`, `assessment` and the
+private evidence before using the exact command printed by status.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+forksync-scala resume --run-id "$RUN_ID" --review-reproduced "$SCOPE"
+```
+
+This authorizes independent final review of that exact result. It can
+spend a model reservation. It cannot waive missing evidence or accept
+the result by itself. Ordinary resume leaves a returned candidate in
+place. Promotion still requires a supported final PASS, verified release
+and unchanged evidence. The actual nonzero exit and assessment remain
+available to the next update.
 
 On interruption run `forksync-scala status` or `forksync-scala status --json`
 first. Keep the checkout exclusive. For a recoverable hold follow the displayed

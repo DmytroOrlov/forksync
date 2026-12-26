@@ -79,7 +79,7 @@ Waiting for input — Approve this exact plan? Type y to approve. Enter declines
 private[forksync] object DraftCli:
   val usage = """Usage: forksync-scala run --target COMMIT [--upstream COMMIT] [--destination BRANCH]
                            [--draft-only | --implement | --deliver] [--series single|OID,...] [--checkout PATH] [--json]
-       forksync-scala resume --run-id ID [--checkout PATH] [--json]
+       forksync-scala resume --run-id ID [--review-reproduced SCOPE] [--checkout PATH] [--json]
        forksync-scala status [--checkout PATH] [--json]
 
 Interactive run proposes local delivery with one approval. With redirected
@@ -95,7 +95,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
   private val modes = RunMode.values.map(m => m.flag -> m).toMap
   private def parseArgs(command: String, flags: List[String]): Either[String, (DraftRequest, Option[String])] =
     val allowed = if command == "run" then Set("--target", "--upstream", "--destination", "--series", "--checkout")
-                  else Set("--run-id", "--checkout")
+                  else Set("--run-id", "--checkout", "--review-reproduced")
     def loop(rest: List[String], options: Map[String, String]): Either[String, Map[String, String]] = rest match
       case Nil => Right(options)
       case "--json" :: tail => loop(tail, options)
@@ -118,7 +118,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
           if NativeProcess.interactiveInput then RunMode.Deliver else RunMode.DraftOnly)
         DraftRequest.Run(t, opts.get("--upstream"), opts.getOrElse("--destination", "forksync/maintenance"), opts.get("--series"), mode, opts.contains("--destination"))
       }
-      else opts.get("--run-id").toRight("--run-id is required").map(DraftRequest.Resume(_))
+      else opts.get("--run-id").toRight("--run-id is required").map(id => DraftRequest.Resume(id,opts.get("--review-reproduced")))
     yield (request, opts.get("--checkout"))
 
   def dispatch(command: String, flags: List[String]): UIO[CliOutput] =
@@ -153,7 +153,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     val status = if state.exists(_.delivery.accepted) then "accepted" else if problem.security then "security_failure" else "hold"
     val base = state.fold(Obj.empty)(s => fields(s))
     val detail = problem.message + state.fold("")(s => " | " + summary(s, None, verified = false))
-    val action = problem.action.orElse(state.map(next))
+    val action = problem.action.orElse(state.map(s => if s.delivery.awaiting then
+      "preserve the returned candidate and inspect status before any further review" else next(s)))
     val blocker = Obj("code" -> Str(problem.code), "message" -> Str(problem.message))
     val payload = base.updated("status" -> Str(status), "detail" -> Str(detail), "blocker" -> blocker,
       "diagnostics" -> Arr(blocker), "next_action" -> action.map(Str(_)).getOrElse(Null))
@@ -161,7 +162,10 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
 
   private def next(s: Preparation): String =
     val checkout = " --checkout " + Rejections.quote(s.plan.checkout)
-    if s.delivery.done then "inspect git log " + Rejections.quote(s.plan.endpoint + ".." + s.plan.destination)
+    if s.delivery.awaiting then
+      "Inspect the comparisons and assessment in status --json. To authorize independent final review only, run forksync-scala resume --run-id " +
+        s.plan.id + " --review-reproduced " + s.delivery.handoff.map(_.scope).getOrElse(throw InvalidEvidence("scope")) + checkout
+    else if s.delivery.done then "inspect git log " + Rejections.quote(s.plan.endpoint + ".." + s.plan.destination)
     else if s.turn.exists(_.phase == Phase.Starting) && s.hold.exists(_.code == "DIRECTED_RUNTIME_UNRECONCILED") then
       "inspect the private launch record and lease. Without a verified generation, no new spawn is safe"
     else if s.turn.exists(t => t.stopping && !t.released) then
@@ -174,6 +178,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         "DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED","DIRECTED_BUDGET","DIRECTED_VALIDATION_INCOMPLETE","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
         s.writersReleased && s.delivery.promotion.isEmpty then
       "preserve this checkpoint and inspect the blocker. Further work needs a new plan"
+    else if s.delivery.pendingComparison.nonEmpty then
+      "preserve the upstream checkout and inspect private comparison streams. Missing exit or unresolved cleanup forbids replay"
     else if s.delivery.pendingValidation.exists(_.phase == ValidationPhase.launch_possible) then
       "inspect private validation streams and outstanding writers. An unknown exit cannot be retried"
     else if s.step == DraftStep.Prepared && (s.plan.runtime.isEmpty || s.turn.exists(t => t.complete && (t.failure.isDefined || s.plan.delivery.isEmpty))) then "forksync-scala status --json" + checkout
@@ -182,20 +188,31 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
   private def summary(s: Preparation, tip: Option[String], verified: Boolean, live: Option[List[FileDelta]] = None): String =
     val p = s.plan
     if p.delivery.nonEmpty then
-      val op = if s.delivery.done then "accepted locally, checkout returned"
+      val op = if verified && s.delivery.awaiting then
+        "review required | checkout returned | " + s.delivery.candidate.map(_.retained(p)).getOrElse("missing ref") +
+          " | upstream comparisons " + s.delivery.applicable.map(_.check.lane).mkString(", ")
+        else if s.delivery.done then "accepted locally, checkout returned"
         else if s.delivery.accepted then "accepted locally, checkout return pending"
         else s.turn.fold(s.operation)(t => t.purpose.label + " " + t.phase.code)
       val current = s.delivery.candidate.filter(c => s.anchor == c.tip).map(c => "candidate " + c.tip.commit.take(12))
         .orElse(s.checkpoint.map(r => "checkpoint " + r.text("commit").take(12))).getOrElse("draft pending")
       val release = if s.writersReleased then "writers released" else "release unverified"
-      val remaining = s.turn.flatMap(_.stopReason).getOrElse(s.turn.flatMap(_.lastBusy)
-        .flatMap(_.field("reason").asString).getOrElse(""))
-      val cost = if s.delivery.accepted then ""
+      val remaining = s.turn.flatMap(_.stopReason).orElse(s.turn.filter(_.unresolved).flatMap(_.lastBusy)
+        .flatMap(_.field("reason").asString)).fold("")(" | " + _)
+      val cost = if s.delivery.accepted || s.delivery.awaiting then ""
         else if s.turn.exists(_.sent) then " | possibly billed, no resend"
         else if s.delivery.incomplete || s.historicalHold.isDefined || s.remainingMs <= 0 ||
             s.writersReleased && s.hold.exists(_.code == "DIRECTED_BUDGET") then " | no continuation authorized"
         else " | continuation may incur cost"
-      return s"$op | ${p.id} | $current | ${p.destination} ${tip.orElse(s.delivery.acceptedPair(p).map(_.text("accepted_fork"))).fold("unverified")(_.take(12))} | $release | ${s.time.fold(0L)(_.measure(false).spentMs/1000)}s active | ${s.reservations} turns, ${s.charges} full runs$cost $remaining".trim
+      val now = System.currentTimeMillis()
+      val wall = s.time.filterNot(_.clockLost.contains(true)).flatMap(c => c.startedMs.map(start => c.pausedMs.getOrElse(now) - start))
+        .filter(_ >= 0).fold("")(ms => s" | ${ms/1000}s wall")
+      val timing = wall + s.turn.filter(_.sent).map(t => " | " + Timing.line(s,t,now)).getOrElse("") +
+        s.delivery.pendingValidation.flatMap(v => v.startedMs.map { start =>
+          val lane = v.output.flatMap(name => ValidationRun.lastEvent(ValidationRun.base(p).resolve(name).resolve("stderr")))
+          s" | validation ${(now-start).max(0L)/1000}s" + lane.fold("")(" | " + _)
+        }).getOrElse("")
+      return s"$op | ${p.id} | $current | ${p.destination} ${tip.orElse(s.delivery.acceptedPair(p).map(_.text("accepted_fork"))).fold("unverified")(_.take(12))} | $release | ${s.time.fold(0L)(_.measure(false).spentMs/1000)}s active | ${s.reservations} turns, ${s.charges} full runs$cost$remaining$timing".trim
     val state = if s.step != DraftStep.Prepared then "preparation pending at " + s.step.name
       else if verified then "activated draft" else "last recorded activation"
     val checkpoint = s.draft.fold("") { d =>
@@ -256,8 +273,15 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       })
 
       .merge(p.delivery.fold(Obj.empty) { _ =>
-        Obj("accepted" -> s.delivery.acceptedPair(p).getOrElse(Null),"writer_released" -> Bool(s.writersReleased),
-          "possibly_billed" -> Bool(s.allTurns.exists(_.sent)), "checkout_returned" -> Bool(s.delivery.done),
+        val now = System.currentTimeMillis()
+        Obj("timing" -> Timing.status(s,now),
+          "consumption" -> s.consumption.add("active_seconds",Num(s.time.fold(0L)(_.measure(false,now).spentMs/1000L))),
+          "accepted" -> s.delivery.acceptedPair(p).getOrElse(Null),"writer_released" -> Bool(s.writersReleased),
+          "possibly_billed" -> Bool(s.allTurns.exists(_.sent)), "checkout_returned" -> Bool(s.delivery.done || s.delivery.awaiting),
+          "candidate_ref" -> s.delivery.candidate.map(c => Str(c.retained(p))).getOrElse(Null),
+          "upstream_comparisons" -> Arr(s.delivery.probes.map(_.summary)*),
+          "review_scope" -> s.delivery.handoff.map(r => Str(r.scope)).getOrElse(Null),
+          "assessment" -> s.delivery.lastReview.flatMap(_.result.flatMap(_.decision)).map(_.field("validation_assessment")).getOrElse(Null),
           "diagnostic_directory" -> Str(ValidationRun.base(p).toString),
           "validation_exit" -> s.delivery.validations.lastOption.flatMap(_.observation).map(o => Num(o.exit)).getOrElse(Null),
           "validation_streams" -> s.delivery.validations.lastOption.flatMap(_.output).map(name => Str(ValidationRun.base(p).resolve(name).toString)).getOrElse(Null),
@@ -266,12 +290,12 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
             .map(Str(_)).getOrElse(Null),
           "validation_phase" -> s.delivery.validations.lastOption.map(v => Str(v.phase.code)).getOrElse(Null),
           "turns" -> Arr(s.allTurns.map(t => Obj("role" -> Str(t.purpose.role),"purpose" -> Str(t.purpose.label),
-            "message" -> Str(t.message),"session" -> Str(t.session),"sent" -> Bool(t.sent),
+            "timing" -> Timing.turn(s,t,now),"message" -> Str(t.message),"session" -> Str(t.session),"sent" -> Bool(t.sent),
             "result" -> t.result.map(r => Str(r.report)).getOrElse(Null)))*))
       })
 
   def report(s: Preparation, observation: DraftObservation, lock: RepositoryLock): Obj =
-    val interrupted = !s.delivery.done && (s.hold.isDefined || lock.warning.isEmpty && (s.pending.isDefined ||
+    val interrupted = !s.delivery.done && !s.delivery.awaiting && (s.hold.isDefined || lock.warning.isEmpty && (s.pending.isDefined ||
       s.plan.runtime.isDefined && (!s.turn.exists(_.complete) || s.plan.delivery.nonEmpty)))
     val auth = s.turn.exists(_.result.exists(_.authenticationFailed))
     val note = s.hold.fold(if auth then TurnIssue.ProviderAuth.message else "interrupted")(d => "last stop — " + d.message)
@@ -280,13 +304,13 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       "uncheckpointed_paths" -> observation.uncheckpointed.map(files => Arr(files.map(e => Str(e.path))*)).getOrElse(Null),
       "checkout_branch" -> Str(observation.branch), "checkout_head" -> Str(observation.head),
       "work_tip" -> observation.work.map(Str(_)).getOrElse(Null),
-      "detail" -> Str(detail), "status" -> Str(if s.delivery.accepted then "accepted" else if interrupted then "hold" else "partial"),
+      "detail" -> Str(detail), "status" -> Str(if s.delivery.awaiting then "review_required" else if s.delivery.accepted then "accepted" else if interrupted then "hold" else "partial"),
       "blocker" -> (if interrupted then s.blocker.getOrElse(Obj("code" -> Str("DIRECTED_INTERRUPTED"))) else Null),
       "next_action" -> Str(lock.warning.getOrElse(next(s))))
 
   def changed(s: Preparation, tip: Option[String], lock: RepositoryLock, problem: Diagnostic): Obj =
     val detail = problem.message + " | " + summary(s, tip, verified = false)
-    fields(s).updated("destination_tip" -> tip.map(Str(_)).getOrElse(Null), "owner" -> lock.owner.getOrElse(Null),
+    fields(s).updated("checkout_returned" -> Bool(false),"review_scope" -> Null,"destination_tip" -> tip.map(Str(_)).getOrElse(Null), "owner" -> lock.owner.getOrElse(Null),
       "detail" -> Str(detail), "status" -> Str(if s.delivery.accepted then "accepted" else "hold"),
       "blocker" -> Obj("code" -> Str(problem.code), "message" -> Str(problem.message)),
       "next_action" -> Str(lock.warning.orElse(problem.action).getOrElse("preserve the current work and inspect the checkout before continuing")))

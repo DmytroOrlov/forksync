@@ -19,12 +19,19 @@ object EvidencePolicy:
     EvidencePolicy(ids.getOrElse(reject("DIRECTED_SETTINGS_INVALID",
       "FORKSYNC_PUBLIC_FAILURE_LOGS requires a JSON list of up to four distinct public command IDs")))
 
+// Missing on older plans. Replay their original prompt, command metadata
+// and receipt format without introducing comparison authority.
+final case class ExecutionPolicy(priorDurations: Map[String,Long],upstream: List[UpstreamCheck]) derives JsonCodec
+
 /** Only this approval authorizes another dispatch or moving the destination. */
 final case class DeliveryApproval(accept: String, interpreterHash: String, environment: Map[String,String],
     approvedMs: Long, maxTurns: Option[Int], maxRuns: Option[Int], activeSeconds: Option[Int],
     turnSeconds: Option[Int], predecessor: Option[String], baseline: Option[Obj],
     focused: List[String] = Nil, publicTools: Option[Map[String,String]] = None,
-    evidence: Option[EvidencePolicy] = None, foregroundWaitMs: Option[Int] = None) derives JsonCodec:
+    evidence: Option[EvidencePolicy] = None, foregroundWaitMs: Option[Int] = None,
+    execution: Option[ExecutionPolicy] = None) derives JsonCodec:
+  def upstream = execution.toList.flatMap(_.upstream)
+  def priorDurations = execution.fold(Map.empty[String,Long])(_.priorDurations)
   def permissions(purpose: Purpose): Arr =
     if purpose == Purpose.Clarify then purpose.permissions else
       Arr((purpose.permissions.elements.toList ++ focused.map(cmd =>
@@ -35,6 +42,7 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     "Only these literal foreground checks at checkout root are approved " + render(Arr(focused.map(Str(_))*))
   lazy val fields = parse(this.toJson)
   def verify(a: ImplementAuthority): Unit =
+    upstream.foreach(_.verify())
     for (name,hash) <- publicTools.toList.flatMap(_.toList) do
       val path = Path.of(environment.getOrElse(name,throw InvalidEvidence("tool path")))
       if path.toRealPath() != path || !Files.isExecutable(path) || ImplementAuthority.hash(path) != hash then
@@ -66,37 +74,43 @@ object DeliveryApproval:
       "GIT_CONFIG_NOSYSTEM" -> "1","GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1","GIT_OPTIONAL_LOCKS" -> "0") ++ tools.getOrElse(Map.empty)
     val checks = sys.env.get("FORKSYNC_FOCUSED_COMMANDS").fold(old.toList.flatMap(_.focused).filterNot(Focused.recipe))(
       Focused.approve) ++ sys.env.get("FORKSYNC_RECIPE_CHECKS").toList.flatMap(Focused.native(_,plan.checkout,a.interpreter.path,env))
+    val evidence = EvidencePolicy.select(sys.env.get("FORKSYNC_PUBLIC_FAILURE_LOGS"))
     val approval = DeliveryApproval(body,ImplementAuthority.hash(Path.of(a.interpreter.path)),env,System.currentTimeMillis(),
       cap("FORKSYNC_MAX_MODEL_TURNS",old.flatMap(_.maxTurns)).orElse(Some(16)),
       cap("FORKSYNC_MAX_VALIDATION_RUNS",old.flatMap(_.maxRuns)).orElse(Some(2)),
       cap("FORKSYNC_ACTIVE_SECONDS",old.flatMap(_.activeSeconds)).orElse(Some(18000)),Some(a.turnSeconds),
-      prior.map(_.plan.id),prior.flatMap(_.delivery.validations.lastOption.flatMap(_.summary)),
+      prior.map(_.plan.id),prior.flatMap(_.delivery.baseline),
       checks,tools.map(_.map((k,v) => k -> ImplementAuthority.hash(Path.of(v)))),
-      Some(EvidencePolicy.select(sys.env.get("FORKSYNC_PUBLIC_FAILURE_LOGS"))),
+      Some(evidence),
       // OpenCode promotes a foreground command to a job after the wait.
       // Freeze its maximum foreground wait in new prompts only.
-      Option.when(checks.nonEmpty)(600000))
+      Option.when(checks.nonEmpty)(600000),
+      Some(ExecutionPolicy(prior.fold(Map.empty[String,Long])(s => Timing.completed(s.plan,s.delivery)),
+        sys.env.get("FORKSYNC_UPSTREAM_CHECKS").toList.flatMap(UpstreamCheck.select(_,plan.checkout,evidence.publicFailureLogs)))))
     approval.verify(a)
     approval
 
 // Only a durably stopped controller with released writers may pause the
 // active-time charge. Unobserved gaps after a crash count conservatively.
-final case class ActiveTime(spentMs: Long, sinceMs: Option[Long], clockLost: Option[Boolean] = None) derives JsonCodec:
+final case class ActiveTime(spentMs: Long, sinceMs: Option[Long], clockLost: Option[Boolean] = None,
+    startedMs: Option[Long] = None, pausedMs: Option[Long] = None) derives JsonCodec:
   def measure(running: Boolean, now: Long = System.currentTimeMillis()): ActiveTime =
     // A bad clock must inhibit spending, including after another restart,
     // without preventing the writer from being drained or a stop recorded.
     val elapsed = sinceMs.fold(0L)(now - _)
     val lost = clockLost.contains(true) || spentMs < 0 || sinceMs.exists(at => at < 0 || at > now) ||
       elapsed < 0 || elapsed > Long.MaxValue - spentMs
-    ActiveTime(if lost then spentMs else spentMs + elapsed,Option.when(running)(now),Option.when(lost)(true))
+    ActiveTime(if lost then spentMs else spentMs + elapsed,Option.when(running)(now),Option.when(lost)(true),
+      startedMs,Option.when(!running && startedMs.isDefined)(now))
 
 enum Purpose(val label: String) derives JsonCodec:
   case Implement extends Purpose("implement")
   case Clarify extends Purpose("clarification")
   case Readiness extends Purpose("readiness")
+  @jsonHint("comparison") case Compare extends Purpose("comparison")
   case Final extends Purpose("final")
   case Followup extends Purpose("final_followup")
-  def review = this == Readiness || this == Final || this == Followup
+  def review = this == Compare || this == Readiness || this == Final || this == Followup
   def role = if review then "accept" else "implement"
   def permissions = this match
     case Implement => ImplementAuthority.permissions
@@ -132,17 +146,22 @@ enum ValidationPhase(val code: String) derives JsonCodec:
 
 final case class Validation(after: Int, id: String, candidate: Candidate, readiness: String,
     phase: ValidationPhase = ValidationPhase.preparing, pid: Option[Int] = None,
-    observation: Option[Execution] = None, receipt: Option[Obj] = None, output: Option[String] = None) derives JsonCodec:
+    observation: Option[Execution] = None, receipt: Option[Obj] = None, output: Option[String] = None,
+    startedMs: Option[Long] = None) derives JsonCodec:
   def charged = phase != ValidationPhase.preparing
   def summary = receipt.map(r => r.select("receipt_id","commit","tree","parent","exit_code","execution_complete",
     "cleanup_verified","archive_sha256","recipe_sha256","guide_sha256","observed_ms").add("receipt_sha256",Str(identityHash(r))))
   def complete = receipt.exists(r => r.field("execution_complete") == Bool(true) && r.field("cleanup_verified") == Bool(true))
   def green = complete && receipt.exists(_.field("exit_code") == Num(0))
+  def targets = receipt.toList.flatMap(_.field("compare_lanes").asArray.toList.flatMap(_.toList.flatMap(_.asString)))
+  def failedLanes = if green || !complete then Nil else receipt.toList.flatMap(_.records("commands"))
+    .filter(c => c.field("ok") != Bool(true) || c.field("test_ok") != Bool(true)).map(_.text("id"))
   def effect(p: DraftPlan) = TurnEffect(id,"validation",
     parse(this.toJson).remove("receipt").add("authority_sha256",Str(p.hash)), receipt)
 
 final case class Execution(exit: Int, error: Option[String], pid: Int, groups: List[Int], released: Boolean,
-    stdout: String, stderr: String, archive: Option[String], before: String, after: String, observedMs: Long) derives JsonCodec
+    stdout: String, stderr: String, archive: Option[String], before: String, after: String, observedMs: Long,
+    durationMs: Option[Long] = None) derives JsonCodec
 
 final case class Promotion(gate: Obj, acceptedMs: Option[Long] = None, returned: Boolean = false) derives JsonCodec:
   def effects(p: DraftPlan) =
@@ -154,7 +173,8 @@ final case class Promotion(gate: Obj, acceptedMs: Option[Long] = None, returned:
     }
 
 final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape] = Nil,
-    validations: List[Validation] = Nil, promotion: Option[Promotion] = None) derives JsonCodec:
+    validations: List[Validation] = Nil, promotion: Option[Promotion] = None,
+    comparisons: Option[List[Comparison]] = None, returns: Option[List[ReviewReturn]] = None) derives JsonCodec:
   lazy val fields = parse(this.toJson)
   def accepted = promotion.exists(_.acceptedMs.nonEmpty)
   def done = promotion.exists(_.returned)
@@ -163,9 +183,38 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
       "accepted_fork" -> m.gate.required("tip"),"knowledge" -> m.gate.required("knowledge"),"updated_at" -> Num(ms))
   })
   def effects(p: DraftPlan,d: Provisional) = turns.zipWithIndex.flatMap { (t,n) =>
-    t.effects(p,d) ++ shapes.filter(_.after == n+1).map(_.effect(p)) ++ validations.filter(_.after == n+1).map(_.effect(p))
+    t.effects(p,d) ++ shapes.filter(_.after == n+1).map(_.effect(p)) ++ validations.filter(_.after == n+1).map(_.effect(p)) ++
+      probes.filter(_.after == n+1).map(_.effect(p)) ++ handoffs.filter(_.after == n+1).flatMap(_.effects(p))
   } ++ promotion.toList.flatMap(_.effects(p))
-  def before(n: Int) = Delivery(turns.take(n),shapes.filter(_.after <= n),validations.filter(_.after <= n))
+  def before(n: Int) = Delivery(turns.take(n),shapes.filter(_.after <= n),validations.filter(_.after <= n),
+    comparisons = comparisons.map(_.filter(_.after <= n)).filter(_.nonEmpty),
+    returns = returns.map(_.filter(_.after <= n)).filter(_.nonEmpty))
+  def probes = comparisons.getOrElse(Nil)
+  def handoffs = returns.getOrElse(Nil)
+  def handoff = handoffs.lastOption.filter(_.after == turns.size)
+  def awaiting = handoff.exists(_.phase == ReviewPhase.Returned)
+  def pendingComparison = probes.lastOption.filterNot(_.observation.exists(_.released))
+  def missingComparison = validations.lastOption.filter(_.after == turns.size)
+    .flatMap(_.targets.find(id => !probes.exists(_.check.lane == id)))
+  def applicable = probes.filter(c => validations.lastOption.exists(_.targets.contains(c.check.lane)))
+  def comparisonEvidence = Arr(applicable.map(_.fields)*)
+  def comparable = validations.lastOption.filter { v =>
+    v.complete && !v.green && candidate.contains(v.candidate) && v.targets.nonEmpty &&
+      v.targets == v.failedLanes && v.targets.forall { id =>
+        applicable.exists(c => c.check.lane == id && c.failed) &&
+          v.receipt.flatMap(_.field("failure_excerpts").asObject).flatMap(_.field(id).asObject)
+            .flatMap(_.field("tail").asString).exists(_.strip().nonEmpty)
+      }
+  }
+  def permission = for
+    v <- comparable
+    returned <- handoffs.lastOption if returned.phase == ReviewPhase.Authorized && returned.after > v.after &&
+      shapes.forall(_.after < returned.after)
+  yield returned.scope
+  def baseline = validations.lastOption.flatMap(_.summary).map { r =>
+    permission.fold(r)(scope => r.updated("review_scope" -> Str(scope),
+      "validation_assessment" -> lastReview.flatMap(_.result.flatMap(_.decision)).map(_.required("validation_assessment")).getOrElse(Null)))
+  }
   def anchor(d: Provisional): Revision =
     shapes.lastOption.filter(s => s.adopted && s.after == turns.size).flatMap(_.candidate.map(_.tip))
       .orElse(turns.lastOption.flatMap(t => t.revision.orElse(t.dispatch.map(_.anchor)))).getOrElse(Revision(d.tree,d.commit))
@@ -177,19 +226,28 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
   def lastReview = turns.reverseIterator.find(_.purpose.review)
   def pendingShape = shapes.lastOption.filterNot(_.finished)
   def pendingValidation = validations.lastOption.filter(_.receipt.isEmpty)
-  def incomplete = validations.exists(v => v.phase == ValidationPhase.linked && !v.complete)
+  def incomplete = validations.exists(v => v.phase == ValidationPhase.linked && !v.complete) ||
+    probes.exists(c => c.observation.exists(o => !o.released || o.error.isDefined || o.exit < 0 || o.after != c.source.commit))
   def operation =
     if done then "done"
     else if accepted then "return_checkout"
     else if promotion.nonEmpty then "promotion"
     else if pendingValidation.nonEmpty then "validation"
+    else if missingComparison.nonEmpty || pendingComparison.nonEmpty then "compare_upstream"
+    else if handoff.nonEmpty then handoff.map(_.phase) match
+      case Some(ReviewPhase.Authorized) => "final"
+      case Some(ReviewPhase.Returned) => "review_required"
+      case _ => "review_checkout"
     else if pendingShape.nonEmpty then "shape"
     else if shapes.lastOption.exists(s => s.adopted && s.after == turns.size) then
-      if validations.lastOption.exists(v => v.green && candidate.contains(v.candidate)) then "final_followup" else "readiness"
+      if validations.lastOption.exists(v => v.green && candidate.contains(v.candidate)) then "final_followup"
+      else if comparable.isDefined then "comparison" else "readiness"
+    else if comparable.exists(_.after == turns.size) then "comparison"
     else if validations.lastOption.exists(v => v.after == turns.size && v.green) then "final"
     else turns.lastOption.flatMap(_.result).map(_.report) match
       case Some("ready_for_acceptance") if !shapes.lastOption.exists(_.after == turns.size) => "shape"
       case Some("pass") if turns.last.purpose == Purpose.Readiness && !validations.lastOption.exists(_.after == turns.size) => "validation"
+      case Some("reproduced") => "review_checkout"
       case Some("pass") if turns.last.purpose != Purpose.Readiness => "promotion"
       case Some("correct_review") => turns.last.purpose.label
       case Some("clarify") => "clarification"

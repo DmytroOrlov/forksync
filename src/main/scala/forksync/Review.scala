@@ -82,7 +82,7 @@ private object Review:
           "applicable" -> Bool(applicable),"ref" -> Str(s"W${t.number}.${i+1}"))
       })
     }
-    val validation = progress.validations.lastOption.filter(v => v.green && candidate.contains(v.candidate))
+    val validation = progress.validations.lastOption.filter(v => (v.green || progress.comparable.contains(v)) && candidate.contains(v.candidate))
     val needed = open.filter(_.field("runtime") == Bool(true)).flatMap(ReviewEvidence.controls(_,p.checkout))
       .flatMap(c => c.lanes.map(_ -> c.line)).groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
     val logs = validation.fold(Map.empty[String,Set[String]])(v => read(v,needed))
@@ -123,7 +123,11 @@ private object Review:
       val failures = progress.validations.filterNot(_.green).flatMap(_.receipt)
         .map(_.select("receipt_id","commit","recipe_sha256","exit_code","failure_excerpts"))
       base.add("prior_failures",Arr(failures*))
-    Dispatch(n,purpose,s.anchor,manifest)
+    val evidence = if progress.applicable.isEmpty then manifest else
+      manifest.updated("upstream_comparisons" -> progress.comparisonEvidence,
+        "review_authorization" -> progress.permission.map(Str(_)).getOrElse(Null),
+        "allow_inherited_preexisting" -> Bool(progress.permission.nonEmpty && purpose == Purpose.Final))
+    Dispatch(n,purpose,s.anchor,evidence)
 
   private def controls(ops: Json,lines: Json): Unit =
     val observations = strings(lines)
@@ -289,7 +293,7 @@ private object Review:
       val resolved = expand(v.field("resolved_finding_ids"))
       val normalized = v.add("resolved_finding_ids",array(resolved))
       val blocking = findings.filter(_.field("blocking") == Bool(true))
-      if verdict != "pass" then check(!v.contains("resolutions"))
+      if verdict != "pass" && verdict != "reproduced" then check(!v.contains("resolutions"))
       verdict match
         case "hold" =>
           check(missing.nonEmpty || v.field("validation_assessment") != Null)
@@ -301,7 +305,8 @@ private object Review:
             !resolved.contains(id) && introduced.get(id).orElse(open.find(_.text("id") == id)).exists(_.field("runtime") == Bool(true))
           })
           answer(verdict,normalized.add("missing_evidence",array(evidence)),blocking.map(_.text("required_outcome")) ++ evidence)
-        case "pass" =>
+        case "pass" | "reproduced" =>
+          check((verdict == "reproduced") == (x.purpose == Purpose.Compare))
           check(blocking.isEmpty && missing.isEmpty)
           verifyPass(v) match
             case Right(witnesses) => answer(verdict,normalized,witnesses = Some(witnesses))

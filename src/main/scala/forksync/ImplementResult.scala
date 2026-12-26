@@ -97,6 +97,7 @@ private[forksync] object ImplementResult:
     val assistants = messages.filter(_.text("type") == "assistant")
     requireLineage(assistants.nonEmpty || outcome != "succeeded")
     val attempts = List.newBuilder[Focused]
+    var pending = false
     val tools = assistants.flatMap { m =>
       requireLineage(m.field("agent") == Str("build") && m.field("model") == p.engineering.binding &&
         m.obj("time").number("completed").signum > 0 && m.text("finish").nonEmpty)
@@ -107,7 +108,9 @@ private[forksync] object ImplementResult:
             val state = part.obj("state")
             requireLineage(Set("completed","error","cancelled")(state.text("status")))
             val name = part.text("name")
-            if name == "shell" && p.delivery.exists(_.focused.nonEmpty) then attempts += Focused.read(p,m.text("id"),part)
+            if name == "shell" && p.delivery.exists(_.focused.nonEmpty) then
+              attempts += Focused.read(p,m.text("id"),part)
+              pending ||= Focused.backgrounded(state)
             else
               requireLineage(Set("read","glob","grep","edit","write","patch","apply_patch")(name) || state.text("status") != "completed")
               requireLineage(!t.purpose.review || state.text("status") != "completed" || Set("read","glob","grep")(name))
@@ -117,7 +120,7 @@ private[forksync] object ImplementResult:
       }
     }
     val decision = for
-      last <- messages.reverse.dropWhile(m => m.field("type") == Str("compaction") && m.field("status") == Str("completed")).headOption if !continued && outcome == "succeeded" && idle.field("error") == Null &&
+      last <- messages.reverse.dropWhile(m => m.field("type") == Str("compaction") && m.field("status") == Str("completed")).headOption if !continued && !pending && outcome == "succeeded" && idle.field("error") == Null &&
         last.text("type") == "assistant" && last.field("finish") == Str("stop") && last.field("error") == Null
       parts = last.records("content")
       texts = parts.zipWithIndex.collect { case (part,i) if part.text("type") == "text" && part.text("text").strip().nonEmpty => part.text("text") -> i }
@@ -127,7 +130,8 @@ private[forksync] object ImplementResult:
     // Assistant text, earlier errors and HTTP bodies are never diagnostics.
     val auth = outcome == "failed" && idle.field("error").asObject.exists(_.field("type") == Str("provider.auth"))
     val raw = TurnResult(outcome,idle.text("id"),hash,"incomplete",Nil,tools,None,
-      issue = if continued then Some(TurnIssue.ContinuedAfterIdle) else Option.when(p.engineering.currentReports && auth)(TurnIssue.ProviderAuth))
+      issue = if continued then Some(TurnIssue.ContinuedAfterIdle) else if pending then Some(TurnIssue.PendingShell)
+        else Option.when(p.engineering.currentReports && auth)(TurnIssue.ProviderAuth))
     Transcript(raw,decision,assistants,attempts.result())
 
   // Verify the exact answer bytes and native tool history. Archive reads

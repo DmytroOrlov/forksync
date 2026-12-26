@@ -53,6 +53,7 @@ private object DeliveryRun:
         "receipt has no corresponding readiness pass")
       ValidationRun.verify(p,v,archived = legacy)
     }
+    d.probes.foreach(ValidationRun.verifyComparison(p,_))
     messages.groupMapReduce(_._1)(_._2)(_ ++ _)
 
   // The same proof is required for a fresh CAS, a lost acknowledgement
@@ -65,14 +66,21 @@ private object DeliveryRun:
       dispatch <- last.dispatch if dispatch.anchor == candidate.tip &&
         dispatch.manifest.field("final_candidate") == candidate.fields
       decision <- last.result.filter(_.report == "pass").flatMap(_.decision)
-      v <- d.validations.lastOption if v.green && v.candidate == candidate && v.after < d.turns.size
+      v <- d.validations.lastOption if v.candidate == candidate && v.after < d.turns.size &&
+        (v.green || v.complete && last.purpose == Purpose.Final && d.permission.exists { scope =>
+          d.handoffs.lastOption.exists(r => ReviewReturn.scope(s.plan,d.before(r.after)).contains(scope)) &&
+            dispatch.manifest.field("review_authorization") == Str(scope) &&
+            dispatch.manifest.field("upstream_comparisons") == d.comparisonEvidence &&
+            dispatch.manifest.field("allow_inherited_preexisting") == Bool(true) &&
+            decision.field("validation_assessment").asString.exists(_.strip().nonEmpty)
+        })
       receipt <- v.receipt if dispatch.manifest.field("latest_validation") == receipt
     yield Obj("authority" -> Str(s.plan.hash),"candidate" -> candidate.fields,"tip" -> Str(candidate.tip.commit),
       "review" -> Str(last.message),"manifest" -> Str(dispatch.hash),
       "decision" -> Str(identityHash(decision)),"receipt" -> Str(identityHash(receipt)),
       "knowledge" -> Obj(candidate.knowledge.toList.map((k,h) => k -> Str(h))*))
     proof.filter(value => d.promotion.forall(_.gate == value)).toRight(Diagnostic("DIRECTED_DELIVERY_UNVERIFIED",
-      "matching final acceptance, complete green receipt and unchanged promotion proof required on this candidate"))
+      "matching final acceptance, complete authorized receipt and unchanged promotion proof required on this candidate"))
 
 
 private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2](
@@ -124,7 +132,7 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
       _ <- F.fromEither(turn.failure.orElse(Progress.blocked(d.turns,turn)).toLeft(()))
       _ <- io {
         val r = turn.result.getOrElse(throw InvalidEvidence("missing completed decision"))
-        terminal.notice(s"${turn.purpose.label} | ${r.report} | writer released")
+        terminal.notice(Timing.line(state,turn,System.currentTimeMillis()) + " | " + r.report)
         new Invocation(lock.repo,p,state.prepared,turn.dispatch).retain(turn)
       }
       next <- save(state,d.copy(turns = d.turns :+ turn))
@@ -246,15 +254,54 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
     done <- save(s,s.delivery.copy(promotion = s.delivery.promotion.map(_.copy(returned = true))))
   yield done
 
-  def drive(s: Preparation): Result[PreparedDraft] =
-    if s.delivery.done then git.verifyStatus(s).map(PreparedDraft(s,_))
+  private def checkCandidate(s: Preparation): Result[Unit] = for
+    candidate <- F.fromOption(Diagnostic("DIRECTED_DELIVERY_UNVERIFIED","missing shaped candidate"))(
+      s.delivery.candidate.filter(_.tip == s.anchor))
+    _ <- Series.verify(git,s.plan,candidate,s.anchor.tree)
+    _ <- exact(s)
+  yield ()
+
+  private def reviewCheckout(s: Preparation,permission: Option[String]): Result[Preparation] =
+    val p = s.plan
+    val d = s.delivery
+    def saveReturn(r: ReviewReturn) = save(s,d.copy(returns = Some(d.handoffs.filterNot(_.after == r.after) :+ r)))
+    for
+      _ <- checkCandidate(s)
+      scope <- F.fromOption(Diagnostic("DIRECTED_REVIEW_SCOPE","comparison and independent assessment required"))(ReviewReturn.scope(p,d))
+      next <- d.handoff match
+        case None => saveReturn(ReviewReturn(d.turns.size,scope,ReviewPhase.Returning))
+        case Some(r) if r.phase == ReviewPhase.Returned =>
+          for
+            _ <- F.ifThenFail(!permission.contains(scope) || r.scope != scope)(
+              Diagnostic("DIRECTED_REVIEW_SCOPE","explicit permission for the unchanged result required"))
+            _ <- io(s.budget())
+            _ <- F.fromEither(s.reservationLimit.toLeft(()))
+            authorized <- saveReturn(r.copy(phase = ReviewPhase.Reactivating))
+          yield authorized
+        case Some(r) =>
+          val returning = r.phase == ReviewPhase.Returning
+          val branch = if returning then p.source else p.work
+          for
+            before <- preparation.gate(s)
+            _ <- if before.branch == branch then F.unit else
+              preparation.write(s,List("switch","--no-guess","--no-overwrite-ignore",branch)).void
+            current <- preparation.gate(s)
+            _ <- F.ifThenFail(current.branch != branch)(Diagnostic("DIRECTED_RETURN_PENDING","review checkout transition incomplete"))
+            updated <- saveReturn(r.copy(phase = if returning then ReviewPhase.Returned else ReviewPhase.Authorized))
+          yield updated
+    yield next
+
+  def drive(s: Preparation,permission: Option[String] = None): Result[PreparedDraft] =
+    if s.delivery.done || s.delivery.awaiting && permission.isEmpty then git.verifyStatus(s).map(PreparedDraft(s,_))
     else if s.delivery.incomplete then F.fail(Diagnostic("DIRECTED_VALIDATION_INCOMPLETE",
-      "full execution incomplete or inconsistent. Preserve the observed exit and inspect the private archive. No repair, repeat or promotion authorized"))
+      "validation or comparison incomplete or inconsistent. Preserve the observed exit and private evidence. No repair, repeat or promotion authorized"))
     else
       val step = if s.turn.nonEmpty then runTurn(s) else s.delivery.operation match
         case "shape" => shape(s)
         case "validation" => validate(s)
+        case "compare_upstream" => services.validation(lock,journal,terminal,git).compare(s,preparation,checkCandidate)
+        case "review_required" | "review_checkout" => reviewCheckout(s,permission)
         case "promotion" => promote(s)
         case "return_checkout" => returnCheckout(s)
         case _ => runTurn(s)
-      step.flatMap(drive)
+      step.flatMap(next => drive(next))

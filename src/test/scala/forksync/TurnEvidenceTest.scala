@@ -116,7 +116,12 @@ final class TurnEvidenceTest extends AnyWordSpec:
       assert(result(Arr(tool,decision,blank)) == "ready_for_acceptance")
       assert(result(Arr(tool,decision),List(Obj("type" -> Str("compaction"),"id" -> Str("c"),"status" -> Str("completed")))) == "ready_for_acceptance")
       assert(result(Arr(decision,tool,decision)) == "incomplete")
-      intercept[DraftIO.Rejected](result(Arr(decision),List(idle.add("id",Str("first")))))
+      val first = idle.add("id",Str("first"))
+      val appended = List(user,assistant.add("content",Arr(decision)),first,
+        assistant.updated("id" -> Str("again"),"content" -> Arr(decision)),idle)
+      val invalid = ImplementResult.terminal(p,t,appended,"digest")
+      assert(invalid.continued && invalid.report == "incomplete" && invalid.decision.isEmpty)
+      assert(invalid.idle == "idle" && invalid.messagesHash == "digest")
     }
   }
 

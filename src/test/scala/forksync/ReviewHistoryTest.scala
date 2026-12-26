@@ -233,3 +233,33 @@ final class ReviewHistoryTest extends AnyWordSpec:
       assert(claim(next.copy(validations = List(validation(next.turns.size))),"lane:tls").report == "pass")
     }
   }
+
+  "Diagnostic timing" should {
+    "use native run boundaries, ignore polls and omit unavailable or incomparable history" in {
+      val time = Obj("created" -> Num(1),"ran" -> Num(100),"completed" -> Num(7600))
+      val shell = Obj("type" -> Str("tool"),"time" -> time,"name" -> Str("shell"),
+        "state" -> Obj("status" -> Str("running"),"input" -> Obj("command" -> Str(frozen.command))))
+      val rows = List(Obj("content" -> Arr(shell)))
+      assert(Timing.duration(shell).contains(7500))
+      assert(Timing.duration(Obj("time" -> time.remove("ran"))).isEmpty)
+      assert(Timing.duration(Obj("time" -> time.add("completed",Num(10)))).isEmpty)
+      val activity = Timing.activity(rows,policy.focused,200)
+      assert(activity == Timing.activity(rows,policy.focused,90000))
+      assert(activity.flatMap(_.command).contains(frozen.command))
+      assert(Timing.activity(rows,Nil,200).flatMap(_.command).isEmpty)
+      val past = append(Delivery(),dispatch(Delivery()),raw.copy(focused = Some(List(frozen.copy(durationMs = Some(7500))))))
+      val durations = Timing.completed(p,past)
+      assert(durations.get(Timing.focusKey(p,frozen.command)).contains(7500))
+      assert(!durations.contains(Timing.focusKey(p,frozen.command+" other")))
+      val changed = p.copy(inputs = p.inputs.map(_.copy(sha256 = "new")))
+      val env = p.copy(delivery = Some(policy.copy(environment = Map("PATH" -> "/another"))))
+      assert(!durations.contains(Timing.focusKey(changed,frozen.command)))
+      assert(!durations.contains(Timing.focusKey(env,frozen.command)))
+      assert(Timing.comparison(78000,None).isEmpty && Timing.comparison(78000,Some(7500)).contains("slow"))
+      assert(!Timing.slow(7900,7500))
+      val lane = Obj("argv" -> Arr(Str("check")),"selection" -> Arr(Str("file")),"environment_sha256" -> Str("A"))
+      assert(Timing.laneMs(lane).isEmpty)
+      for field <- List("argv","selection","environment_sha256") do
+        assert(Timing.laneKey(p,validation(1),lane) != Timing.laneKey(p,validation(1),lane.add(field,Str("new"))))
+    }
+  }

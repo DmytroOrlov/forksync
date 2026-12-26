@@ -67,18 +67,21 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   IMPLEMENT v8 $instructionHash may edit candidate files and the recipe. ACCEPT v8 ${DeliveryApproval.hash} is read only.
   Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents.
   ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}
-  OpenCode ${executable.path} $version sha256 $sha256 | home_memory=false | config ${identityHash(config)}
+  OpenCode ${executable.path} $version sha256 $sha256 | $tlsMode | home_memory=false | config ${identityHash(config)}
   Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
   Frozen F0 inputs
     ${p.inputs.map(i => s"${i.path}  ${i.sha256}").mkString("\n    ")}
-  F0 ${d.predecessor.fold("explicitly defer measurement, exit unknown")(id => s"reuse exact green receipt from $id")}. No inherited-red waiver.
-  Run the shaped script/n.py with ${interpreter.path} (${d.interpreterHash}), ${validationSeconds}s, after readiness. Require complete exit zero.
+  F0 ${d.predecessor.fold("explicitly defer measurement, exit unknown")(id => if d.baseline.exists(_.field("exit_code") == Num(0)) then s"reuse exact green receipt from $id" else
+    s"reuse exact receipt from $id, exit ${d.baseline.map(_.number("exit_code").toString).getOrElse("unknown")}")}. No inherited-red waiver.
+  Run the shaped script/n.py with ${interpreter.path} (${d.interpreterHash}), ${validationSeconds}s, after readiness. Require complete exit zero.${d.execution.map(_.upstream).filter(_.nonEmpty).fold("")(checks =>
+    s"\n  On complete failure run only matching checks once on clean E and share their last ${ValidationLog.displayBytes} bytes per stream. Separate operator permission required for nonzero review.\n    " +
+      checks.map(c => render(c.fields)).mkString("\n    "))}
   Environment${Focused.bindings(d.environment).mkString("\n    ","\n    ","")}${d.publicTools.filter(_.nonEmpty).fold("")(tools =>
     Focused.bindings(tools).mkString("\n  Public tool SHA-256\n    ","\n    ",""))}
   ${d.evidence.toList.flatMap(_.publicFailureLogs) match
     case Nil => "Command logs stay private."
     case ids => s"Share the last ${ValidationLog.displayBytes} bytes of failed public logs ${ids.mkString(", ")} with both roles and provider. Approve only credential-free output."}
-  Recipe checks use frozen F0 n.py on working sources. Shell exit only. A quick preflight runs no tests.
+  Recipe checks use frozen F0 n.py on working sources.${d.foregroundWaitMs.fold("")(ms => s" Foreground wait ${ms} ms, background off.")} Shell exit only. A quick preflight runs no tests.
   Each reservation can incur multiple provider charges. No monetary cap. Limits ${render(deliveryFields(d).obj("limits"))}
   Active time pauses on a recorded stop with released writers. Only local delivery. No push.
   Authority ${p.hash}""".linesIterator.map(CliOutput.terminal).mkString("\n")
@@ -108,6 +111,7 @@ object ImplementAuthority:
   // Absence freezes the original invocation text and terminal interpretation.
   private val reportContract = "forksync-scala/reports-2"
   private val inputFormat = "multiline-json/1"
+  val tlsMode = "--tls-ca-mode=bundled"
   val validationSeconds = 7200
   val requestSeconds = 10
   val shutdownSeconds = 10

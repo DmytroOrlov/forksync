@@ -87,7 +87,7 @@ private[forksync] object DraftJournal:
         check(old.plan.endpoint == state.plan.base && old.delivery.candidate.exists(_.tip.commit == state.plan.fork) &&
           old.plan.destination == state.plan.destination && state.plan.source == state.plan.destination &&
           old.plan.checkout == state.plan.checkout && old.plan.repository == state.plan.repository &&
-          state.plan.delivery.flatMap(_.baseline) == old.delivery.validations.lastOption.flatMap(_.summary))
+          state.plan.delivery.flatMap(_.baseline) == old.delivery.baseline)
       }
       latest = Some(state)
       state.delivery.acceptedPair(state.plan).foreach(value => accepted = Some(value))
@@ -149,12 +149,19 @@ private[forksync] object DraftJournal:
         v.output.forall(_.matches("validation-[0-9]+")) && v.charged == v.output.isDefined &&
         (v.phase == ValidationPhase.linked || v.phase == ValidationPhase.observed) == v.observation.isDefined &&
         (v.phase == ValidationPhase.linked) == v.receipt.isDefined && v.pid.forall(_ > 1)))
-      check(!progress.accepted || progress.candidate.nonEmpty && progress.validations.lastOption.exists(_.green))
+      check(progress.probes.distinctBy(_.check.lane) == progress.probes && progress.probes.forall(c =>
+        c.id.matches("e-[0-9a-f]{32}") && c.source.commit == p.endpoint && c.valid &&
+        p.deliveryPolicy.upstream.contains(c.check) && progress.validations.exists(v =>
+          v.after == c.after && v.targets.contains(c.check.lane))))
+      check(progress.handoffs.forall(r => r.after > 0 && r.after <= progress.turns.size &&
+        ReviewReturn.scope(p,progress.before(r.after)).contains(r.scope)))
+      check(!progress.accepted || progress.candidate.nonEmpty &&
+        (progress.validations.lastOption.exists(_.green) || progress.permission.isDefined))
       progress
     }
     val time = p.delivery.map { _ =>
       val used = render(data.obj("active_time")).fromJson[ActiveTime].fold(_ => throw InvalidEvidence("time"),identity)
-      check(used.spentMs >= 0 && (used.sinceMs.isDefined || delivery.done || hold.isDefined))
+      check(used.spentMs >= 0 && (used.sinceMs.isDefined || delivery.done || delivery.awaiting || hold.isDefined))
       used
     }
     val current = Preparation(p, step, draft, hold, turn, delivery,time)
@@ -209,7 +216,8 @@ private[forksync] object DraftJournal:
       Some(previous)
 
   private def initial(plan: DraftPlan) =
-    Preparation(plan,Destination,None,time = plan.delivery.map(_ => ActiveTime(0L,Some(System.currentTimeMillis()))))
+    val now = System.currentTimeMillis()
+    Preparation(plan,Destination,None,time = plan.delivery.map(_ => ActiveTime(0L,Some(now),startedMs = Some(now))))
 
   def create(lock: WriteLock, plan: DraftPlan, prior: Option[Preparation]): Unit =
     if prior.isDefined then
@@ -283,7 +291,7 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
   def enter(): Preparation = withCurrent { (c,state) =>
     // Identify an incompatible pending delivery before even restarting
     // its active clock. Reading the old journal grants no new authority.
-    if state.historicalHold.isDefined then state
+    if state.historicalHold.isDefined || state.delivery.awaiting then state
     else if state.time.exists(_.sinceMs.isEmpty) && !state.delivery.done then
       val active = state.measure()
       update(c,"UPDATE batches SET details_json=? WHERE batch_id=?",json(active.details),id)
@@ -334,7 +342,7 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
     persist(s,s.copy(delivery = progress, turn = None, hold = None))
 
   private def persist(s: Preparation,proposed: Preparation): Preparation = withCurrent { (c, actual) =>
-    val next = proposed.measure(!proposed.delivery.done)
+    val next = proposed.measure(!proposed.delivery.done && !proposed.delivery.awaiting)
     check(actual == s && s.step == Prepared && s.plan.runtime.isDefined)
     if !s.delivery.accepted && next.delivery.accepted then
       update(c,"INSERT INTO accepted_state VALUES('scala',?) ON CONFLICT(project_id) DO UPDATE SET value_json=excluded.value_json",

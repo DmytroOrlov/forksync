@@ -45,7 +45,22 @@ for a delivery. An accepted pair with return pending survives a failed
 checkout. Keep the worktree and private evidence intact on hold.
 A successful status read exits 0 even on hold. Check `stage`, `implementation`,
 `possibly_billed`, `writer_released` and `checkpoints` for an approved turn.
-The commands below describe the Python workflow.
+A verified `review_required` result exits 1 with the checkout returned,
+`candidate_ref`, `upstream_comparisons`, `assessment` and `review_scope`.
+The original destination and accepted pair are unchanged. Only
+`resume --run-id ID --review-reproduced SCOPE` on this stopped result can
+grant permission for independent final review of the exact receipt and
+comparisons. It cannot bypass the conditional delivery gate.
+
+Delivery status includes `timing` and per-turn `timing` in milliseconds.
+Wall time runs from journal initialization through stop, including pauses
+between invocations. Active time excludes verified pauses. Model duration
+runs from the dispatch marker until terminal idle is observed. Release
+waiting ends at verified shutdown. Focused times use native tool ran and
+completed stamps. A background shell ID supplies no command duration.
+Validation duration measures launch through wait. Lane times come from
+the native report when supplied. No poll renews a limit. The commands
+below describe the Python workflow.
 
 ## Commands
 

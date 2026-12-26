@@ -19,7 +19,15 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
     F.bracket(acquire)(lock => F.orTerminate(BlockingIO2[F].syncBlocking(NativeProcess.release(lock.fd)))) { lock =>
       val local = new DraftGit(git, lock.repo)
       val start = request match
-        case DraftRequest.Resume(id) => io(services.open(lock, id))
+        case DraftRequest.Resume(id,review) => io {
+          val journal = services.open(lock,id)
+          review.foreach { scope =>
+            val current = journal.current()
+            if !current.delivery.awaiting || !current.delivery.handoff.exists(_.scope == scope) then
+              DraftIO.reject("DIRECTED_REVIEW_SCOPE","requires the exact returned comparison scope from status")
+          }
+          journal
+        }
         case run: DraftRequest.Run =>
           for
             prior <- io {
@@ -66,8 +74,11 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
               val runner = new DeliveryRun(lock,local,journal,preparation,terminal,authority,services)
               // A completed CAS and a dirty checkout are independent facts.
               // Reconcile an existing promotion intent before checkout return.
+              val review = request match
+                case DraftRequest.Resume(_,scope) => scope
+                case _ => None
               if initial.delivery.promotion.nonEmpty then runner.drive(initial)
-              else preparation.drive(initial).flatMap(draft => runner.drive(draft.state))
+              else preparation.drive(initial).flatMap(draft => runner.drive(draft.state,review))
             case Some(authority) =>
               preparation.drive(initial).flatMap(draft =>
                 new ImplementRun(lock,local,journal,preparation,terminal,draft.state,authority,services).run())

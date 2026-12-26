@@ -80,7 +80,7 @@ private[forksync] class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal
 
   def start(): Result[Unit] = io {
     val secret = read(password)
-    val builder = command(a.executable.path, "--tls-ca-mode=bundled", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+    val builder = command(a.executable.path, ImplementAuthority.tlsMode, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
     val env = builder.environment()
     a.profile.foreach((name,bound) => env.put(name, bound.path))
     Map("XDG_CONFIG_HOME" -> root.resolve("config").toString, "OPENCODE_CONFIG_DIR" -> config.getParent.toString,

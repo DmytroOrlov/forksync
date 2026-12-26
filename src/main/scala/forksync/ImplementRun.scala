@@ -210,8 +210,9 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   private def progress(t: EngineeringTurn,notice: Deadline,activity: String): Result[Deadline] =
     if !notice.isOverdue() then F.pure(notice) else io {
-      val elapsed = (now - t.allowance.epochMs).max(0L)/1000L
-      terminal.notice(s"${t.purpose.label} | ${elapsed}s | $activity | possibly billed | $files | Ctrl+C to stop")
+      val timing = if p.delivery.isDefined then Timing.line(initial,t,now)
+        else s"${t.purpose.label} | ${(now - t.allowance.epochMs).max(0L)/1000L}s"
+      terminal.notice(s"$timing | $activity | possibly billed | $files | Ctrl+C to stop")
       15.seconds.fromNow
     }
 
@@ -224,7 +225,8 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     def retry(ids: List[String], reason: String, detail: List[String] = Nil) = for
       saved <- remember(s,ids,reason,detail)
       _ <- F.ifThenFail(until.timeLeft < 200.millis)(busy)
-      nextNotice <- if t.phase == Terminal && !cleanup then progress(t,notice,s"waiting for writer release ($reason)")
+      nextNotice <- if t.phase == Terminal && !cleanup then progress(saved.activeTurn,notice,
+        if t.activity.isDefined then reason else s"waiting for writer release ($reason)")
         else F.pure(notice)
       _ <- waitBriefly
       next <- quiet(saved,until,beforeSession,cleanup,nextNotice)
@@ -380,17 +382,25 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         val interval = ImplementResult.interval(p,t,rows)
         if interval.nonEmpty then ImplementResult.correlate(t,interval)
       }
+      activity = p.delivery.flatMap(policy => Timing.activity(rows,policy.focused,now))
       observed <- if !rows.lastOption.exists(_.field("type") == Str("idle")) then
         if ids.isEmpty && rows.isEmpty then F.fail(uncertain)
         else if until.timeLeft < 200.millis then F.fail(Diagnostic("DIRECTED_DEADLINE","turn observation expired"))
         else for
-          next <- progress(t,notice,if ids.contains(t.session) then "session active" else "waiting for terminal history")
+          // A new shell is useful immediately. Coalesce other changes at
+          // the progress cadence, never persist an unchanged poll.
+          current = sampled.activeTurn
+          update = activity.isDefined && current.activity != activity &&
+            (notice.isOverdue() || activity.flatMap(_.command) != current.activity.flatMap(_.command))
+          tracked <- if update then save(sampled,current.copy(activity = activity)) else F.pure(sampled)
+          next <- progress(tracked.activeTurn,notice,if ids.contains(t.session) then "observing" else "waiting for terminal history")
           _ <- waitBriefly
-          observed <- poll(sampled,next)
+          observed <- poll(tracked,next)
         yield observed
       else for
         result <- io(capture(t,rows))
-        next <- save(sampled,sampled.activeTurn.copy(phase = Terminal,result = Some(result)))
+        next <- save(sampled,sampled.activeTurn.copy(phase = Terminal,result = Some(result),activity = activity))
+        _ <- io(Timing.completedChecks(next,next.activeTurn).foreach(terminal.notice))
       yield next
     yield observed
     for
@@ -456,7 +466,12 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     gone <- runtime.gone(g)
     _ <- F.ifThenFail(gone && t.unresolved)(busy)
     current <- if gone then F.pure(s) else for
-      quietState <- quiet(s,if t.withdrawn then 8.seconds.fromNow else a.quietSeconds.seconds.fromNow,beforeSession = absent)
+      // Closing is reconciliation only. At expiry allow a short ownership
+      // check, never a new full admission window.
+      remaining = deadline(t,false)
+      until = if t.withdrawn || t.stopping || remaining.isOverdue() then 8.seconds.fromNow
+        else Ordering[Deadline].min(remaining,a.quietSeconds.seconds.fromNow)
+      quietState <- quiet(s,until,beforeSession = absent)
       _ <- cursorCheck()
       _ <- if t.sent then messages(t,10.seconds.fromNow).void else F.unit
       _ <- io {
@@ -468,7 +483,8 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     released <- runtime.gone(g)
     _ <- cursorCheck()
     _ <- F.ifThenFail(!released)(uncertain)
-    next <- save(current,current.activeTurn.copy(phase = if t.unreserved then IdleExpired else if t.withdrawn then Expired else Checkpoint))
+    next <- save(current,current.activeTurn.copy(phase = if t.unreserved then IdleExpired else if t.withdrawn then Expired else Checkpoint,
+      activity = t.activity.map(_.copy(event = "writer released",releasedMs = Some(now)))))
   yield next
 
   private def write(s: Preparation, args: List[String], stdin: String = ""): Result[String] = for
@@ -479,8 +495,8 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   private def checkpoint(s: Preparation): Result[Preparation] = for
     t = s.activeTurn
-    _ <- F.ifThenFail(t.result.exists(_.continued))(
-      Diagnostic("DIRECTED_HISTORY_CONFLICT",TurnIssue.ContinuedAfterIdle.message))
+    _ <- F.fromEither(t.result.flatMap(_.issue).filter(i => i == TurnIssue.ContinuedAfterIdle || i == TurnIssue.PendingShell)
+      .map(i => Diagnostic("DIRECTED_HISTORY_CONFLICT",i.message)).toLeft(()))
     _ <- boundaries(s)
     edits <- checkDelta(s)
     pinned <- if edits.isEmpty then F.pure(s) else for

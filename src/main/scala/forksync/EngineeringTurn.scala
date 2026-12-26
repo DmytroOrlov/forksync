@@ -32,6 +32,7 @@ final case class Revision(tree: String, commit: String) derives JsonCodec
 enum TurnIssue derives JsonCodec:
   @jsonHint("provider.auth") case ProviderAuth
   @jsonHint("continued_after_idle") case ContinuedAfterIdle
+  @jsonHint("pending_shell") case PendingShell
   @jsonHint("missing_report") case MissingReport
   @jsonHint("ambiguous_report") case AmbiguousReport
   @jsonHint("missing_field") case MissingField(field: String)
@@ -42,6 +43,7 @@ enum TurnIssue derives JsonCodec:
   def message: String = this match
     case ProviderAuth => "Provider authentication failed (provider.auth). Sign in again in the selected OpenCode profile"
     case ContinuedAfterIdle => "native activity continued after idle. Neither answer is usable. Preserve the edits and do not retry the prompt"
+    case PendingShell => "report followed a background shell without a foreground result. Preserve the edits and inspect the native history"
     case MissingReport => "missing final report after the last tool"
     case AmbiguousReport => "conflicting or malformed final response. Expected one complete JSON object"
     case MissingField(name) => s"missing required field $name"
@@ -70,7 +72,8 @@ final case class EngineeringTurn(
     emptySequence: Option[Long] = None, admission: Option[Obj] = None, acknowledgement: Option[Obj] = None, result: Option[TurnResult] = None,
     stopped: Option[List[FileDelta]] = None, cancellations: Map[String, String] = Map.empty,
     delta: Option[List[FileDelta]] = None, cursor: Option[Long] = None, revision: Option[Revision] = None,
-    elapsedMs: Long = 0L, dispatch: Option[Dispatch] = None, stopReason: Option[String] = None
+    elapsedMs: Long = 0L, dispatch: Option[Dispatch] = None, stopReason: Option[String] = None,
+    activity: Option[TurnActivity] = None
 ) derives JsonCodec:
   import Phase.*
   def stopping = stopReason.nonEmpty || cancellations.nonEmpty || stopped.nonEmpty
@@ -104,7 +107,7 @@ final case class EngineeringTurn(
     case _ => stage == phase
   def busy(ids: List[String],reason: String,detail: List[String]): EngineeringTurn =
     val sample = Obj("reason" -> Str(reason),"observed_ms" -> Num(System.currentTimeMillis()),
-      "sessions" -> Arr(ids.map(Str(_))*),"detail" -> Arr(detail.map(Str(_))*),"pending" -> Bool(true))
+      "sessions" -> Arr(ids.sorted.map(Str(_))*),"detail" -> Arr(detail.sorted.map(Str(_))*),"pending" -> Bool(true))
     copy(peers = (peers ++ ids.filterNot(_ == session)).distinct.sorted,lastBusy = Some(sample))
   def sameWriters(other: EngineeringTurn): Boolean =
     peers == other.peers && lastBusy.map(_.remove("observed_ms")) == other.lastBusy.map(_.remove("observed_ms"))
@@ -151,7 +154,7 @@ final case class EngineeringTurn(
     val launch = row("runtime_launch", Ready, Obj("old" -> Str("absent")).merge(
       if phase == Starting then Obj("start_possible" -> Bool(true)) else if phase == PreparingRuntime then Obj("start_possible" -> Bool(false)) else Obj.empty), data.select("generation", "clock"))
     val reused = dispatch.exists(x => x.purpose.review && x.manifest.records("history_records").exists(r =>
-      Set("readiness","final","final_followup")(r.text("purpose"))))
+      Set("readiness","comparison","final","final_followup")(r.text("purpose"))))
     val create = row("session", if unreserved then ClosingIdle else Prepared, Obj("old" -> Str(if reused then "verified" else "absent"), "possibly_created" -> Bool(at(Session) || unreserved && cursor.nonEmpty)),
       if unreserved then Obj("reserved" -> Bool(false)) else Obj("binding" -> p.engineering.binding, "empty_sequence" -> Num(emptySequence.getOrElse(throw InvalidEvidence("missing reserved cursor")))))
     val submit = row("prompt", if withdrawn then ClosingUnsent else Closing, data.select("attempt", "message", "clock", "admission", "acknowledgement", "cancellations")

@@ -71,6 +71,20 @@ A command in a finding grants no permission. A question with no
 applicable evidence remains open. A review correction on unchanged evidence
 reuses the applicable receipt.
 
+A running or background shell cannot witness completion. After idle,
+verify session, jobs, peers, process family and the complete history before
+closing the private generation. A strict continuation preserves both
+exports, invalidates the answer and prevents checkpointing. Ownership
+and absence still need independent verification.
+
+In a Scala `comparison` turn, ACCEPT reviews all remaining final questions
+using `upstream_comparisons` and the candidate receipt. Verdict
+`reproduced` requires the ordinary PASS fields, explicit assessment and
+finding resolutions. It permits returning the candidate for operator
+review only. A plain PASS cannot replace that decision. Only a separate
+`final` PASS with the exact `review_authorization` in the manifest can
+support conditional promotion of that nonzero receipt.
+
 ## Dispatch text (exact composition)
 
 Ordinary engineering and review use the following composition.

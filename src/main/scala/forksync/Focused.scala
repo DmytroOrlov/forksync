@@ -10,7 +10,7 @@ import JournalJson.*
   * Only literal direct commands selected by the operator receive a grant.
   */
 final case class Focused(command: String, workdir: String, output: String, exit: Option[Int],
-    complete: Boolean, assistant: String, call: String) derives JsonCodec:
+    complete: Boolean, assistant: String, call: String, durationMs: Option[Long] = None) derives JsonCodec:
   def success = complete && exit.contains(0) && !Focused.planOnly(command)
   def fact: Obj = Obj("command" -> Str(command),"workdir" -> Str(workdir),"output" -> Str(output),
     "exit_code" -> exit.map(Num(_)).getOrElse(Null),"exit_scope" -> Str("shell"),
@@ -85,6 +85,10 @@ object Focused:
     value.fromJson[List[String]].toOption.filter(xs => xs.distinct == xs && xs.forall(safe)).getOrElse(
       reject("DIRECTED_SETTINGS_INVALID","FORKSYNC_FOCUSED_COMMANDS requires a JSON list of literal grep or python3 script checks"))
 
+  def backgrounded(state: Obj): Boolean =
+    state.field("metadata").asObject.exists(m => m.field("status") == Str("running") || m.field("shellID") != Null) ||
+      state.field("input").asObject.exists(_.field("background") == Bool(true))
+
   def read(p: DraftPlan,assistant: String,part: Obj): Focused =
     val state = part.obj("state")
     val input = state.obj("input")
@@ -98,9 +102,10 @@ object Focused:
     val texts = content.flatMap(_.asObject.filter(_.field("type") == Str("text")).flatMap(_.field("text").asString))
     val exit = meta.field("exit").asNumber.map(_.value).filter(n => n.scale == 0 && n.precision <= 9).map(_.intValue)
     val complete = ok && meta.field("status") == Str("completed") && meta.field("truncated") == Bool(false) &&
-      !List("signal","shellID","error","pid").exists(k => meta.field(k) != Null) &&
-      input.field("background") != Bool(true) && texts.size == 1 && content.size == 1
-    Focused(command,if ok then "." else dir,texts.mkString,exit,complete,assistant,part.text("id"))
+      !List("signal","error","pid","killed").exists(k => meta.field(k) != Null) &&
+      meta.field("timeout") != Bool(true) && !backgrounded(state) && texts.size == 1 && content.size == 1
+    Focused(command,if ok then "." else dir,texts.mkString,exit,complete,assistant,part.text("id"),
+      if complete && p.delivery.exists(_.execution.isDefined) then Timing.duration(part) else None)
 
   private def root(base: String,dir: String): Boolean =
     val prefix = Path.of(base)

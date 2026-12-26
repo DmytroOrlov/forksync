@@ -47,6 +47,13 @@ private object ValidationRun:
       }
     catch case _: java.io.IOException | _: Rejected => None
 
+  def unchanged(path: Path,now: Long): Option[Long] =
+    try
+      regular(path)
+      val delta = now - Files.getLastModifiedTime(path,java.nio.file.LinkOption.NOFOLLOW_LINKS).toMillis
+      Option.when(delta >= 0)(delta)
+    catch case _: java.io.IOException | _: Rejected => None
+
   private def retainFile(p: DraftPlan,actual: Path): String =
     regular(actual)
     val stamp = (key(actual),Files.size(actual),Files.getLastModifiedTime(actual))
@@ -150,7 +157,9 @@ private object ValidationRun:
       val complete = o.error.isEmpty && covered && o.exit >= 0 && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
         r.field("error") == Null && lanes.forall(_.complete) && r.get("all_selected_commands_green").forall(_ == Bool(passed)) &&
         ((o.exit == 0) == passed)
-      val verified = if complete && o.exit == 0 then lanes.map(l => l.id -> l.index) else Nil
+      val approved = p.delivery.toList.flatMap(_.upstream).map(_.lane)
+      val compare = lanes.filter(l => complete && !l.success && approved.contains(l.id)).map(_.id)
+      val verified = if complete && (o.exit == 0 || compare.nonEmpty) then lanes.filter(_.success).map(l => l.id -> l.index) else Nil
       val excerpts = lanes.flatMap(l => l.excerpt.map(s => l.id -> l.index.add("tail",Str(s))))
       val result = Obj("receipt_id" -> Str(v.id),"commit" -> Str(tip.commit),"tree" -> Str(tip.tree),"parent" -> Str(v.candidate.parent),
         "readiness" -> Str(v.readiness),"observed_ms" -> Num(o.observedMs),"execution" -> parse(o.toJson),
@@ -158,16 +167,35 @@ private object ValidationRun:
         "recipe_sha256" -> Str(v.candidate.recipe.sha256),"archive_sha256" -> Str(archive),
         "exit_code" -> Num(o.exit),"execution_complete" -> Bool(complete),"cleanup_verified" -> Bool(true),
         "native" -> r.select("source","status","exit","pending","error","interrupted","all_selected_commands_green"),
-        "commands" -> Arr(commands.map(c => c.select("id","source","argv","cwd","exit","ok","test_ok","timeout","selection",
-          "interrupted","truncated","incomplete","log_truncated","cleanup_errors","log","sha256").add("environment_sha256",Str(identityHash(c.obj("environment")))))*),
+        "commands" -> Arr(commands.map { c =>
+          val lane = c.select("id","source","argv","cwd","exit","ok","test_ok","timeout","selection",
+            "interrupted","truncated","incomplete","log_truncated","cleanup_errors","log","sha256")
+            .add("environment_sha256",Str(identityHash(c.obj("environment"))))
+          if p.delivery.exists(_.execution.isDefined) && Timing.laneMs(c).isDefined then lane.add("seconds",c.field("seconds"))
+          else lane
+        }*),
         "verified_logs" -> Obj(verified*))
-      if complete && excerpts.nonEmpty then result.add("failure_excerpts",Obj(excerpts*)) else result
+      val details = if complete && excerpts.nonEmpty then result.add("failure_excerpts",Obj(excerpts*)) else result
+      if compare.isEmpty then details else details.add("compare_lanes",Arr(compare.map(Str(_))*))
+    }
+
+  private def excerpt(p: DraftPlan,hash: String): String =
+    val file = objectPath(p,hash)
+    regular(file)
+    check(ImplementAuthority.hash(file) == hash,"comparison stream changed")
+    Using.resource(Files.newInputStream(file))(in => ValidationLog.tail(in,Files.size(file)))
+
+  def verifyComparison(p: DraftPlan,c: Comparison): Unit =
+    c.observation.foreach { o =>
+      check(c.valid && p.deliveryPolicy.upstream.contains(c.check) && c.source.commit == p.endpoint &&
+        c.stdoutTail.contains(excerpt(p,o.stdout)) && c.stderrTail.contains(excerpt(p,o.stderr)),
+        "comparison authority, source, cleanup or diagnostic differs")
     }
 
   private final case class Lane(id: String,complete: Boolean,success: Boolean,index: Obj,excerpt: Option[String])
 
   def lines(p: DraftPlan,v: Validation,needed: Map[String,Set[String]]): Map[String,Set[String]] =
-    if !v.green || needed.isEmpty then Map.empty
+    if !v.complete || needed.isEmpty then Map.empty
     else
       val r = v.receipt.getOrElse(throw InvalidEvidence("missing validation receipt"))
       val path = objectPath(p,r.text("archive_sha256"))
@@ -213,7 +241,7 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
   }
 
   private def waitFor(pid: Int,until: Deadline,groups: Set[Int],stopping: Option[(String,Deadline)],
-                      stderr: Path,started: Long,notice: Deadline): Result[(Int,Set[Int],Option[String])] =
+                      stderr: Path,started: Long,notice: Deadline,label: String): Result[(Int,Set[Int],Option[String])] =
     io(NativeProcess.waitExit(pid)).flatMap {
       case Some(code) =>
         val error = stopping.map(_._1).orElse(Option.when(terminal.isStopped)("interrupted"))
@@ -237,13 +265,93 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
           next <- if !notice.isOverdue() then F.pure(notice) else io {
             val elapsed = (System.nanoTime()-started).nanos.toSeconds
             val activity = lastEvent(stderr).getOrElse("waiting for native exit")
-            terminal.notice(s"Validation | ${elapsed}s | $activity | Ctrl+C to stop")
+            val silence = unchanged(stderr,System.currentTimeMillis()).fold("")(ms => s" | ${ms/1000}s since last stderr change")
+            terminal.notice(s"$label | ${elapsed}s | $activity$silence | ${until.timeLeft.toSeconds.max(0L)}s remaining | Ctrl+C to stop")
             10.seconds.fromNow
           }
           _ <- Temporal2[F].sleep(60.millis)
-          result <- waitFor(pid,until,groups ++ current,stop,stderr,started,next)
+          result <- waitFor(pid,until,groups ++ current,stop,stderr,started,next,label)
         yield result
     }
+
+  // One comparison per approved operation and E, reused across repairs.
+  // Losing the wait leaves the effect pending. No new caller can launch it.
+  def compare(s: Preparation,writes: PreparationRun[F],gate: Preparation => Result[Unit]): Result[Preparation] =
+    val p = s.plan
+    val d = s.delivery
+    val root = base(p).resolve("upstream")
+    val local = List("-C",root.toString)
+    def command(state: Preparation,args: List[String]) = writes.write(state,args).flatMap { r =>
+      if r.code == 0 then F.pure(String(r.stdout,UTF_8).stripSuffix("\n"))
+      else F.fail(Diagnostic("DIRECTED_COMPARISON_FAILED","cannot prepare or verify the independent upstream checkout"))
+    }
+    def clean(state: Preparation,source: Revision): Result[Unit] = for
+      _ <- io(directory(root))
+      identity <- command(state,local ++ List("rev-parse","--show-toplevel","HEAD","HEAD^{tree}"))
+      files <- command(state,local ++ List("status","--porcelain=v2","--ignored=matching","--untracked-files=all"))
+      _ <- io(check(identity.linesIterator.toList == List(root.toString,source.commit,source.tree) && files.isEmpty,
+        "comparison requires unchanged clean E"))
+    yield ()
+    def record(c: Comparison) = journal.advance(s,d.copy(comparisons = Some(d.probes :+ c)))
+    for
+      _ <- F.ifThenFail(d.pendingComparison.nonEmpty)(Diagnostic("DIRECTED_COMPARISON_UNKNOWN",
+        "comparison may have launched without a retained exit. Preserve the streams and checkout. No retry"))
+      _ <- gate(s)
+      tree <- git.cmd("rev-parse",p.endpoint + "^{tree}")
+      probe <- io {
+        val lane = d.missingComparison.getOrElse(throw InvalidEvidence("missing lane"))
+        val selected = p.deliveryPolicy.upstream.find(_.lane == lane).getOrElse(throw InvalidEvidence("comparison grant"))
+        Comparison(d.turns.size,EngineeringTurn.id("e-"),selected,Revision(tree.output,p.endpoint))
+      }
+      intent <- io {
+        services.capacity(lock.repo).requireReserve()
+        s.budget()
+        terminal.checkStop()
+        record(probe)
+      }
+      _ <- if d.probes.nonEmpty then F.unit else for
+        _ <- io(Files.createDirectory(root))
+        format = if p.endpoint.length == 40 then "sha1" else "sha256"
+        _ <- command(intent,local ++ List("init","--quiet","--object-format="+format))
+        _ <- io(Invocation.write(root.resolve(".git/objects/info/alternates"),
+          (lock.repo.gitDir.resolve("objects").toString + "\n").getBytes(UTF_8)))
+        _ <- command(intent,local ++ List("switch","--detach","--quiet",p.endpoint))
+      yield ()
+      _ <- clean(intent,probe.source)
+      _ <- gate(intent)
+      output = base(p).resolve(probe.id)
+      check = probe.check
+      until = (check.seconds * 1000L).min(intent.remainingMs).millis.fromNow
+      started = System.nanoTime()
+      pid <- io {
+        val cwd = root.resolve(check.workdir).normalize()
+        directory(cwd)
+        Files.createDirectory(output)
+        List("stdin","stdout","stderr").foreach(n => Files.createFile(output.resolve(n)))
+        val builder = new ProcessBuilder(check.argv*).directory(cwd.toFile)
+        builder.environment().clear()
+        p.deliveryPolicy.environment.foreach((k,value) => builder.environment().put(k,value))
+        terminal.notice(s"Compare ${check.lane} on clean E | ${check.seconds}s limit | $output")
+        check.verify()
+        journal.verify(intent)
+        intent.budget()
+        terminal.checkStop()
+        NativeProcess.validation(builder,lock.fd,output)
+      }
+      waited <- waitFor(pid,until,Set(pid),None,output.resolve("stderr"),started,5.seconds.fromNow,"Upstream " + check.lane)
+      (code,groups,error) = waited
+      duration = (System.nanoTime()-started).nanos.toMillis
+      unchanged <- clean(intent,probe.source).attempt
+      saved <- io {
+        val stdout = retainFile(p,output.resolve("stdout"))
+        val stderr = retainFile(p,output.resolve("stderr"))
+        val execution = Execution(code,error,pid,groups.toList.sorted,groups.forall(NativeProcess.groupAbsent),
+          stdout,stderr,None,p.endpoint,if unchanged.isRight then p.endpoint else "changed",System.currentTimeMillis(),Some(duration))
+        val observed = probe.copy(observation = Some(execution),stdoutTail = Some(excerpt(p,stdout)),stderrTail = Some(excerpt(p,stderr)))
+        terminal.notice(s"Comparison ${check.lane} | exit $code | ${duration/1000.0}s")
+        journal.advance(intent,d.copy(comparisons = Some(d.probes :+ observed)))
+      }
+    yield saved
 
   def execute(s: Preparation,v: Validation,gate: Preparation => Result[String]): Result[Preparation] =
     val p = s.plan
@@ -261,6 +369,9 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
             s.budget()
             journal.advance(s,s.delivery.copy(validations = s.delivery.validations.init :+ possible))
           })
+          startedMs = System.currentTimeMillis()
+          started = System.nanoTime()
+          until = (recipe.timeout * 1000L).min(s.remainingMs).millis.fromNow
           pid <- io {
             val builder = new ProcessBuilder(recipe.argv*).directory(lock.repo.root.toFile)
             builder.environment().clear()
@@ -270,10 +381,11 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
             terminal.checkStop()
             NativeProcess.validation(builder,lock.fd,output)
           }
-          running = v.copy(phase = launch_possible,output = Some(output.getFileName.toString)).copy(pid = Some(pid))
+          running = v.copy(phase = launch_possible,output = Some(name),pid = Some(pid),startedMs = Some(startedMs))
           active <- save(charged,running)
           _ <- io(terminal.notice(s"Validation started | ${v.candidate.tip.commit} | pid $pid | $output"))
-          waited <- waitFor(pid,(recipe.timeout * 1000L).min(s.remainingMs).millis.fromNow,Set(pid),None,output.resolve("stderr"),System.nanoTime(),5.seconds.fromNow)
+          waited <- waitFor(pid,until,Set(pid),None,output.resolve("stderr"),started,5.seconds.fromNow,"Validation")
+          duration = (System.nanoTime()-started).nanos.toMillis
           (exit,groups,error) = waited
           after <- git.observe(active).flatMap(_ => git.refsHash(p,s.anchor,None)).catchAll(_ => F.pure("changed"))
           execution <- io {
@@ -282,7 +394,7 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
             val out = objectPath(p,stdout)
             val archive = if Files.size(out) > 65536 then None else capture(p,Files.readAllBytes(out))
             Execution(exit,error,pid,groups.toList.sorted,groups.forall(NativeProcess.groupAbsent),stdout,stderr,
-              archive,before,after,System.currentTimeMillis())
+              archive,before,after,System.currentTimeMillis(),Some(duration))
           }
           recorded <- save(active,running.copy(phase = observed,observation = Some(execution)))
         yield recorded
@@ -296,7 +408,7 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
             check(observed.after == actual,"workspace changed since validation")
             val value = receipt(p,v)
             val hash = retain(p,render(value,compact = true).getBytes(UTF_8))
-            terminal.notice(s"Validation exit ${observed.exit} | receipt $hash")
+            terminal.notice(s"Validation exit ${observed.exit} | ${observed.durationMs.fold("duration unavailable")(ms => s"${ms/1000.0}s")} | receipt $hash")
             v.copy(phase = linked,receipt = Some(value))
           }
           next <- save(s,result)

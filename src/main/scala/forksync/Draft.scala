@@ -11,7 +11,7 @@ enum RunMode(val flag: String):
 
 enum DraftRequest:
   case Run(target: String, upstream: Option[String], destination: String, series: Option[String], mode: RunMode, explicitDestination: Boolean = false)
-  case Resume(id: String)
+  case Resume(id: String, review: Option[String] = None)
 
 enum History:
   case Single
@@ -36,7 +36,7 @@ final case class DraftPlan(id: String, checkout: String, repository: String, con
     if runtime.isEmpty then original
     else delivery.flatMap(_.baseline) match
       case Some(receipt) => original.updated("status" -> Str("measured"),"f0_measurement" -> Str("reused"),
-        "receipt" -> receipt,"exit_code" -> Num(0),"required_final_exit" -> Num(0),
+        "receipt" -> receipt,"exit_code" -> receipt.required("exit_code"),"required_final_exit" -> Num(0),
         "allow_inherited_preexisting" -> Bool(false),"recipe" -> input("script/n.py").fields,"guide" -> input("docs/fork/validation.md").fields)
       case None => original.updated("f0_measurement" -> Str("deferred"), "exit_code" -> Null, "required_final_exit" -> Num(0),
       "allow_inherited_preexisting" -> Bool(false), "recipe" -> input("script/n.py").fields,
@@ -147,7 +147,7 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
   }
   def budget(): Unit =
     if remainingMs <= 0 then DraftIO.reject("DIRECTED_BUDGET","approved active time exhausted or clock unavailable")
-  def writersReleased = !turn.exists(_.possibleWriter) && !delivery.pendingValidation.exists(_.charged)
+  def writersReleased = !turn.exists(_.possibleWriter) && !delivery.pendingValidation.exists(_.charged) && delivery.pendingComparison.isEmpty
   def allTurns = delivery.turns ++ turn
   def reservations = allTurns.count(_.reserved)
   def charges = delivery.validations.count(_.charged)
@@ -164,7 +164,8 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
   // Every new full run needs a later ACCEPT. Only a completed red result
   // necessarily needs another run before a repair can be accepted.
   def launchLimit = validationLimit.orElse(modelLimit)
-  def repairLimit = delivery.validations.lastOption.filter(v => v.complete && !v.green).flatMap(_ => validationLimit)
+  def repairLimit = delivery.validations.lastOption.filter(v => v.complete && !v.green &&
+    !Set("comparison","final","review_required")(delivery.operation)).flatMap(_ => validationLimit)
   def reservationLimit = modelLimit.orElse(repairLimit)
   def prepared = draft.getOrElse(throw InvalidEvidence("missing provisional draft"))
   def activeTurn = turn.getOrElse(throw InvalidEvidence("missing active turn"))
@@ -177,7 +178,7 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
   def operation = effects.find(_.observed.isEmpty).fold(
     turn.fold(if step == Prepared && plan.delivery.nonEmpty then delivery.operation else step.name)(t => if t.withdrawn then "expired" else "implemented"))(_.kind)
   def pending = Option.when(step != Prepared)(step)
-  def status = if delivery.accepted then "accepted" else if hold.isDefined then "hold" else "active"
+  def status = if delivery.accepted then "accepted" else if hold.isDefined || delivery.awaiting then "hold" else "active"
   def blocker = hold.map(d => Obj("code" -> Str(d.code), "message" -> Str(d.message)))
   def effectId(operation: DraftStep) = plan.id.stripPrefix("b-") + "-" + operation.name
   val consumption = Obj("turns" -> Num(reservations), "validation_runs" -> Num(charges),
