@@ -797,7 +797,7 @@ The final directed regression and directed-state checks on Linux and Python 3.13
 
 ## Accepted ten-commit update (2026-12-18)
 
-**Outcome.** The operator discarded the previous failed clone, cloned the development fork anew at `fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7`, approved one interactive `directed run --target 2a8604c --destination forksync/first-10` and received `Accepted | work stopped | private runtime stopped`. ForkSync was at `9c4d9e088db4fa927d541f82cb6a25e867b09b39`. The native OpenCode executable was the ordinary Mac arm64 CLI build. Both roles used `openai/gpt-6.2-sol-fast#low` with separate build/plan sessions. The operator pushed the destination to its local origin (the development repository); the accepted state, branch and origin matched in the collected evidence, and the source branch stayed at F0.
+**Outcome.** The operator discarded the previous failed clone, cloned the development fork anew at `fb2bd8fc795d1d2bb56e31f05df3d85d4e53afa7`, approved one interactive `directed run --target 2a8604c --destination forksync/first-10` and received `Accepted | work stopped | private runtime stopped`. ForkSync was at `9c4d9e088db4fa927d541f82cb6a25e867b09b39`. The native OpenCode executable was the ordinary Mac arm64 CLI build. Both roles used `opencode-go/muse-ember-1.1#max` with separate build/plan sessions. The operator pushed the destination to its local origin (the development repository); the accepted state, branch and origin matched in the collected evidence, and the source branch stayed at F0.
 
 Batch `b-0440338292eb40b1a9b42aac0fcd0db9` migrated U0 `c617e0993708983edb469fef5508c0d023507d25` to E=T `2a8604ccc60dcf1aff5d76bc4a7c0a970cb39491`. The final fork commit is `c6b8f73543c45938ebbc07257be615aa2c3166f6` (tree `75d883c1194cd37fbec594d4e87493be451a2478`, sole parent E). Five turns, one full profile, no manual coordinator, no resume loop or operator-authored in-batch repair. This is the first successful independent operator ten-commit trial, not a claim of arbitrary-scale migration or recurring economics.
 
@@ -1180,7 +1180,7 @@ remain outstanding; the 99% autonomous outcome is not established.
 
 **Observed on the operator's Mac.** The operator approved
 `forksync directed run --target 9b31adad77 --destination test-9b31ad`.
-Batch `b-4ca084b1910b461089adf8077e13a861` used `openai/gpt-6.2-sol-fast#low`
+Batch `b-4ca084b1910b461089adf8077e13a861` used `opencode-go/muse-ember-1.1#max`
 with `build` for IMPLEMENT and `plan` for ACCEPT. The archive records a clean
 ForkSync source checkout at [31f9f6b](https://github.com/DmytroOrlov/forksync/commit/31f9f6b162ea4a29f71fbcd14720a4a011fd39b2).
 The code references and replay below use that revision.
@@ -1607,7 +1607,7 @@ record.
 | E = T | `9b31adad77abef9b98e00ac0453dd05cc91c4e41` |
 | C | [`77c811bea606711c3e7bee712cc48e617cae7b88`](https://github.com/DmytroOrlov/opencode/commit/77c811bea606711c3e7bee712cc48e617cae7b88), sole parent E, tree `14602161fb7630b9fd1dd6c4a69596cd0ed1acf1` |
 | Runtime | OpenCode `0.0.0-dev-202612202307`, executable SHA-256 `77af6ff6836135ba090a07c3ebaf36687553dc0c8706baf719ca6b210d8ff5af` |
-| Roles | `openai/gpt-6.2-sol-fast#low`, build and plan, two independent sessions, not diverse models |
+| Roles | `opencode-go/muse-ember-1.1#max`, build and plan, two independent sessions, not diverse models |
 | Source / destination | Source dev retained at F0. New local test-9b31ad advanced to C; return-checkout effect observed that destination. The separately collected checkout was on dev. |
 | Outcome | accepted/done; 19 completed effects; no pending effect, HOLD, resume, or operator intervention within this run after approval |
 | Archive | Operator-supplied `forksync-migration-90346009-20261221T205143Z.zip`; all 366 entries in its SHA-256 manifest verified, 367 archive members, no collection warnings |

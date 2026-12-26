@@ -193,15 +193,29 @@ class NativeControls(unittest.TestCase):
         self.configure()
         self.env.update(FORKSYNC_MAX_MODEL_TURNS="3", FORKSYNC_MAX_VALIDATION_RUNS="1")
         target = self.target
-        for boundary in ["Publishing", "PreparingRuntime", "generation", "created", "Prepared", "received", "pinned",
+        for boundary in ["Publishing", "PreparingRuntime", "generation", "created", "Prepared", "received",
+                         "Terminal", "Checkpoint", "pinned",
                          "shape", "preparing", "observed", "before-cas", "after-cas", "after-return"]:
             target, state = self.crash(boundary, target)
             if boundary in ("Publishing", "PreparingRuntime", "generation", "created", "Prepared"):
                 self.assertFalse(self.provider.requests)
-            if boundary in ("created", "Prepared", "received", "pinned", "shape"):
+            if boundary in ("created", "Prepared", "received", "Terminal", "Checkpoint", "pinned", "shape"):
                 self.assertEqual(len(list(self.journal.glob("b-*/turn-*/launch.json"))), 1)
-            if boundary in ("pinned", "shape"):
+            if boundary in ("Terminal", "Checkpoint", "pinned", "shape"):
                 self.assertEqual(len(self.provider.requests), 2)
+                self.assertEqual(state["consumption"]["turns"], 1)
+            if boundary == "Terminal":
+                terminal = state["implementation"]
+                self.assertEqual(terminal["phase"], "Terminal")
+                self.assertEqual(self.repo.text("status", "--short"), "?? test_format.py")
+            if boundary in ("Checkpoint", "pinned"):
+                turn = state["implementation"]
+                self.assertEqual(turn["message"], terminal["message"])
+                self.assertEqual(turn["result"], terminal["result"])
+                self.assertEqual((self.repo.path / "test_format.py").read_bytes(), b'print("ok")\n')
+                if boundary == "pinned":
+                    self.assertEqual(self.repo.git("show", turn["revision"]["commit"] + ":test_format.py").stdout,
+                                     b'print("ok")\n')
             if boundary in ("preparing", "observed", "before-cas", "after-cas", "after-return"):
                 self.assertEqual(state["consumption"]["validation_runs"], int(boundary != "preparing"))
             if boundary in ("after-cas", "after-return"):
@@ -274,6 +288,52 @@ class NativeControls(unittest.TestCase):
 
     def test_no_resend_after_marker(self):
         self.uncertain("PossiblyDispatched", "DIRECTED_PROMPT_UNKNOWN", 1)
+
+    def test_refused_edit_preserves_bytes_and_releases_the_writer(self):
+        edited = self.repo.path / "example.txt"
+        def intervene(body):
+            if not edited.exists():
+                return ProviderReply(tool_calls=(ToolCall("write", "write",
+                    dict(path=edited.name, content="  verified\n")),))
+            self.assertEqual(edited.read_bytes(), b"  verified\n")
+            edited.write_bytes(b" verified\n")
+            return report()
+        self.start(intervene)
+        first = self.invoke(*self.args, answer="y\n")
+        for result in (first, self.invoke("resume", "--run-id", first["run_id"])):
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_UNKNOWN_WORK", result["detail"])
+            self.assertIn("content differs", result["detail"])
+            self.assertTrue(result["writer_released"])
+            self.assertEqual(result["checkpoint_count"], 1)
+            self.assertEqual(result["consumption"]["turns"], 1)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+        self.assertEqual(self.repo.text("status", "--short"), "?? example.txt")
+        self.assertEqual(edited.read_bytes(), b" verified\n")
+        self.assertEqual(self.repo.rev_parse(DEST), self.original[-1])
+        self.assertEqual(len(self.provider.requests), 2)
+
+    def test_provider_auth_hint_survives_restart_without_disclosure_or_replay(self):
+        secret = "PRIVATE-CANARY"
+        self.start(lambda _: ProviderReply(http_error=(401, "sign in expired " + secret)))
+        def run(*args, answer=""):
+            p = subprocess.run([self.cli, *args], cwd=self.repo.path, env=self.env, text=True,
+                               input=answer, capture_output=True, timeout=100)
+            self.assertEqual(p.returncode, 0 if args[0] == "status" else 3, p.stderr[-500:])
+            self.assertNotIn(secret, p.stdout + p.stderr)
+            self.assertIn("provider.auth", p.stdout)
+            return p
+        initial = run(*self.args, "--json", answer="y\n")
+        self.assertIn("Verifying writer release", initial.stderr)
+        first = json.loads(initial.stdout)
+        run("status")
+        for result in (first, json.loads(run("status", "--json").stdout),
+                       json.loads(run("resume", "--run-id", first["run_id"], "--json").stdout)):
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_PROVIDER_AUTH", result["detail"])
+            self.assertTrue(result["writer_released"] and result["possibly_billed"])
+            self.assertEqual(result["consumption"]["turns"], 1)
+            self.assertEqual(result["consumption"]["validation_runs"], 0)
+        self.assertEqual(self.repo.rev_parse(DEST), self.original[-1])
+        self.assertEqual(len(self.provider.requests), 1)
 
     def test_last_green_run_still_allows_final_evidence_followup(self):
         self.repo.write("test_format.py", b'print("ok")\n')

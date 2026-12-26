@@ -21,7 +21,7 @@ and `FORKSYNC_LOOPBACK=http://127.0.0.1:PORT/v1`. Resume uses saved values.
 
 ## Scala delivery settings
 
-`--deliver` uses the native settings above for both roles and separate
+Interactive delivery and `--deliver` use the native settings above for both roles and separate
 sessions. The approval includes both v8 instruction digests, the ordered
 permissions, protected files and the actual recipe interpreter and environment.
 The first F0 measurement is explicitly deferred. A repeat reuses the previous
@@ -30,9 +30,12 @@ verified green receipt on its accepted tip. Inherited red is disabled.
 `FORKSYNC_MAX_MODEL_TURNS`, `FORKSYNC_MAX_VALIDATION_RUNS` and
 `FORKSYNC_ACTIVE_SECONDS` are optional positive integers.
 `FORKSYNC_TURN_SECONDS` is optional and has the range 1–86400.
-The first delivery defaults to 16 model reservations. A reservation can
-involve multiple tool exchanges and provider calls. Other omitted delivery
-caps are unbounded. Repeated approvals show the previous caps by default.
+The first delivery defaults to 16 model reservations, two full validation
+launches and 18,000 seconds of active time. Admission defaults to 120 seconds
+and a whole turn to 3,600 seconds. Each full invocation has a 7,200-second
+timeout. A reservation can involve multiple tool exchanges and provider
+calls. There is no monetary cap. New approvals reuse prior explicit limits
+unless overridden and supply the defaults for absent caps.
 Resume always uses the existing approval. Changing settings cannot raise its
 limits, add shell permissions or authorize log disclosure. A recorded hold
 with released writers pauses active time. Unknown time after controller loss counts conservatively.

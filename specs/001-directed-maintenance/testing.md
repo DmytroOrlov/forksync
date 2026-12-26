@@ -67,7 +67,7 @@ test -x "$FORKSYNC_NATIVE_TEST" && test -x "$FORKSYNC_SCALA_TEST" &&
 export FORKSYNC_CRASH_CLASSPATH
 PYTHONPATH=src:. .venv/bin/python -m unittest -v \
   tests.directed.test_scala_implement tests.directed.test_scala_delivery \
-  tests.directed.test_scala_native_controls
+  tests.directed.test_scala_native_controls tests.directed.test_scala_campaign
 ```
 
 [ControllerContracts](../../src/test/scala/forksync/DualContractTest.scala)
@@ -75,8 +75,13 @@ uses fresh in-memory state or managed Git and file-backed SQLite per case.
 The [shared write tests](../../src/test/scala/forksync/WriteContract.scala)
 reopen the store and check pending effects independently. The
 [process tests](../../tests/directed/test_scala_native_controls.py)
-halt a separate test JVM at durable boundaries and recover through the
-packaged CLI. Only the test classpath includes that controller. Regenerate
+halt a separate test JVM at durable boundaries, including saved terminal
+history before writer release and the released checkpoint before Git
+staging. Recovery preserves the original message and edit. The packaged
+CLI finishes the delivery. The [two-update scenario](../../tests/directed/test_scala_campaign.py)
+uses terminal input and a GPT-shaped scripted loopback model to expose the
+native patch tool. It checks every intermediate tree and the second starting
+pair. Only the test classpath includes the crash controller. Regenerate
 the classpath after compiling changes. The classpath can point at versioned
 sbt background job jars. The focused package test needs a public Node binary
 on PATH in addition to the interpreter. The last-inventory fault injects a

@@ -179,8 +179,10 @@ sbt --batch --no-global GraalVMNativeImage/packageBin
 ```
 
 For a full update, go straight to [local delivery](#deliver-a-selected-update-locally-with-scala).
-Plain `run` stops at a draft. `--implement` adds one engineering turn.
-Choose the mode up front. `resume` cannot expand an existing approval.
+With terminal input, `run --target COMMIT` proposes a full local delivery.
+With redirected stdin it proposes only a draft unless you add `--deliver`
+or `--implement`. Choose the mode up front. `resume` cannot expand an
+existing approval.
 
 See the [Scala qualification notes](docs/scala-qualification.md) for verified
 boundaries, resource measurements and remaining risks.
@@ -200,7 +202,7 @@ or a unique hexadecimal prefix of at least four digits.
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
 export PATH="$HOME/git/forksync/target/native:$PATH"
-forksync-scala run --target COMMIT
+forksync-scala run --target COMMIT --draft-only
 forksync-scala status
 forksync-scala status --json
 ```
@@ -287,23 +289,25 @@ Replace `COMMIT` with a local upstream commit ID or a unique hex prefix
 of at least four characters.
 
 ```sh
-forksync-scala run --target COMMIT --deliver
+unset TELEGRAM TELEGRAM_CHAT_ID FORKSYNC_LOOPBACK
+forksync-scala run --target COMMIT
 ```
 
 On first use, ForkSync prompts for the trusted OpenCode executable and
-`provider/model#variant` if you have not supplied them. Each line ending
-in a bracketed default waits for input. Press Enter to use the default
-or type a replacement. Check the resolved path, model, profile, target,
-series, destination, limits and permissions before answering `y`. At the
-final approval prompt, Enter declines.
+`provider/model#variant` if you have not supplied them. Enter accepts a
+displayed suggestion or cancels a required selection. Check the resolved
+path, model, profile, target, series, destination, limits and permissions
+before answering `y`. At the final approval prompt, Enter declines.
+For redirected input use `forksync-scala run --target COMMIT --deliver`.
+Review the plan before sending the approval. Use `--draft-only` for local
+preparation or `--implement` for a single engineering turn.
 
-By default, the first delivery allows 120 seconds for admission and up to
-16 model reservations. Each reservation can involve several paid requests.
-There is no monetary cap. Each full validation has a two-hour timeout.
-The number of full validations, time per turn and total active time have
-no separate caps. To use the [recommended limits](docs/scala-qualification.md#recommended-starting-settings),
-set `FORKSYNC_TURN_SECONDS=3600`, `FORKSYNC_MAX_VALIDATION_RUNS=2`
-and `FORKSYNC_ACTIVE_SECONDS=18000` in the environment before starting.
+The [first delivery defaults](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
+allow 120 seconds for admission, 3,600 seconds per turn, 16 model
+reservations, two full validations and 18,000 seconds of active time.
+Each full validation has a 7,200-second timeout. Each reservation can
+involve several paid requests. There is no monetary cap. Review the
+effective limits on every approval.
 
 ForkSync applies the net fork change once on the selected endpoint.
 IMPLEMENT can repair a clean but behaviorally wrong merge. Operational
@@ -347,11 +351,10 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 forksync-scala resume --run-id "$RUN_ID"
 ```
 
-**If IMPLEMENT ends with `native turn failed`**, check `forksync-scala status --json`.
+**If a turn fails**, check `forksync-scala status --json`.
 `Complete` means the controller finished recording the turn. The outcome
-can still be `failed`. For the first delivery turn, inspect the last
-`idle` event's `error.type` locally in
-`.git/forksync-directed/<run-id>/turn-1/messages.json`. Keep that file private.
+can still be `failed`. Check the blocker, `implementation.result`, pending
+effect and writer release. Keep private transcripts and diagnostics local.
 
 For [`provider.auth`](docs/scala-development.md#provider-authentication-failure),
 reconnect the provider in the same OpenCode profile. A completed failed
@@ -375,7 +378,7 @@ delivery means the checkout is back on the destination. Use the same
 unset TELEGRAM TELEGRAM_CHAT_ID
 git log --reverse --format=fuller COMMIT..HEAD
 git diff COMMIT..HEAD
-forksync-scala run --target NEXT_COMMIT --deliver
+forksync-scala run --target NEXT_COMMIT
 ```
 
 The next start pair is the previous upstream endpoint and delivered tip.

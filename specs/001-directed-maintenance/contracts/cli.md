@@ -14,16 +14,19 @@ maintenance uses its own journal and never imports the legacy database.
 
 ## Scala entry points
 
-`forksync-scala run --target COMMIT [--upstream COMMIT] [--series OID,...|single] [--destination BRANCH] [--implement|--deliver]`
-prepares a local draft. The mutually exclusive modes authorize either one
-IMPLEMENT v8 turn or the entire local update through final acceptance and
-checkout return. With neither flag, preparation ends on the draft.
+`forksync-scala run --target COMMIT [--upstream COMMIT] [--series OID,...|single] [--destination BRANCH] [--draft-only|--implement|--deliver]`
+proposes local delivery when stdin is a terminal. With redirected stdin
+the default is draft preparation only. Explicit modes take precedence.
+`--draft-only` stops at checkpoint zero, `--implement` authorizes one
+IMPLEMENT v8 turn and `--deliver` authorizes the full local update through
+final acceptance and checkout return. All three require plan approval.
+Enter declines the plan. No model request or ref change precedes approval.
 `resume --run-id ID` follows only the recorded approval. Both commands
 accept `--checkout PATH` and `--json`. Exit 1 indicates verified partial
 progress, 3 a hold and 0 a delivered and returned update. Confirmation and
 progress use stderr. JSON stdout contains one object.
 
-Only a completed Scala delivery permits a further `--deliver` approval in
+Only a completed Scala delivery permits a further delivery approval in
 the same clone. The new start branch must be the prior destination at its
 accepted fork. Use the retained upstream endpoint as base. By default the
 previous delivered series supplies the new references, or single mode stays

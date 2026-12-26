@@ -44,6 +44,7 @@ shown by the approval. Keep the private batch directory intact.
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
 forksync-scala run --target COMMIT
+forksync-scala run --target COMMIT --draft-only
 forksync-scala run --target COMMIT --implement
 forksync-scala run --target COMMIT --deliver
 forksync-scala status
@@ -51,11 +52,13 @@ forksync-scala status --json
 forksync-scala resume --run-id ID
 ```
 
-Choose **one** run mode in a fresh clone. Those first three commands are
-alternatives. A draft can have conflicts. The single IMPLEMENT mode permits
-one reservation and may retain an edit. Both stop at exit 1 without approval
-to deliver. Only `--deliver` authorizes the engineering loop, validation and
-conditional local update. Starting from a subdirectory works. The normal
+Choose **one** run mode in a fresh clone. With terminal input, the first
+command proposes the engineering loop, validation and conditional local
+update. With redirected stdin, select `--deliver` explicitly for this mode.
+The redirected default and `--draft-only` stop at a possibly conflicted
+draft. The single IMPLEMENT mode permits one reservation and may retain an
+edit. Both partial modes exit 1 on success. Starting from a subdirectory
+works. The normal
 destination is `forksync/maintenance`. With no override, ForkSync selects
 the complete linear fork-only history. `--series single` requests one net
 commit. `--series OID,OID,...` specifies single-parent references in order.
@@ -100,9 +103,10 @@ It keeps the checkpoint and evidence. A green receipt can still support
 final review and follow-up on the same candidate. These checks reserve
 nothing in advance. A reservation can generate several provider requests.
 ForkSync has no monetary cap. Use an independent spending limit if the
-provider supports one. The defaults for a **new delivery** are 16
-reservations and no whole-turn, active-time or full-run cap. Previously selected limits appear at the next
-approval. A one-turn approval defaults to 3600 seconds. Admission is 1–120
+provider supports one. The five numeric settings in the table are the
+current first-delivery defaults. New approvals reuse previously selected
+limits unless overridden. Resume follows the saved limits, including older
+approvals with absent caps. A one-turn approval defaults to 3600 seconds. Admission is 1–120
 seconds, whole turn 1–86400, other caps positive Scala `Int` values in
 seconds or counts. HTTP requests have a ten-second maximum. Disk admission
 requires at least the lesser of 25 GiB and 10% of each volume. Plan additional

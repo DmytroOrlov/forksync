@@ -114,6 +114,13 @@ final class TurnEvidenceTest extends AnyWordSpec:
         val quick = approve("\"--quick\"")
         val cmd = approve("\"--quick\",\"bun\",\"run\",\"test\",\"unit.test.ts\"")
         assert(cmd.startsWith("/usr/bin/env -i -C " + pkg + " PATH=/bin /tools/python@3 "))
+        val commands = List("grep word file",quick,cmd)
+        val plan = Focused.describe(commands,root.toString,"/tools/python@3",Map("PATH" -> "/bin"))
+        val displayed = plan.linesIterator.drop(1).map(_.strip()).toList
+        val common = "PATH=/bin /tools/python@3 " + root.resolve(Invocation.locator).resolve("n.py")
+        assert(displayed.last.endsWith(common.stripPrefix("PATH=/bin ")))
+        assert(displayed.init.map(_.replace("[F0]",common)) == commands)
+        assert(Focused.describe(List(cmd),root.toString,"/other",Map.empty).contains(cmd))
         assert(!Focused(quick,".","observed",Some(0),true,"a","c").success)
         intercept[DraftIO.Rejected](approve("\"--full\""))
         intercept[DraftIO.Rejected](approve("\"--quick\",\"bun\",\"run\",\"test\",\"*.ts\""))

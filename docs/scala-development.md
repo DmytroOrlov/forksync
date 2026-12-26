@@ -19,19 +19,12 @@ govern both implementations.
 ## Starting a local update
 
 The [current CLI](../README.md#deliver-a-selected-update-locally-with-scala)
-requires `--deliver` to reach the goal above. Omitting it and approving the
-plan leaves the operator on a draft branch at checkpoint zero. `resume`
-cannot turn that draft into a delivery.
-
-Following the [recommended limits](scala-qualification.md#recommended-starting-settings)
-also requires three overrides for turn duration, full validation count and
-active time. Copying a shell setup block obscures which choices affect cost
-and which grant access.
-
-The proposed change is to show a complete local update plan for
-`run --target <commit>` with bounded defaults and optional overrides.
-Offer draft preparation explicitly, for example with `--draft-only`.
-Review whether the single-turn mode still serves a separate operator need.
+proposes a complete local update for interactive `run --target <commit>`.
+The [recommended limits](scala-qualification.md#recommended-starting-settings)
+apply by default on first delivery. Select `--draft-only` to stop at
+checkpoint zero or `--implement` for one turn. Redirected stdin still
+defaults to draft preparation and requires `--deliver` for full delivery.
+`resume` cannot expand the recorded approval.
 
 A prepared clone and a target should suffice to reach one informed approval.
 Show the effective limits, possible charges and local branch movement.
@@ -163,20 +156,15 @@ result. [Failure reporting](../src/main/scala/forksync/EngineeringTurn.scala)
 reduced it to `native turn failed`. Neither the terminal nor `status --json`
 explained how to recover. See the [current workaround](../README.md#deliver-a-selected-update-locally-with-scala).
 
-**Proposed fixes**
+**Current behavior and remaining limitation**
 
-- Mark prompts as waiting for input. Explain what Enter does.
-- When the verified terminal event reports `provider.auth`, show a safe
-  sign-in hint immediately while cleanup continues. Report writer release
-  only after verification. Preserve the same reason in plain and JSON
-  status after restart. Test with a secret in the error body and an unknown
-  error type. Never print raw provider responses or infer zero charges.
-- Treat recovery separately. Ordinary `resume` must never replay the old
-  message. For this confirmed failure with no edits, allow the operator
-  to approve a new turn with a fresh message ID. Verify writer release,
-  the unchanged checkpoint, remaining budget and fresh admission before
-  sending. Keep the original failure and count its reservation. Verify
-  that declining, ambiguous dispatch or repeated recovery sends nothing.
+- Prompts say when input is needed and what Enter does.
+- A verified `provider.auth` now produces a safe sign-in hint. Writer
+  release requires separate verification. Plain and JSON status retain
+  the reason. Keep raw provider responses private and count the reservation.
+- Ordinary `resume` cannot replay a completed failed turn. After sign-in
+  and verified release, a new attempt requires a fresh approval in a
+  separate clone. Preserve the first batch and its consumption.
 
 ## From status to a real update
 

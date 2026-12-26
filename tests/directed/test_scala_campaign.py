@@ -1,12 +1,9 @@
 """Two real local updates, including the native indented patch and continue contract."""
-from contextlib import closing
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
-import signal
-import sqlite3
 import subprocess
 import sys
 import time
@@ -143,17 +140,15 @@ class ScalaCampaign(unittest.TestCase):
         self.inputs = self.repo.path / "node_modules/.forksync-inputs"
         self.provider = self.enterContext(ScriptedProvider(self.respond))
         self.env = profile(self.repo, self.provider)
+        # Native tool selection exposes patch for GPT-shaped model names.
+        self.env["FORKSYNC_MODEL"] = "scripted/gpt-script-model#xhigh"
         self.addCleanup(cleanup, self.journal, self.env.copy())
         self.errors = []
-        self.native_ids = set()
         self.reviews = []
         print("Fixture", self.root, flush=True)
 
     def test_two_updates(self):
-        self.deliver(False)
-
-    def deliver(self, interrupt):
-        self.indent = "    " if interrupt else "  "
+        self.indent = "  "
         self.start, original, groups, revised, endpoints = project(self.repo, self.indent)
         self.refs = original
         self.groups = groups
@@ -175,7 +170,7 @@ class ScalaCampaign(unittest.TestCase):
             self.exchanges = {}
             self.reviews.clear()
             before = len(self.provider.requests)
-            data = self.run_interactive(interrupt and self.number == 1)
+            data = self.run_interactive()
             self.verify(data, original[-1], before)
             self.refs = self.reviews[-1]["series"]
             self.start = self.target
@@ -189,7 +184,7 @@ class ScalaCampaign(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr[-1300:] + p.stdout[-1200:])
         return json.loads(p.stdout)
 
-    def run_interactive(self, interrupt):
+    def run_interactive(self):
         prefix = self.root / str(self.number)
         before = self.repo.text("show-ref"), len(self.provider.requests)
         master, slave = os.openpty()
@@ -206,8 +201,13 @@ class ScalaCampaign(unittest.TestCase):
                     time.sleep(.025)
                 self.assertIn("ForkSync local delivery", plan)
                 self.assertEqual(plan.count("Approve this exact plan?"), 1, plan)
-                for item in [self.start, *self.refs, self.target, TRUSTED, "7200s", "Enter declines"]:
+                for item in [self.start, *self.refs, self.target, DEST, TRUSTED, "7200s", "Enter declines",
+                             "scripted/gpt-script-model#xhigh", self.provider.base_url]:
                     self.assertIn(item, plan)
+                limits = json.loads(plan.split("Limits ", 1)[1].splitlines()[0])
+                self.assertEqual([limits[k] for k in ("quiescence_seconds", "turn_seconds", "max_model_turns",
+                                                     "max_validation_runs", "active_seconds")],
+                                 [120, 3600, 16, 2, 18000])
                 self.assertEqual(before, (self.repo.text("show-ref"), len(self.provider.requests)))
                 os.write(master, b"y\n")
                 p.wait(timeout=600)
@@ -231,6 +231,7 @@ class ScalaCampaign(unittest.TestCase):
             return ProviderReply(text="Fixture check failed.")
 
     def decide(self, body):
+        self.assertEqual(body["model"], "gpt-script-model")
         state = json.loads((self.inputs / "batch-state.json").read_bytes())
         self.assertEqual((state["U0"], state["F0"], state["E"]), (self.start, self.refs[-1], self.target))
         self.assertEqual(state["reference_series"], self.refs)
@@ -293,7 +294,7 @@ class ScalaCampaign(unittest.TestCase):
         first, = [f.parent for f in (self.journal / state["batch_id"]).glob("turn-*/launch.json")
                   if (f.parent / "messages.json").exists()]
         assert_released(self, first)
-        rows = json.loads((first / "messages.json").read_bytes())
+        rows = json.loads((first / "messages.json").read_bytes())["data"]
         calls = [c["state"] for m in rows if m["type"] == "assistant"
                  for c in m["content"] if c["type"] == "tool" and c["name"] == "patch"]
         self.assertEqual([c["input"]["patchText"] for c in calls], self.patches)
@@ -405,6 +406,10 @@ class ScalaCampaign(unittest.TestCase):
         self.assertEqual((self.root / "starts").read_text().splitlines(), self.starts)
         self.assertEqual(data["consumption"]["validation_runs"], 1)
         self.assertEqual(data["consumption"]["turns"], 4 if self.number == 1 else 3)
+        implement = {t["session"] for t in data["turns"] if t["role"] == "implement"}
+        review = {t["session"] for t in data["turns"] if t["role"] == "accept"}
+        self.assertTrue(implement and review and implement.isdisjoint(review))
+        self.assertEqual(len({t["message"] for t in data["turns"]}), len(data["turns"]))
         self.assertEqual(len(self.provider.requests)-before, 10 if self.number == 1 else 6)
         for t in (self.journal / data["batch_id"]).glob("turn-*/launch.json"):
             assert_released(self, t.parent)

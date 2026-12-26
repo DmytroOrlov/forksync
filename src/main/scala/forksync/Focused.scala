@@ -31,6 +31,21 @@ object Focused:
   def recipe(cmd: String) = cmd.startsWith(prefix)
   def planOnly(cmd: String) = recipe(cmd) && cmd.endsWith("/n.py --quick")
 
+  def bindings(env: Map[String,String]): List[String] = env.toList.sorted.map((k,v) => k + "=" + v)
+  private def launcher(checkout: String,python: String) = List(python,Path.of(checkout,Invocation.locator,"n.py").toString)
+
+  // Abbreviate only the exact shared arguments. The approved strings remain
+  // the source of the displayed cwd, argument order and native permissions.
+  def describe(commands: List[String],checkout: String,python: String,env: Map[String,String]): String =
+    if commands.isEmpty then "No shell commands."
+    else
+      val run = launcher(checkout,python)
+      val shared = (bindings(env) ++ run).mkString(" "," "," ")
+      val lines = commands.map(cmd => if recipe(cmd) then cmd.replace(shared," [F0] ") else cmd)
+      val key = if lines == commands then "" else
+        "\n    [F0] stands for the environment below followed by " + run.mkString(" ")
+      "Only these foreground commands at checkout root" + lines.mkString("\n    ","\n    ","") + key
+
   def verifyDirectories(commands: List[String]): Unit =
     commands.filter(recipe).foreach { cmd =>
       val dir = Path.of(cmd.stripPrefix(prefix).takeWhile(_ != ' '))
@@ -45,9 +60,9 @@ object Focused:
     def invalid = reject("DIRECTED_SETTINGS_INVALID","expected literal focused --quick or --extended checks in an existing checkout directory")
     def relative(path: String) = word.matches(path) && !path.startsWith("-") &&
       path.split("/",-1).forall(s => s.nonEmpty && !s.startsWith(".") && s != "node_modules")
-    val bindings = env.toList.sorted.map((k,v) => k + "=" + v)
+    val settings = bindings(env)
     if !List(checkout,python).forall(s => word.matches(s) && Path.of(s).isAbsolute) ||
-        !bindings.forall(_.matches("[A-Z0-9_]+=[a-zA-Z0-9_./:@+-]*")) then
+        !settings.forall(_.matches("[A-Z0-9_]+=[a-zA-Z0-9_./:@+-]*")) then
       reject("DIRECTED_SETTINGS_INVALID","focused recipe needs absolute literal paths and a PATH without whitespace or shell syntax")
     val items = raw.fromJson[List[Check]].getOrElse(invalid)
     if items.distinct != items then invalid
@@ -63,8 +78,7 @@ object Focused:
           case "cargo" :: "test" :: filters if filters.forall(relative) => ()
           case _ => invalid
         case _ => invalid
-      val script = Path.of(checkout,Invocation.locator,"n.py")
-      prefix + (List(dir.toString) ++ bindings ++ List(python,script.toString) ++ item.argv).mkString(" ")
+      prefix + (List(dir.toString) ++ settings ++ launcher(checkout,python) ++ item.argv).mkString(" ")
     }
 
   def approve(value: String): List[String] =

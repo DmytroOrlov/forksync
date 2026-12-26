@@ -28,6 +28,11 @@ generations. The decision must follow the last tool in the successful final
 assistant. Whitespace, diagnostic output and unrelated idle messages grant
 no authority. A malformed decision may still leave a verified checkpoint.
 
+For new Scala series approvals, a `continue` report may include provisional
+`owners`. They remain in the recorded decision and confer no authority to
+shape history. Supply complete assignments for new or ambiguous changes
+on `ready_for_acceptance`. The controller supplies `previous_owners`.
+
 Scala uses the owners, finding refs, restricted clarification and v8
 citations below. By default use exact verified lanes for project checks.
 Optional [approved direct checks](config.md#scala-delivery-settings) can

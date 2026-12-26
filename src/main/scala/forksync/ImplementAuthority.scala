@@ -64,15 +64,16 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   def description(p: DraftPlan): String = p.delivery match
     case Some(d) => s"""Deliver locally to ${p.destination} by conditional update from F0 after independent final acceptance.
   IMPLEMENT v8 $instructionHash may edit candidate files and the recipe. ACCEPT v8 ${DeliveryApproval.hash} is read only.
-  Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents. ${d.checks}
+  Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents.
+  ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}
   OpenCode ${executable.path} $version sha256 $sha256 | home_memory=false | config ${identityHash(config)}
   Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
   Frozen F0 inputs
     ${p.inputs.map(i => s"${i.path}  ${i.sha256}").mkString("\n    ")}
   F0 ${d.predecessor.fold("explicitly defer measurement, exit unknown")(id => s"reuse exact green receipt from $id")}. No inherited-red waiver.
   Run the shaped script/n.py with ${interpreter.path} (${d.interpreterHash}), ${validationSeconds}s, after readiness. Require complete exit zero.
-  Environment ${d.environment.toList.sorted.mkString(" ")}
-  Public tool SHA-256 ${d.publicTools.getOrElse(Map.empty).toList.sorted.mkString(" ")}
+  Environment${Focused.bindings(d.environment).mkString("\n    ","\n    ","")}${d.publicTools.filter(_.nonEmpty).fold("")(tools =>
+    Focused.bindings(tools).mkString("\n  Public tool SHA-256\n    ","\n    ",""))}
   ${d.evidence.toList.flatMap(_.publicFailureLogs) match
     case Nil => "Command logs stay private."
     case ids => s"Share the last ${ValidationLog.displayBytes} bytes of failed public logs ${ids.mkString(", ")} with both roles and provider. Approve only credential-free output."}
