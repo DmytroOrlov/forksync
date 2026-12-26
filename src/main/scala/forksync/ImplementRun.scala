@@ -388,31 +388,35 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   private def checkDelta(s: Preparation): Result[List[FileDelta]] = for
     t = s.activeTurn
+    _ <- F.ifThenFail(t.delta.isEmpty)(Diagnostic("DIRECTED_UNKNOWN_WORK",
+      "could not freeze a trustworthy workspace and index before shutdown. Preserve all uncheckpointed work"))
     actual <- git.delta(d,t)
     rows <- io {
-      ensure(t.stopped.forall(_ == actual) && t.delta.forall(_ == actual),changed)
+      ensure(t.stopped.forall(_ == actual) && t.delta.contains(actual),changed)
       verifiedMessages(t)
     }
-    edits <- io(ImplementResult.edits(lock.repo.root,rows))
+    edits <- io(NativeEdits.decode(lock.repo.root,rows))
     base <- git.originals(d,edits.paths)
     _ <- io {
       git.verifyTouched(edits.paths,edits.attribute(actual,base))
       ensure(t.purpose == Purpose.Implement || actual.isEmpty,changed)
     }
-    _ <- if t.at(Checkpoint) then git.staged(d,actual).void else F.unit
+    _ <- git.staged(d,actual)
   yield actual
 
+  // Freeze the observation, not permission to stage it. A missing sample
+  // stays unprovable across restart. Neither that nor a bad tool record
+  // should strand an independently identified, quiet private generation.
   private def freeze(s: Preparation): Result[Preparation] = for
     t = s.activeTurn
     ordinary = deadline(t,false)
     until = if t.stopping then 12.seconds.fromNow else ordinary
     drained <- quiet(s,until)
-    _ <- boundaries(drained)
-    edits <- checkDelta(drained)
+    sample <- git.delta(d,t).attempt
     cursor <- this.cursor(t)
     rows <- messages(t,until)
     _ <- io(ensure(rows == verifiedMessages(t),uncertain))
-    next <- save(drained,drained.activeTurn.copy(phase = Closing,delta = Some(edits),cursor = Some(cursor)))
+    next <- save(drained,drained.activeTurn.copy(phase = Closing,delta = sample.toOption,cursor = Some(cursor)))
   yield next
 
   private def close(s: Preparation): Result[Preparation] = for
@@ -425,7 +429,6 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     _ <- F.ifThenFail(gone && t.unresolved)(busy)
     current <- if gone then F.pure(s) else for
       quietState <- quiet(s,if t.withdrawn then 8.seconds.fromNow else a.quietSeconds.seconds.fromNow,beforeSession = absent)
-      _ <- if t.withdrawn then F.unit else checkDelta(quietState).void
       _ <- cursorCheck()
       _ <- if t.sent then messages(t,10.seconds.fromNow).void else F.unit
       _ <- io {
@@ -501,7 +504,14 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         if found then reserve(s) else withdraw(s)))
       case Prepared => advance(dispatch(s))
       case PossiblyDispatched | Acknowledged => advance(observe(s))
-      case Terminal => advance(freeze(s))
+      case Terminal =>
+        advance(for
+          _ <- io {
+            if t.result.exists(_.authenticationFailed) then
+              terminal.notice(s"${t.purpose.label} | ${TurnIssue.ProviderAuth.message}. Possibly billed. Verifying writer release…")
+          }
+          next <- freeze(s)
+        yield next)
       case Closing | ClosingUnsent | ClosingIdle => advance(close(s))
       case Checkpoint => advance(checkpoint(s))
       case Expired | IdleExpired => F.fail(s.repairLimit.orElse(t.failure).getOrElse(uncertain))

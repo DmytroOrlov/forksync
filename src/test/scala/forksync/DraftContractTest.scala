@@ -282,13 +282,7 @@ if [ "$$step" = "$kind" ]; then kill -INT "$$PPID"; fi
       assert(valid._3.field("start_byte") == Num(prefix.getBytes(UTF_8).length))
       for bad <- List(List(result, result), List(result + " after"), List(result.dropRight(1), "}"),
           List(result.replace("continue", "ready_for_acceptance")), List(result.replace("continue", "hold"))) do
-        assert(ImplementResult.report(bad, 1).isEmpty)
-    }
-
-    "check the native edit against the prior bytes, including a missing final newline" in {
-      val patch = "Index: f\n===\n--- f\n+++ f\n@@ -2,1 +2,1 @@\n-old\n+new\n\\ No newline at end of file\n"
-      assert(ImplementResult.replay("first\nold\n", patch) == "first\nnew")
-      intercept[DraftIO.Rejected](ImplementResult.replay("first\nunknown\n", patch))
+        assert(ImplementResult.report(bad, 1).isLeft)
     }
 
     "keep withdrawal outside the send path and reject clocks that run backwards" in {

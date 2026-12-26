@@ -18,7 +18,7 @@ object CrashController:
     require(Path.of(sys.env("OPENCODE_DB")).toRealPath() == root.getParent.resolve("private.db"))
     val stop = args(0)
     val request = if args(1).startsWith("b-") then DraftRequest.Resume(args(1))
-      else DraftRequest.Run(args(1),None,"forksync/maintenance",Some("single"),deliver = true)
+      else DraftRequest.Run(args(1),None,"forksync/maintenance",Some("single"),RunMode.Deliver)
     def crash(where: String): Unit = if stop == where then java.lang.Runtime.getRuntime.halt(77)
     val overrides = new ModuleDef {
       make[Services[IO]].from((gate: Admission[IO]) => new Services[IO](gate):

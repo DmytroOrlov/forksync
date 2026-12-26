@@ -65,8 +65,9 @@ object DeliveryApproval:
     val checks = sys.env.get("FORKSYNC_FOCUSED_COMMANDS").fold(old.toList.flatMap(_.focused).filterNot(Focused.recipe))(
       Focused.approve) ++ sys.env.get("FORKSYNC_RECIPE_CHECKS").toList.flatMap(Focused.native(_,plan.checkout,a.interpreter.path,env))
     val approval = DeliveryApproval(body,ImplementAuthority.hash(Path.of(a.interpreter.path)),env,System.currentTimeMillis(),
-      cap("FORKSYNC_MAX_MODEL_TURNS",old.flatMap(_.maxTurns)).orElse(Some(16)),cap("FORKSYNC_MAX_VALIDATION_RUNS",old.flatMap(_.maxRuns)),
-      cap("FORKSYNC_ACTIVE_SECONDS",old.flatMap(_.activeSeconds)),cap("FORKSYNC_TURN_SECONDS",old.flatMap(_.turnSeconds)),
+      cap("FORKSYNC_MAX_MODEL_TURNS",old.flatMap(_.maxTurns)).orElse(Some(16)),
+      cap("FORKSYNC_MAX_VALIDATION_RUNS",old.flatMap(_.maxRuns)).orElse(Some(2)),
+      cap("FORKSYNC_ACTIVE_SECONDS",old.flatMap(_.activeSeconds)).orElse(Some(18000)),Some(a.turnSeconds),
       prior.map(_.plan.id),prior.flatMap(_.delivery.validations.lastOption.flatMap(_.summary)),
       checks,tools.map(_.map((k,v) => k -> ImplementAuthority.hash(Path.of(v)))),
       Some(EvidencePolicy.select(sys.env.get("FORKSYNC_PUBLIC_FAILURE_LOGS"))))

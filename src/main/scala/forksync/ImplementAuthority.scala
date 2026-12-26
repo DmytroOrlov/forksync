@@ -21,7 +21,7 @@ final case class BoundPath(path: String, key: String):
 
 final case class ImplementAuthority(executable: BoundPath, sha256: String, version: String, profile: Map[String, BoundPath],
     provider: String, model: String, variant: String, loopback: Option[String], quietSeconds: Int, turnSeconds: Int,
-    instruction: String, interpreter: BoundPath):
+    instruction: String, interpreter: BoundPath, currentReports: Boolean = true):
   import ImplementAuthority.*
   def admissionSeconds = math.min(quietSeconds, turnSeconds)
   val instructionHash = digest(instruction.getBytes(UTF_8))
@@ -51,6 +51,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
     "limits" -> Obj("quiescence_seconds" -> Num(quietSeconds), "turn_seconds" -> Num(turnSeconds),
       "startup_seconds" -> Num(startupSeconds), "request_seconds" -> Num(requestSeconds), "shutdown_seconds" -> Num(shutdownSeconds),
       "max_prompt_bytes" -> Num(promptBytes), "max_response_bytes" -> Num(responseBytes), "max_model_turns" -> Num(1)))
+    .merge(if currentReports then Obj("report_contract" -> Str(reportContract)) else Obj.empty)
 
   def deliveryFields(d: DeliveryApproval): Obj =
     fields.updated("limits" -> fields.obj("limits").updated("turn_seconds" -> d.turnSeconds.map(Num(_)).getOrElse(Null),
@@ -76,8 +77,8 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
     case Nil => "Command logs stay private."
     case ids => s"Share the last ${ValidationLog.displayBytes} bytes of failed public logs ${ids.mkString(", ")} with both roles and provider. Approve only credential-free output."}
   Recipe checks use frozen F0 n.py on working sources. Shell exit only. A quick preflight runs no tests.
-  Multiple potentially billable turns and full runs including repairs. Cost unknown. Limits ${render(deliveryFields(d).obj("limits"))}
-  Unset limits are unbounded. Active time pauses on a recorded stop with released writers. Only local delivery. No push.
+  Each reservation can incur multiple provider charges. No monetary cap. Limits ${render(deliveryFields(d).obj("limits"))}
+  Active time pauses on a recorded stop with released writers. Only local delivery. No push.
   Authority ${p.hash}""".linesIterator.map(CliOutput.terminal).mkString("\n")
     case None => s"""One IMPLEMENT v8 turn as build on checkpoint 0. Stop after saving attributable edits.
   OpenCode ${executable.path} $version sha256 $sha256
@@ -102,6 +103,8 @@ No second turn, full validation, acceptance, destination advancement or publicat
         instructionHash != expectedInstruction then reject("DIRECTED_AUTHORITY_CHANGED", "approved executable or IMPLEMENT instruction changed")
 
 object ImplementAuthority:
+  // Absence freezes the original invocation text and terminal interpretation.
+  private val reportContract = "forksync-scala/reports-2"
   val validationSeconds = 7200
   val requestSeconds = 10
   val shutdownSeconds = 10
@@ -110,6 +113,12 @@ object ImplementAuthority:
   val responseBytes = 8388608
   val locator = "node_modules/.forksync-inputs"
   val protectedPaths = List(".git", locator, "docs/fork/contract.md", "docs/fork/validation.md", "AGENTS.md", ".specify/memory/constitution.md")
+  def protectedPath(path: String): Boolean =
+    val lower = path.toLowerCase(java.util.Locale.ROOT)
+    protectedPaths.exists { n =>
+      val name = n.toLowerCase(java.util.Locale.ROOT)
+      lower == name || lower.startsWith(name + "/") || name.startsWith(lower + "/")
+    }
   private def rule(action: String, resource: String, effect: String) =
     Obj("action" -> Str(action), "resource" -> Str(resource), "effect" -> Str(effect))
   val permissions = Arr((List(rule("*", "*", "deny")) ++ List("read", "grep", "glob", "edit").map(rule(_, "**", "allow")) ++
@@ -145,7 +154,7 @@ object ImplementAuthority:
     val a = ImplementAuthority(path(e), e.text("sha256"), e.text("version"), names.map(k => k -> path(o.obj("profile").obj(k))).toMap,
       m.text("providerID"), m.text("id"), m.text("variant"), o.field("loopback").asString,
       o.obj("limits").positiveInt("quiescence_seconds"), if o.field("accept") != Null && o.obj("limits").field("turn_seconds") == Null then 3600 else o.obj("limits").positiveInt("turn_seconds"),
-      o.text("instruction"), path(o.obj("validation").obj("interpreter")))
+      o.text("instruction"), path(o.obj("validation").obj("interpreter")), o.get("report_contract").contains(Str(reportContract)))
     if !valid(a) then throw InvalidEvidence("runtime")
     a
 
@@ -166,7 +175,7 @@ object ImplementAuthority:
       initial <- io {
         if System.getProperty("os.name") != "Mac OS X" then reject("DIRECTED_RUNTIME_UNAVAILABLE", "verified native process ownership requires macOS")
         val binary = bind(sys.env.get("FORKSYNC_OPENCODE").orElse(previous.map(_.executable.path)).getOrElse(terminal.choice("Trusted OpenCode executable", find("opencode"))))
-        val selection = sys.env.get("FORKSYNC_MODEL").orElse(previous.map(a => s"${a.provider}/${a.model}#${a.variant}")).getOrElse(terminal.choice("Provider/model#variant", "openai/gpt-6.2-sol-fast#low"))
+        val selection = sys.env.get("FORKSYNC_MODEL").orElse(previous.map(a => s"${a.provider}/${a.model}#${a.variant}")).getOrElse(terminal.choice("Provider/model#variant"))
         val (provider, model, variant) = selection match
           case modelSpec(a,b,c) => (a.nn,b.nn,c.nn)
           case _ => reject("DIRECTED_SETTINGS_INVALID", "select provider/model#variant")

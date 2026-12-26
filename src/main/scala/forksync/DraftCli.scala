@@ -33,9 +33,11 @@ final class DraftTerminal:
     checkStop()
     if s.step != DraftStep.Prepared then notice(s"${s.plan.id} | ${s.step.name} | Ctrl+C to stop")
 
-  def choice(label: String, proposed: String): String =
-    notice(s"$label [$proposed]")
+  def choice(label: String, proposed: String = ""): String =
+    val hint = if proposed.isEmpty then "required, Enter cancels" else s"Enter accepts [${CliOutput.terminal(proposed)}] or type a replacement"
+    notice(s"Waiting for input — $label ($hint, Ctrl+C cancels)")
     val value = readLine(4096).getOrElse(DraftIO.reject("DIRECTED_SETTINGS_REQUIRED", "selection cancelled"))
+    if value.isEmpty && proposed.isEmpty then DraftIO.reject("DIRECTED_SETTINGS_REQUIRED", "selection cancelled")
     if value.isEmpty then proposed else value
 
   def approve(p: DraftPlan): Unit =
@@ -44,7 +46,8 @@ final class DraftTerminal:
       case History.Single => "single (one net commit)"
       case History.References(ids) => ids.mkString("\n    ", "\n    ", "")
     def quote(s: String) = CliOutput.terminal(render(Str(s)))
-    notice(s"""ForkSync local draft in ${quote(p.checkout)}
+    val mode = if p.delivery.isDefined then "local delivery" else if p.runtime.isDefined then "one IMPLEMENT turn" else "local draft only"
+    notice(s"""ForkSync $mode in ${quote(p.checkout)}
   Source ${quote(p.source)} ${if p.source == p.destination then "is the accepted destination at F0" else "stays at F0"}
   U0  ${p.base}
   F0  ${p.fork}
@@ -53,7 +56,7 @@ final class DraftTerminal:
   Destination ${quote(p.destination)}  ${p.previous.getOrElse("absent")} -> ${p.fork}
   Work branch ${quote(p.work)}  absent -> provisional child of E
 ${p.runtime.fold("Only local Git preparation is authorized. Stop at activated checkpoint 0.\nF0 is unmeasured. No implementation, validation, acceptance or publication.")(_.description(p))}
-Approve this exact plan? [y/N]""")
+Waiting for input — Approve this exact plan? Type y to approve. Enter declines. Ctrl+C cancels. [y/N]""")
     if System.err.checkError() then DraftIO.reject("DIRECTED_APPROVAL_REQUIRED", "could not display the plan")
     if !readLine(64).exists(s => Set("y", "yes")(s.toLowerCase(java.util.Locale.ROOT))) then
       DraftIO.reject("DIRECTED_APPROVAL_REQUIRED", "plan declined. No update started")
@@ -74,27 +77,29 @@ Approve this exact plan? [y/N]""")
 
 private[forksync] object DraftCli:
   val usage = """Usage: forksync-scala run --target COMMIT [--upstream COMMIT] [--destination BRANCH]
-                           [--implement | --deliver] [--series single|OID,...] [--checkout PATH] [--json]
+                           [--draft-only | --implement | --deliver] [--series single|OID,...] [--checkout PATH] [--json]
        forksync-scala resume --run-id ID [--checkout PATH] [--json]
        forksync-scala status [--checkout PATH] [--json]
 
-Run prepares a local draft in the current checkout after confirmation.
+Interactive run proposes local delivery with one approval. With redirected
+stdin, run defaults to draft only. Use --deliver to opt in explicitly.
 Use a local commit ID or unique hex prefix (4+ digits). Choose --upstream
 from the merge bases if needed. The default destination is forksync/maintenance.
 History defaults to the linear fork series. Supply full reference IDs in order
-or single for one net commit. Add --implement on a fresh run to authorize
-one OpenCode engineering turn. Use --deliver to authorize engineering, review,
-full validation and conditional local delivery. Resume follows only the saved
+or single for one net commit. Use --draft-only to stop after preparation or
+--implement for one OpenCode turn. Delivery includes engineering, independent
+review, full validation and conditional local advancement. Resume follows the saved
 approval. Partial results exit 1. Accepted delivery exits 0. No push."""
 
+  private val modes = RunMode.values.map(m => m.flag -> m).toMap
   private def parseArgs(command: String, flags: List[String]): Either[String, (DraftRequest, Option[String])] =
     val allowed = if command == "run" then Set("--target", "--upstream", "--destination", "--series", "--checkout")
                   else Set("--run-id", "--checkout")
     def loop(rest: List[String], options: Map[String, String]): Either[String, Map[String, String]] = rest match
       case Nil => Right(options)
       case "--json" :: tail => loop(tail, options)
-      case (flag @ ("--implement" | "--deliver")) :: tail if command == "run" =>
-        if options.contains("--implement") || options.contains("--deliver") then Left("select one run mode once")
+      case flag :: tail if command == "run" && modes.contains(flag) =>
+        if options.keys.exists(modes.contains) then Left("select one run mode once")
         else loop(tail, options.updated(flag, "true"))
       case flag :: tail =>
         val key = flag.takeWhile(_ != '=')
@@ -106,8 +111,12 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
           case Some(v) => loop(if inline then tail else tail.drop(1), options.updated(key, v))
     for
       opts <- loop(flags, Map.empty)
-      request <- if command == "run" then opts.get("--target").toRight("--target is required").map(t =>
-        DraftRequest.Run(t, opts.get("--upstream"), opts.getOrElse("--destination", "forksync/maintenance"), opts.get("--series"), opts.contains("--implement"),opts.contains("--deliver"),opts.contains("--destination")))
+      request <- if command == "run" then opts.get("--target").toRight("--target is required").map { t =>
+        // A piped yes to the original draft command has no spending authority.
+        val mode = opts.keys.flatMap(modes.get).headOption.getOrElse(
+          if NativeProcess.interactiveInput then RunMode.Deliver else RunMode.DraftOnly)
+        DraftRequest.Run(t, opts.get("--upstream"), opts.getOrElse("--destination", "forksync/maintenance"), opts.get("--series"), mode, opts.contains("--destination"))
+      }
       else opts.get("--run-id").toRight("--run-id is required").map(DraftRequest.Resume(_))
     yield (request, opts.get("--checkout"))
 
@@ -156,6 +165,10 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       "inspect the private launch record and lease. Without a verified generation, no new spawn is safe"
     else if s.turn.exists(t => t.stopping && !t.released) then
       "reconcile the stop with forksync-scala resume --run-id " + s.plan.id + checkout
+    else if s.writersReleased && s.hold.exists(_.code == "DIRECTED_UNKNOWN_WORK") then
+      "preserve the uncheckpointed files and index. Inspect git status and git diff. This work cannot be adopted automatically"
+    else if s.turn.exists(t => t.complete && t.failure.isDefined) then
+      "preserve this checkpoint and diagnostics. Resume cannot replay a completed turn. A fresh attempt needs a new approval in a separate clone"
     else if s.hold.exists(d => Set("DIRECTED_PROGRESS_UNVERIFIED","DIRECTED_VETO_OPEN","DIRECTED_HISTORY_CONFLICT",
         "DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED","DIRECTED_BUDGET","DIRECTED_VALIDATION_INCOMPLETE","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
         s.writersReleased && s.delivery.promotion.isEmpty then
@@ -207,8 +220,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
             val count = if edits.size == 1 then "1 uncheckpointed path" else s"${edits.size} uncheckpointed paths"
             count + (if names.isEmpty then "" else names.mkString(" (", ", ", ")"))
           }
-        val remaining = t.result.toList.flatMap(_.obligations).map(_.take(160)).take(3)
-        val obligations = if remaining.isEmpty then "" else remaining.mkString(" | remaining: ", ", ", "")
+        val remaining = t.result.toList.flatMap(_.obligations).size
+        val obligations = if remaining == 0 then "" else s" | $remaining outstanding items"
         val activity = t.lastBusy.flatMap(_.field("reason").asString).fold("")(r => s" | last activity $r")
         s"$summary | IMPLEMENT $phase | $saved | $release | $cost$activity$obligations | validation and acceptance outstanding"
 
@@ -234,8 +247,10 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         Obj("stage" -> Str(stage), "writer_released" -> Bool(s.writersReleased), "possibly_billed" -> Bool(t.sent),
           "diagnostic_directory" -> Str(java.nio.file.Path.of(p.checkout,".git","forksync-directed",p.id).toString),
           "implementation" -> t.fields.select("message","session","admission","peers","lastBusy","clock","delta","stopped","stopReason","cancellations","revision")
-            .add("result",if p.delivery.isEmpty then t.fields.field("result") else
-              t.fields.field("result").asObject.map(_.select("report","outcome","messagesHash")).getOrElse(Null))
+            .add("result",t.result.map { r =>
+              val result = t.fields.obj("result").select("report","outcome","messagesHash")
+              if r.authenticationFailed then result.add("error_type",Str("provider.auth")) else result
+            }.getOrElse(Null))
             .updated("request_sha256" -> Str(t.requestHash), "acknowledged" -> Bool(t.acknowledgement.isDefined),
               "sent" -> Bool(t.sent), "phase" -> Str(stage), "model" -> p.engineering.binding))
       })
@@ -258,7 +273,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
   def report(s: Preparation, observation: DraftObservation, lock: RepositoryLock): Obj =
     val interrupted = !s.delivery.done && (s.hold.isDefined || lock.warning.isEmpty && (s.pending.isDefined ||
       s.plan.runtime.isDefined && (!s.turn.exists(_.complete) || s.plan.delivery.nonEmpty)))
-    val note = s.hold.fold("interrupted")(d => "last stop — " + d.message)
+    val auth = s.turn.exists(_.result.exists(_.authenticationFailed))
+    val note = s.hold.fold(if auth then TurnIssue.ProviderAuth.message else "interrupted")(d => "last stop — " + d.message)
     val detail = (if interrupted then note + " | " else "") + summary(s, observation.destination, verified = true, live = observation.uncheckpointed)
     fields(s).updated("destination_tip" -> observation.destination.map(Str(_)).getOrElse(Null), "owner" -> lock.owner.getOrElse(Null),
       "uncheckpointed_paths" -> observation.uncheckpointed.map(files => Arr(files.map(e => Str(e.path))*)).getOrElse(Null),

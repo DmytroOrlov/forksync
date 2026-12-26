@@ -47,6 +47,7 @@ class ProviderReply:
     finish: str = "stop"
     disconnect: bool = False
     after_delta: Callable[[], None] | None = None
+    http_error: tuple[int, str] | None = None
 
 
 def text_reply(value: str) -> ProviderReply:
@@ -98,6 +99,11 @@ class ScriptedProvider:
                     return
                 if not isinstance(reply, ProviderReply):
                     self._send(500, b"responder returned no reply", "text/plain")
+                    return
+                if reply.http_error:
+                    status, message = reply.http_error
+                    body = {"error": {"type": "invalid_request_error", "message": message}}
+                    self._send(status, json.dumps(body).encode(), "application/json")
                     return
                 self._stream(body, reply)
 

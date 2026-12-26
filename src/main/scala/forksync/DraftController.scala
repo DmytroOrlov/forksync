@@ -22,7 +22,7 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
         case run: DraftRequest.Run =>
           for
             prior <- io {
-              if run.deliver then DraftJournal.predecessor(lock)
+              if run.mode == RunMode.Deliver then DraftJournal.predecessor(lock)
               else
                 lock.fresh()
                 None
@@ -30,10 +30,10 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
             id <- io(EngineeringTurn.id("b-"))
             _ <- F.traverse(prior.toList)(s => local.verifyStatus(s))
             selected <- local.select(id, lock.identity, run,prior)
-            runtime <- if run.implement || run.deliver then
+            runtime <- if run.mode != RunMode.DraftOnly then
               io(Invocation.preflight(lock.repo.root)).flatMap(_ => ImplementAuthority.select[F](lock.repo, terminal,prior.flatMap(_.plan.runtime))).map(Some(_))
             else F.pure(None)
-            approval <- io(Option.when(run.deliver)(DeliveryApproval.select(runtime.getOrElse(throw JournalJson.InvalidEvidence("missing runtime")),prior,selected)))
+            approval <- io(Option.when(run.mode == RunMode.Deliver)(DeliveryApproval.select(runtime.getOrElse(throw JournalJson.InvalidEvidence("missing runtime")),prior,selected)))
             plan = selected.copy(runtime = runtime, delivery = approval)
             _ <- io(terminal.approve(plan))
             again <- local.select(id, lock.identity, run,prior)

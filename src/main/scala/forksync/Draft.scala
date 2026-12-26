@@ -4,8 +4,13 @@ import zio.json.*
 import zio.json.ast.Json.*
 import JournalJson.*
 
+enum RunMode(val flag: String):
+  case DraftOnly extends RunMode("--draft-only")
+  case Implement extends RunMode("--implement")
+  case Deliver extends RunMode("--deliver")
+
 enum DraftRequest:
-  case Run(target: String, upstream: Option[String], destination: String, series: Option[String], implement: Boolean = false, deliver: Boolean = false, explicitDestination: Boolean = false)
+  case Run(target: String, upstream: Option[String], destination: String, series: Option[String], mode: RunMode, explicitDestination: Boolean = false)
   case Resume(id: String)
 
 enum History:

@@ -29,9 +29,28 @@ enum Phase(val code: String) derives JsonCodec:
 final case class Generation(pid: Int, start: String, uid: Int, port: Int, leaseKey: String, passwordHash: String) derives JsonCodec
 final case class FileDelta(path: String, mode: String, sha256: String) derives JsonCodec
 final case class Revision(tree: String, commit: String) derives JsonCodec
+enum TurnIssue derives JsonCodec:
+  @jsonHint("provider.auth") case ProviderAuth
+  @jsonHint("missing_report") case MissingReport
+  @jsonHint("ambiguous_report") case AmbiguousReport
+  @jsonHint("missing_field") case MissingField(field: String)
+  @jsonHint("invalid_field") case InvalidField(field: String)
+  @jsonHint("unexpected_field") case UnexpectedField
+  @jsonHint("invalid_report") case InvalidReport
+
+  def message: String = this match
+    case ProviderAuth => "Provider authentication failed (provider.auth). Sign in again in the selected OpenCode profile"
+    case MissingReport => "missing final report after the last tool"
+    case AmbiguousReport => "conflicting or malformed final response. Expected one complete JSON object"
+    case MissingField(name) => s"missing required field $name"
+    case InvalidField(name) => s"invalid $name for this decision"
+    case UnexpectedField => "unexpected field for this decision"
+    case InvalidReport => "invalid report or stale evidence references"
+
 final case class TurnResult(outcome: String, idle: String, messagesHash: String, report: String,
     obligations: List[String], tools: List[String], proof: Option[Obj], decision: Option[Obj] = None, observations: Option[List[String]] = None,
-    focused: Option[List[Focused]] = None) derives JsonCodec
+    focused: Option[List[Focused]] = None, issue: Option[TurnIssue] = None) derives JsonCodec:
+  def authenticationFailed = issue.contains(TurnIssue.ProviderAuth)
 final case class TurnClock(epochMs: Long, monotonicMs: Long, boot: String) derives JsonCodec:
   // The first allowance covers session creation, reservation and dispatch.
   // A wall clock rollback or reboot cannot manufacture more admission time.
@@ -101,11 +120,13 @@ final case class EngineeringTurn(
   else if stopping then Some(Diagnostic("DIRECTED_TURN_STOPPED",stopReason.getOrElse("stop requested") +
     (if released then ". Writer released. Inspect preserved work" else ". Release unverified. Reconcile this stop first")))
   else result.flatMap { r =>
-    if r.outcome != "succeeded" then Some(Diagnostic("DIRECTED_TURN_STOPPED", s"native turn ${r.outcome}"))
+    if r.authenticationFailed then Some(Diagnostic("DIRECTED_PROVIDER_AUTH", TurnIssue.ProviderAuth.message))
+    else if r.outcome != "succeeded" then Some(Diagnostic("DIRECTED_TURN_STOPPED", s"native turn ${r.outcome}"))
     else r.report match
       case "continue" if dispatch.isEmpty && delta.exists(_.isEmpty) && !r.tools.exists(Set("read","glob","grep")) =>
         Some(Diagnostic("DIRECTED_PROGRESS_UNVERIFIED", "continuation has no edit or new source observation"))
-      case "incomplete" => Some(Diagnostic("DIRECTED_RESULT_INCOMPLETE", "missing or conflicting " + purpose.role.toUpperCase(java.util.Locale.ROOT) + " report"))
+      case "incomplete" => Some(Diagnostic("DIRECTED_RESULT_INCOMPLETE",
+        purpose.role.toUpperCase(java.util.Locale.ROOT) + " " + r.issue.fold("missing or conflicting report")(_.message)))
       case "hold" if purpose.review => Some(Diagnostic("DIRECTED_ACCEPT_HOLD","ACCEPT reported a blocker"))
       case "hold" => Some(Diagnostic("DIRECTED_IMPLEMENT_HOLD", "IMPLEMENT reported a blocker"))
       case _ => None
@@ -172,7 +193,8 @@ object EngineeringTurn:
     }
     check((t.phase != Acknowledged || t.acknowledgement.isDefined) && (t.sent || t.acknowledgement.isEmpty))
     t.acknowledgement.foreach(a => check(matchesAck(t,a)))
-    check(t.at(Terminal) == t.result.isDefined && t.at(Closing) == t.delta.isDefined && (t.unreserved || (t.at(Closing) || t.withdrawn) == t.cursor.isDefined))
+    check(t.at(Terminal) == t.result.isDefined && (t.unreserved || (t.at(Closing) || t.withdrawn) == t.cursor.isDefined))
+    check(t.delta.isDefined == t.at(Closing) || t.delta.isEmpty && (t.phase == Closing || t.phase == Checkpoint))
     check((t.revision.isEmpty || t.released && t.delta.exists(_.nonEmpty)) &&
       (!t.complete || t.revision.isDefined == t.delta.exists(_.nonEmpty)))
     t.revision.foreach(r => check(List(r.commit, r.tree).forall(_.matches(s"[a-f0-9]{${p.fork.length}}"))))

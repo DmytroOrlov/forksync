@@ -146,25 +146,51 @@ private object Review:
     }
     if ops != Arr() then check(expected.subsetOf(covered.toSet))
 
-  val implKeys = Set("schema_version","status","summary","remaining_obligations","blockers","findings_addressed","knowledge_proposals")
+  private val required = List("schema_version","status","summary","remaining_obligations","blockers","findings_addressed","knowledge_proposals")
+  private val implKeys = required.toSet
   private val ready = "ready_for_acceptance"
   private val schema = Str("forksync-implement-result/1")
 
-  // The one-turn contract keeps its original list semantics and owner
-  // checks. Delivery additionally normalizes the current set of findings.
+  // Suggestions on a useful slice travel in history. Only Delivery.owners,
+  // at readiness, can supply a Shape. Series verifies the actual hunk layout.
+  private def assignments(value: Json,slots: Int,current: Boolean,single: Boolean): Boolean =
+    def validSlot(v: Json,level: Int): Boolean =
+      positive(v).exists(_ <= slots) || (level > 0 && v.asArray.exists(xs => xs.nonEmpty && xs.forall(validSlot(_,level-1))))
+    value.asObject.exists(_.fields.forall { (path,owner) =>
+      val syntax = nonblank(path) && !path.startsWith("/") && !path.split("/",-1).exists(Set("..",".",""))
+      val safe = syntax && !path.toLowerCase(java.util.Locale.ROOT).split("/").exists(Set(".git","node_modules")) &&
+        !ImplementAuthority.protectedPaths.exists(_.equalsIgnoreCase(path))
+      val valid = owner == Str("reference") || validSlot(owner,2)
+      if current then safe && valid
+      else if single then nonblank(path) && !path.startsWith("/") && !path.split("/").exists(Set("..",".")) && valid
+      else nonblank(path)
+    })
+
   final case class Implementation(status: String,remaining: List[String],blockers: List[String])
-  def implementation(value: Obj): Implementation =
-    check(value.field("schema_version") == schema)
-    string(value.required("summary"))
-    proposals(value)
-    def list(key: String) = value.required(key).asArray.getOrElse(throw InvalidEvidence(key)).toList.map(string)
-    val result = Implementation(value.text("status"),list("remaining_obligations"),list("blockers"))
-    check(result.status match
-      case "continue" => result.remaining.nonEmpty && result.blockers.isEmpty
-      case "hold" => result.blockers.nonEmpty
-      case "ready_for_acceptance" => result.remaining.isEmpty && result.blockers.isEmpty
-      case _ => false)
-    result
+  def implementation(value: Obj,slots: Int,current: Boolean,single: Boolean,findings: Boolean): Either[TurnIssue,Implementation] =
+    import TurnIssue.*
+    val status = value.field("status").asString.getOrElse("")
+    def field(ok: Boolean,key: String) = Either.cond(ok,(),InvalidField(key))
+    def list(key: String) =
+      val items = value.field(key).asArray.map(_.toList.flatMap(_.asString.filter(nonblank)))
+      items.filter(xs => value.field(key) == array(xs) && (single && !current || xs.distinct == xs)).toRight(InvalidField(key))
+    val allowed = implKeys + "owners" ++ (if findings then Set("observations","operations") else Set.empty)
+    for
+      _ <- required.find(k => !value.contains(k)).map(MissingField(_)).toLeft(())
+      _ <- Either.cond(value.keys.forall(allowed),(),UnexpectedField)
+      _ <- field(value.field("schema_version") == schema,"schema_version")
+      _ <- field(value.field("summary").asString.exists(nonblank),"summary")
+      _ <- field(value.field("knowledge_proposals").asObject.exists(o =>
+        o.keys.forall(documents) && o.values.forall(_.asString.exists(nonblank))),"knowledge_proposals")
+      remaining <- list("remaining_obligations")
+      blockers <- list("blockers")
+      _ <- field(Set("continue","hold",ready)(status),"status")
+      _ <- field(blockers.nonEmpty == (status == "hold"),"blockers")
+      _ <- field(status == "hold" || remaining.nonEmpty == (status == "continue"),"remaining_obligations")
+      _ <- field(value.get("owners").forall(v => slots > 0 && (status == ready || current && status == "continue") &&
+        assignments(v,slots,current,single)),"owners")
+      _ <- field(!single || value.field("findings_addressed") == Arr(),"findings_addressed")
+    yield Implementation(status,remaining,blockers)
 
   def decode(p: DraftPlan, x: Dispatch, raw: Obj, proof: Obj, base: TurnResult, origin: String): TurnResult =
     val m = x.manifest
@@ -181,12 +207,18 @@ private object Review:
       base.copy(report = status,obligations = reasons,decision = Some(value),proof = Some(
         if raw.contains("previous_owners") then attribution.add("ignored_input_echo",Str("previous_owners")) else attribution))
 
-    def engineering(v: Obj): TurnResult =
-      val Implementation(status,remaining,blockers) = implementation(v)
-      val allowed = implKeys ++ Option.when(status == ready && m.field("series") == Bool(true))("owners") ++
-        (if open.nonEmpty then Set("observations","operations") else Set.empty)
-      check(v.keys.toSet.subsetOf(allowed) && remaining.distinct == remaining && blockers.distinct == blockers)
-      v.get("owners").foreach(_ => check(v.obj("owners").keys.forall(nonblank)))
+    val current = p.engineering.currentReports
+    val slots = if m.field("series") == Bool(true) then p.history.ids.size else 0
+    def incomplete(issue: TurnIssue) = base.copy(proof = Some(proof),issue = Option.when(current)(issue))
+
+    def engineering(v: Obj): Either[TurnIssue,TurnResult] =
+      implementation(v,slots,current,single = false,findings = open.nonEmpty).flatMap { parsed =>
+        try Right(normalize(v,parsed))
+        catch case _: InvalidEvidence => Left(TurnIssue.InvalidField("findings_addressed or runtime evidence"))
+      }
+
+    def normalize(v: Obj,parsed: Implementation): TurnResult =
+      val Implementation(status,remaining,blockers) = parsed
       val addressed = expand(v.field("findings_addressed"))
       check(status != ready || addressed.toSet == ids)
       val normalized = List("observations","operations").foldLeft(v.add("findings_addressed",array(addressed))) { (obj,key) =>
@@ -276,6 +308,27 @@ private object Review:
             case Left(reason) => answer("correct_review",normalized,List(reason))
         case _ => throw InvalidEvidence("verdict")
 
+    def clarification(value: Obj,issue: TurnIssue): TurnResult =
+      try
+        check(value.field("status") == Str(ready) && value.field("summary").asString.exists(nonblank) &&
+          value.keys.toSet.subsetOf(implKeys + "owners") && value.get("schema_version").forall(_ == schema) &&
+          value.get("owners").forall(_.asObject.isDefined) && value.field("knowledge_proposals").asObject.forall(_.keys.toSet.subsetOf(documents)))
+        val empty = List("remaining_obligations","blockers")
+        check(empty.forall(k => Set[Json](Null,Arr(),Str(""),Obj.empty)(value.field(k))))
+        val claims = value.field("findings_addressed")
+        val addressed = if Set[Json](Null,Str(""),Obj.empty)(claims) then Nil else strings(claims)
+        val normalized = addressed.map(k => aliases.getOrElse(k,k))
+        val unknown = normalized.filterNot(ids)
+        check(normalized.distinct == normalized && normalized.size == ids.size &&
+          (unknown.isEmpty || unknown.size == 1 && unknown.head.matches("T[0-9]+[.][0-9]+|msg_[a-z0-9]+:.+")))
+        val fields = empty.filter(k => value.field(k) != Arr()) ++ Option.when(!value.contains("schema_version"))("schema_version") ++
+          Option.when(claims.asArray.isEmpty || unknown.nonEmpty)("findings_addressed") ++
+          Option.when(value.field("knowledge_proposals").asObject.forall(_.values.exists(!_.asString.exists(nonblank))))("knowledge_proposals")
+        check(fields.nonEmpty)
+        val original = if unknown.nonEmpty then value else value.add("findings_addressed",array(normalized))
+        answer("clarify",Obj("fields" -> array(fields),"original" -> original,"original_refs" -> Obj(aliases.toList.map((k,v) => k -> Str(v))*)),fields)
+      catch case _: InvalidEvidence => incomplete(issue)
+
     try
       if x.purpose.review then acceptance(raw)
       else if x.purpose == Purpose.Clarify then
@@ -301,28 +354,12 @@ private object Review:
               })
               o.remove(k).add(k,notes.merge(patch))
           }
-          engineering(updated)
+          engineering(updated).fold(incomplete,identity)
       else
         check(raw.get("previous_owners").forall(v => raw.field("owners").asObject.isDefined && m.field("series") == Bool(true) &&
           raw.field("status") == Str(ready) && v == m.field("previous_owners") && m.field("previous_owners_sha256") == Str(identityHash(m.obj("previous_owners")))))
         val value = raw.remove("previous_owners")
-        try engineering(value)
-        catch case _: InvalidEvidence =>
-          check(value.field("status") == Str(ready) && value.field("summary").asString.exists(nonblank) &&
-            value.keys.toSet.subsetOf(implKeys + "owners") && value.get("schema_version").forall(_ == schema) &&
-            value.get("owners").forall(_.asObject.isDefined) && value.field("knowledge_proposals").asObject.forall(_.keys.toSet.subsetOf(documents)))
-          val empty = List("remaining_obligations","blockers")
-          check(empty.forall(k => Set[Json](Null,Arr(),Str(""),Obj.empty)(value.field(k))))
-          val claims = value.field("findings_addressed")
-          val addressed = if Set[Json](Null,Str(""),Obj.empty)(claims) then Nil else strings(claims)
-          val normalized = addressed.map(k => aliases.getOrElse(k,k))
-          val unknown = normalized.filterNot(ids)
-          check(normalized.distinct == normalized && normalized.size == ids.size &&
-            (unknown.isEmpty || unknown.size == 1 && unknown.head.matches("T[0-9]+[.][0-9]+|msg_[a-z0-9]+:.+")))
-          val fields = empty.filter(k => value.field(k) != Arr()) ++ Option.when(!value.contains("schema_version"))("schema_version") ++
-            Option.when(claims.asArray.isEmpty || unknown.nonEmpty)("findings_addressed") ++
-            Option.when(value.field("knowledge_proposals").asObject.forall(_.values.exists(!_.asString.exists(nonblank))))("knowledge_proposals")
-          check(fields.nonEmpty)
-          val original = if unknown.nonEmpty then value else value.add("findings_addressed",array(normalized))
-          answer("clarify",Obj("fields" -> array(fields),"original" -> original,"original_refs" -> Obj(aliases.toList.map((k,v) => k -> Str(v))*)),fields)
-    catch case _: InvalidEvidence => base.copy(proof = Some(proof))
+        engineering(value) match
+          case Right(result) => result
+          case Left(issue) => clarification(value,issue)
+    catch case _: InvalidEvidence => incomplete(TurnIssue.InvalidReport)

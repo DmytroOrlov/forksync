@@ -399,12 +399,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
           (added.isEmpty && index != t.indexHash) then throw DraftIO.Rejected(unknown)
       paths.map { name =>
         val path = repo.root.resolve(name)
-        val lower = name.toLowerCase(java.util.Locale.ROOT)
         if !path.startsWith(repo.root) || path != path.normalize() || name.endsWith("/") ||
-            ImplementAuthority.protectedPaths.exists { n =>
-              val protectedName = n.toLowerCase(java.util.Locale.ROOT)
-              lower == protectedName || lower.startsWith(protectedName + "/") || protectedName.startsWith(lower + "/")
-            } then throw DraftIO.Rejected(unknown)
+            ImplementAuthority.protectedPath(name) then throw DraftIO.Rejected(unknown)
         if !DraftIO.exists(path) then FileDelta(name, "deleted", "")
         else
           DraftIO.regular(path)
@@ -414,7 +410,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     }
   yield result
 
-  def originals(d: Provisional, edits: List[String]): Result[Map[String,ImplementResult.FileContent]] =
+  def originals(d: Provisional, edits: List[String]): Result[Map[String,NativeEdits.FileContent]] =
     if edits.isEmpty then F.pure(Map.empty)
     else for
       files <- cmd((List("ls-tree", "-z", d.commit, "--") ++ edits)*)
@@ -426,13 +422,13 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
       contents <- objects(entries.map(_._3), "blob")
       result <- io(entries.zip(contents).map { case ((path,mode,_),bytes) =>
         val text = UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString
-        path -> ImplementResult.FileContent(mode,text)
+        path -> NativeEdits.FileContent(mode,text)
       }.toMap)
     yield result
 
   // Git omits ignored paths and net-zero changes. Every tool path must
   // nevertheless have its exact final bytes, existence and executable bit.
-  def verifyTouched(paths: List[String], after: Map[String,ImplementResult.FileContent]): Unit =
+  def verifyTouched(paths: List[String], after: Map[String,NativeEdits.FileContent]): Unit =
     paths.foreach { name =>
       val path = repo.root.resolve(name)
       after.get(name) match

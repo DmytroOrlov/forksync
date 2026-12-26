@@ -2,6 +2,7 @@ package forksync
 
 import org.scalatest.wordspec.AnyWordSpec
 import zio.json.ast.Json.*
+import zio.json.*
 import JournalJson.*
 
 final class TurnEvidenceTest extends AnyWordSpec:
@@ -37,6 +38,30 @@ final class TurnEvidenceTest extends AnyWordSpec:
   }
 
   "A terminal answer" should {
+    "classify only an authenticated failed idle, even without an assistant message" in {
+      val error = Obj("type" -> Str("provider.auth"),"message" -> Str("PRIVATE-CANARY"))
+      def failed(event: Obj) = ImplementResult.terminal(p,t,List(user,event),"hash")
+      val terminal = idle.updated("outcome" -> Str("failed"),"error" -> error)
+      val auth = failed(terminal)
+      assert(auth.authenticationFailed && !auth.toJson.contains("PRIVATE-CANARY"))
+      val unknown = failed(terminal.add("error",error.add("type",Str("provider.fiction"))))
+      assert(unknown.issue.isEmpty && !unknown.toJson.contains("PRIVATE-CANARY"))
+      assert(failed(terminal.add("outcome",Str("interrupted"))).issue.isEmpty)
+    }
+
+    "preserve a valid continue report with provisional owners only under the new authority" in {
+      val proposal = parse(decision.text("text")).updated("status" -> Str("continue"),
+        "remaining_obligations" -> Arr(Str("test")),"owners" -> Obj("test.py" -> Num(1)))
+      val parts = List(render(proposal))
+      assert(ImplementResult.report(parts,2).exists(_._1 == "continue"))
+      assert(ImplementResult.report(parts,2,current = false).isLeft)
+      assert(ImplementResult.report(parts,0) == Left(TurnIssue.InvalidField("owners")))
+      for bad <- List(Obj("../escape" -> Num(1)),Obj("bad" -> Num(3)),Obj("x" -> Arr()),Obj(".git/config" -> Num(1))) do
+        assert(ImplementResult.report(List(render(proposal.add("owners",bad))),2) == Left(TurnIssue.InvalidField("owners")))
+      assert(ImplementResult.report(List(render(proposal.remove("summary"))),2) == Left(TurnIssue.MissingField("summary")))
+      assert(ImplementResult.report(List(render(proposal.add("PRIVATE-CANARY",Str("secret")))),2) == Left(TurnIssue.UnexpectedField))
+    }
+
     "require the actual decision after all tools, allowing trailing whitespace and completed compaction" in {
       assert(result(Arr(decision,tool,blank)) == "incomplete")
       assert(result(Arr(tool,decision,blank)) == "ready_for_acceptance")
@@ -106,59 +131,117 @@ final class TurnEvidenceTest extends AnyWordSpec:
     val root = java.nio.file.Path.of("/fixture")
     def write(path: String, text: String) = tool.add("state",Obj("status" -> Str("completed"),
       "input" -> Obj("path" -> Str(path),"content" -> Str(text))))
-    def edits(parts: Obj*) = ImplementResult.edits(root,List(assistant.add("content",Arr(parts*))))
+    def edits(parts: Obj*) = NativeEdits.decode(root,List(assistant.add("content",Arr(parts*))))
     def delta(path: String, mode: String, text: String) =
       FileDelta(path,mode,digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-    val original = Map("fork.txt" -> ImplementResult.FileContent("100644","original\n"))
+    val original = Map("fork.txt" -> NativeEdits.FileContent("100644","original\n"))
     val first = delta("fork.txt","100644","changed\n")
     val second = delta("new.py","100644","print(1)\n")
 
     "require both files at the exact modes even if the remaining path is authentic" in {
       val saved = edits(tool,write("new.py","print(1)\n"))
       assert(saved.attribute(List(first,second),original) == Map(
-        "fork.txt" -> ImplementResult.FileContent("100644","changed\n"),
-        "new.py" -> ImplementResult.FileContent("100644","print(1)\n")))
+        "fork.txt" -> NativeEdits.FileContent("100644","changed\n"),
+        "new.py" -> NativeEdits.FileContent("100644","print(1)\n")))
       for change <- List(List(first),List(second),Nil,List(first.copy(mode = "100755"),second),
                          List(first,second.copy(sha256 = first.sha256))) do
         intercept[DraftIO.Rejected](saved.attribute(change,original))
     }
 
     "preserve executable mode, repeated writes and net-zero changes" in {
-      val exec = original.updated("fork.txt",ImplementResult.FileContent("100755","original\n"))
+      val exec = original.updated("fork.txt",NativeEdits.FileContent("100755","original\n"))
       assert(edits(tool).attribute(List(first.copy(mode = "100755")),exec) ==
-        Map("fork.txt" -> ImplementResult.FileContent("100755","changed\n")))
+        Map("fork.txt" -> NativeEdits.FileContent("100755","changed\n")))
       assert(edits(tool,write("fork.txt","original\n")).attribute(Nil,exec) == exec)
       assert(edits(write("fork.txt","intermediate"),tool).attribute(List(first),original) ==
-        Map("fork.txt" -> ImplementResult.FileContent("100644","changed\n")))
+        Map("fork.txt" -> NativeEdits.FileContent("100644","changed\n")))
     }
 
-    "consume a move source and reject incomplete hunks" in {
-      val record = Obj("file" -> Str("new.py"), "status" -> Str("modified"),
-        "patch" -> Str("Index: fork.txt\n===\n--- fork.txt\n+++ new.py\n@@ -1,1 +1,1 @@\n-original\n+print(1)\n"))
-      val change = edits(Obj("type" -> Str("tool"),"name" -> Str("edit"),"state" -> Obj(
-        "status" -> Str("completed"),"metadata" -> Obj("files" -> Arr(record)))))
+    def record(from: String,to: String,status: String,body: String = "",added: Int = 0,deleted: Int = 0) =
+      val label = s"/fixture/$from"
+      Obj("file" -> Str(to),"status" -> Str(status),"additions" -> Num(added),"deletions" -> Num(deleted),
+        "patch" -> Str(s"Index: $label\n${"=" * 67}\n--- $label\n+++ $label\n$body"))
+    def mutation(name: String,in: Obj,files: Obj*) = Obj("type" -> Str("tool"),"name" -> Str(name),
+      "state" -> Obj("status" -> Str("completed"),"input" -> in,"metadata" -> Obj("files" -> Arr(files*))))
+    def patch(input: String,files: Obj*) =
+      mutation("patch",Obj("patchText" -> Str(s"*** Begin Patch\n$input\n*** End Patch")),files*)
+    def rejects(reason: String)(run: => Any) =
+      val problem = intercept[DraftIO.Rejected](run).problem
+      assert(problem.code == "DIRECTED_UNKNOWN_WORK" && problem.message.contains(reason),problem.toString)
+
+    "derive indented bytes from input with tabs, blanks, multiple hunks and a repeated edit" in {
+      val old = "\tfirst\n\told\n\n\tlast\n"
+      val before = Map("fork.txt" -> NativeEdits.FileContent("100755",old))
+      val body = "@@ -1,4 +1,4 @@\n first\n-old\n+middle\n \n-last\n+end\n"
+      val file = record("fork.txt","fork.txt","modified",body,2,2)
+      val input = "*** Update File: fork.txt\n@@ \tfirst\n-\told\n+\tmiddle\n@@\n-\tlast\n+\tend\n*** End of File"
+      val step = patch(input,file)
+      val expected = "\tfirst\n\tmiddle\n\n\tend\n"
+      val actual = List(delta("fork.txt","100755",expected))
+      assert(edits(step).attribute(actual,before)("fork.txt").text == expected)
+      assert(edits(step,write("fork.txt",old)).attribute(Nil,before) == before)
+      rejects("expected write is missing")(edits(step).attribute(Nil,before))
+      rejects("unexpected file mode")(edits(step).attribute(actual.map(_.copy(mode = "100644")),before))
+      rejects("content differs")(edits(step).attribute(List(delta("fork.txt","100755",expected.replace("\t","  "))),before))
+      rejects("unexpected changed path")(edits(step).attribute(actual :+ second,before))
+      for bad <- List(file.add("file",Str("other")),file.add("deletions",Num(1)),
+          file.add("patch",Str(file.text("patch").replace("middle","wrong"))),
+          file.add("patch",Str(file.text("patch").replace("+1,4","+1,5")))) do
+        rejects("native edit 1")(edits(patch(input,bad)).attribute(actual,before))
+      rejects("native edit 2")(edits(write("other","ok"),patch(input,file.add("truncated",Bool(true)))))
+      rejects("incomplete")(edits(mutation("patch",Obj.empty,file)))
+      rejects("incomplete")(edits(patch(input)))
+    }
+
+    "match the native BOM, CRLF and missing final newline behavior" in {
+      val old = "\ufeffhead\r\n\tchange\r\nlast"
+      val before = Map("fork.txt" -> NativeEdits.FileContent("100644",old))
+      val body = "@@ -1,3 +1,3 @@\n head\r\n-\tchange\r\n-last\n\\ No newline at end of file\n+\tchanged\n+last\n"
+      val file = record("fork.txt","fork.txt","modified",body,2,2)
+      val step = patch("*** Update File: fork.txt\n@@\n-\tchange\n+\tchanged",file)
+      val expected = "\ufeffhead\r\n\tchanged\nlast\n"
+      assert(edits(step).attribute(List(delta("fork.txt","100644",expected)),before)("fork.txt").text == expected)
+      val crlf = old.replace("change","changed")
+      val input = Obj("path" -> Str("fork.txt"),"oldString" -> Str("change\n"),"newString" -> Str("changed\n"))
+      val exact = record("fork.txt","fork.txt","modified","@@ -2,1 +2,1 @@\n-\tchange\r\n+\tchanged\r\n",1,1)
+      val change = mutation("edit",input,exact)
+      assert(edits(change).attribute(List(delta("fork.txt","100644",crlf)),before)("fork.txt").text == crlf)
+      assert(edits(write("fork.txt",old.tail)).attribute(Nil,before) == before)
+      rejects("metadata")(edits(mutation("edit",input.add("newString",Str("wrong")),exact)).attribute(Nil,before))
+    }
+
+    "consume a move source and verify the missing newline marker" in {
+      val file = record("fork.txt","new.py","modified","@@ -1,1 +1,1 @@\n-original\n+print(1)\n",1,1)
+      val change = edits(patch("*** Update File: fork.txt\n*** Move to: new.py\n@@\n-original\n+print(1)",file))
       assert(change.paths == List("fork.txt","new.py"))
       assert(change.attribute(List(FileDelta("fork.txt","deleted",""),second),original) ==
-        Map("new.py" -> ImplementResult.FileContent("100644","print(1)\n")))
-      intercept[DraftIO.Rejected](change.attribute(List(second),original))
-      intercept[DraftIO.Rejected](ImplementResult.replay("original\n",record.text("patch").replace("+1,1","+1,2")))
+        Map("new.py" -> NativeEdits.FileContent("100644","print(1)\n")))
+      rejects("expected deletion")(change.attribute(List(second),original))
+      val in = Obj("path" -> Str("fork.txt"),"oldString" -> Str("original\n"),"newString" -> Str("new"))
+      val diff = record("fork.txt","fork.txt","modified","@@ -1,1 +1,1 @@\n-original\n+new\n\\ No newline at end of file\n",1,1)
+      val edit = edits(mutation("edit",in,diff))
+      assert(edit.attribute(List(delta("fork.txt","100644","new")),original)("fork.txt").text == "new")
+      rejects("match")(edit.attribute(Nil,Map("fork.txt" -> NativeEdits.FileContent("100644","other\n"))))
     }
 
-    "account for empty additions, deletions and pure moves" in {
-      def record(source: String,path: String,status: String) = Obj("file" -> Str(path),"status" -> Str(status),
-        "additions" -> Num(0),"deletions" -> Num(0),"patch" -> Str(s"Index: $source\n===\n--- $source\n+++ $source\n"))
-      def patch(files: Obj*) = edits(Obj("type" -> Str("tool"),"name" -> Str("patch"),"state" -> Obj(
-        "status" -> Str("completed"),"metadata" -> Obj("files" -> Arr(files*)))))
+    "account for empty additions, deletions, pure moves and repeated destinations" in {
       val add = record("empty","empty","added")
       val remove = record("empty","empty","deleted")
-      assert(patch(add).attribute(List(delta("empty","100644","")),Map.empty) ==
-        Map("empty" -> ImplementResult.FileContent("100644","")))
-      assert(patch(add,remove).attribute(Nil,Map.empty).isEmpty)
-      assert(patch(record("fork.txt","new.py","modified")).attribute(
-        List(FileDelta("fork.txt","deleted",""),delta("new.py","100644","original\n")),original) ==
-        Map("new.py" -> ImplementResult.FileContent("100644","original\n")))
-      intercept[DraftIO.Rejected](patch(add.add("additions",Num(1))))
-      intercept[DraftIO.Rejected](patch(remove).attribute(Nil,Map.empty))
+      val create = patch("*** Add File: empty",add)
+      val delete = patch("*** Delete File: empty",remove)
+      assert(edits(create).attribute(List(delta("empty","100644","")),Map.empty) ==
+        Map("empty" -> NativeEdits.FileContent("100644","")))
+      assert(edits(create,delete).attribute(Nil,Map.empty).isEmpty)
+      val move = patch("*** Update File: fork.txt\n*** Move to: new.py\n@@\n original",record("fork.txt","new.py","modified"))
+      assert(edits(move).attribute(List(FileDelta("fork.txt","deleted",""),delta("new.py","100644","original\n")),
+        original.updated("fork.txt",NativeEdits.FileContent("100755","original\n"))) ==
+        Map("new.py" -> NativeEdits.FileContent("100644","original\n")))
+      val twice = patch("*** Add File: f\n+  first\n*** Update File: f\n@@\n-  first\n+  second",
+        record("f","f","added","@@ -0,0 +1,1 @@\n+second\n",1),
+        record("f","f","modified","@@ -1,1 +1,1 @@\n-first\n+second\n",1,1))
+      assert(edits(twice).attribute(List(delta("f","100644","  second\n")),Map.empty)("f").text == "  second\n")
+      rejects("metadata")(edits(patch("*** Add File: empty",add.add("additions",Num(1)))).attribute(Nil,Map.empty))
+      rejects("metadata")(edits(delete).attribute(Nil,Map.empty))
     }
   }
 

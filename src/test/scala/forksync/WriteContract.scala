@@ -314,10 +314,10 @@ private trait WriteContract extends ControllerSpec:
           _ <- store.record(seen,seen.activeTurn.copy(phase = Closing,delta = Some(List(change)),cursor = Some(3)))
           again <- store.reopen
           _ <- assertIO(again.activeTurn.delta.contains(List(change)) && again.activeTurn.revision.isEmpty)
-          edits = ImplementResult.edits(Path.of(again.plan.checkout),messages)
+          edits = NativeEdits.decode(Path.of(again.plan.checkout),messages)
           delta = again.activeTurn.delta.getOrElse(fail("missing change after restart"))
-          _ <- assertIO(edits.attribute(delta,Map.empty) == Map("file" -> ImplementResult.FileContent("100644","edited")))
-          extra <- DraftIO[IO,Map[String,ImplementResult.FileContent]](edits.attribute(delta :+ change.copy(path = "unrelated"),Map.empty)).either
+          _ <- assertIO(edits.attribute(delta,Map.empty) == Map("file" -> NativeEdits.FileContent("100644","edited")))
+          extra <- DraftIO[IO,Map[String,NativeEdits.FileContent]](edits.attribute(delta :+ change.copy(path = "unrelated"),Map.empty)).either
           _ <- assertIO(extra.left.exists(_.code == "DIRECTED_UNKNOWN_WORK"))
         yield ()
     }

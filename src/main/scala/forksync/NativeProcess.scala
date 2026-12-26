@@ -88,6 +88,11 @@ private object NativeProcess:
     result == 0
   }
 
+  private lazy val isatty = call("isatty", JAVA_INT)()
+  def interactiveInput: Boolean =
+    val result: Int = isatty.invokeExact(0).asInstanceOf[Int]
+    result == 1
+
   private lazy val poll = call("poll", ADDRESS, if mac then JAVA_INT else JAVA_LONG, JAVA_INT)(errno)
   // Check one byte at a time, including EOF and a redirected partial line.
   def inputReady(): Boolean = Using.resource(Arena.ofConfined()) { arena =>

@@ -1,7 +1,6 @@
 package forksync
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.Path
 import zio.json.ast.Json.*
 import JournalJson.*
 import DraftIO.*
@@ -44,23 +43,17 @@ private[forksync] object ImplementResult:
       Some((raw,proof))
     catch case _: InvalidEvidence => None
 
-  def report(parts: List[String], slots: Int): Option[(String,List[String],Obj)] =
-    try extract(parts).map { (raw,proof) =>
-      def valid(s: String) = !s.contains('\u0000') && UTF_8.newEncoder().canEncode(s) && s.strip().nonEmpty
-      val echo = raw.get("previous_owners")
-      check(echo.forall(v => slots > 0 && v == Obj.empty && raw.field("owners").asObject.isDefined))
-      val value = raw.remove("previous_owners")
-      val Review.Implementation(status,remaining,blockers) = Review.implementation(value)
-      val optional = Option.when(slots > 0 && status == "ready_for_acceptance")("owners").toSet
-      check(value.keys.toSet.subsetOf(Review.implKeys ++ optional) && value.field("findings_addressed") == Arr())
-      value.get("owners").foreach { _ =>
-        def slot(v: zio.json.ast.Json, level: Int): Boolean =
-          positive(v).exists(_ <= slots) || (level > 0 && v.asArray.exists(xs => xs.nonEmpty && xs.forall(slot(_,level-1))))
-        check(value.obj("owners").fields.forall((k,v) => valid(k) && !k.startsWith("/") && !k.split("/").exists(Set("..",".")) && (v == Str("reference") || slot(v,2))))
-      }
-      (status, remaining ++ blockers, if echo.isEmpty then proof else proof.updated("ignored_input_echo" -> Str("previous_owners"),"result_sha256" -> Str(identityHash(value))))
-    }
-    catch case _: InvalidEvidence => None
+  def report(parts: List[String],slots: Int,current: Boolean = true): Either[TurnIssue,(String,List[String],Obj)] =
+    for
+      (raw,proof) <- extract(parts).toRight(TurnIssue.AmbiguousReport)
+      echo = raw.get("previous_owners")
+      _ <- Either.cond(echo.forall(v => slots > 0 && v == Obj.empty && raw.field("owners").asObject.isDefined &&
+        (!current || raw.field("status") == Str("ready_for_acceptance"))),(),TurnIssue.InvalidField("previous_owners"))
+      value = raw.remove("previous_owners")
+      result <- Review.implementation(value,slots,current,single = true,findings = false)
+      evidence = if echo.isEmpty then proof else proof.updated("ignored_input_echo" -> Str("previous_owners"),
+        "result_sha256" -> Str(identityHash(value)))
+    yield (result.status,result.remaining ++ result.blockers,evidence)
 
   private def requireLineage(valid: Boolean): Unit =
     if !valid then reject("AUTH_ATTRIBUTION_AMBIGUOUS", "native history does not identify just the authorized turn")
@@ -125,7 +118,11 @@ private[forksync] object ImplementResult:
       texts = parts.zipWithIndex.collect { case (part,i) if part.text("type") == "text" && part.text("text").strip().nonEmpty => part.text("text") -> i }
       (_,position) <- texts.lastOption if position > parts.lastIndexWhere(_.field("type") == Str("tool"))
     yield texts.map(_._1)
-    val raw = TurnResult(outcome,idle.text("id"),hash,"incomplete",Nil,tools,None)
+    // Only the correlated terminal event can classify a provider error.
+    // Assistant text, earlier errors and HTTP bodies are never diagnostics.
+    val auth = outcome == "failed" && idle.field("error").asObject.exists(_.field("type") == Str("provider.auth"))
+    val raw = TurnResult(outcome,idle.text("id"),hash,"incomplete",Nil,tools,None,
+      issue = Option.when(p.engineering.currentReports && auth)(TurnIssue.ProviderAuth))
     Transcript(raw,decision,assistants,attempts.result())
 
   // Verify the exact answer bytes and native tool history. Archive reads
@@ -146,140 +143,17 @@ private[forksync] object ImplementResult:
 
   def terminal(p: DraftPlan,t: EngineeringTurn,exportRows: List[Obj],hash: String): TurnResult =
     val Transcript(raw,decision,assistants,checks) = transcript(p,t,exportRows,hash)
+    def rejected(base: TurnResult,issue: TurnIssue) =
+      base.copy(issue = base.issue.orElse(Option.when(p.engineering.currentReports && base.outcome == "succeeded")(issue)))
     t.dispatch match
-      case None => decision.flatMap(report(_,p.history.ids.size)).fold(raw) { (status,remaining,proof) =>
-        raw.copy(report = status,obligations = remaining,proof = Some(proof))
-      }
+      case None =>
+        decision.toRight(TurnIssue.MissingReport).flatMap(report(_,p.history.ids.size,p.engineering.currentReports)) match
+          case Left(issue) => rejected(raw,issue)
+          case Right((status,remaining,proof)) => raw.copy(report = status,obligations = remaining,proof = Some(proof))
       case Some(dispatch) =>
         val facts = Progress.observations(p.checkout,assistants,checks,canonicalPaths = p.deliveryPolicy.evidence.isDefined)
         val base = raw.copy(observations = Some(facts.map(_.text("sha256"))),focused = Option.when(checks.nonEmpty)(checks))
-        decision.flatMap(extract).fold(base) { (value,proof) =>
+        decision.flatMap(extract).fold(rejected(base,if decision.isEmpty then TurnIssue.MissingReport else TurnIssue.AmbiguousReport)) { (value,proof) =>
           val evidence = if facts.isEmpty then proof else proof.add("discoveries",Arr(facts*))
           Review.decode(p,dispatch,value,evidence,base,t.message)
         }
-
-  private val mismatch = Diagnostic("DIRECTED_UNKNOWN_WORK",
-    "workspace bytes do not match the native edit records. Preserve uncheckpointed work")
-  private def expect(ok: Boolean): Unit = if !ok then throw Rejected(mismatch)
-
-  // A file name alone cannot explain an edit made before controller death.
-  // Reconstruct the native tool's recorded line changes on checkpoint zero.
-  // Reject truncated or lossy evidence instead of guessing from the worktree.
-  private val hunk = """@@ -(\d+),(\d+) \+(\d+),(\d+) @@.*""".r
-  private[forksync] def replay(original: String, patch: String): String =
-    val old = original.linesWithSeparators.buffered
-    val output = new StringBuilder()
-    val lines = patch.split("\n").iterator.drop(4).buffered
-    var consumed = 0
-    var emitted = 0
-    var minus = 0
-    var plus = 0
-    var started = false
-    def number(s: String) = s.toIntOption.getOrElse(throw Rejected(mismatch))
-    def next(): String =
-      expect(old.hasNext)
-      consumed += 1
-      old.next()
-    while lines.hasNext do
-      lines.next() match
-        case hunk(line,count,target,added) =>
-          expect(minus == 0 && plus == 0)
-          started = true
-          minus = number(count.nn)
-          plus = number(added.nn)
-          val at = number(line.nn) - (if minus == 0 then 0 else 1)
-          expect(at >= consumed)
-          emitted += at - consumed
-          expect(emitted == number(target.nn) - (if plus == 0 then 0 else 1))
-          while consumed < at do output.append(next())
-        case value =>
-          expect(value.nonEmpty && " +-".contains(value.head))
-          val end = if lines.headOption.contains("\\ No newline at end of file") then
-            lines.next()
-            ""
-          else "\n"
-          val text = value.tail + end
-          if value.head != '+' then expect(next() == text)
-          if value.head != '+' then minus -= 1
-          if value.head != '-' then
-            plus -= 1
-            emitted += 1
-            output.append(text)
-          expect(minus >= 0 && plus >= 0)
-    expect(started && minus == 0 && plus == 0)
-    output.append(old.mkString).toString
-
-  final case class FileContent(mode: String, text: String)
-  private sealed trait Edit
-  private case class Write(path: String, text: String) extends Edit
-  private case class Patch(source: String, path: String, diff: String, status: String) extends Edit
-
-  // Read every affected checkpoint entry, including paths no longer visible
-  // to Git. In particular a move consumes its source as well as its target.
-  final class Edits private[ImplementResult] (private val edits: List[Edit]):
-    val paths = edits.flatMap {
-      case Write(name,_) => List(name)
-      case Patch(from,to,_,_) => List(from,to)
-    }.distinct.sorted
-
-    def attribute(changes: List[FileDelta], originals: Map[String,FileContent]): Map[String,FileContent] =
-      val after = edits.foldLeft(originals) {
-        case (files, Write(path,text)) =>
-          files.updated(path, FileContent(files.get(path).fold("100644")(_.mode), text))
-        case (files, Patch(from,to,diff,status)) =>
-          val before = files.get(from)
-          expect(status match
-            case "added" => before.isEmpty && from == to
-            case "deleted" => before.nonEmpty && from == to
-            case "modified" => before.nonEmpty && (from == to || !files.contains(to))
-            case _ => false)
-          val original = before.fold("")(_.text)
-          val text = if diff.isEmpty then original else replay(original,diff)
-          if status == "deleted" then
-            expect(from == to && before.isDefined && text.isEmpty)
-            files - from
-          else (files - from).updated(to,FileContent(before.fold("100644")(_.mode), text))
-      }
-      val expected = paths.filter(path => originals.get(path) != after.get(path)).map { path =>
-        after.get(path) match
-          case None => FileDelta(path,"deleted","")
-          case Some(file) =>
-            expect(UTF_8.newEncoder().canEncode(file.text))
-            FileDelta(path,file.mode,digest(file.text.getBytes(UTF_8)))
-      }
-      expect(expected == changes)
-      after
-
-  def edits(root: Path, rows: List[Obj]): Edits =
-    def relative(name: String): String =
-      val file = root.resolve(name).normalize()
-      expect(file != root && file.startsWith(root) && UTF_8.newEncoder().canEncode(name))
-      root.relativize(file).toString
-    val tools = for
-      m <- rows if m.field("type") == Str("assistant")
-      tool <- m.records("content") if tool.field("type") == Str("tool") && tool.obj("state").field("status") == Str("completed")
-    yield tool
-    new Edits(tools.flatMap { tool =>
-      val state = tool.obj("state")
-      tool.text("name") match
-        case "write" =>
-          val input = state.obj("input")
-          expect(UTF_8.newEncoder().canEncode(input.text("content")) && !input.text("content").contains(0.toChar))
-          List(Write(relative(input.text("path")),input.text("content")))
-        case "edit" | "patch" | "apply_patch" =>
-          val files = state.obj("metadata").records("files")
-          expect(files.nonEmpty && state.obj("metadata").field("truncated") != Bool(true))
-          files.map { diff =>
-            val name = relative(diff.text("file"))
-            val patch = diff.text("patch")
-            expect(patch.startsWith("Index: ") && UTF_8.newEncoder().canEncode(patch))
-            val label = patch.takeWhile(_ != '\n').drop(7)
-            val source = relative(label)
-            val headerOnly = patch.split("\n").length == 4
-            if headerOnly then
-              expect(diff.field("additions") == Num(0) && diff.field("deletions") == Num(0) &&
-                patch.linesIterator.drop(2).toList == List("--- " + label,"+++ " + label))
-            Patch(source,name,if headerOnly then "" else patch,diff.text("status"))
-          }
-        case _ => Nil
-    })

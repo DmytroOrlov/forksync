@@ -15,7 +15,10 @@ private[forksync] object Invocation:
   val locator = ImplementAuthority.locator
   val statePath = locator + "/batch-state.json"
   def prompt(p: DraftPlan, d: Provisional, dispatch: Option[Dispatch] = None): String =
-    dispatch.fold(singlePrompt(p,d))(x => deliveryPrompt(p,x))
+    val original = dispatch.fold(singlePrompt(p,d))(x => deliveryPrompt(p,x))
+    if p.engineering.currentReports && p.history.ids.nonEmpty && dispatch.forall(_.purpose == Purpose.Implement) then
+      original + "On continue, owners is optional and provisional. Only ready_for_acceptance assigns ownership. Give the complete assignments then, even if suggestions appeared earlier. Use checkout-relative paths. Omit previous_owners.\n"
+    else original
 
   private def deliveryPrompt(p: DraftPlan,x: Dispatch): String =
     val purpose = x.purpose

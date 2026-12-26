@@ -54,6 +54,41 @@ final class ReviewHistoryTest extends AnyWordSpec:
       "resolutions" -> Obj(refs.map(_ -> Obj("explanation" -> Str("confirmed"),"basis" -> Str(basis)))*))
     Review.decode(plan,x,value,Obj.empty,raw.copy(focused = Some(checks.toList)),s"msg_${x.number}")
   private val ready = address(finding(shape(Delivery()),Arr()))
+
+  "Intermediate ownership" should {
+    "retain the original report without shaping, binding owners or paying for unsupported progress" in {
+      val series = p.copy(history = History.References(List("one","two","three")))
+      def pending(d: Delivery) = Review.dispatch(state(d).copy(plan = series),(_,_) => Map.empty)
+      val x = pending(Delivery())
+      val suggestions = Obj("test.py" -> Num(1),"source.py" -> Arr(Num(1),Num(3)),"docs/fork/seams.md" -> Num(1))
+      val items = Arr((1 to 5).map(n => Str("requirement " + n))*)
+      val notes = Obj("keepers" -> Str("Preserve layout."),"seams" -> Str("Moved formatter."))
+      val value = Obj("schema_version" -> Str("forksync-implement-result/1"),"summary" -> Str("Updated."),
+        "status" -> Str("continue"),"remaining_obligations" -> items,"blockers" -> Arr(),"findings_addressed" -> Arr(),
+        "owners" -> suggestions,"knowledge_proposals" -> notes)
+      def decode(v: Obj) = Review.decode(series,x,v,Obj.empty,raw,"msg_1")
+      val result = decode(value)
+      assert(result.report == "continue" && result.decision.contains(value),result.toString)
+      val partial = append(Delivery(),x,result)
+      assert(partial.owners == Obj.empty && partial.operation == "implement")
+      assert(Progress.blocked(Nil,partial.turns.head).exists(_.code == "DIRECTED_PROGRESS_UNVERIFIED"))
+      val next = pending(partial)
+      assert(next.manifest.field("previous_owners") == Obj.empty && next.manifest.field("remaining_obligations") == items)
+      assert(next.manifest.obj("proposal_index").values.map(_.asObject.map(_.field("text"))).flatten.toSet == notes.values.toSet)
+      val finalOwners = Obj("test.py" -> Num(2))
+      val complete = value.remove("remaining_obligations").remove("owners").updated("status" -> Str("ready_for_acceptance"),"remaining_obligations" -> Arr(),"owners" -> finalOwners)
+      val response = Review.decode(series,next,complete,Obj.empty,raw,"msg_2")
+      assert(response.report == "ready_for_acceptance",render(complete) + " " + response.toString)
+      val finished = append(partial,next,response)
+      assert(finished.operation == "shape" && finished.owners == finalOwners)
+      assert(decode(value.remove("blockers")).issue.contains(TurnIssue.MissingField("blockers")))
+      for invalid <- List(value.add("blockers",Arr(Str("unresolved"))),value.add("findings_addressed",Arr(Str("T9.1"))),
+          value.add("owners",Obj("x" -> Num(4))),complete.add("owners",Obj("/escape" -> Num(1)))) do
+        assert(decode(invalid).report == "incomplete",render(invalid))
+      val previous = series.copy(runtime = Some(runtime.copy(currentReports = false)))
+      assert(Review.decode(previous,x,value,Obj.empty,raw,"msg_1") == raw.copy(proof = Some(Obj.empty)))
+    }
+  }
   private val reviewed = append(ready,dispatch(ready),claim(ready,"scheduled"))
   private val validated = reviewed.copy(validations = List(validation(reviewed.turns.size)))
 
