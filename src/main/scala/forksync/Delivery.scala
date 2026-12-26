@@ -24,12 +24,14 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     approvedMs: Long, maxTurns: Option[Int], maxRuns: Option[Int], activeSeconds: Option[Int],
     turnSeconds: Option[Int], predecessor: Option[String], baseline: Option[Obj],
     focused: List[String] = Nil, publicTools: Option[Map[String,String]] = None,
-    evidence: Option[EvidencePolicy] = None) derives JsonCodec:
+    evidence: Option[EvidencePolicy] = None, foregroundWaitMs: Option[Int] = None) derives JsonCodec:
   def permissions(purpose: Purpose): Arr =
     if purpose == Purpose.Clarify then purpose.permissions else
       Arr((purpose.permissions.elements.toList ++ focused.map(cmd =>
         Obj("action" -> Str("shell"),"resource" -> Str(cmd),"effect" -> Str("allow"))))*)
   def checks = if focused.isEmpty then "No shell commands." else
+    foregroundWaitMs.fold("")(ms =>
+      s"Set the shell tool's timeout to $ms ms and leave background off. A shellID means the command is still running. Reporting before it finishes invalidates the decision. ") +
     "Only these literal foreground checks at checkout root are approved " + render(Arr(focused.map(Str(_))*))
   lazy val fields = parse(this.toJson)
   def verify(a: ImplementAuthority): Unit =
@@ -70,7 +72,10 @@ object DeliveryApproval:
       cap("FORKSYNC_ACTIVE_SECONDS",old.flatMap(_.activeSeconds)).orElse(Some(18000)),Some(a.turnSeconds),
       prior.map(_.plan.id),prior.flatMap(_.delivery.validations.lastOption.flatMap(_.summary)),
       checks,tools.map(_.map((k,v) => k -> ImplementAuthority.hash(Path.of(v)))),
-      Some(EvidencePolicy.select(sys.env.get("FORKSYNC_PUBLIC_FAILURE_LOGS"))))
+      Some(EvidencePolicy.select(sys.env.get("FORKSYNC_PUBLIC_FAILURE_LOGS"))),
+      // OpenCode promotes a foreground command to a job after the wait.
+      // Freeze its maximum foreground wait in new prompts only.
+      Option.when(checks.nonEmpty)(600000))
     approval.verify(a)
     approval
 

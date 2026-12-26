@@ -87,8 +87,13 @@ private[forksync] object ImplementResult:
     val idle = rows.last
     val outcome = idle.text("outcome")
     val messages = rows.tail.init
+    // A timed-out foreground shell can notify OpenCode and wake the same
+    // session after idle. The full interval can prove release, never a
+    // decision. Still verify the caller, model, tools and every message ID.
+    val continued = messages.exists(_.field("type") == Str("idle"))
     requireLineage(idle.text("type") == "idle" && Set("succeeded","failed","interrupted")(outcome) &&
-      messages.forall(m => Set("assistant","synthetic","compaction")(m.text("type"))))
+      messages.forall(m => Set("assistant","synthetic","compaction")(m.text("type")) ||
+        m.text("type") == "idle" && m.field("outcome") == Str("succeeded") && m.field("error") == Null))
     val assistants = messages.filter(_.text("type") == "assistant")
     requireLineage(assistants.nonEmpty || outcome != "succeeded")
     val attempts = List.newBuilder[Focused]
@@ -112,7 +117,7 @@ private[forksync] object ImplementResult:
       }
     }
     val decision = for
-      last <- messages.reverse.dropWhile(m => m.field("type") == Str("compaction") && m.field("status") == Str("completed")).headOption if outcome == "succeeded" && idle.field("error") == Null &&
+      last <- messages.reverse.dropWhile(m => m.field("type") == Str("compaction") && m.field("status") == Str("completed")).headOption if !continued && outcome == "succeeded" && idle.field("error") == Null &&
         last.text("type") == "assistant" && last.field("finish") == Str("stop") && last.field("error") == Null
       parts = last.records("content")
       texts = parts.zipWithIndex.collect { case (part,i) if part.text("type") == "text" && part.text("text").strip().nonEmpty => part.text("text") -> i }
@@ -122,7 +127,7 @@ private[forksync] object ImplementResult:
     // Assistant text, earlier errors and HTTP bodies are never diagnostics.
     val auth = outcome == "failed" && idle.field("error").asObject.exists(_.field("type") == Str("provider.auth"))
     val raw = TurnResult(outcome,idle.text("id"),hash,"incomplete",Nil,tools,None,
-      issue = Option.when(p.engineering.currentReports && auth)(TurnIssue.ProviderAuth))
+      issue = if continued then Some(TurnIssue.ContinuedAfterIdle) else Option.when(p.engineering.currentReports && auth)(TurnIssue.ProviderAuth))
     Transcript(raw,decision,assistants,attempts.result())
 
   // Verify the exact answer bytes and native tool history. Archive reads

@@ -282,7 +282,8 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     check(t,archive)
 
   def messages(t: EngineeringTurn, archived: Boolean = false): List[Obj] =
-    val path = privateRoot.resolve("messages.json")
+    val result = t.result.getOrElse(throw InvalidEvidence("missing native result"))
+    val path = privateRoot.resolve(result.exportFile)
     regular(path)
     val bytes = Files.readAllBytes(path)
     val rows = parse(String(bytes,UTF_8)).records("data")

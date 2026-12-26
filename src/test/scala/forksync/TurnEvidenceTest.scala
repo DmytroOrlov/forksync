@@ -57,6 +57,20 @@ final class TurnEvidenceTest extends AnyWordSpec:
     }
   }
 
+  "Writer observations" should {
+    "ignore just the sample time and retain every activity and drain transition" in {
+      val jobs = t.busy(List("ses_peer"),"jobs",List("job_one"))
+      val earlier = jobs.copy(lastBusy = jobs.lastBusy.map(_.add("observed_ms",Num(1))))
+      assert(!t.sameWriters(jobs) && jobs.unresolved)
+      assert(earlier.sameWriters(jobs))
+      assert(!jobs.sameWriters(jobs.busy(List("ses_peer"),"jobs",List("job_two"))))
+      assert(!jobs.sameWriters(jobs.busy(List("ses_other"),"jobs",List("job_one"))))
+      assert(!jobs.sameWriters(jobs.busy(List("ses_peer"),"active",Nil)))
+      assert(!jobs.sameWriters(jobs.drained))
+      assert(!jobs.drained.unresolved && jobs.drained.peers == List("ses_peer"))
+    }
+  }
+
   "The active allowance" should {
     "permit cleanup but never mint more time after a rollback or overflow" in {
       val paused = ActiveTime(500,Some(2000)).measure(false,2500)

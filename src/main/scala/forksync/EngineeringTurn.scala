@@ -31,6 +31,7 @@ final case class FileDelta(path: String, mode: String, sha256: String) derives J
 final case class Revision(tree: String, commit: String) derives JsonCodec
 enum TurnIssue derives JsonCodec:
   @jsonHint("provider.auth") case ProviderAuth
+  @jsonHint("continued_after_idle") case ContinuedAfterIdle
   @jsonHint("missing_report") case MissingReport
   @jsonHint("ambiguous_report") case AmbiguousReport
   @jsonHint("missing_field") case MissingField(field: String)
@@ -40,6 +41,7 @@ enum TurnIssue derives JsonCodec:
 
   def message: String = this match
     case ProviderAuth => "Provider authentication failed (provider.auth). Sign in again in the selected OpenCode profile"
+    case ContinuedAfterIdle => "native activity continued after idle. Neither answer is usable. Preserve the edits and do not retry the prompt"
     case MissingReport => "missing final report after the last tool"
     case AmbiguousReport => "conflicting or malformed final response. Expected one complete JSON object"
     case MissingField(name) => s"missing required field $name"
@@ -51,6 +53,8 @@ final case class TurnResult(outcome: String, idle: String, messagesHash: String,
     obligations: List[String], tools: List[String], proof: Option[Obj], decision: Option[Obj] = None, observations: Option[List[String]] = None,
     focused: Option[List[Focused]] = None, issue: Option[TurnIssue] = None) derives JsonCodec:
   def authenticationFailed = issue.contains(TurnIssue.ProviderAuth)
+  def continued = issue.contains(TurnIssue.ContinuedAfterIdle)
+  def exportFile = if continued then "after-idle.json" else "messages.json"
 final case class TurnClock(epochMs: Long, monotonicMs: Long, boot: String) derives JsonCodec:
   // The first allowance covers session creation, reservation and dispatch.
   // A wall clock rollback or reboot cannot manufacture more admission time.
@@ -102,6 +106,8 @@ final case class EngineeringTurn(
     val sample = Obj("reason" -> Str(reason),"observed_ms" -> Num(System.currentTimeMillis()),
       "sessions" -> Arr(ids.map(Str(_))*),"detail" -> Arr(detail.map(Str(_))*),"pending" -> Bool(true))
     copy(peers = (peers ++ ids.filterNot(_ == session)).distinct.sorted,lastBusy = Some(sample))
+  def sameWriters(other: EngineeringTurn): Boolean =
+    peers == other.peers && lastBusy.map(_.remove("observed_ms")) == other.lastBusy.map(_.remove("observed_ms"))
   def unresolved = lastBusy.exists(_.field("pending") == Bool(true))
   def drained = if !unresolved then this else copy(lastBusy = lastBusy.map(_.add("pending",Bool(false))))
   def requestHash = digest(prompt.getBytes(UTF_8))

@@ -361,7 +361,7 @@ head, tree =""")
                     return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
                         status="continue" if n == 1 else "ready_for_acceptance",
                         summary="Resolve both policies and supply direct checks.", blockers=[],
-                        knowledge_proposals={"keepers": "", "seams": proposal} if n == 1 else {},
+                        knowledge_proposals={"seams": proposal} if n == 1 else {},
                         remaining_obligations=["Supply regression checks."] if n == 1 else [], findings_addressed=ids)))
                 checks.append(state["final_candidate"]["recipe"]["sha256"] != state["original_recipe"]["sha256"])
                 verdict = dict(review_ref=state["review_ref"], purpose=state["purpose"], verdict="pass", findings=[],
@@ -567,7 +567,7 @@ head, tree =""")
                 pages.append(str(body["messages"][-1]["content"]))
                 return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
                     status="continue", summary="Looking around.", remaining_obligations=["Investigate."],
-                    blockers=[], knowledge_proposals={"keepers": "", "seams": "Inspect the new path."},
+                    blockers=[], knowledge_proposals={"seams": "Inspect the new path."},
                     findings_addressed=[])))
 
             with ScriptedProvider(respond) as provider:

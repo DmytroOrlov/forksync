@@ -141,7 +141,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   // Walk opaque descending pages and replay every earlier approved interval.
   // Never use the latest assistant to fill a missing dispatch.
-  private def messages(t: EngineeringTurn, until: Deadline, cleanup: Boolean = false): Result[List[Obj]] =
+  private def messages(t: EngineeringTurn, until: Deadline, cleanup: Boolean = false, draining: Boolean = false): Result[List[Obj]] =
     def pages(cursor: Option[String], seen: Set[String], acc: List[Obj], size: Int, limit: Int): Result[List[Obj]] =
       val query = cursor.fold("order=desc")(c => "cursor=" + URLEncoder.encode(c,UTF_8))
       runtime.request(t.owned,session(t) + s"/message?limit=$limit&$query",until,cleanup = cleanup).attempt.flatMap {
@@ -165,8 +165,12 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
               val interval = if previous.nonEmpty && t.sent then ImplementResult.interval(p,t,rows) else rows
               val conflict = !all.startsWith(prior) || ids.distinct != ids ||
                 interval.headOption.exists(_.field("id") != Str(t.message)) || interval.drop(1).exists(_.field("type") == Str("user")) ||
-                rows.dropRight(1).exists(_.field("type") == Str("idle")) ||
-                t.result.exists(_ => rows != input.messages(t))
+                t.result.exists { result =>
+                  val original = input.messages(t)
+                  val extension = draining && !result.continued && rows.startsWith(original) &&
+                    rows.size > original.size && rows.lastOption.exists(_.field("type") == Str("idle"))
+                  rows != original && !extension
+                }
               val path = files.resolve("contradiction.json")
               if conflict && !exists(path) then Invocation.write(path,render(Obj("data" -> Arr(all*))).getBytes(UTF_8))
               if exists(path) then reject("DIRECTED_HISTORY_CONFLICT","contradictory session history retained. Do not retry the prompt")
@@ -195,19 +199,35 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       }
     }
 
+  // Persist the first observation on restart and every change before polling
+  // again. Rewriting the whole batch for a timestamp alone starves status.
+  // The active clock and turn deadline run independently of journal writes.
   private def remember(s: Preparation, ids: List[String], reason: String, detail: List[String]): Result[Preparation] =
-    save(s,s.activeTurn.busy(ids,reason,detail))
+    val t = s.activeTurn
+    val observed = t.busy(ids,reason,detail)
+    if initial.turn.contains(t) || !t.sameWriters(observed) then save(s,observed)
+    else F.pure(s)
+
+  private def progress(t: EngineeringTurn,notice: Deadline,activity: String): Result[Deadline] =
+    if !notice.isOverdue() then F.pure(notice) else io {
+      val elapsed = (now - t.allowance.epochMs).max(0L)/1000L
+      terminal.notice(s"${t.purpose.label} | ${elapsed}s | $activity | possibly billed | $files | Ctrl+C to stop")
+      15.seconds.fromNow
+    }
 
   // Busy observations are durable before the next read. A remembered peer's
   // recursive jobs must drain even if the active map is now empty.
-  private def quiet(s: Preparation, until: Deadline, beforeSession: Boolean = false, cleanup: Boolean = false): Result[Preparation] =
+  private def quiet(s: Preparation, until: Deadline, beforeSession: Boolean = false, cleanup: Boolean = false,
+      notice: Deadline = Deadline.now): Result[Preparation] =
     val t = s.activeTurn
     val g = t.owned
     def retry(ids: List[String], reason: String, detail: List[String] = Nil) = for
       saved <- remember(s,ids,reason,detail)
       _ <- F.ifThenFail(until.timeLeft < 200.millis)(busy)
+      nextNotice <- if t.phase == Terminal && !cleanup then progress(t,notice,s"waiting for writer release ($reason)")
+        else F.pure(notice)
       _ <- waitBriefly
-      next <- quiet(saved,until,beforeSession,cleanup)
+      next <- quiet(saved,until,beforeSession,cleanup,nextNotice)
     yield next
     val mine = if beforeSession then Nil else List(t.session)
     for
@@ -337,6 +357,16 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       yield next
     yield result
 
+  private def capture(t: EngineeringTurn,rows: List[Obj]): TurnResult =
+    val bytes = render(Obj("data" -> Arr(rows*)),compact = true).getBytes(UTF_8)
+    val result = ImplementResult.terminal(p,t,rows,digest(bytes))
+    val path = files.resolve(result.exportFile)
+    if exists(path) then
+      regular(path)
+      ensure(Files.readAllBytes(path).sameElements(bytes),uncertain)
+    else Invocation.write(path,bytes)
+    result
+
   private def observe(s: Preparation): Result[Preparation] =
     val t = s.activeTurn
     val g = t.owned
@@ -354,25 +384,12 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         if ids.isEmpty && rows.isEmpty then F.fail(uncertain)
         else if until.timeLeft < 200.millis then F.fail(Diagnostic("DIRECTED_DEADLINE","turn observation expired"))
         else for
-          next <- if !notice.isOverdue() then F.pure(notice) else io {
-            val elapsed = (now - t.allowance.epochMs).max(0L)/1000L
-            val pending = if ids.contains(t.session) then "session active" else "waiting for terminal history"
-            terminal.notice(s"${t.purpose.label} | ${elapsed}s | $pending | possibly billed | $files | Ctrl+C to stop")
-            15.seconds.fromNow
-          }
+          next <- progress(t,notice,if ids.contains(t.session) then "session active" else "waiting for terminal history")
           _ <- waitBriefly
           observed <- poll(sampled,next)
         yield observed
       else for
-        result <- io {
-          val bytes = render(Obj("data" -> Arr(rows*)),compact = true).getBytes(UTF_8)
-          val path = files.resolve("messages.json")
-          if exists(path) then
-            regular(path)
-            ensure(Files.readAllBytes(path).sameElements(bytes),uncertain)
-          else Invocation.write(path,bytes)
-          ImplementResult.terminal(p,t,rows,digest(bytes))
-        }
+        result <- io(capture(t,rows))
         next <- save(sampled,sampled.activeTurn.copy(phase = Terminal,result = Some(result)))
       yield next
     yield observed
@@ -413,10 +430,21 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     until = if t.stopping then 12.seconds.fromNow else ordinary
     drained <- quiet(s,until)
     sample <- git.delta(d,t).attempt
-    cursor <- this.cursor(t)
-    rows <- messages(t,until)
-    _ <- io(ensure(rows == verifiedMessages(t),uncertain))
-    next <- save(drained,drained.activeTurn.copy(phase = Closing,delta = sample.toOption,cursor = Some(cursor)))
+    rows <- messages(t,until,draining = true)
+    // Keep the first export intact. Only a strict append can be sealed for
+    // shutdown. A crash before Closing must never resurrect the first answer.
+    finalTurn <- io {
+      val current = drained.activeTurn
+      if rows == verifiedMessages(t) then
+        ensure(t.result.exists(_.continued) || !exists(files.resolve("after-idle.json")),uncertain)
+        current
+      else
+        val result = capture(t,rows)
+        ensure(result.continued,uncertain)
+        current.copy(result = Some(result))
+    }
+    cursor <- this.cursor(finalTurn)
+    next <- save(drained,finalTurn.copy(phase = Closing,delta = sample.toOption,cursor = Some(cursor)))
   yield next
 
   private def close(s: Preparation): Result[Preparation] = for
@@ -451,6 +479,8 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   private def checkpoint(s: Preparation): Result[Preparation] = for
     t = s.activeTurn
+    _ <- F.ifThenFail(t.result.exists(_.continued))(
+      Diagnostic("DIRECTED_HISTORY_CONFLICT",TurnIssue.ContinuedAfterIdle.message))
     _ <- boundaries(s)
     edits <- checkDelta(s)
     pinned <- if edits.isEmpty then F.pure(s) else for

@@ -69,6 +69,11 @@ final class ReviewHistoryTest extends AnyWordSpec:
       def decode(v: Obj) = Review.decode(series,x,v,Obj.empty,raw,"msg_1")
       val result = decode(value)
       assert(result.report == "continue" && result.decision.contains(value),result.toString)
+      for blank <- List("", " \t") do
+        val malformed = value.add("knowledge_proposals",notes.add("keepers",Str(blank)))
+        val rejected = decode(malformed)
+        assert(rejected.report == "incomplete" && rejected.issue.contains(TurnIssue.InvalidField("knowledge_proposals")),
+          rejected.toString)
       val partial = append(Delivery(),x,result)
       assert(partial.owners == Obj.empty && partial.operation == "implement")
       assert(Progress.blocked(Nil,partial.turns.head).exists(_.code == "DIRECTED_PROGRESS_UNVERIFIED"))
