@@ -334,6 +334,7 @@ head, tree =""")
             repo.switch("conflicted", create_from=base)
             repo.write("old.py", b'def allow(x): return x == "trusted"\n')
             target = repo.commit("Enforce the upstream allow list")
+            proposal = "The active policy combines both input restrictions in old.py."
             repo.switch("main")
             journal = repo.path / ".git/forksync-directed"
             inputs = repo.path / "node_modules/.forksync-inputs"
@@ -351,12 +352,16 @@ head, tree =""")
                         return ProviderReply(tool_calls=(ToolCall("resolve", "write", dict(
                             path="old.py", content='def allow(x): return x == "trusted" and x != "bad"\n')),))
                     if n == 2 and fresh:
+                        previous, = json.loads((inputs / "history.json").read_bytes())["turns"]
+                        checks.append(previous["result"]["knowledge_proposals"] == {"seams": proposal}
+                                      and state["remaining_obligations"] == ["Supply regression checks."])
                         return ProviderReply(tool_calls=tuple(ToolCall("edit" + str(i), "write", dict(path=k, content=v))
                             for i, (k, v) in enumerate([("test_tls.py", TLS), ("test_approval.py", APPROVAL),
                                 ("script/n.py", recipe.decode() + "# validated both policies\n")])))
                     return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
                         status="continue" if n == 1 else "ready_for_acceptance",
-                        summary="Resolve both policies and supply direct checks.", blockers=[], knowledge_proposals={},
+                        summary="Resolve both policies and supply direct checks.", blockers=[],
+                        knowledge_proposals={"keepers": "", "seams": proposal} if n == 1 else {},
                         remaining_obligations=["Supply regression checks."] if n == 1 else [], findings_addressed=ids)))
                 checks.append(state["final_candidate"]["recipe"]["sha256"] != state["original_recipe"]["sha256"])
                 verdict = dict(review_ref=state["review_ref"], purpose=state["purpose"], verdict="pass", findings=[],
@@ -381,6 +386,8 @@ head, tree =""")
                                        for f in evidence] == [("W5.1", False, 0, True), ("W6.1", True, 0, True)])
                     verdict["resolutions"] = {k: dict(basis="current" if n in (5, 6) else "W6.1",
                         explanation="Literal generation line on this unchanged candidate.") for k in ids}
+                    verdict["resolutions"]["K1"] = dict(basis="deferred",
+                        explanation="The test names both restrictions. Revisit the index if the policy moves.")
                 return ProviderReply(text=json.dumps(verdict))
 
             with ScriptedProvider(respond) as provider:
@@ -395,7 +402,7 @@ head, tree =""")
                     data = json.loads(result.stdout)
                     self.assertEqual(data["turns"][4]["result"], "correct_review", data["turns"])
                     self.assertEqual(turns, [1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7])
-                    self.assertEqual(checks, [True] * 8)
+                    self.assertEqual(checks, [True] * 9)
                     self.assertEqual(data["consumption"]["turns"], 7)
                     for _ in range(2):
                         resumed = subprocess.run([cli, "resume", "--run-id", data["run_id"], "--json"],
@@ -537,15 +544,31 @@ head, tree =""")
     def test_generated_inputs_do_not_pay_for_another_turn(self):
         cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
         with DisposableRepository() as repo:
-            _, original, target, _ = fixture(repo)
+            fixture(repo)
+            # The merge stages alone exceed one native read. A single giant
+            # JSON line loses everything after the reader's short excerpt.
+            for i in range(100):
+                repo.write(f"conflicts/part-{i}", b"fork\n")
+            fork = repo.commit("Local additions")
+            repo.switch("upstream")
+            for i in range(100):
+                repo.write(f"conflicts/part-{i}", b"upstream\n")
+            target = repo.commit("Incoming additions")
+            repo.switch("main")
             journal = repo.path / ".git/forksync-directed"
+            pages = []
             def respond(body):
                 if len(body["messages"]) == 1 or not any(m["role"] == "tool" for m in body["messages"]):
+                    path = "node_modules/.forksync-inputs/batch-state.json"
+                    lines = (repo.path / path).read_text().splitlines()
+                    offset = next(i for i, line in enumerate(lines, 1) if '"resolution_bases"' in line)
                     return ProviderReply(tool_calls=(ToolCall("read_state", "read",
-                        dict(path="node_modules/.forksync-inputs/batch-state.json")),))
+                        dict(path=path, offset=offset, limit=4)),))
+                pages.append(str(body["messages"][-1]["content"]))
                 return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
                     status="continue", summary="Looking around.", remaining_obligations=["Investigate."],
-                    blockers=[], knowledge_proposals={}, findings_addressed=[])))
+                    blockers=[], knowledge_proposals={"keepers": "", "seams": "Inspect the new path."},
+                    findings_addressed=[])))
 
             with ScriptedProvider(respond) as provider:
                 env = profile(repo, provider)
@@ -562,9 +585,10 @@ head, tree =""")
                         self.assertEqual(data["consumption"]["validation_runs"], 0)
                         self.assertTrue(data["writer_released"])
                         self.assertEqual(data["checkpoint_count"], 1)
-                        self.assertEqual(repo.rev_parse(DEST), original[-1])
+                        self.assertEqual(repo.rev_parse(DEST), fork)
                         args = ["resume", "--run-id", data["run_id"]]
                     self.assertEqual(len(provider.requests), 2)
+                    self.assertIn("resolution_bases", pages[0], pages[0][:200])
                 finally:
                     cleanup(journal, env)
 

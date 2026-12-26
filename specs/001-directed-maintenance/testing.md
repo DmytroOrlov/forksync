@@ -78,10 +78,13 @@ reopen the store and check pending effects independently. The
 halt a separate test JVM at durable boundaries, including saved terminal
 history before writer release and the released checkpoint before Git
 staging. Recovery preserves the original message and edit. The packaged
-CLI finishes the delivery. The [two-update scenario](../../tests/directed/test_scala_campaign.py)
+CLI finishes the delivery. The [draft controls](../../tests/directed/test_scala_implement.py)
+compare the original merge and activated tree, exercise an incoming
+directory collision and check resumed status. The [two-update scenario](../../tests/directed/test_scala_campaign.py)
 uses terminal input and a GPT-shaped scripted loopback model to expose the
-native patch tool. It checks every intermediate tree and the second starting
-pair. Only the test classpath includes the crash controller. Regenerate
+native patch tool. It checks every intermediate tree, preservation of a
+deliberately absent instruction file and the second starting pair.
+Only the test classpath includes the crash controller. Regenerate
 the classpath after compiling changes. The classpath can point at versioned
 sbt background job jars. The focused package test needs a public Node binary
 on PATH in addition to the interpreter. The last-inventory fault injects a

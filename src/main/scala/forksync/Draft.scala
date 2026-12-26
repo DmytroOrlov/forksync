@@ -26,7 +26,8 @@ final case class ProjectInput(path: String, blob: String, sha256: String, conten
 
 final case class DraftPlan(id: String, checkout: String, repository: String, configHash: String,
                            source: String, base: String, fork: String, tree: String, endpoint: String,
-                           history: History, destination: String, previous: Option[String], inputs: List[ProjectInput], runtime: Option[ImplementAuthority] = None, delivery: Option[DeliveryApproval] = None):
+                           history: History, destination: String, previous: Option[String], inputs: List[ProjectInput], runtime: Option[ImplementAuthority] = None,
+                           delivery: Option[DeliveryApproval] = None, preserveGovernance: Boolean = false):
   val work = s"forksync/directed/$id"
   val namespace = s"refs/forksync/retained/scala/$id/$id"
   val authorization = if delivery.isDefined then "deliver_local" else if runtime.isEmpty then "prepare_draft_only" else "prepare_and_implement_once"
@@ -44,11 +45,13 @@ final case class DraftPlan(id: String, checkout: String, repository: String, con
   def deliveryPolicy = delivery.getOrElse(throw InvalidEvidence("missing delivery approval"))
   def input(path: String) = inputs.find(_.path == path).getOrElse(throw InvalidEvidence(path))
   val config: Obj =
-    val common = Obj("checkout" -> Str(checkout), "project_id" -> Str("scala"),
+    val settings = Obj("checkout" -> Str(checkout), "project_id" -> Str("scala"),
       "accepted_upstream" -> Str(base), "accepted_fork" -> Str(fork), "endpoint" -> Str(endpoint),
       "ultimate_target" -> Str(endpoint), "destination_branch" -> Str(destination), "work_branch" -> Str(work),
       "runtime" -> runtime.fold(Obj.empty)(r => delivery.fold(r.fields)(r.deliveryFields)))
       .merge(delivery.fold(Obj.empty)(a => Obj("delivery" -> a.fields)))
+    // Absent on prior approvals. Their checkpoint zero remains Git's raw merge.
+    val common = if preserveGovernance then settings.add("preserve_from_f0", Arr(ImplementAuthority.governingPaths.map(Str(_))*)) else settings
     history match
       case History.Single => common
       case History.References(ids) => common.add("reference_series", Arr(ids.map(Str(_))*))
@@ -83,23 +86,35 @@ object DraftPlan:
     val p = DraftPlan(a.text("batch_id"), c.text("checkout"), a.text("repository"), a.text("config_sha256"),
       a.text("initial_branch"), c.text("accepted_upstream"), c.text("accepted_fork"), a.obj("f0_qualification").text("tree"),
       c.text("endpoint"), history, c.text("destination_branch"), a.field("initial_destination").asString, inputs, runtime,
-      c.get("delivery").map(v => render(v).fromJson[DeliveryApproval].fold(_ => throw InvalidEvidence("delivery authority"),identity)))
+      c.get("delivery").map(v => render(v).fromJson[DeliveryApproval].fold(_ => throw InvalidEvidence("delivery authority"),identity)),
+      preserveGovernance = c.contains("preserve_from_f0"))
     if !p.id.matches("b-[0-9a-f]{32}") || !p.fork.matches("[a-f0-9]{40}|[a-f0-9]{64}") ||
         !(List(p.base, p.endpoint, p.tree) ++ history.ids).forall(_.matches(s"[0-9a-f]{${p.fork.length}}")) ||
         p.previous.exists(_ != p.fork) || p.hash != identityHash(a) then throw InvalidEvidence("plan")
     p
 
-final case class Provisional(commit: String, merge: MergeEvidence, raw: String):
+final case class RestoredAuthority(tree: String, paths: List[String]) derives JsonCodec
+
+final case class Provisional(commit: String, merge: MergeEvidence, raw: String, restored: Option[RestoredAuthority] = None):
+  def tree = restored.fold(merge.tree)(_.tree)
+  def conflicts = merge.paths.filterNot(restored.toList.flatMap(_.paths).toSet)
+  def fields: Obj =
+    val draft = Obj("commit" -> Str(commit), "tree" -> Str(tree), "clean" -> Bool(conflicts.isEmpty),
+      "conflicted_paths" -> Arr(conflicts.map(MergeEvidence.display)*))
+    restored.fold(draft)(r => draft.add("restored_from_f0", Arr(r.paths.map(Str(_))*)))
   def checkpoint(p: DraftPlan): Obj = Obj("checkpoint_id" -> Str(p.id + ":0"), "batch_id" -> Str(p.id),
-    "kind" -> Str("draft"), "seq" -> Num(0), "commit" -> Str(commit), "tree" -> Str(merge.tree),
+    "kind" -> Str("draft"), "seq" -> Num(0), "commit" -> Str(commit), "tree" -> Str(tree),
     "parent" -> Str(p.endpoint), "retained_ref" -> Str(retainedRef(p)))
   private def retainedRef(p: DraftPlan) = s"${p.namespace}/provisional/0000-$commit"
   def refs(p: DraftPlan): Map[String, String] =
     val fixed = List("base" -> p.base, "endpoint" -> p.endpoint, "fork" -> p.fork, "draft" -> commit)
     val series = p.history.ids.zipWithIndex.map((oid, i) => s"candidates/source-$i" -> oid)
     val stages = merge.stages.map(s => s"stages/${s.oid}" -> s.oid)
-    (fixed ++ series ++ stages).map((name, id) => s"${p.namespace}/$name" -> id).toMap + (retainedRef(p) -> commit)
-  val pinned = Obj("draft_commit" -> Str(commit), "exit_code" -> Num(merge.exit), "merge_base64" -> Str(raw))
+    val original = restored.map(_ => "merge-tree" -> merge.tree)
+    (fixed ++ series ++ stages ++ original).map((name, id) => s"${p.namespace}/$name" -> id).toMap + (retainedRef(p) -> commit)
+  val pinned =
+    val evidence = Obj("draft_commit" -> Str(commit), "exit_code" -> Num(merge.exit), "merge_base64" -> Str(raw))
+    restored.fold(evidence)(r => evidence.add("restored_authority", parse(r.toJson)))
   val digest = identityHash(pinned)
 
 enum DraftStep(val name: String):
@@ -154,7 +169,6 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
   def prepared = draft.getOrElse(throw InvalidEvidence("missing provisional draft"))
   def activeTurn = turn.getOrElse(throw InvalidEvidence("missing active turn"))
   def anchor = delivery.anchor(prepared)
-  def workingDraft = prepared.copy(commit = anchor.commit,merge = prepared.merge.copy(tree = anchor.tree))
   import DraftStep.*
   def checkpoints = draft.filter(_ => step == Activate || step == Prepared).toList.flatMap(d =>
     d.checkpoint(plan) :: allTurns.flatMap(_.checkpoint(plan, d)))
@@ -173,7 +187,7 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
     "work_branch" -> Str(plan.work), "turns" -> Arr(allTurns.filter(_.result.nonEmpty).map(_.fields.required("result"))*), "findings" -> Obj.empty, "consumption" -> consumption,
     "blocker" -> blocker.getOrElse(Null),
     "current_checkpoint" -> checkpoint.getOrElse(Null), "checkpoints" -> Arr(checkpoints*),
-    "draft" -> draft.map(d => Obj("commit" -> Str(d.commit), "tree" -> Str(d.merge.tree),
-      "clean" -> Bool(d.merge.clean), "evidence_sha256" -> Str(d.digest))).getOrElse(Null)).merge(
+    "draft" -> draft.map(d => Obj("commit" -> Str(d.commit), "tree" -> Str(d.tree),
+      "clean" -> Bool(d.conflicts.isEmpty), "evidence_sha256" -> Str(d.digest))).getOrElse(Null)).merge(
       turn.fold(Obj.empty)(t => Obj("implementation" -> t.fields, "turn_sha256" -> Str(identityHash(t.fields))))).merge(
         plan.delivery.fold(Obj.empty)(_ => Obj("active_time" -> parse(time.getOrElse(throw InvalidEvidence("active_time")).toJson), "delivery" -> delivery.fields, "delivery_sha256" -> Str(identityHash(delivery.fields)))))

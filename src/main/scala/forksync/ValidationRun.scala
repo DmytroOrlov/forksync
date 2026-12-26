@@ -275,7 +275,7 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
           _ <- io(terminal.notice(s"Validation started | ${v.candidate.tip.commit} | pid $pid | $output"))
           waited <- waitFor(pid,(recipe.timeout * 1000L).min(s.remainingMs).millis.fromNow,Set(pid),None,output.resolve("stderr"),System.nanoTime(),5.seconds.fromNow)
           (exit,groups,error) = waited
-          after <- git.observe(active).flatMap(_ => git.refsHash(p,s.prepared,None)).catchAll(_ => F.pure("changed"))
+          after <- git.observe(active).flatMap(_ => git.refsHash(p,s.anchor,None)).catchAll(_ => F.pure("changed"))
           execution <- io {
             val stdout = retainFile(p,output.resolve("stdout"))
             val stderr = retainFile(p,output.resolve("stderr"))

@@ -18,6 +18,13 @@ private object NativeProcess:
     if result != 0 then throw IOException("exclusive rename failed")
   }
 
+  private lazy val cloneFile = call("clonefile", ADDRESS, ADDRESS, JAVA_INT)()
+  def cloneExclusive(from: Path, to: Path): Boolean = mac && Using.resource(Arena.ofConfined()) { arena =>
+    val flags = 0x0008 | 0x0002 // CLONE_NOFOLLOW_ANY | CLONE_NOOWNERCOPY
+    val result: Int = cloneFile.invokeExact(arena.allocateFrom(from.toString), arena.allocateFrom(to.toString), flags).asInstanceOf[Int]
+    result == 0
+  }
+
   private lazy val info = call("proc_pidinfo", JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT)()
   private lazy val path = call("proc_pidpath", JAVA_INT, ADDRESS, JAVA_INT)()
   private lazy val open = call("open", ADDRESS, JAVA_INT)()

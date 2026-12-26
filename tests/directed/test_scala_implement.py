@@ -20,6 +20,86 @@ from tests.support.runtime_fixture import ProviderReply, ScriptedProvider, ToolC
 @unittest.skipUnless(os.environ.get("FORKSYNC_NATIVE_TEST") and os.environ.get("FORKSYNC_SCALA_TEST"),
                      "requires independent OpenCode and Scala executables on macOS")
 class ScalaImplement(unittest.TestCase):
+    def test_frozen_governance_precedes_activation(self):
+        cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        with DisposableRepository() as repo:
+            for name in ("contract", "keepers", "seams", "validation"):
+                repo.write(f"docs/fork/{name}.md", b"Original\n")
+            repo.write(".specify/memory/constitution.md", b"Keep assertions\n")
+            repo.write("script/n.py", b"raise AssertionError()\n")
+            repo.write("AGENTS.md", b"Base guidance\n")
+            repo.write("shared", b"base\n")
+            base = repo.commit("Base")
+            repo.remove("AGENTS.md")
+            repo.write("docs/fork/contract.md", b"Frozen\n")
+            repo.write("shared", b"fork\n")
+            fork = repo.commit("Maintain our own instructions")
+            repo.switch("upstream", create_from=base)
+            repo.write("AGENTS.md", b"New upstream guidance\n")
+            repo.write("docs/fork/contract.md", b"Incoming\n")
+            repo.write("docs/fork/keepers.md", b"Editable change\n")
+            (repo.path / ".specify/memory/constitution.md").chmod(0o755)
+            repo.write("shared", b"upstream\n")
+            target = repo.commit("Change guidance and product")
+            repo.switch("main")
+
+            def invoke(*args, expected=1):
+                p = subprocess.run([cli, *args, "--json"], cwd=repo.path, input="y\n", text=True,
+                                   capture_output=True, timeout=60, env=dict(PATH=os.environ["PATH"],
+                                   HOME=str(repo.root / "home"), FORKSYNC_STATE=str(repo.root / "legacy.db")))
+                self.assertEqual(p.returncode, expected, p.stdout + p.stderr)
+                return json.loads(p.stdout)
+
+            result = invoke("run", "--target", target, "--draft-only")
+            self.assertFalse((repo.path / "AGENTS.md").exists())
+            self.assertEqual((repo.path / "docs/fork/contract.md").read_bytes(), b"Frozen\n")
+            self.assertEqual((repo.path / "docs/fork/keepers.md").read_bytes(), b"Editable change\n")
+            draft = result["draft"]
+            original = draft["evidence"]["result_tree"]
+            self.assertEqual(repo.text("show", original + ":AGENTS.md"), "New upstream guidance")
+            self.assertEqual(draft["conflicted_paths"], ["shared"])
+            self.assertEqual(draft["restored_from_f0"], [
+                ".specify/memory/constitution.md", "AGENTS.md", "docs/fork/contract.md"])
+            self.assertEqual(repo.text("ls-tree", "HEAD", ".specify/memory/constitution.md"),
+                             repo.text("ls-tree", fork, ".specify/memory/constitution.md"))
+            self.assertEqual(repo.text("diff", "--name-only", original, "HEAD").splitlines(), draft["restored_from_f0"])
+            self.assertEqual(repo.rev_parse("HEAD^{tree}"), draft["tree"])
+            self.assertEqual(repo.rev_parse("forksync/maintenance"), fork)
+            self.assertEqual(repo.rev_parse("main"), fork)
+            self.assertEqual(invoke("status", expected=0)["draft"], draft)
+            self.assertEqual(invoke("resume", "--run-id", result["run_id"])["draft"], draft)
+            self.assertFalse(list((repo.path / ".git/forksync-directed").glob("index-*")))
+            batch = result["run_id"]
+            ref = f"refs/forksync/retained/scala/{batch}/{batch}/merge-tree"
+            repo.git("update-ref", ref, draft["tree"], original)
+            held = invoke("resume", "--run-id", batch, expected=3)
+            self.assertEqual(held["blocker"]["code"], "GIT_RETENTION_CHANGED", held)
+            self.assertEqual(repo.rev_parse(ref), draft["tree"])
+            self.assertEqual(repo.rev_parse("forksync/maintenance"), fork)
+
+    def test_governing_file_never_replaces_an_incoming_directory(self):
+        from tests.directed.test_scala_delivery import fixture
+        cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)
+        with DisposableRepository() as repo:
+            _, refs, _, _ = fixture(repo)
+            repo.switch("upstream")
+            repo.write("AGENTS.md/child", b"Keep this product file\n")
+            target = repo.commit("Use a directory at a governing path")
+            repo.switch("main")
+            result = subprocess.run([cli, "run", "--target", target, "--draft-only", "--json"],
+                                    cwd=repo.path, input="y\n", text=True, capture_output=True, timeout=60,
+                                    env=dict(PATH=os.environ["PATH"], HOME=str(repo.root / "home"),
+                                             FORKSYNC_STATE=str(repo.root / "legacy.db")))
+            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+            hold = json.loads(result.stdout)
+            self.assertEqual(hold["blocker"]["code"], "DIRECTED_AUTHORITY_CHANGED", hold)
+            self.assertEqual(hold["checkpoint_count"], 0)
+            self.assertEqual(repo.text("branch", "--show-current"), "main")
+            self.assertEqual(repo.rev_parse("HEAD"), refs[-1])
+            self.assertEqual(repo.rev_parse("forksync/maintenance"), refs[-1])
+            self.assertEqual(repo.text("status", "--porcelain"), "")
+            self.assertEqual(repo.text("show", "upstream:AGENTS.md/child"), "Keep this product file")
+
     def test_draft_only_from_a_subdirectory(self):
         from tests.directed.test_scala_delivery import fixture
         cli = Path(os.environ["FORKSYNC_SCALA_TEST"]).resolve(strict=True)

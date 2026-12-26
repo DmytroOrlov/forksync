@@ -2,6 +2,16 @@
 
 The schema below describes the resolved inputs. The [target command](cli.md#commands) builds them internally. The operator approves the exact plan. An external `directed.json` is needed for the explicit `--config` workflow only. Keep that file outside the maintained checkout. The explicit loader rejects unknown fields and checks the configuration against the frozen authority on resume. Use the supported model amendment for an authorized role change.
 
+## Scala draft authority
+
+New Scala approvals bind `preserve_from_f0` to `docs/fork/contract.md`,
+`docs/fork/validation.md`, root `AGENTS.md` and
+`.specify/memory/constitution.md`. These paths keep their F0 Git entries,
+including an absent root instruction file. A directory collision that
+would discard other files stops preparation before activation. Keepers,
+seams and the working validation recipe can evolve under the frozen rules.
+Earlier approvals without this field retain their original merge behavior.
+
 ## Scala one-turn settings
 
 A fresh `--implement` plan freezes the selected absolute executable

@@ -163,7 +163,7 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
   def before(n: Int) = Delivery(turns.take(n),shapes.filter(_.after <= n),validations.filter(_.after <= n))
   def anchor(d: Provisional): Revision =
     shapes.lastOption.filter(s => s.adopted && s.after == turns.size).flatMap(_.candidate.map(_.tip))
-      .orElse(turns.lastOption.flatMap(t => t.revision.orElse(t.dispatch.map(_.anchor)))).getOrElse(Revision(d.merge.tree,d.commit))
+      .orElse(turns.lastOption.flatMap(t => t.revision.orElse(t.dispatch.map(_.anchor)))).getOrElse(Revision(d.tree,d.commit))
   def candidate = shapes.reverseIterator.find(_.adopted).flatMap(_.candidate)
   def refs(p: DraftPlan) = (turns.flatMap(t => t.revision.map(r => t.retained(p,r) -> r.commit)) ++
     shapes.filter(_.adopted).flatMap(_.candidate.map(c => c.retained(p) -> c.tip.commit))).toMap

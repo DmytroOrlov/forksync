@@ -21,7 +21,7 @@ final case class BoundPath(path: String, key: String):
 
 final case class ImplementAuthority(executable: BoundPath, sha256: String, version: String, profile: Map[String, BoundPath],
     provider: String, model: String, variant: String, loopback: Option[String], quietSeconds: Int, turnSeconds: Int,
-    instruction: String, interpreter: BoundPath, currentReports: Boolean = true):
+    instruction: String, interpreter: BoundPath, currentReports: Boolean = true, multilineInputs: Boolean = true):
   import ImplementAuthority.*
   def admissionSeconds = math.min(quietSeconds, turnSeconds)
   val instructionHash = digest(instruction.getBytes(UTF_8))
@@ -52,6 +52,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
       "startup_seconds" -> Num(startupSeconds), "request_seconds" -> Num(requestSeconds), "shutdown_seconds" -> Num(shutdownSeconds),
       "max_prompt_bytes" -> Num(promptBytes), "max_response_bytes" -> Num(responseBytes), "max_model_turns" -> Num(1)))
     .merge(if currentReports then Obj("report_contract" -> Str(reportContract)) else Obj.empty)
+    .merge(if multilineInputs then Obj("input_format" -> Str(inputFormat)) else Obj.empty)
 
   def deliveryFields(d: DeliveryApproval): Obj =
     fields.updated("limits" -> fields.obj("limits").updated("turn_seconds" -> d.turnSeconds.map(Num(_)).getOrElse(Null),
@@ -106,6 +107,7 @@ No second turn, full validation, acceptance, destination advancement or publicat
 object ImplementAuthority:
   // Absence freezes the original invocation text and terminal interpretation.
   private val reportContract = "forksync-scala/reports-2"
+  private val inputFormat = "multiline-json/1"
   val validationSeconds = 7200
   val requestSeconds = 10
   val shutdownSeconds = 10
@@ -113,7 +115,8 @@ object ImplementAuthority:
   val promptBytes = 131072
   val responseBytes = 8388608
   val locator = "node_modules/.forksync-inputs"
-  val protectedPaths = List(".git", locator, "docs/fork/contract.md", "docs/fork/validation.md", "AGENTS.md", ".specify/memory/constitution.md")
+  val governingPaths = List("docs/fork/contract.md", "docs/fork/validation.md", "AGENTS.md", ".specify/memory/constitution.md")
+  val protectedPaths = List(".git", locator) ++ governingPaths
   def protectedPath(path: String): Boolean =
     val lower = path.toLowerCase(java.util.Locale.ROOT)
     protectedPaths.exists { n =>
@@ -155,7 +158,8 @@ object ImplementAuthority:
     val a = ImplementAuthority(path(e), e.text("sha256"), e.text("version"), names.map(k => k -> path(o.obj("profile").obj(k))).toMap,
       m.text("providerID"), m.text("id"), m.text("variant"), o.field("loopback").asString,
       o.obj("limits").positiveInt("quiescence_seconds"), if o.field("accept") != Null && o.obj("limits").field("turn_seconds") == Null then 3600 else o.obj("limits").positiveInt("turn_seconds"),
-      o.text("instruction"), path(o.obj("validation").obj("interpreter")), o.get("report_contract").contains(Str(reportContract)))
+      o.text("instruction"), path(o.obj("validation").obj("interpreter")), o.get("report_contract").contains(Str(reportContract)),
+      o.get("input_format").contains(Str(inputFormat)))
     if !valid(a) then throw InvalidEvidence("runtime")
     a
 

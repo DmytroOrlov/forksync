@@ -62,7 +62,7 @@ private object Series:
   private def recipe[F[+_,+_]: IO2: BlockingIO2](git: DraftGit[F],p: DraftPlan,tip: Revision,create: Boolean) = for
     inputs <- git.inputs(tip.commit)
     pair <- DraftIO[F,(Recipe,Map[String,String])] {
-      val guarded = ImplementAuthority.protectedPaths.toSet
+      val guarded = ImplementAuthority.governingPaths.toSet
       if inputs.filter(i => guarded(i.path)) != p.inputs.filter(i => guarded(i.path)) then
         reject("DIRECTED_AUTHORITY_CHANGED","the shaped candidate changes protected governing material")
       val item = inputs.find(_.path == "script/n.py").getOrElse(throw InvalidEvidence("missing recipe"))
@@ -190,20 +190,15 @@ private final class Series[F[+_,+_]: IO2: BlockingIO2](git: DraftGit[F], writes:
     sources <- io(raws.map(source))
     trees <- if refs.isEmpty then F.pure(List(shape.anchor.tree)) else for
       updates <- assignments(sources)
-      dir <- io(Files.createTempDirectory(Path.of(p.checkout,".git","forksync-directed",p.id),"index-"))
-      path = dir.resolve("index")
-      index = Some(path)
-      _ <- write(List("read-tree",p.endpoint),index = index)
-      result <- F.traverse(updates) { changes =>
-        val data = changes.toList.sortBy(_._1).map { (path,e) =>
-          val mode = if e.mode == "000000" then "0" else e.mode
-          s"$mode ${e.oid}\t$path\u0000"
-        }.mkString
-        write(List("update-index","-z","--index-info"),data.getBytes(ISO_8859_1),index).flatMap(_ => write(List("write-tree"),index = index))
-      }
-      _ <- io {
-        Files.delete(path)
-        Files.delete(dir)
+      result <- writes.withIndex(s, p.endpoint) { path =>
+        val index = Some(path)
+        F.traverse(updates) { changes =>
+          val data = changes.toList.sortBy(_._1).map { (name,e) =>
+            val mode = if e.mode == "000000" then "0" else e.mode
+            s"$mode ${e.oid}\t$name\u0000"
+          }.mkString
+          write(List("update-index","-z","--index-info"),data.getBytes(ISO_8859_1),index).flatMap(_ => write(List("write-tree"),index = index))
+        }
       }
     yield result
     endpoint <- git.cmd("rev-parse",p.endpoint + "^{tree}")

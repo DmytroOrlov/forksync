@@ -1,5 +1,17 @@
 # Contract: Invocation Data and Operation Results
 
+## Scala draft evidence
+
+Before creating checkpoint zero, the controller uses a private Git index
+for any [F0 restorations](config.md#scala-draft-authority). It verifies
+the governing entries against F0 and every other entry against the raw
+merge. It pins the raw merge evidence, the provisional commit and any
+restoration in the draft intent before publishing refs and activating the
+work branch. A distinct raw merge tree has its own retained ref. Recovery
+checks the same tree relationships. The role sees the unresolved paths
+at checkpoint zero in `draft.conflicted_paths` and the original stages
+under `git_evidence`.
+
 ## Scala one-turn boundary
 
 The Scala entry point uses the packaged v8 body and the IMPLEMENT footer
@@ -20,6 +32,19 @@ At publication the controller records the private directory and file
 identities before an exclusive rename. After verified release the same
 directory moves to the turn's private archive. This frees the shared locator
 before dependency tools or the next invocation use it.
+
+New Scala runtime approvals specify `input_format: multiline-json/1`.
+The protected state and history use multiple lines so the native reader
+can page through large records. Keys have a reproducible order with large
+inventories last. Approvals without this marker keep their original bytes
+and prompt. The journal and authority hashes use their existing encoding.
+
+Each delivery regenerates the Git patch for every turn. On filesystems
+that support cloning, the controller can clone the previous private patch
+into staging, compare it with the new bytes and rewrite the changed tail.
+The files have separate identities. A fresh exclusive write handles
+filesystems without cloning. The same complete hash check precedes
+publication in both cases.
 
 The Scala v8 footer points to `batch-state.json`, `history.json` and
 `changes.patch`. ACCEPT receives the ordered reference and actual commit

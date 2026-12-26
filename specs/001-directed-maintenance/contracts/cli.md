@@ -26,6 +26,12 @@ accept `--checkout PATH` and `--json`. Exit 1 indicates verified partial
 progress, 3 a hold and 0 a delivered and returned update. Confirmation and
 progress use stderr. JSON stdout contains one object.
 
+New Scala plans display the [governing paths](config.md#scala-draft-authority)
+under `preserve_from_f0` in JSON. At checkpoint zero, `draft.tree`,
+`draft.clean` and `draft.conflicted_paths` describe the activated draft.
+`draft.restored_from_f0` appears when restoration changed the merge result.
+`draft.evidence` always describes the original Git merge.
+
 Only a completed Scala delivery permits a further delivery approval in
 the same clone. The new start branch must be the prior destination at its
 accepted fork. Use the retained upstream endpoint as base. By default the

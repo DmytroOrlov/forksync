@@ -22,6 +22,41 @@ final class TurnEvidenceTest extends AnyWordSpec:
   private def result(parts: Arr, extra: List[Obj] = Nil) =
     ImplementResult.terminal(p,t,List(user,assistant.add("content",parts)) ++ extra :+ idle,"hash").report
 
+  "Protected role documents" should {
+    "give each patch independent bytes without changing a previous archive or an occupied destination" in StatusFixture.repository { f =>
+      import java.nio.file.{FileAlreadyExistsException, Files}
+      val original = Array.tabulate[Byte](180000)(_.toByte)
+      val prior = f.root.resolve("previous")
+      Invocation.write(prior, original)
+      val changed = original.updated(73001, 42.toByte)
+      val versions = List(original, original.take(9), original ++ Array(1.toByte), changed, Array.emptyByteArray)
+      for (bytes, i) <- versions.zipWithIndex do
+        val current = f.root.resolve(s"patch-$i")
+        Invocation.writePatch(prior, current, bytes)
+        assert(!Files.isSameFile(current, prior))
+        assert(Files.readAllBytes(current).sameElements(bytes), s"wrong patch $i")
+        intercept[FileAlreadyExistsException](Invocation.writePatch(prior, current, Array(0.toByte)))
+        assert(Files.readAllBytes(current).sameElements(bytes))
+        Files.writeString(current, "edited")
+        assert(Files.readAllBytes(prior).sameElements(original))
+      val alias = Files.createSymbolicLink(f.root.resolve("alias"), prior)
+      intercept[DraftIO.Rejected](Invocation.writePatch(alias, f.root.resolve("unsafe"), original))
+      assert(!Files.exists(f.root.resolve("unsafe")))
+    }
+
+    "keep large inventories pageable and preserve the original bytes for historical approvals" in {
+      val question = Obj("text" -> Str("A quote \" and a newline\n"), "id" -> Str("Q1"))
+      val state = Obj("git_evidence" -> Arr(List.fill(2500)(question)*), "remaining_obligations" -> Arr(Str("Check Q1")),
+        "latest_validation" -> Null, "open_findings" -> Arr(question))
+      val page = Invocation.document(state, multiline = true)
+      assert(page.linesIterator.forall(_.length < 100))
+      assert(page.indexOf("remaining_obligations") < page.indexOf("git_evidence"))
+      assert(render(parse(page)) == render(state))
+      assert(Invocation.document(parse(render(state)), multiline = true) == page)
+      assert(Invocation.document(state, multiline = false) == render(state))
+    }
+  }
+
   "The active allowance" should {
     "permit cleanup but never mint more time after a rollback or overflow" in {
       val paused = ActiveTime(500,Some(2000)).measure(false,2500)

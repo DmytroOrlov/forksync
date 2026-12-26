@@ -1,9 +1,13 @@
 package forksync
 
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Path, StandardOpenOption}
+import java.nio.file.{Files, LinkOption, Path, StandardOpenOption}
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
+import scala.util.Using
+import zio.json.*
 import zio.json.ast.Json.*
 import JournalJson.*
 import DraftIO.*
@@ -14,8 +18,21 @@ private[forksync] object Invocation:
 
   val locator = ImplementAuthority.locator
   val statePath = locator + "/batch-state.json"
+  // The reader can page by line only. Keep the decision fields ahead of
+  // large inventories and make file bytes deterministic on journal replay.
+  private val inventories = Set("approved_commands", "permissions", "git_evidence", "latest_validation", "prior_failures", "focused_commands")
+  def document(value: Obj, multiline: Boolean): String =
+    if !multiline then render(value)
+    else value.transformDownSome {
+      case o: Obj => Obj(o.fields.sortBy((key, _) => (inventories(key), key)))
+    }.toJsonPretty
+
   def prompt(p: DraftPlan, d: Provisional, dispatch: Option[Dispatch] = None): String =
-    val original = dispatch.fold(singlePrompt(p,d))(x => deliveryPrompt(p,x))
+    val body = dispatch.fold(singlePrompt(p,d))(x => deliveryPrompt(p,x))
+    if p.engineering.multilineInputs && dispatch.exists(_.purpose == Purpose.Clarify) then return body
+    val original = body +
+      (if p.engineering.multilineInputs then "Search batch-state.json and history.json by field name and read nearby lines when a page ends early.\n" else "") +
+      d.restored.fold("")(r => s"Checkpoint zero already preserves F0 contents or absence at ${r.paths.mkString(", ")}. Git merge evidence predates this restoration. Use draft.conflicted_paths for the remaining original conflicts.\n")
     if p.engineering.currentReports && p.history.ids.nonEmpty && dispatch.forall(_.purpose == Purpose.Implement) then
       original + "On continue, owners is optional and provisional. Only ready_for_acceptance assigns ownership. Give the complete assignments then, even if suggestions appeared earlier. Use checkout-relative paths. Omit previous_owners.\n"
     else original
@@ -66,7 +83,7 @@ $guidance
     s"""${p.engineering.instruction}
 ## Controller invocation
 Batch: ${p.id}  Role: implement  Purpose: implement
-Current checkpoint: ${d.commit} (tree ${d.merge.tree})
+Current checkpoint: ${d.commit} (tree ${d.tree})
 Batch state: $statePath
 Use the frozen documents and Git evidence there. changes.patch supplies Git diffs with expanded source context. The shell and complete validation are unavailable. Inspect the ordered reference changes and their new owners, including clean merges. Preserve legitimate upstream changes.
 One engineering turn only. No Git mutations, controller changes, subagents or complete validation. F0 measurement deferred, exit unknown. Final exit must be zero.
@@ -111,9 +128,33 @@ $fence
       line += 1
     out.toByteArray
 
+  private val privateFile = PosixFilePermissions.fromString("rw-------")
   def write(path: Path, bytes: Array[Byte]): Unit =
-    Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+    Files.createFile(path, PosixFilePermissions.asFileAttribute(privateFile))
     Files.write(path, bytes, StandardOpenOption.WRITE, StandardOpenOption.SYNC)
+
+  // Successive patches typically share the entire upstream and reference
+  // history. A filesystem clone owns a separate inode. Reuse only bytes
+  // equal to the freshly generated patch, then verify the full hash as usual.
+  def writePatch(previous: Path, path: Path, bytes: Array[Byte]): Unit =
+    regular(previous)
+    if !NativeProcess.cloneExclusive(previous, path) then write(path, bytes)
+    else
+      regular(path)
+      Files.setPosixFilePermissions(path, privateFile)
+      Using.resource(FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) { file =>
+        val next = ByteBuffer.wrap(bytes)
+        val old = ByteBuffer.allocate(65536)
+        while next.hasRemaining do
+          old.clear().limit(math.min(next.remaining(), old.capacity()))
+          val n = file.read(old, next.position().toLong)
+          if n > 0 && old.flip() == next.slice(next.position(), n) then next.position(next.position() + n)
+          else
+            file.position(next.position().toLong)
+            while next.hasRemaining do file.write(next)
+        file.truncate(bytes.length.toLong)
+        file.force(true)
+      }
 
   def preflight(root: Path): Unit =
     val parent = root.resolve("node_modules")
@@ -137,12 +178,11 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     "schema_version" -> Num(1), "repository" -> Str(p.checkout),
     "U0" -> Str(p.base), "F0" -> Str(p.fork), "E" -> Str(p.endpoint), "T" -> Str(p.endpoint),
     "current_checkpoint" -> Str(d.commit), "allow_inherited_preexisting" -> Bool(false),
-    "draft" -> Obj("commit" -> Str(d.commit), "tree" -> Str(d.merge.tree), "clean" -> Bool(d.merge.clean),
-      "conflicted_paths" -> Arr(d.merge.paths.map(MergeEvidence.display)*)),
+    "draft" -> d.fields,
     "batch_id" -> Str(p.id), "role" -> Str("implement"), "review_purpose" -> Null,
     "checkout" -> Str(p.checkout), "work_branch" -> Str(p.work), "destination_branch" -> Str(p.destination),
     "accepted_upstream" -> Str(p.base), "accepted_fork" -> Str(p.fork), "endpoint" -> Str(p.endpoint),
-    "ultimate_target" -> Str(p.endpoint), "current_commit" -> Str(d.commit), "current_tree" -> Str(d.merge.tree),
+    "ultimate_target" -> Str(p.endpoint), "current_commit" -> Str(d.commit), "current_tree" -> Str(d.tree),
     "reference_series" -> Arr(p.history.ids.map(Str(_))*), "history" -> Str(locator + "/history.json"),
     "git_evidence" -> Obj("patch" -> Str(locator + "/changes.patch"), "merge" -> d.merge.fields,
       "stages" -> Arr(d.merge.paths.map { path =>
@@ -168,7 +208,8 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
       "review_ref" -> (if x.purpose.review then Str(x.ref) else Null),"proposals" -> Str(locator + "/history.json"))
   }
   private lazy val history = dispatch.fold("""{"turns":[],"focused_commands":[]}""") { x =>
-    render(Obj("turns" -> x.manifest.required("history_records"),"proposals" -> x.manifest.required("proposal_index"),"focused_commands" -> x.manifest.required("focused_commands")))
+    document(Obj("turns" -> x.manifest.required("history_records"),"proposals" -> x.manifest.required("proposal_index"),
+      "focused_commands" -> x.manifest.required("focused_commands")), runtime.multilineInputs)
   }
   private val indexed = dispatch.exists(_.manifest.contains("knowledge_bases"))
   private lazy val copyOfRecipe = dispatch.filter(_ => indexed).flatMap(_.manifest.field("final_candidate").asObject).map { c =>
@@ -179,7 +220,7 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     "candidate-recipe.py" -> data
   }
   private lazy val files = p.inputs.map(i => Path.of(i.path).getFileName.toString -> Base64.getDecoder.decode(i.content)).toMap ++
-    Map("batch-state.json" -> bytes(render(state)), "history.json" -> bytes(history)) ++ copyOfRecipe
+    Map("batch-state.json" -> bytes(document(state, runtime.multilineInputs)), "history.json" -> bytes(history)) ++ copyOfRecipe
   def material(patch: Array[Byte]) = new Materials(files + ("changes.patch" -> patch) ++
     Option.when(indexed)("changes-index.txt" -> index(patch)))
 
@@ -191,7 +232,11 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     mkdir(root.getParent)
     if dispatch.nonEmpty then mkdir(batch)
     val staging = Files.createTempDirectory(repo.journal, ".inputs-")
-    for (name, data) <- inputs.contents do write(staging.resolve(name), data)
+    for (name, data) <- inputs.contents do
+      dispatch match
+        case Some(x) if x.number > 1 && name == "changes.patch" =>
+          writePatch(batch.resolve(s"turn-${x.number - 1}/inputs/$name"), staging.resolve(name), data)
+        case _ => write(staging.resolve(name), data)
     staging.getFileName.toString :: keys(staging)
 
   def publish(t: EngineeringTurn): List[String] =

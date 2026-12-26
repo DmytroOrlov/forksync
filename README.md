@@ -219,12 +219,19 @@ commit IDs in delivery order. One ID retains that commit's author and message.
 `--series single` requests one net commit. This stage preserves the objects
 and applies the whole delta once. It does not reconstruct the series.
 
+Check the governing paths in the approval plan. Before activating the
+draft, ForkSync preserves the contents and modes from F0 at those paths.
+If F0 has no root `AGENTS.md`, the draft leaves it absent. The working
+recipe, keepers and seams remain available for engineering changes.
+
 **Exit 1 (`partial`)** means the work branch is active at checkpoint zero.
 The provisional commit has the target as its sole parent. Both the original
 source and the separate destination (`forksync/maintenance` by default,
 overridable with `--destination BRANCH`) point to F0. A clean index can still
-contain merge conflicts. Inspect `draft.evidence` in JSON for stages and
-messages. Its path fields are base64 for lossless Git names.
+contain merge conflicts. Inspect `draft.conflicted_paths` in JSON for the
+conflicts left at activation. When present, `draft.restored_from_f0` lists
+the paths ForkSync restored. `draft.evidence` retains Git's original tree,
+stages and messages with base64 path fields for lossless Git names.
 
 **Exit 3 (`hold`)** means preparation stopped. Check `forksync-scala status`
 in the same clone. Preserve unexpected work and wait for any active writer.
@@ -322,11 +329,14 @@ the local account's privileges. A finding never adds command permissions.
 Use [delivery settings](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
 to bind public tool paths or allow a specific foreground package check
 through the frozen F0 recipe. The shaped candidate recipe has a separate
-readable copy. The role's protected input directory contains
+readable copy. Both roles can search `batch-state.json` and `history.json`
+by field name and read a range of lines. The protected input directory contains
 `changes-index.txt` with line numbers in `changes.patch`, including
 zero-context ownership boundaries before shaping and the actual
 parent-to-child diffs for review. New deliveries show object IDs for binary
 changes. The original objects remain reachable through retained Git refs.
+Each turn retains its own verified patch. On APFS, unchanged prefixes
+can share storage through copy-on-write.
 
 Only a complete failed execution with verified cleanup permits a repair.
 By default the roles see command metadata, hashes and outcomes. Set

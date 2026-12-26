@@ -18,7 +18,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     lock: WriteLock, git: DraftGit[F], journal: DraftStore, preparation: PreparationRun[F],
     terminal: DraftTerminal, initial: Preparation, a: ImplementAuthority,services: Services[F]):
   private val p = initial.plan
-  private val d = initial.workingDraft
+  private val d = initial.anchor
   private val dispatchInfo = initial.turn.flatMap(_.dispatch).orElse(p.delivery.map(_ => DeliveryRun.dispatch(initial)))
   private val input = new Invocation(lock.repo,p,initial.prepared,dispatchInfo)
   private val files = input.privateRoot
@@ -66,7 +66,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     index <- git.indexHash()
     refs <- git.refsHash(p,d,None)
     t <- io(EngineeringTurn(Inputs, previous.lastOption.fold(EngineeringTurn.id("ses_"))(_.session), EngineeringTurn.id("msg_"), EngineeringTurn.id(""),
-      Invocation.prompt(p,d,dispatchInfo), evidence.hash, refs, index, dispatch = dispatchInfo))
+      Invocation.prompt(p,initial.prepared,dispatchInfo), evidence.hash, refs, index, dispatch = dispatchInfo))
     _ <- io {
       terminal.checkStop()
       Invocation.preflight(lock.repo.root)
@@ -461,7 +461,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       exact <- git.staged(d,edits)
       _ <- F.ifThenFail(!exact)(changed)
       tree <- write(s,List("write-tree"))
-      _ <- F.ifThenFail(!tree.matches(s"[0-9a-f]{${p.fork.length}}") || tree == d.merge.tree)(changed)
+      _ <- F.ifThenFail(!tree.matches(s"[0-9a-f]{${p.fork.length}}") || tree == d.tree)(changed)
       revision <- t.revision match
         case Some(r) => F.pure(r)
         case None => write(s,List("commit-tree",tree,"-p",d.commit,"-m","ForkSync IMPLEMENT " + p.id)).map(Revision(tree,_))

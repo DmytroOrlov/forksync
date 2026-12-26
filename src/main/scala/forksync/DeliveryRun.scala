@@ -96,7 +96,7 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
         _ <- F.ifThenFail(!t.cursor.contains(current))(Diagnostic("DIRECTED_HISTORY_CONFLICT","owned session changed after release"))
       yield ()
     }
-    refs <- git.refsHash(s.plan,s.prepared,None)
+    refs <- git.refsHash(s.plan,s.anchor,None)
     _ <- F.ifThenFail(s.delivery.turns.exists(_.refsHash != refs))(Diagnostic("DIRECTED_REF_CHANGED","Git refs changed since admission"))
     observed <- preparation.gate(s)
   yield (refs,observed)

@@ -49,7 +49,9 @@ def project(repo, indent):
             "signature.py": "def sign(zone): return False\n"}
     for path, text in base.items():
         repo.write(path, text.encode())
+    repo.write("AGENTS.md", b"Original instructions\n")
     start = repo.commit("Parcel service")
+    repo.remove("AGENTS.md")
     groups = [
         {"docs/fork/contract.md": POLICY, "docs/fork/validation.md": "Run all behavior lanes. Require exit zero.\n",
          "docs/fork/keepers.md": "Preserve the label.\n", "docs/fork/seams.md": "Inspect dispatch.\n",
@@ -71,6 +73,7 @@ def project(repo, indent):
     repo.switch("upstream", create_from=start)
     endpoints = []
     for owner, zones in [("regional", ("depot", "dock")), ("network", ("depot", "dock", "air"))]:
+        repo.write("AGENTS.md", f"Use the {owner} route\n".encode())
         evolution = {"dispatch.py": f"from {owner} import allow\n",
                      owner + ".py": f"def allow(kind, zone): return zone in {zones!r}\n"}
         for path, text in evolution.items():
@@ -190,6 +193,7 @@ class ScalaCampaign(unittest.TestCase):
                         break
                     time.sleep(.025)
                 self.assertIn("ForkSync local delivery", plan)
+                self.assertIn("Preserve F0 contents or absence", plan)
                 self.assertEqual(plan.count("Approve this exact plan?"), 1, plan)
                 for item in [self.start, *self.refs, self.target, DEST, TRUSTED, "7200s", "Enter declines",
                              "scripted/gpt-script-model#xhigh", self.provider.base_url]:
@@ -225,6 +229,12 @@ class ScalaCampaign(unittest.TestCase):
         state = json.loads((self.inputs / "batch-state.json").read_bytes())
         self.assertEqual((state["U0"], state["F0"], state["E"]), (self.start, self.refs[-1], self.target))
         self.assertEqual(state["reference_series"], self.refs)
+        self.assertIn("AGENTS.md", state["protected_paths"])
+        self.assertFalse((self.repo.path / "AGENTS.md").exists())
+        self.assertIsNone(state["repository_instructions"])
+        self.assertEqual(state["draft"]["restored_from_f0"], ["AGENTS.md"])
+        self.assertEqual(state["draft"]["conflicted_paths"], [])
+        self.assertFalse(state["git_evidence"]["merge"]["clean"])
         self.assertEqual(state["runtime"]["executable_sha256"], TRUSTED)
         n = state["turn"]
         count = self.exchanges.get(n, 0)
@@ -315,7 +325,8 @@ class ScalaCampaign(unittest.TestCase):
         for source, commit, group in zip(self.refs, candidate["series"], self.groups):
             self.assertEqual(self.repo.text("rev-list", "--parents", "-1", commit), commit + " " + parent)
             self.assertEqual(metadata(self.repo, source), metadata(self.repo, commit))
-            self.assertEqual(set(self.repo.text("diff", "--no-renames", "--name-only", parent, commit).splitlines()), set(group))
+            changed = set(group) | ({"AGENTS.md"} if parent == self.target else set())
+            self.assertEqual(set(self.repo.text("diff", "--no-renames", "--name-only", parent, commit).splitlines()), changed)
             tree.update(group)
             self.check_tree(commit, tree)
             parent = commit

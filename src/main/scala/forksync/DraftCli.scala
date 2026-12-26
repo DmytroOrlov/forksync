@@ -55,6 +55,7 @@ final class DraftTerminal:
   History in order  $history
   Destination ${quote(p.destination)}  ${p.previous.getOrElse("absent")} -> ${p.fork}
   Work branch ${quote(p.work)}  absent -> provisional child of E
+  Preserve F0 contents or absence at ${ImplementAuthority.governingPaths.mkString(", ")}.
 ${p.runtime.fold("Only local Git preparation is authorized. Stop at activated checkpoint 0.\nF0 is unmeasured. No implementation, validation, acceptance or publication.")(_.description(p))}
 Waiting for input — Approve this exact plan? Type y to approve. Enter declines. Ctrl+C cancels. [y/N]""")
     if System.err.checkError() then DraftIO.reject("DIRECTED_APPROVAL_REQUIRED", "could not display the plan")
@@ -199,7 +200,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       else if verified then "activated draft" else "last recorded activation"
     val checkpoint = s.draft.fold("") { d =>
       val name = if s.checkpoint.isDefined then "checkpoint 0" else "provisional"
-      val merge = if d.merge.clean then "clean draft" else s"conflicted draft (${d.merge.paths.size} paths)"
+      val merge = if d.conflicts.isEmpty then "clean draft" else s"conflicted draft (${d.conflicts.size} paths)"
       s" | $name ${d.commit.take(12)} | $merge"
     }
     val destination = if tip.contains(p.fork) then "at F0 " + p.fork.take(12)
@@ -227,8 +228,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
 
   private def fields(s: Preparation): Obj =
     val p = s.plan
-    val draft = s.draft.map(d => Obj("commit" -> Str(d.commit), "tree" -> Str(d.merge.tree), "clean" -> Bool(d.merge.clean),
-      "conflicted_paths" -> Arr(d.merge.paths.map(MergeEvidence.display)*), "evidence" -> d.merge.fields,
+    val draft = s.draft.map(d => d.fields.updated("evidence" -> d.merge.fields,
       "evidence_sha256" -> Str(d.digest)))
     p.config.remove("runtime").remove("delivery").updated("writer" -> Str(DraftPlan.writer), "authorization" -> Str(p.authorization),
       "batch_id" -> Str(p.id), "run_id" -> Str(p.id), "batch_status" -> Str(s.status), "operation" -> Str(s.operation),

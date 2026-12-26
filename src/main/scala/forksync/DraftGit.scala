@@ -200,7 +200,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     history <- series(upstream, start.head, request.series.orElse(defaults))
     files <- inputs(start.head)
     proposal = DraftPlan(id, repo.root.toString, identity, start.config, start.branch, upstream, start.head,
-      start.tree, target, history, prior.fold(request.destination)(_.plan.destination), None, files)
+      start.tree, target, history, prior.fold(request.destination)(_.plan.destination), None, files, preserveGovernance = true)
     _ <- branches(proposal,prior.isDefined)
     _ <- io(protect(List(proposal.namespace, "logs/" + proposal.namespace)))
     destination <- direct(proposal.destination)
@@ -231,7 +231,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     result <- s.turn match
       case None => F.pure(position)
       case Some(t) =>
-        val d = s.workingDraft
+        val d = s.anchor
         val input = new Invocation(repo,s.plan,s.prepared,t.dispatch)
         for
           _ <- io {
@@ -319,13 +319,34 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     _ <- objects(merge.stages.filter(_.mode == "160000").map(_.oid).distinct, "commit", headers = true)
   yield ()
 
+  private def differences(from: String, to: String, paths: List[String]) =
+    cmd((List("diff-tree", "-r", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", from, to, "--") ++ paths)*)
+      .map(r => names(r.bytes).sorted)
+
+  def authorityChanges(p: DraftPlan, tree: String): Result[List[String]] =
+    if !p.preserveGovernance then F.pure(Nil)
+    else for
+      paths <- differences(tree, p.tree, ImplementAuthority.governingPaths)
+      _ <- ensure(paths.forall(ImplementAuthority.governingPaths.contains), "DIRECTED_AUTHORITY_CHANGED",
+        "a governing path contains other files. Preserve the merge and inspect the path collision")
+    yield paths
+
   def verifyCommit(p: DraftPlan, d: Provisional): Result[Unit] = for
     kind <- cmd("cat-file", "-t", d.commit)
     content <- cmd("cat-file", "commit", d.commit)
     header = content.output.takeWhile(_ != '\u0000').split("\n\n", 2).head.linesIterator.toList
-    _ <- ensure(kind.output == "commit" && header.filter(_.startsWith("tree ")) == List("tree " + d.merge.tree) &&
+    _ <- ensure(kind.output == "commit" && header.filter(_.startsWith("tree ")) == List("tree " + d.tree) &&
       header.filter(_.startsWith("parent ")) == List("parent " + p.endpoint), "GIT_DRAFT_CHANGED",
       "provisional tree or sole endpoint parent differs from the recorded draft")
+    // Both before pinning and on recovery, compare the effective tree with
+    // F0 on governing paths and with the raw merge everywhere else.
+    remaining <- authorityChanges(p, d.tree)
+    _ <- ensure(remaining.isEmpty, "DIRECTED_AUTHORITY_CHANGED", "draft does not preserve F0 governance")
+    _ <- F.traverse(d.restored.toList) { r =>
+      differences(d.merge.tree, r.tree, Nil).flatMap(paths =>
+        ensure(p.preserveGovernance && paths == r.paths && paths.forall(ImplementAuthority.governingPaths.contains),
+          "GIT_DRAFT_CHANGED", "draft differs from the raw merge outside the approved restoration"))
+    }
   yield ()
 
   def initialEvidence(p: DraftPlan, candidate: Option[Candidate] = None, checkpoint: Option[Revision] = None): Result[Array[Byte]] =
@@ -365,7 +386,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
   // Only these two exact changes are permitted to the entire ref set.
   // Normalize the work ref and omit its new retention name after checking
   // their actual values in observe, including a lost update-ref receipt.
-  def refsHash(p: DraftPlan, d: Provisional, turn: Option[EngineeringTurn]): Result[String] = for
+  def refsHash(p: DraftPlan, d: Revision, turn: Option[EngineeringTurn]): Result[String] = for
     refs <- cmd("for-each-ref", "--format=%(refname) %(objectname) %(symref)")
     _ <- ensure(refs.error.isEmpty, "GIT_RETENTION_CHANGED", "broken Git reference")
     retention = turn.flatMap(t => t.revision.map(r => t.retained(p,r)))
@@ -386,7 +407,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
 
   // Hash bytes before staging. A gitlink, symlink, non-regular path or
   // protected path can never be swept into the provisional commit.
-  def delta(d: Provisional, t: EngineeringTurn): Result[List[FileDelta]] = for
+  def delta(d: Revision, t: EngineeringTurn): Result[List[FileDelta]] = for
     staged <- cmd("diff", "--cached", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", d.commit, "--")
     index <- indexHash()
     _ <- F.ifThenFail(index != t.indexHash && !t.at(Phase.Checkpoint))(unknown)
@@ -410,7 +431,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     }
   yield result
 
-  def originals(d: Provisional, edits: List[String]): Result[Map[String,NativeEdits.FileContent]] =
+  def originals(d: Revision, edits: List[String]): Result[Map[String,NativeEdits.FileContent]] =
     if edits.isEmpty then F.pure(Map.empty)
     else for
       files <- cmd((List("ls-tree", "-z", d.commit, "--") ++ edits)*)
@@ -440,7 +461,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
               !Files.readAllBytes(path).sameElements(expected.text.getBytes(UTF_8)) then throw DraftIO.Rejected(unknown)
     }
 
-  def staged(d: Provisional, files: List[FileDelta]): Result[Boolean] = for
+  def staged(d: Revision, files: List[FileDelta]): Result[Boolean] = for
     changes <- cmd("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", d.commit, "--")
     entries <- io {
       names(changes.bytes).grouped(2).map {

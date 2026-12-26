@@ -48,7 +48,7 @@ private[forksync] object DraftJournal:
   private def observed(s: Preparation, step: DraftStep): Obj = step match
     case Destination => Obj("destination_tip" -> Str(s.plan.fork))
     case Draft => Obj("retained" -> Obj(s.prepared.refs(s.plan).toList.map((name, oid) => name -> Str(oid))*))
-    case Activate => Obj("branch" -> Str(s.plan.work), "commit" -> Str(s.prepared.commit), "tree" -> Str(s.prepared.merge.tree))
+    case Activate => Obj("branch" -> Str(s.plan.work), "commit" -> Str(s.prepared.commit), "tree" -> Str(s.prepared.tree))
     case Prepared => throw InvalidEvidence("no effect after activation")
 
   private def decodeDraft(intent: Obj, width: Int): Option[Provisional] = intent.get("draft_commit").map { _ =>
@@ -59,7 +59,13 @@ private[forksync] object DraftJournal:
     val evidence = MergeEvidence.parse(bytes, code.intValue(), width).fold(_ => throw InvalidEvidence("merge"), identity)
     val commit = intent.text("draft_commit")
     check(commit.matches(s"[a-f0-9]{$width}"))
-    Provisional(commit, evidence, raw)
+    val restored = intent.get("restored_authority").map { item =>
+      val value = render(item).fromJson[RestoredAuthority].fold(_ => throw InvalidEvidence("draft authority"),identity)
+      check(value.tree.matches(s"[a-f0-9]{$width}") && value.tree != evidence.tree && value.paths.nonEmpty &&
+        value.paths == value.paths.distinct.sorted && value.paths.forall(ImplementAuthority.governingPaths.contains))
+      value
+    }
+    Provisional(commit, evidence, raw, restored)
   }
 
   // Decode and cross-check all three receipts, including the original pinned

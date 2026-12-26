@@ -1,6 +1,7 @@
 package forksync
 
 import izumi.functional.bio.{Async2, BlockingIO2, F, Fork2, IO2, Temporal2}
+import java.nio.file.{Files, Path}
 import java.util.{Base64, UUID}
 import DraftStep.*
 
@@ -105,7 +106,7 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
   def write(s: Preparation, args: List[String], input: String = ""): Result[ProcessOutput] =
     writeBytes(s,args,input.getBytes(java.nio.charset.StandardCharsets.UTF_8))
 
-  def writeBytes(s: Preparation,args: List[String],input: Array[Byte],index: Option[java.nio.file.Path] = None): Result[ProcessOutput] = io {
+  def writeBytes(s: Preparation,args: List[String],input: Array[Byte],index: Option[Path] = None): Result[ProcessOutput] = io {
     val builder = git.command(lock.repo.root, args)
     index.foreach(path => builder.environment().put("GIT_INDEX_FILE",path.toString))
     for role <- List("AUTHOR", "COMMITTER") do
@@ -119,6 +120,36 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
     if result.stdout.length > 64 * 1024 * 1024 then DraftIO.reject("GIT_OUTPUT_TOO_LARGE", "Git exceeded the capture limit")
     result
   }
+
+  // The draft and series builders never stage into the operator's index.
+  // A lost wait may leave a child holding the lock. Only reclaim a private
+  // index once every command using it has returned.
+  def withIndex[A](s: Preparation, start: String)(use: Path => Result[A]): Result[A] = for
+    dir <- io(Files.createTempDirectory(lock.repo.journal, "index-"))
+    index = dir.resolve("index")
+    read <- writeBytes(s, List("read-tree", start), Array.emptyByteArray, Some(index))
+    _ <- F.ifThenFail(read.code != 0)(Diagnostic("GIT_INDEX_FAILED", "cannot prepare a private Git index"))
+    result <- use(index)
+    _ <- io {
+      Files.delete(index)
+      Files.delete(dir)
+    }
+  yield result
+
+  private def restoreAuthority(s: Preparation, merge: MergeEvidence): Result[Option[RestoredAuthority]] =
+    local.authorityChanges(s.plan, merge.tree).flatMap {
+      case Nil => F.pure(None)
+      case paths => withIndex(s, merge.tree) { index =>
+        val failed = Diagnostic("GIT_DRAFT_FAILED", "cannot preserve the approved F0 governing files")
+        for
+          restored <- writeBytes(s, List("restore", "--staged", "--source=" + s.plan.fork, "--") ++ paths, Array.emptyByteArray, Some(index))
+          _ <- F.ifThenFail(restored.code != 0)(failed)
+          result <- writeBytes(s, List("write-tree"), Array.emptyByteArray, Some(index))
+          tree = String(result.stdout, java.nio.charset.StandardCharsets.US_ASCII).stripSuffix("\n")
+          _ <- F.ifThenFail(result.code != 0 || !tree.matches(s"[a-f0-9]{${s.plan.fork.length}}"))(failed)
+        yield Some(RestoredAuthority(tree, paths))
+      }
+    }
 
   // Verify existing direct refs and create missing ones in one Git ref
   // transaction. Never update a ref from any nonempty value.
@@ -148,12 +179,13 @@ private final class PreparationRun[F[+_, +_]: IO2: BlockingIO2](
       result <- write(s, List("merge-tree", "--write-tree", "--messages", "-z", "--merge-base=" + p.base, p.endpoint, p.fork))
       merge <- F.fromEither(MergeEvidence.parse(result.stdout, result.code, p.fork.length))
       _ <- local.verifyTree(merge)
+      restored <- restoreAuthority(s, merge)
       _ <- gate(s)
-      commit <- write(s, List("commit-tree", merge.tree, "-p", p.endpoint, "-m", "ForkSync provisional net-delta draft"))
+      commit <- write(s, List("commit-tree", restored.fold(merge.tree)(_.tree), "-p", p.endpoint, "-m", "ForkSync provisional net-delta draft"))
       id = String(commit.stdout, java.nio.charset.StandardCharsets.US_ASCII).stripSuffix("\n")
       _ <- F.ifThenFail(commit.code != 0 || !id.matches(s"[a-f0-9]{${p.fork.length}}"))(
         Diagnostic("GIT_DRAFT_FAILED", "Git could not create the provisional commit"))
-      draft = Provisional(id, merge, Base64.getEncoder.encodeToString(result.stdout))
+      draft = Provisional(id, merge, Base64.getEncoder.encodeToString(result.stdout), restored)
       _ <- local.verifyCommit(p, draft)
       pinned <- io(journal.pin(s, draft))
     yield pinned
