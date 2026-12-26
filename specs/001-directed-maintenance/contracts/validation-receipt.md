@@ -10,8 +10,8 @@ procedure must print a single absolute ZIP path to stdout. The archive must
 contain `receipt.json`, `commands.json` and the referenced command logs.
 Source is the exact `head` and `tree`. Require the actual recipe SHA-256,
 exit, explicit completion, empty pending list and cleanup records described
-below. Final delivery requires exit zero. The initial deferred F0 exit
-remains unknown.
+below. The initial deferred F0 exit remains unknown. The current Scala
+promotion gate requires exit zero.
 
 The journal stores preparation before charging, launch possibility together
 with the charge, and the actual wait and immutable evidence before receipt
@@ -47,6 +47,37 @@ or `selected`, each must list exactly the unique command IDs in
 and expected selection.
 A command's `selection` must have no reported error, missing or unexpected
 items. An absent inventory supplies no additional coverage proof.
+
+### Review of a reproduced failure
+
+**Target for Scala under FR-011 and FR-012.** The current CLI retains the
+shaped candidate and receipt. The following handoff requires controller
+support for [separate review](#permission-to-assess-a-nonzero-exit), currently
+available only in Python. Existing approvals keep their promotion rules.
+
+1. After a complete failed profile, reuse applicable evidence from clean
+   upstream E. If missing, the controller runs only the affected check on
+   E in an isolated checkout under the approved procedure. Retain both
+   sources, commands, exits and failures. Compare the actual failing
+   assertion, selection, fixtures and environment.
+   A matching lane name or a timeout is insufficient. A pass on E or
+   inconsistent outcomes leave the failure open for diagnosis.
+2. Record a matching failure as **reproduced on upstream**. Finish the
+   remaining checks and repair fork regressions. Neither model may expand
+   exclusions, weaken coverage or change the tree just to trigger a rerun.
+   Missing execution, uncertain cleanup and gaps in required behavior block
+   acceptance even if an upstream failure also exists.
+3. If only reproduced failures remain, retain the complete reviewed series
+   at a named local ref. Verify writer release and return the checkout.
+   Show that ref and the remaining comparisons in `status` from the existing
+   journal and native evidence. Keep the destination and accepted pair
+   unchanged. No separate exception file is required. Green runs need no
+   extra operator decision.
+4. Ask the operator to review only the new exceptions. Bind explicit
+   permission to the exact candidate, receipt and comparisons. Independent
+   final ACCEPT must account for all failures before the conditional update.
+   Reuse the unchanged profile and preserve its nonzero exit. The next batch
+   can reuse an accepted receipt and assessment without inheriting permission.
 
 ## Invocation and evidence (FR-010)
 
@@ -232,7 +263,7 @@ that evidence and establishes required behavior. Preserve the real nonzero exit.
 An unresolved failure, missing mandatory execution/evidence or lost exit is not
 waivable. No automatic blacklist expansion or weakened mandatory behavior.
 
-Separately, a held complete red candidate can receive explicit, receipt-bound authorization
+In Python, a held complete red candidate can receive explicit, receipt-bound authorization
 for the same independent final gate with focused executed comparison evidence
 (`resume --review-inherited-red ZIP`). The source/recipe identity and actual
 semantic applicability of the comparison require independent review: the

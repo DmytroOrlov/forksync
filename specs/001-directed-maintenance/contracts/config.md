@@ -34,8 +34,15 @@ and `FORKSYNC_LOOPBACK=http://127.0.0.1:PORT/v1`. Resume uses saved values.
 Interactive delivery and `--deliver` use the native settings above for both roles and separate
 sessions. The approval includes both v8 instruction digests, the ordered
 permissions, protected files and the actual recipe interpreter and environment.
-The first F0 measurement is explicitly deferred. A repeat reuses the previous
-verified green receipt on its accepted tip. Inherited red is disabled.
+The first plan defers F0 measurement and records its exit as unknown.
+On repeat, verify and reuse the receipt for the exact accepted fork tip.
+Neither path requires a full profile on the new upstream before IMPLEMENT.
+Run the full profile on the shaped candidate after independent readiness.
+
+Scala currently requires a complete green receipt and independent final
+ACCEPT to advance the destination. No environment setting or ordinary
+resume authorizes a nonzero result. The [review requirement](validation-receipt.md#review-of-a-reproduced-failure)
+separates a usable local candidate from an accepted update.
 
 `FORKSYNC_MAX_MODEL_TURNS`, `FORKSYNC_MAX_VALIDATION_RUNS` and
 `FORKSYNC_ACTIVE_SECONDS` are optional positive integers.
@@ -79,8 +86,11 @@ not infer safe commands from model output.
 
 A delivery can also approve individual checks via `FORKSYNC_RECIPE_CHECKS`.
 The value is a JSON list of literal working directories and argument arrays.
-For example, after checking the project guide and package scripts, select
-only the entries needed for the planned run.
+After checking the project guide and package scripts, select only the
+entries needed for the planned run. New prompts ask the shell tool to wait
+600,000 ms with background execution off. Choose commands whose execution
+and cleanup fit that window. A shell ID indicates a pending job. A model
+report cannot establish its exit or extend the original turn deadline.
 
 ```json
 [

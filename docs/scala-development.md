@@ -230,3 +230,21 @@ when known. Distinguish autonomous local
 delivery, assisted completion and safe HOLD. The first useful Scala release
 delivers the approved update and its history without routine help after
 approval, then supports the next update from that result.
+
+### Detect slow work without repeating it
+
+Measure each turn, focused check, wait for writers and validation lane when
+native evidence exposes the boundaries. Keep supervisor wall time separate
+from controller active time. Silence in one process says little about another.
+
+Use the existing progress line and `status` to show elapsed time, last
+observable change and remaining deadline. When recent completed runs match
+the command, selection, recipe and environment, show the usual duration
+alongside a slow check. Without a comparable sample, show the current facts.
+Never launch a baseline run for timing.
+
+History can trigger a warning. Only approved limits can expire work.
+Repeated polls of the same job must neither renew its deadline nor rewrite
+the journal. At expiry stop dependent work, allow bounded reconciliation
+and retain unresolved work on HOLD. Silence cannot prove writer release or
+authorize a resend. An external supervisor needs its own liveness check.
