@@ -1,5 +1,4 @@
 """Two real local updates, including the native indented patch and continue contract."""
-import fcntl
 import hashlib
 import json
 import os
@@ -10,7 +9,7 @@ import time
 import unittest
 import zipfile
 
-from tests.directed.test_scala_delivery import DEST, RECIPE, cleanup, metadata, profile
+from tests.directed.test_scala_delivery import DEST, RECIPE, assert_released, cleanup, metadata, profile
 from tests.support.git_fixture import DisposableRepository
 from tests.support.runtime_fixture import ProviderReply, ScriptedProvider, ToolCall
 
@@ -116,15 +115,6 @@ def implementation(status, owners):
                          "the new owner and matrix of positive and negative checks to routing."),
                 blockers=[], remaining_obligations=OBLIGATIONS if partial else [], findings_addressed=[],
                 knowledge_proposals=GUIDE if partial else {}, owners=owners)
-
-
-def assert_released(test, directory):
-    record = json.loads((directory / "launch.json").read_bytes())
-    with (directory / "lease").open() as lease:
-        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    for check in (os.kill, os.killpg):
-        with test.assertRaises(ProcessLookupError, msg=str(directory)):
-            check(record["pid"], 0)
 
 
 @unittest.skipUnless(os.environ.get("FORKSYNC_NATIVE_TEST") and os.environ.get("FORKSYNC_SCALA_TEST"),

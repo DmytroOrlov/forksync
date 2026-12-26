@@ -1,5 +1,6 @@
 """Public delivery across two endpoints, using only private disposable services."""
 from contextlib import closing
+import fcntl
 import hashlib
 import json
 import os
@@ -102,6 +103,15 @@ def profile(repo, provider):
         (repo.root / key).mkdir()
         env[key] = str(repo.root / key)
     return env
+
+
+def assert_released(test, directory):
+    record = json.loads((directory / "launch.json").read_bytes())
+    with (directory / "lease").open() as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for check in (os.kill, os.killpg):
+        with test.assertRaises(ProcessLookupError, msg=str(directory)):
+            check(record["pid"], 0)
 
 
 def cleanup(journal, env):

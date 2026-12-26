@@ -15,7 +15,7 @@ from uuid import uuid4
 from forksync.project_inputs import Limits
 from forksync.runtime.authority import trusted_config_document
 from forksync.runtime.native import NativeHTTPClient, NativeProcess, identify_executable
-from tests.directed.test_scala_delivery import cleanup, fixture, profile, DEST, RECIPE
+from tests.directed.test_scala_delivery import assert_released, cleanup, fixture, profile, DEST, RECIPE
 from tests.runtime.test_role_authority import build_profile
 from tests.support.git_fixture import DisposableRepository
 from tests.support.runtime_fixture import ProviderReply, ScriptedProvider, ToolCall
@@ -210,6 +210,7 @@ class NativeControls(unittest.TestCase):
                 self.assertEqual(self.repo.text("status", "--short"), "?? test_format.py")
             if boundary in ("Checkpoint", "pinned"):
                 turn = state["implementation"]
+                assert_released(self, self.journal / target / "turn-1")
                 self.assertEqual(turn["message"], terminal["message"])
                 self.assertEqual(turn["result"], terminal["result"])
                 self.assertEqual((self.repo.path / "test_format.py").read_bytes(), b'print("ok")\n')
@@ -300,6 +301,7 @@ class NativeControls(unittest.TestCase):
             return report()
         self.start(intervene)
         first = self.invoke(*self.args, answer="y\n")
+        assert_released(self, self.journal / first["run_id"] / "turn-1")
         for result in (first, self.invoke("resume", "--run-id", first["run_id"])):
             self.assertEqual(result["blocker"]["code"], "DIRECTED_UNKNOWN_WORK", result["detail"])
             self.assertIn("content differs", result["detail"])
@@ -325,6 +327,7 @@ class NativeControls(unittest.TestCase):
         initial = run(*self.args, "--json", answer="y\n")
         self.assertIn("Verifying writer release", initial.stderr)
         first = json.loads(initial.stdout)
+        assert_released(self, self.journal / first["run_id"] / "turn-1")
         run("status")
         for result in (first, json.loads(run("status", "--json").stdout),
                        json.loads(run("resume", "--run-id", first["run_id"], "--json").stdout)):
