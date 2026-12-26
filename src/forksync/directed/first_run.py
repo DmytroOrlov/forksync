@@ -164,7 +164,7 @@ def _read_prompt_line(prompt):
         return ""
 
 
-DEFAULT_MODEL = "opencode-go/muse-ember-1.1#max"
+DEFAULT_MODEL = "openai/gpt-6.2-sol-fast#low"
 
 
 def default_opencode(repository):

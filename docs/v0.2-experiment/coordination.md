@@ -900,7 +900,7 @@ Pause a fourth round of point fixes driven solely by the [independent review bac
 
 ### 1. Measure one controlled update
 
-Use ForkSync `2087cca` for comparability, the original trusted OpenCode build `0.0.0-dev-202612202307` and `opencode-go/muse-ember-1.1#max` if available. Record any differences. Use a fresh dedicated maintenance clone at F0 `a19d5e2ca252ca51a1f1afb653d2ed9327329e69`, with U0 `ac31884e0c86bb879844f2832257c6fa8d503314` and target `9b31adad77abef9b98e00ac0453dd05cc91c4e41` available locally. Keep exclusive control of that checkout and its batch sessions.
+Use ForkSync `2087cca` for comparability, the original trusted OpenCode build `0.0.0-dev-202612202307` and `openai/gpt-6.2-sol-fast#low` if available. Record any differences. Use a fresh dedicated maintenance clone at F0 `a19d5e2ca252ca51a1f1afb653d2ed9327329e69`, with U0 `ac31884e0c86bb879844f2832257c6fa8d503314` and target `9b31adad77abef9b98e00ac0453dd05cc91c4e41` available locally. Keep exclusive control of that checkout and its batch sessions.
 
 Leave [the original HOLD](../../specs/001-directed-maintenance/research.md#9b31adad-implement-report-hold-2026-12-21), batch `b-4ca084b1910b461089adf8077e13a861`, checkpoint `c5d652cc` and its unapplied proposal intact. Do not resume or reinterpret it for this experiment.
 

@@ -74,7 +74,7 @@ upstream history into this clone before retrying.
    ForkSync checks the version and records the digest directly at that
    path. A server restart after validation can require the same executable
    again. The controller neither copies the binary nor updates your PATH.
-2. **Model.** Press Enter for `opencode-go/muse-ember-1.1#max` or supply
+2. **Model.** Press Enter for `openai/gpt-6.2-sol-fast#low` or supply
    another `provider/model#variant`. Use the selected executable's `models`
    command to check availability. Check your provider allowance before approving.
 3. **Approval.** Check the build and plan roles, executable, profile, database,

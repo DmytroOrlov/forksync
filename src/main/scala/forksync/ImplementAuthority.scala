@@ -166,7 +166,7 @@ object ImplementAuthority:
       initial <- io {
         if System.getProperty("os.name") != "Mac OS X" then reject("DIRECTED_RUNTIME_UNAVAILABLE", "verified native process ownership requires macOS")
         val binary = bind(sys.env.get("FORKSYNC_OPENCODE").orElse(previous.map(_.executable.path)).getOrElse(terminal.choice("Trusted OpenCode executable", find("opencode"))))
-        val selection = sys.env.get("FORKSYNC_MODEL").orElse(previous.map(a => s"${a.provider}/${a.model}#${a.variant}")).getOrElse(terminal.choice("Provider/model#variant", "opencode-go/muse-ember-1.1#max"))
+        val selection = sys.env.get("FORKSYNC_MODEL").orElse(previous.map(a => s"${a.provider}/${a.model}#${a.variant}")).getOrElse(terminal.choice("Provider/model#variant", "openai/gpt-6.2-sol-fast#low"))
         val (provider, model, variant) = selection match
           case modelSpec(a,b,c) => (a.nn,b.nn,c.nn)
           case _ => reject("DIRECTED_SETTINGS_INVALID", "select provider/model#variant")
