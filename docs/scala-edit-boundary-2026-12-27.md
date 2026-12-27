@@ -141,3 +141,76 @@ unrelated project. Include restart, tamper and both editing surfaces.
 Measure [whole-update effort](v0.2-design.md#measuring-product-outcomes-on-real-migrations),
 especially coordinator interventions, repeated work, unresolved concerns
 and later repairs. A green fixture cannot establish autonomous delivery.
+
+## Before a persistent engineering session
+
+The next input is the outcome of the edit-boundary change, including a
+safe stop if that is how it ends. Keep the engineering session separate
+from the migration it observes. Continuing the investigation grants no
+permission to repeat a delivery, reissue a prompt or renew a budget.
+
+### Three observations from the supervised trial
+
+- Four samples of IMPLEMENT 4 had the same checkpoint and `Acknowledged`
+  stage over 180.192 seconds. That turn took 217.461 seconds and produced
+  a checkpoint. A two-minute limit on unchanged stages would have
+  interrupted useful work. The 120-second limit applies
+  to admission and some release checks. A model can work longer without a stage change.
+- Two of sixteen live status reads reported `DIRECTED_STATUS_CHANGED`.
+  Each next read showed work continuing. [Status checks ownership twice](https://github.com/DmytroOrlov/forksync/blob/a5be658709dc864c20f3d2610ca38237b0302f44/src/main/scala/forksync/ForkSync.scala#L29-L50).
+  Retry an unstable read within the original deadline. Never infer a
+  terminal decision or authorize a write from that sample.
+- The last live sample still showed an acknowledged prompt. After exit 3
+  both terminal reads and the journal showed `DIRECTED_UNKNOWN_WORK` at
+  checkpoint, with the writer released and an effect still pending.
+  Preserve the last sample separately from the reconciled outcome.
+
+### What can happen after an interrupt?
+
+In a disposable repository a Git `reference-transaction` hook paused
+`update-ref` at the prepared stage. The harness sent SIGINT to the JVM
+alone, waited for [the interrupted wait](https://github.com/DmytroOrlov/forksync/blob/a5be658709dc864c20f3d2610ca38237b0302f44/src/main/scala/forksync/NativeProcess.scala#L125-L160)
+to end and closed the controller's lock descriptor. Both interrupted
+cases reported `DIRECTED_INTERRUPTED`. Both still showed the old ref
+with the inherited lock held. The harness then released the hook and
+independently collected the child exit.
+
+| Control | Git exit | Ref after release |
+|---|---:|---|
+| Ordinary completion | 0 | Advanced |
+| Interrupted wait, hook allowed the transaction | 0 | Advanced |
+| Interrupted wait, hook rejected the transaction | 128 | Unchanged |
+
+The lock was free after all three exits. This was an isolated Linux JVM
+check of `DraftTerminal` and `NativeProcess.writeGit` on GraalVM 25 with
+Git 2.56.1. The [caller](https://github.com/DmytroOrlov/forksync/blob/a5be658709dc864c20f3d2610ca38237b0302f44/src/main/scala/forksync/DraftController.scala#L119-L134)
+passes a stop check without a local time limit. Verify the public macOS
+path with a delayed writer and a stalled observer before unattended use.
+An interrupted wait alone cannot establish the outcome.
+
+### Proposed first exercise
+
+1. Use one finding from the next result, a disposable checkout, a scripted
+   local provider and no live requests. Allow one hour including five
+   minutes for closing. Reproduce the failure, simplify one decision and
+   compare the original case with its negative control. Stop on repeated
+   failure without new evidence. Record any unresolved issue once.
+2. Save the session deadline and evidence location before work starts.
+   Keep the [external deadline](scala-development.md#detect-slow-work-without-repeating-it)
+   independent of status calls, output and the agent session. Try one
+   read per minute with a 15-second limit per read. After two missed
+   reads check observer and process health separately. A slow read or
+   unchanged checkpoint alone cannot stop or restart a writer.
+3. Interrupt the observer during a delayed write. On return recover the
+   original deadline, run identity, spent budget and last durable intent.
+   Reconcile the actual exit, lock, writers, journal and refs read-only.
+   When five minutes remain, stop new work. If needed, send one interrupt
+   to the verified controller and allow up to one minute for it to exit.
+   Reserve the rest for read-only checks and handoff. Preserve an unknown
+   outcome and its evidence if the wait or ownership is uncertain.
+   Never send a second request to test whether the first one ran.
+4. Require the healthy case to finish, the stalled case to return control
+   on time and both interrupted outcomes to survive observation loss
+   without duplicate effects. Keep one private handoff with the exact
+   revision, checkpoint, outstanding work, measurements and next safe
+   action. A later real migration needs its own explicit limits.
