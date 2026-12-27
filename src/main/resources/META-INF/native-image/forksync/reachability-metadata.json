@@ -1,5 +1,5 @@
 {
-  "resources": [{ "glob": "implement-v8.md" }, { "glob": "accept-v8.md" }],
+  "resources": [{ "glob": "implement-v8.md" }, { "glob": "accept-v8.md" }, { "glob": "observe.mjs" }],
   "foreign": {
     "downcalls": [
       { "returnType": "int", "parameterTypes": ["void*", "void*", "int"] },

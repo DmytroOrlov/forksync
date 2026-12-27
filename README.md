@@ -319,6 +319,9 @@ effective limits on every approval.
 ForkSync applies the net fork change once on the selected endpoint.
 IMPLEMENT can repair a clean but behaviorally wrong merge. Operational
 checkpoints remain reachable under `refs/forksync/retained/scala/`.
+New approvals require the [private OpenCode edit observer](docs/scala-edit-boundary-2026-12-27.md#decision-for-new-approvals).
+An invalid Add can be corrected in the same prompt. Preserve the checkout
+and private evidence if an edit cannot be attributed after release.
 
 By default, the agents have no shell access. ForkSync still runs the full
 profile after readiness review. You can approve trusted read-only

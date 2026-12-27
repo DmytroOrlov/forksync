@@ -6,7 +6,7 @@ import zio.json.ast.Json.*
 import JournalJson.*
 import DraftIO.*
 
-/** Decode only completed mutations from the correlated native export. Neither
+/** Frozen reader for pre-observer approvals only. Decode only completed mutations from the correlated native export. Neither
   * the observed workspace nor a presentation diff supplies replacement bytes.
   */
 private[forksync] object NativeEdits:

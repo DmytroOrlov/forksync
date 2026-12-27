@@ -45,6 +45,22 @@ final class ValidationEvidenceTest extends AnyWordSpec:
     v.copy(phase = ValidationPhase.linked,receipt = Some(ValidationRun.receipt(p,v)))
 
   "A native receipt" should {
+    "verify both complete procedure streams separately even after finding the last signal" in fixture { p =>
+      def keep(text: String) =
+        val hash = digest(text.getBytes(UTF_8))
+        Files.writeString(ValidationRun.base(p).resolve(hash),text)
+        hash
+      val grant = Procedure("pkg",Map.empty,Nil,List("first stage","last stage"),Nil)
+      val out = keep("first stage" + "x"*5000 + "last ")
+      val err = keep("stage" + "y"*5000 + "last stage")
+      val e = Execution(0,None,123,List(123),true,out,err,None,"refs","refs",100)
+      assert(!ProcedureRun.output(p,e).contains("first stage"))
+      assert(ValidationRun.stages(p,e,grant))
+      assert(!ValidationRun.stages(p,e.copy(stderr = keep("stage")),grant))
+      Files.writeString(ValidationRun.base(p).resolve(err),"last stage and unverified suffix")
+      assert(intercept[DraftIO.Rejected](ValidationRun.stages(p,e,grant)).problem.message.contains("stream changed"))
+    }
+
     "require the approved formatter, stages and companion lane when generation is enabled" in fixture { p =>
       val path = "/tools/rustfmt"
       val hash = "a"*64
@@ -54,6 +70,8 @@ final class ValidationEvidenceTest extends AnyWordSpec:
       val plan = p.copy(delivery = Some(approval))
       def tools(h: String) = receipt.add("tools",Obj("rustfmt" -> Obj("path" -> Str(path),"sha256" -> Str(h))))
       assert(link(plan,tools(hash)).green)
+      for n <- List(0,5000,16380) do
+        assert(link(plan,tools(hash),log = ("x"*n + "verified" + "y"*5000).getBytes(UTF_8)).green)
       assert(!link(plan).green && !link(plan,tools("other")).green)
       assert(!link(plan,tools(hash),log = "skipped".getBytes(UTF_8)).green)
       val both = approval.copy(procedure = Some(grant.copy(lanes = List("tls","protocol"))))

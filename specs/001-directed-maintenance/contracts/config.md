@@ -29,6 +29,16 @@ dispatch. Each HTTP request has a 10-second maximum. In a throwaway profile
 only, select a scripted provider with `FORKSYNC_MODEL=scripted/script-model#xhigh`
 and `FORKSYNC_LOOPBACK=http://127.0.0.1:PORT/v1`. Resume uses saved values.
 
+New `--implement` and delivery approvals freeze `edit_contract` as
+`forksync-scala/edit-1` and `observer_sha256` as the packaged private
+OpenCode adapter digest. No operator plugin setting is needed. The server
+must expose its prepared edit permissions and completed tool results.
+An Add over a present file is refused before writing. IMPLEMENT can retry
+with Update in the same prompt. Unexplained changes, incomplete write
+evidence and unresolved writers block checkpointing. Keep the private
+turn directories with the journal. Earlier approvals retain their saved
+[edit semantics](../../../docs/scala-edit-boundary-2026-12-27.md#decision-for-new-approvals).
+
 ## Scala delivery settings
 
 Interactive delivery and `--deliver` use the native settings above for both roles and separate
@@ -162,7 +172,9 @@ Preflight uses a protected copy of the current commit's `script/n.py --quick`.
 It runs zero tests and costs no validation slot. The shaped candidate must
 also pass before independent readiness. Frozen F0 checks remain separate.
 The next invocation carries `procedure_results` including at most 2048
-characters of diagnostic output per operation. A request, no-op or plan
+characters of diagnostic output per operation. The controller checks signals
+against the complete verified generator streams and the full log for the
+first declared generated lane. A request, no-op or plan
 check alone cannot fund a continuation. A verified edit or genuinely new
 eligible observation is required. A hold remains terminal.
 

@@ -92,7 +92,9 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
 
   private def spawn(s: Preparation): Result[Preparation] = for
     _ <- boundaries(s,requireDisk = true)
-    _ <- runtime.prepare()
+    entries <- if a.observedEdits then git.indexEntries().map(Some(_)) else F.pure(None)
+    _ <- io(ensure(entries.forall(data => digest(data) == s.activeTurn.indexHash),changed))
+    _ <- runtime.prepare(entries)
     _ <- io {
       s.budget()
       terminal.checkStop()
@@ -295,6 +297,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
     _ <- io(verifySession(t,observed.obj("data")))
     sequence <- cursor(t)
     _ <- io {
+      if a.observedEdits then EditReceipts.ready(files,p.checkout,t)
       s.budget()
       terminal.checkStop()
       if until.isOverdue() then reject("DIRECTED_DEADLINE","admission expired before reservation")
@@ -334,6 +337,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
           if !marker.sent then save(finalSample,marker) else io {
             lock.checkPriorWork()
             input.verify(marker)
+            if a.observedEdits then EditReceipts.ready(files,p.checkout,t)
             services.capacity(lock.repo).requireReserve()
             terminal.checkStop()
             finalSample.budget()
@@ -422,12 +426,20 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       ensure(t.stopped.forall(_ == actual) && t.delta.contains(actual),changed)
       verifiedMessages(t)
     }
-    edits <- io(NativeEdits.decode(lock.repo.root,rows))
-    base <- git.originals(d,edits.paths)
-    _ <- io {
-      git.verifyTouched(edits.paths,edits.attribute(actual,base))
-      ensure(t.purpose == Purpose.Implement || actual.isEmpty,changed)
-    }
+    _ <- io(ensure(t.purpose == Purpose.Implement || actual.isEmpty,changed))
+    _ <- if a.observedEdits then for
+      proof <- io(EditReceipts.read(files,p.checkout,t,rows))
+      base <- git.originalDeltas(d,proof.paths)
+      _ <- io {
+        proof.verify(actual,base)
+        proof.finalFiles.foreach(f => ensure(ProcedureFiles.file(lock.repo.root,f.path) == f,changed))
+      }
+    yield ()
+    else for
+      edits <- io(NativeEdits.decode(lock.repo.root,rows))
+      base <- git.originals(d,edits.paths)
+      _ <- io(git.verifyTouched(edits.paths,edits.attribute(actual,base)))
+    yield ()
     _ <- git.staged(d,actual)
   yield actual
 

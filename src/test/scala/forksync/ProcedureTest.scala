@@ -25,6 +25,19 @@ final class ProcedureTest extends AnyWordSpec:
     List(execution,execution),finished = true)
 
   "The package grant" should {
+    "preserve reports-3 prompt bytes and freeze the separate edit contract only on opt-in" in {
+      for historical <- List(seed.plan,plan) do
+        val old = DraftPlan.decode(historical.authority)
+        val current = old.copy(runtime = Some(old.engineering.copy(observedEdits = true)))
+        def prompt(p: DraftPlan) = Invocation.prompt(p,seed.prepared,Some(x))
+        assert(!old.engineering.observedEdits && old.hash == historical.hash)
+        assert(prompt(old) == prompt(historical) && !prompt(old).contains("Use Add only"))
+        assert(current.hash != old.hash && prompt(current).contains("Use Add only"))
+        assert(DraftPlan.decode(current.authority).hash == current.hash)
+        assert(prompt(current.copy(runtime = old.runtime)) == prompt(old))
+      succeed
+    }
+
     "leave shell and edit attribution unchanged even for an allowed output" in StatusFixture.repository { f =>
       val command = """[{"workdir":".","argv":["--extended","bun","run","generate"]}]"""
       intercept[DraftIO.Rejected](Focused.native(command,f.root.toString,"/bin/python",Map.empty))

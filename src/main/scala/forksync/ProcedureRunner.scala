@@ -78,7 +78,7 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
       }
       result <- io {
         val text = ProcedureRun.output(p,e)
-        val missing = !install && r.kind == Generate && !grant.signals.forall(text.contains)
+        val missing = !install && r.kind == Generate && !ValidationRun.stages(p,e,grant)
         val problem = if e.exit != 0 then Some(s"${cmd.label} exited ${e.exit}")
           else Option.when(missing)("required generation stages were not observed")
         waited.copy(delta = if install then Nil else changes,issue = problem,diagnostic = Some(text.takeRight(Procedure.diagnosticLimit)))

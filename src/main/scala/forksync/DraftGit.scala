@@ -411,7 +411,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     }
   yield digest(lines.mkString.getBytes(ISO_8859_1))
 
-  def indexHash(): Result[String] = cmd("ls-files", "--stage", "-z").map(r => digest(r.bytes))
+  def indexEntries(): Result[Array[Byte]] = cmd("ls-files", "--stage", "-z").map(_.bytes)
+  def indexHash(): Result[String] = indexEntries().map(digest)
 
   private val unknown = Diagnostic("DIRECTED_UNKNOWN_WORK", "workspace or index differs from the attributable edit. Preserve all files")
   private def names(data: Array[Byte]): List[String] =
@@ -443,8 +444,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     }
   yield result
 
-  def originals(d: Revision, edits: List[String]): Result[Map[String,NativeEdits.FileContent]] =
-    if edits.isEmpty then F.pure(Map.empty)
+  private def originalBytes(d: Revision, edits: List[String]): Result[List[(String,String,Array[Byte])]] =
+    if edits.isEmpty then F.pure(Nil)
     else for
       files <- cmd((List("ls-tree", "-z", d.commit, "--") ++ edits)*)
       entries <- io(names(files.bytes).map { record =>
@@ -453,11 +454,18 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
           case _ => throw DraftIO.Rejected(unknown)
       })
       contents <- objects(entries.map(_._3), "blob")
-      result <- io(entries.zip(contents).map { case ((path,mode,_),bytes) =>
-        val text = UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString
-        path -> NativeEdits.FileContent(mode,text)
-      }.toMap)
-    yield result
+    yield entries.zip(contents).map { case ((path,mode,_),bytes) => (path,mode,bytes) }
+
+  def originalDeltas(d: Revision, edits: List[String]): Result[List[FileDelta]] =
+    originalBytes(d,edits).map(_.map((path,mode,bytes) => FileDelta(path,mode,digest(bytes))))
+
+  def originals(d: Revision, edits: List[String]): Result[Map[String,NativeEdits.FileContent]] = for
+    blobs <- originalBytes(d,edits)
+    result <- io(blobs.map { (path,mode,bytes) =>
+      val text = UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString
+      path -> NativeEdits.FileContent(mode,text)
+    }.toMap)
+  yield result
 
   // Git omits ignored paths and net-zero changes. Every tool path must
   // nevertheless have its exact final bytes, existence and executable bit.

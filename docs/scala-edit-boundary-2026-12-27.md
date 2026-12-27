@@ -214,3 +214,103 @@ An interrupted wait alone cannot establish the outcome.
    without duplicate effects. Keep one private handoff with the exact
    revision, checkpoint, outstanding work, measurements and next safe
    action. A later real migration needs its own explicit limits.
+
+## Decision for new approvals
+
+Use OpenCode's prepared edit permission and tool completion hooks in the
+private server. OpenCode owns parsing, matching, formatting and operation
+selection. ForkSync owns admission and the released result. Keep the old
+reader solely for frozen approvals. Do not retry a closed turn.
+
+| Wrong action | Owner and evidence |
+|---|---|
+| Add replaces an existing path, possibly after a valid first operation | The private adapter checks all native prepared destinations together before permission. Deny the call and explain how to update the existing file. |
+| A second matcher rejects a valid edit or treats a display as proof | The adapter records actual bytes by digest and file modes around the native effect. ForkSync ties the observation to the exported call and checks the chain from Git. |
+| A partial, unrelated or later write enters history | ForkSync requires complete evidence, release, the exact terminal delta, index and retained tree under the repository lock. Preserve contradictions without resending. |
+| An attributable but incorrect change reaches the destination | IMPLEMENT carries work and failures forward. Independent ACCEPT owns unresolved objections and the final verdict on the exact validated series. |
+| A diagnostic tail hides a completed stage | ForkSync checks entire authenticated streams. Only the bounded excerpt is disclosed. |
+
+A stable final snapshot alone admitted both fault controls. Replaying a second
+patch language rejected native matches. Neither provides the missing observation
+at mutation time. Exclusive ownership and a trusted private runtime remain
+necessary. A concurrent write indistinguishable from the native effect inside
+its observation interval cannot be excluded. These controls do not sandbox
+project code.
+
+### What changed in Scala
+
+The approval binds `forksync-scala/edit-1` and the SHA-256 of
+[the private adapter](../src/main/resources/observe.mjs). Earlier approvals
+keep their original prompt, digest and reader, including both forms of
+`reports-3`. They cannot acquire the new semantics by resuming.
+
+1. Under the checkout lock, verify the saved index snapshot and install the
+   adapter only in the leased server's private configuration. Before charging
+   or sending, require the observer's process, checkout and index identity.
+2. OpenCode prepares its normal operations. The permission hook can narrow
+   an existing grant. It checks every destination before the call writes.
+   On first touch it compares the file with the index blob and mode, then
+   uses the previous observation. A refused false Add can be corrected
+   inside that prompt. Use one operation per path and split moves.
+3. Before granting a write, sync its intent with session, assistant, call,
+   paths, kinds and prior fingerprints. On completion attach the intent
+   digest and observed results to the native tool metadata. Preserve the
+   actual input and result together in the verified turn export.
+4. After release [Scala](../src/main/scala/forksync/EditReceipts.scala)
+   checks the two inventories, the chain from the anchor blobs, all final
+   paths including net-zero changes, and the complete Git delta. Check again
+   around staging and retention. Keep the existing index, tree, parent,
+   protected-input and ref guards. Missing proof or an unpaired intent
+   stops adoption. An incidental display difference has no vote.
+5. The checkpoint preserves attributable work. Semantic findings and
+   contrary checks still travel with the review history. Readiness, one
+   green receipt for the exact candidate and independent final acceptance
+   remain prerequisites for conditional local promotion.
+
+Generation and replay now search the complete verified streams with a
+bounded overlap. A match can cross a read boundary but cannot cross streams.
+The first generated validation lane uses the same scanner. Only the existing
+2,048-character operation excerpt goes to the roles. The maintained
+project owns its generator, ordering, coverage and lint decisions.
+
+### Qualification and one supervised outcome
+
+The tested arm64 Native Image had SHA-256
+`3946fcc954e13583ef4bb28ed3ba4b89bf95c215f4187ea7d30f0fdef5996130`.
+It was built from the implementation over `3d83123` before the later
+documentation changes, including `ed220b2`. GraalVM 25 ran 163 tests
+successfully. The opt-in external lock case was canceled in the suite
+and passed separately with a real owner and a negative trial.
+
+* With the same installed OpenCode, the old controller stopped after
+  replacement. The new one refused the entire multi-file false Add before
+  even its first creation. The scripted correction retained the exact
+  797-to-178-line replacement, a creation and both native matching examples.
+  Another fixture verified the next prompt's anchor. Native write and edit
+  also composed on one path.
+* Incorrect prior bytes survived the attempted overwrite. Later byte
+  changes and an extra file remained unstaged after restart. Missing proof,
+  interrupted effects, changed modes, lost waits and uncertain dispatches
+  stayed blocked. A five-commit fixture delivered through generation,
+  preflight repair, validation and independent ACCEPT. A separate contrary
+  check survived correction and restart and blocked promotion.
+* The fresh migration stopped at an explicit IMPLEMENT hold after 11 of
+  16 reservations and 34m41s wall time. It retained ten engineering
+  checkpoints and one generated checkpoint above the draft. All 31
+  completed patches reconciled. The first lint preflight failed, two
+  later preflights passed and generation verified seven changed outputs.
+  No live false Add was observed. The controlled refusal remains the
+  evidence for that case.
+* Two conflicts remained. The Core registry had 80 slots for 81 sorted
+  modules. Each side omitted a required migration. The approved client
+  operation could not run Core's generator. The CLI suite loaded, but
+  startup failed before eight lifecycle assertions could be established.
+  In Desktop a denied shell edit and a mismatched native Update left the
+  619-line region intact. The approved edit surface had already demonstrated
+  an exact replacement on that input in isolation.
+* Four unstable status samples were superseded by terminal reads. The
+  journal and Git agreed on release, no pending effect and an unchanged
+  destination at F0. No shaped series, readiness, full validation or final
+  review occurred. This checkpoint is for inspection only. A future design
+  must account for Core's conditional schema and migration writes before
+  authorizing generation. There is no authorization here to rerun.

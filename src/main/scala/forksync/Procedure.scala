@@ -143,7 +143,7 @@ object ProcedureRun:
         "procedure exit or release")
       if r.kind == ProcedureKind.Generate then
         ProcedureFiles.check(r.executions.size == r.commands(p).size &&
-          outputs.lastOption.exists(text => grant.signals.forall(text.contains)),"missing generated stages")
+          r.executions.lastOption.exists(ValidationRun.stages(p,_,grant)),"missing generated stages")
 
   def output(p: DraftPlan,e: Execution): String =
     List(e.stdout,e.stderr).map(ValidationRun.excerpt(p,_)).mkString("\n").strip()

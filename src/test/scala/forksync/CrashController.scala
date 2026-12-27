@@ -51,7 +51,7 @@ object CrashController:
               saved
         override def runtime(p: DraftPlan,dir: Path,terminal: DraftTerminal) =
           new OpenCode[IO](p,dir,terminal):
-            override def prepare() = super.prepare().tap(_ => ZIO.succeed(crash("generation")))
+            override def prepare(index: Option[Array[Byte]]) = super.prepare(index).tap(_ => ZIO.succeed(crash("generation")))
             override def start() =
               if stop != "spawned" then super.start()
               else

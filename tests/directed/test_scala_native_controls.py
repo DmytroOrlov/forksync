@@ -397,6 +397,103 @@ print("job done")
     def test_no_resend_after_marker(self):
         self.uncertain("PossiblyDispatched", "DIRECTED_PROMPT_UNKNOWN", 1)
 
+    def test_patch_refused_before_any_write_and_corrected_in_same_prompt(self):
+        before = (self.repo.path / "directory.py").read_text()
+        created = self.repo.path / "invoice"
+        replacement = "def ask(path): return True"
+        seen = []
+
+        def respond(body):
+            state = json.loads((self.repo.path / "node_modules/.forksync-inputs/batch-state.json").read_bytes())
+            seen.append((state["turn"], state["current_commit"]))
+            if len(seen) == 1:
+                self.assertIn("patch", [item["function"]["name"] for item in body["tools"]])
+                return ProviderReply(tool_calls=(ToolCall("invalid", "patch", dict(patchText=(
+                    "*** Begin Patch\n*** Add File: invoice\n+paid\n*** Add File: directory.py\n+oops\n*** End Patch"))),))
+            if len(seen) == 2:
+                self.assertIn("Use Update File", str(body["messages"][-1]))
+                self.assertFalse(created.exists())
+                self.assertEqual((self.repo.path / "directory.py").read_text(), before)
+                return ProviderReply(tool_calls=(ToolCall("correct", "patch", dict(patchText=(
+                    "*** Begin Patch\n*** Add File: invoice\n+paid\n*** Update File: directory.py\n@@\n-" +
+                    before.strip() + "\n+" + replacement + "\n*** End Patch"))),))
+            if len(seen) == 3:
+                return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
+                    status="continue", summary="Corrected invoice.", remaining_obligations=["Inspect invoice."],
+                    blockers=[], knowledge_proposals={}, findings_addressed=[])))
+            return report("hold")
+
+        self.start(respond)
+        self.env["FORKSYNC_MODEL"] = "scripted/gpt-script-model#xhigh"
+        data = self.invoke(*self.args, answer="y\n")
+        self.assertEqual(data["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD", data["detail"])
+        draft, saved = data["checkpoints"]
+        self.assertEqual(seen, [(1, draft["commit"])] * 3 + [(2, saved["commit"])])
+        self.assertEqual(self.repo.rev_parse(saved["retained_ref"]), saved["commit"])
+        self.assertEqual(self.repo.text("show", "HEAD:invoice"), "paid")
+        self.assertEqual(self.repo.text("show", "HEAD:directory.py"), replacement)
+        self.assertEqual(self.repo.text("status", "--short"), "")
+        batch = self.journal / data["batch_id"]
+        rows = json.loads((batch / "turn-1/messages.json").read_bytes())["data"]
+        refusal, applied = [part["state"] for m in rows if m["type"] == "assistant"
+                            for part in m["content"] if part["type"] == "tool"]
+        self.assertEqual(refusal["error"]["type"], "permission.rejected")
+        self.assertIn("*** Add File: directory.py", refusal["input"]["patchText"])
+        self.assertEqual(len(applied["metadata"]["forksync"]["after"]), 2)
+        for i in (1, 2):
+            assert_released(self, batch / f"turn-{i}")
+        self.assertEqual(self.invoke("status")["checkpoints"], data["checkpoints"])
+        self.assertEqual(len(seen), 4)
+
+    def test_native_write_and_edit_chain(self):
+        file = self.repo.path / "invoice"
+        calls = []
+
+        def respond(body):
+            calls.append({item["function"]["name"] for item in body["tools"]})
+            if not file.exists():
+                return ProviderReply(tool_calls=(ToolCall("create", "write", dict(path="invoice", content="draft\n")),))
+            if file.read_bytes() == b"draft\n":
+                return ProviderReply(tool_calls=(ToolCall("revise", "edit", dict(
+                    path="invoice", oldString="draft", newString="paid")),))
+            return report("hold")
+
+        self.start(respond)
+        data = self.invoke(*self.args, answer="y\n")
+        self.assertTrue({"write", "edit"} <= calls[0])
+        self.assertEqual(data["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD", data["detail"])
+        self.assertEqual(data["checkpoint_count"], 2)
+        self.assertEqual(file.read_bytes(), b"paid\n")
+        self.assertEqual(self.repo.text("show", "HEAD:invoice"), "paid")
+        self.assertIsNone(data["pending_effect"])
+        self.assertTrue(data["writer_released"])
+
+    def test_prior_bytes_must_match_the_checkpoint(self):
+        target = self.repo.path / "directory.py"
+
+        def intervene(body):
+            if len(self.provider.requests) == 1:
+                target.write_bytes(b"unknown prior bytes\n")
+                return ProviderReply(tool_calls=(ToolCall("write", "write",
+                    dict(path=target.name, content="known final bytes\n")),))
+            return report()
+
+        self.check_unknown_edit(intervene, "different Git bytes")
+        self.assertEqual(target.read_bytes(), b"unknown prior bytes\n")
+        self.assertEqual(self.repo.text("status", "--short"), "M directory.py")
+
+    def test_extra_file_is_never_staged(self):
+        extra = self.repo.path / "unreported"
+        def intervene(body):
+            if not (self.repo.path / "invoice").exists():
+                return ProviderReply(tool_calls=(ToolCall("write", "write",dict(path="invoice", content="paid")),))
+            extra.write_bytes(b"unknown")
+            return report()
+
+        self.check_unknown_edit(intervene, "content differs")
+        self.assertEqual(extra.read_bytes(), b"unknown")
+        self.assertEqual(self.repo.text("status", "--short"), "?? invoice\n?? unreported")
+
     def test_refused_edit_preserves_bytes_and_releases_the_writer(self):
         edited = self.repo.path / "example.txt"
         def intervene(body):
@@ -406,18 +503,22 @@ print("job done")
             self.assertEqual(edited.read_bytes(), b"  verified\n")
             edited.write_bytes(b" verified\n")
             return report()
+        self.check_unknown_edit(intervene, "content differs")
+        self.assertEqual(self.repo.text("status", "--short"), "?? example.txt")
+        self.assertEqual(edited.read_bytes(), b" verified\n")
+
+    def check_unknown_edit(self, intervene, reason):
         self.start(intervene)
         first = self.invoke(*self.args, answer="y\n")
         assert_released(self, self.journal / first["run_id"] / "turn-1")
         for result in (first, self.invoke("resume", "--run-id", first["run_id"])):
             self.assertEqual(result["blocker"]["code"], "DIRECTED_UNKNOWN_WORK", result["detail"])
-            self.assertIn("content differs", result["detail"])
+            self.assertIn(reason, result["detail"])
             self.assertTrue(result["writer_released"])
             self.assertEqual(result["checkpoint_count"], 1)
             self.assertEqual(result["consumption"]["turns"], 1)
             self.assertEqual(result["consumption"]["validation_runs"], 0)
-        self.assertEqual(self.repo.text("status", "--short"), "?? example.txt")
-        self.assertEqual(edited.read_bytes(), b" verified\n")
+        self.assertEqual(self.repo.text("diff", "--cached", "--name-only"), "")
         self.assertEqual(self.repo.rev_parse(DEST), self.original[-1])
         self.assertEqual(len(self.provider.requests), 2)
 

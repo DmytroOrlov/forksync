@@ -66,19 +66,34 @@ private[forksync] class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal
 
   // Publication precedes the spawn marker. In PreparingRuntime no
   // controller could have passed that marker, even if a rename succeeded.
-  def prepare(): Result[Unit] = io {
+  def prepare(index: Option[Array[Byte]]): Result[Unit] = io {
+    ensure(index.isDefined == a.observedEdits)
     if !exists(root) then
       val tmp = Files.createTempDirectory(root.getParent,".generation-")
       for dir <- List("config","config/opencode","tmp") do mkdir(tmp.resolve(dir))
       write(tmp.resolve("config/opencode/opencode.json"),render(a.config,compact = true))
+      if a.observedEdits then
+        mkdir(tmp.resolve("config/opencode/plugins"))
+        write(tmp.resolve("config/opencode/plugins/observe.js"),EditReceipts.adapter)
+      index.foreach(data => Invocation.write(tmp.resolve("edit-index"),data))
       write(tmp.resolve("password"),EngineeringTurn.id("") + EngineeringTurn.id(""))
       NativeProcess.moveExclusive(tmp,root)
     directory(root)
-    ensure(children(root).map(_.getFileName.toString).toSet == Set("config","tmp","password") &&
+    val expected = Set("config","tmp","password") ++ index.map(_ => "edit-index")
+    ensure(children(root).map(_.getFileName.toString).toSet == expected &&
       read(config) == render(a.config,compact = true) && read(password).matches("[a-f0-9]{64}"))
   }
 
+  private def verifyAdapter(): Unit =
+    val dir = config.getParent
+    val plugins = dir.resolve("plugins")
+    if a.observedEdits then
+      directory(plugins)
+      ensure(children(dir).toSet == Set(config,plugins) && children(plugins).toSet == Set(plugins.resolve("observe.js")) &&
+        read(plugins.resolve("observe.js")) == EditReceipts.adapter)
+
   def start(): Result[Unit] = io {
+    verifyAdapter()
     val secret = read(password)
     val builder = command(a.executable.path, ImplementAuthority.tlsMode, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
     val env = builder.environment()
@@ -89,6 +104,7 @@ private[forksync] class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal
       "PYTHONDONTWRITEBYTECODE" -> "1", "PATH" -> "/usr/bin:/bin:/usr/sbin:/opt/homebrew/bin",
       "GIT_CONFIG_GLOBAL" -> "/dev/null", "GIT_CONFIG_NOSYSTEM" -> "1", "GIT_OPTIONAL_LOCKS" -> "0",
       "GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1", "TZ" -> "UTC", "LANG" -> "C.UTF-8").foreach((k,v) => env.put(k,v))
+    if a.observedEdits then env.put("FORKSYNC_EDIT_ROOT",p.checkout)
     if a.loopback.nonEmpty then env.put("OPENCODE_DISABLE_MODELS_FETCH", "1")
     terminal.checkStop()
     val pid = NativeProcess.server(builder, root)
@@ -129,6 +145,7 @@ private[forksync] class OpenCode[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal
 
   private def verify(g: Generation): Unit =
     directory(root)
+    verifyAdapter()
     regular(lease)
     val identity = ProcessIdentity(g.start, g.uid, g.pid, a.executable.path)
     ensure(NativeProcess.observe(g.pid).contains(identity) && NativeProcess.lockHeld(lease).contains(true) &&

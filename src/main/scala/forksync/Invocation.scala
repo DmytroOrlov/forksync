@@ -30,7 +30,10 @@ private[forksync] object Invocation:
   def prompt(p: DraftPlan, d: Provisional, dispatch: Option[Dispatch] = None): String =
     val body = dispatch.fold(singlePrompt(p,d))(x => deliveryPrompt(p,x))
     if p.engineering.multilineInputs && dispatch.exists(_.purpose == Purpose.Clarify) then return body
-    val original = body +
+    val guidance = if p.engineering.observedEdits && dispatch.forall(_.purpose == Purpose.Implement) then
+      "Use Add only for absent files. Update existing files or use an explicit whole-file write if offered. Correct refused edits in this session. Resolve import-blocking conflicts and shared dependencies early, rerun affected approved checks and carry unresolved concerns into review.\n"
+      else ""
+    val original = body + guidance +
       (if p.engineering.multilineInputs then "Search batch-state.json and history.json by field name and read nearby lines when a page ends early.\n" else "") +
       d.restored.fold("")(r => s"Checkpoint zero already preserves F0 contents or absence at ${r.paths.mkString(", ")}. Git merge evidence predates this restoration. Use draft.conflicted_paths for the remaining original conflicts.\n")
     if p.engineering.reports.versioned && p.history.ids.nonEmpty && dispatch.forall(_.purpose == Purpose.Implement) then
@@ -313,4 +316,6 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
       else t.result.contains(ImplementResult.terminal(p,t,rows,hash))
     if !valid || exists(privateRoot.resolve("contradiction.json")) then
       reject("DIRECTED_HISTORY_CONFLICT","preserve conflicting native history. No new operation authorized")
+    if p.engineering.observedEdits && t.phase == Phase.Complete then
+      EditReceipts.read(privateRoot,p.checkout,t,rows).verifyDelta(t.delta.getOrElse(Nil))
     rows

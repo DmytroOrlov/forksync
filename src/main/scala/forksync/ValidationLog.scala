@@ -37,6 +37,22 @@ private object ValidationLog:
       result
     }
 
+  // Procedure signals are literal ASCII. A match may span two reads,
+  // never two streams. Keep consuming after a match for the digest.
+  def signals(in: InputStream,required: Set[String]): Set[String] =
+    val overlap = (required.map(_.length).maxOption.getOrElse(1) - 1).max(0)
+    val chunk = new Array[Byte](16384)
+    var suffix = ""
+    var missing = required
+    var n = in.read(chunk)
+    while n > 0 do
+      if missing.nonEmpty then
+        val window = suffix + String(chunk,0,n,java.nio.charset.StandardCharsets.ISO_8859_1)
+        missing = missing.filterNot(signal => window.contains(signal))
+        suffix = window.takeRight(overlap)
+      n = in.read(chunk)
+    required -- missing
+
   val displayBytes = 4096
   // Only for explicitly public failure diagnostics. Decode after clipping.
   // Never use this lossy display to match a control.

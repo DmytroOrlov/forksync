@@ -159,8 +159,8 @@ private object ValidationRun:
         grant.lanes.forall(ids.contains) && formatter.exists(f => f.field("path") == Str(p.deliveryPolicy.environment("RUSTFMT_BIN")) &&
           p.deliveryPolicy.publicTools.flatMap(_.get("RUSTFMT_BIN")).exists(h => f.field("sha256") == Str(h))) &&
           commands.find(_.text("id") == grant.lanes.head).exists { c =>
-            val output = text(read(c.text("log")))
-            grant.signals.forall(output.contains)
+            val required = grant.signals.toSet
+            ValidationLog.read(zip,c.text("log"),Some(c.text("sha256")))(ValidationLog.signals(_,required)) == required
           }
       }
       val complete = generated && o.error.isEmpty && covered && o.exit >= 0 && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
@@ -187,6 +187,19 @@ private object ValidationRun:
       val details = if complete && excerpts.nonEmpty then result.add("failure_excerpts",Obj(excerpts*)) else result
       if compare.isEmpty then details else details.add("compare_lanes",Arr(compare.map(Str(_))*))
     }
+
+  def stages(p: DraftPlan,e: Execution,grant: Procedure): Boolean =
+    val required = grant.signals.toSet
+    val found = List(e.stdout,e.stderr).flatMap { hash =>
+      val file = objectPath(p,hash)
+      regular(file)
+      val md = java.security.MessageDigest.getInstance("SHA-256")
+      val hits = Using.resource(new java.security.DigestInputStream(Files.newInputStream(file),md))(
+        ValidationLog.signals(_,required))
+      check(java.util.HexFormat.of().formatHex(md.digest()) == hash,"procedure stream changed")
+      hits
+    }
+    found.toSet == required
 
   def excerpt(p: DraftPlan,hash: String): String =
     val file = objectPath(p,hash)

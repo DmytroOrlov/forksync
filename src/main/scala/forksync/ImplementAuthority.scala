@@ -29,7 +29,7 @@ enum ReportContract(val code: Option[String]):
 
 final case class ImplementAuthority(executable: BoundPath, sha256: String, version: String, profile: Map[String, BoundPath],
     provider: String, model: String, variant: String, loopback: Option[String], quietSeconds: Int, turnSeconds: Int,
-    instruction: String, interpreter: BoundPath, reports: ReportContract = ReportContract.Continuation, multilineInputs: Boolean = true):
+    instruction: String, interpreter: BoundPath, reports: ReportContract = ReportContract.Continuation, multilineInputs: Boolean = true, observedEdits: Boolean = false):
   import ImplementAuthority.*
   def admissionSeconds = math.min(quietSeconds, turnSeconds)
   val instructionHash = digest(instruction.getBytes(UTF_8))
@@ -60,6 +60,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
       "startup_seconds" -> Num(startupSeconds), "request_seconds" -> Num(requestSeconds), "shutdown_seconds" -> Num(shutdownSeconds),
       "max_prompt_bytes" -> Num(promptBytes), "max_response_bytes" -> Num(responseBytes), "max_model_turns" -> Num(1)))
     .merge(reports.code.fold(Obj.empty)(code => Obj("report_contract" -> Str(code))))
+    .merge(if observedEdits then Obj("edit_contract" -> Str(EditReceipts.contract),"observer_sha256" -> Str(EditReceipts.hash)) else Obj.empty)
     .merge(if multilineInputs then Obj("input_format" -> Str(inputFormat)) else Obj.empty)
 
   def deliveryFields(d: DeliveryApproval): Obj =
@@ -70,10 +71,14 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
       "accept" -> Obj("binding" -> binding,"permissions" -> d.permissions(Purpose.Readiness),"instruction_sha256" -> Str(DeliveryApproval.hash)),
       "protected_paths" -> Arr(protectedPaths.map(Str(_))*))
 
+  private def observer = if observedEdits then
+    s"\n  ${EditReceipts.contract} private OpenCode permission and completion hooks ${EditReceipts.hash}. Reject Add over an existing file before writing. Verify each effect from Git through release."
+    else ""
+
   def description(p: DraftPlan): String = p.delivery match
     case Some(d) => s"""Deliver locally to ${p.destination} by conditional update from F0 after independent final acceptance.
   IMPLEMENT v8 $instructionHash may edit candidate files and the recipe. ACCEPT v8 ${DeliveryApproval.hash} is read only.
-  Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents.
+  Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents.$observer
   ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}${d.procedure.fold("")(_.description)}
   OpenCode ${executable.path} $version sha256 $sha256 | $tlsMode | home_memory=false | config ${identityHash(config)}
   Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
@@ -100,7 +105,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   Private config ${identityHash(config)} | instruction $instructionHash
   F0 inputs
     ${p.inputs.map(i => s"${i.path}  ${i.sha256}").mkString("\n    ")}
-  Read, search and edit candidate files. Frozen inputs, governing paths and Git writes protected.
+  Read, search and edit candidate files. Frozen inputs, governing paths and Git writes protected.$observer
   Read Git evidence at ${Invocation.locator}/changes.patch. No shell or subagents.
   Admission ${quietSeconds}s | turn ${turnSeconds}s | requests ${requestSeconds}s | startup ${startupSeconds}s | shutdown ${shutdownSeconds}s
   Full validation ${interpreter.path} script/n.py (${validationSeconds}s, no overrides) reserved for later.
@@ -170,7 +175,9 @@ object ImplementAuthority:
       m.text("providerID"), m.text("id"), m.text("variant"), o.field("loopback").asString,
       o.obj("limits").positiveInt("quiescence_seconds"), if o.field("accept") != Null && o.obj("limits").field("turn_seconds") == Null then 3600 else o.obj("limits").positiveInt("turn_seconds"),
       o.text("instruction"), path(o.obj("validation").obj("interpreter")), reports,
-      o.get("input_format").contains(Str(inputFormat)))
+      o.get("input_format").contains(Str(inputFormat)),o.contains("edit_contract"))
+    if a.observedEdits && (o.field("edit_contract") != Str(EditReceipts.contract) || o.field("observer_sha256") != Str(EditReceipts.hash)) then
+      throw InvalidEvidence("edit contract")
     if !valid(a) then throw InvalidEvidence("runtime")
     a
 
@@ -207,7 +214,7 @@ object ImplementAuthority:
         val magic = Using.resource(Files.newInputStream(exe))(in => HexFormat.of().formatHex(in.readNBytes(4)))
         if !Files.isExecutable(exe) || !Set("cffaedfe", "cafebabe", "cafebabf")(magic) then unsafe("select an independent native OpenCode executable")
         val a = ImplementAuthority(binary, hash(exe), "unverified", profile, provider, model, variant, sys.env.get("FORKSYNC_LOOPBACK").orElse(previous.flatMap(_.loopback)),
-          seconds("FORKSYNC_QUIET_SECONDS", previous.fold(120)(_.quietSeconds)), seconds("FORKSYNC_TURN_SECONDS", previous.fold(3600)(_.turnSeconds)), body, bind(find("python3")))
+          seconds("FORKSYNC_QUIET_SECONDS", previous.fold(120)(_.quietSeconds)), seconds("FORKSYNC_TURN_SECONDS", previous.fold(3600)(_.turnSeconds)), body, bind(find("python3")),observedEdits = true)
         if !valid(a) then reject("DIRECTED_SETTINGS_INVALID", "check the model, native limits, loopback binding and packaged v8 identity")
         terminal.checkStop()
         a
