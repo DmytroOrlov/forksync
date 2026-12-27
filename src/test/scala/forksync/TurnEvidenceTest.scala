@@ -103,7 +103,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
         "remaining_obligations" -> Arr(Str("test")),"owners" -> Obj("test.py" -> Num(1)))
       val parts = List(render(proposal))
       assert(ImplementResult.report(parts,2).exists(_._1 == "continue"))
-      assert(ImplementResult.report(parts,2,current = false).isLeft)
+      assert(ImplementResult.report(parts,2,ReportContract.Original).isLeft)
       assert(ImplementResult.report(parts,0) == Left(TurnIssue.InvalidField("owners")))
       for bad <- List(Obj("../escape" -> Num(1)),Obj("bad" -> Num(3)),Obj("x" -> Arr()),Obj(".git/config" -> Num(1))) do
         assert(ImplementResult.report(List(render(proposal.add("owners",bad))),2) == Left(TurnIssue.InvalidField("owners")))
@@ -122,6 +122,78 @@ final class TurnEvidenceTest extends AnyWordSpec:
       val invalid = ImplementResult.terminal(p,t,appended,"digest")
       assert(invalid.continued && invalid.report == "incomplete" && invalid.decision.isEmpty)
       assert(invalid.idle == "idle" && invalid.messagesHash == "digest")
+    }
+  }
+
+  "Delivery continuation" should {
+    val fixture = ContractStore.fixture(java.nio.file.Path.of("/fixture"),"repo","f"*40,"e"*40)
+    val plan = fixture.plan.copy(history = History.References(List("1"*40,"f"*40)))
+    def invocation(p: DraftPlan) =
+      val x = Review.dispatch(fixture.copy(plan = p),(_,_) => Map.empty)
+      val hash = "0"*64
+      EngineeringTurn(Phase.Inputs,"ses_"+"1"*32,"msg_"+"2"*32,"3"*32,
+        Invocation.prompt(p,fixture.prepared,Some(x)),hash,hash,hash,dispatch = Some(x))
+    def decode(p: DraftPlan,turn: EngineeringTurn,text: String) =
+      val request = turn.body.add("type",Str("user"))
+      val reply = assistant.updated("model" -> p.engineering.binding,"content" -> Arr(decision.add("text",Str(text))))
+      ImplementResult.terminal(p,turn,List(request,reply,idle),"hash")
+    val obligations = List("Check cancellation.","Test retry.","Inspect callers.")
+    val canonical = parse(decision.text("text")).updated("status" -> Str("continue"),
+      "summary" -> Str("Updated the handler and tested invalid input."),
+      "remaining_obligations" -> Arr(obligations.map(Str(_))*),
+      "knowledge_proposals" -> Obj("keepers" -> Str("Reject invalid input."),"seams" -> Str("Handler moved.")))
+    val extra = Arr(Str("Read handler."),Str("Changed guard."),Str("Added test."),Str("Test passed."))
+    val extended = canonical.add("progress_evidence",extra)
+
+    "reconstruct the reports-2 approval and prompt from fc04425 and retain its rejection" in {
+      val config = plan.config.add("runtime",plan.config.obj("runtime").add("report_contract",Str("forksync-scala/reports-2")))
+      val old = DraftPlan.decode(plan.authority.add("config",config))
+      val turn = invocation(old)
+      assert(old.hash == "8f04be4b4692b3b95e7fe1cdcbcbb573961efd06f2b729c7dd14b2c324779e57")
+      assert(turn.requestHash == "87b84911892f480fa704061675c3c69051ee1fb53d8e261c4b33583a66cdb58b")
+      EngineeringTurn.validate(turn,old,fixture.prepared)
+      assert(decode(old,turn,render(canonical)).decision.contains(canonical))
+      val rejected = decode(old,turn,render(extended))
+      assert(rejected.report == "incomplete" && rejected.issue.contains(TurnIssue.UnexpectedField),rejected)
+    }
+
+    "accept the rendered example and keep explanations separate from the decision and independent progress" in {
+      val turn = invocation(plan)
+      assert(plan.config.obj("runtime").text("report_contract") == "forksync-scala/reports-3")
+      val example = turn.prompt.linesIterator.find(_.startsWith("""{"schema_version":""")).getOrElse(fail("missing example"))
+      val sample = decode(plan,turn,example)
+      assert(sample.report == "continue" && sample.decision.contains(parse(example)),sample)
+      val single = plan.copy(delivery = None)
+      val once = turn.copy(dispatch = None,prompt = Invocation.prompt(single,fixture.prepared))
+      assert(once.prompt.contains(example) && once.prompt.contains("One engineering turn only"))
+      val reported = decode(single,once,render(extended))
+      assert(reported.report == "continue" && reported.obligations == obligations,reported)
+      val original = decode(plan,turn,render(canonical))
+      assert(original.report == "continue" && original.decision.contains(canonical),original)
+      for notes <- List(extra,Arr(),Arr(Str("Different."),Str("Different."))) do
+        val text = render(canonical.add("progress_evidence",notes))
+        val result = decode(plan,turn,text)
+        assert(result.report == "continue" && result.decision == original.decision && result.obligations == obligations,result)
+        val proof = result.proof.getOrElse(fail(result.toString))
+        assert(proof.text("fragment_sha256") == digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+        assert(proof.text("result_sha256") == identityHash(canonical))
+        val completed = turn.copy(phase = Phase.Complete,result = Some(result),delta = Some(Nil))
+        assert(Progress.blocked(Nil,completed).exists(_.code == "DIRECTED_PROGRESS_UNVERIFIED"))
+      succeed
+    }
+
+    "reject malformed, contradictory or unauthorized additions without clarification" in {
+      val turn = invocation(plan)
+      val malformed = List(Null,Str("evidence"),Obj.empty,Arr(Num(1)),Arr(Str("ok"),Str(" \t")),Arr(Str("bad\u0000")))
+      val empty = extended.remove("remaining_obligations").add("remaining_obligations",Arr())
+      val invalid = List(extended.remove("summary"),empty,
+        extended.add("blockers",Arr(Str("blocked"))),extended.add("approved_commands",Arr(Str("deploy"))),
+        empty.updated("status" -> Str("hold"),"blockers" -> Arr(Str("blocked"))),
+        empty.add("status",Str("ready_for_acceptance")))
+      for v <- invalid ++ malformed.map(canonical.add("progress_evidence",_)) do
+        val rejected = decode(plan,turn,render(v))
+        assert(rejected.report == "incomplete" && rejected.decision.isEmpty,(v,rejected))
+      succeed
     }
   }
 
@@ -329,6 +401,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
     "require the operation bound to the exact observation on final review" in {
       assert(review(pass("lane:other")) == "correct_review")
       assert(review(pass("lane:tls")) == "pass")
+      assert(review(pass("lane:tls").add("progress_evidence",Arr(Str("passed")))) == "incomplete")
       assert(review(pass("scheduled")) == "correct_review")
       assert(review(pass("lane:tls").add("purpose",Str("readiness"))) == "incomplete")
       assert(review(pass("lane:tls").add("resolved_finding_ids",Arr(Str("T3.1")))) == "incomplete")
@@ -370,13 +443,18 @@ final class TurnEvidenceTest extends AnyWordSpec:
     }
 
     "replace short response keys with their original IDs without retaining two maps" in {
-      val f = question.updated("pinned_operations" -> Bool(false),"pinned_lines" -> Bool(true))
-      val x = Dispatch(4,Purpose.Implement,Revision("tree","tip"),Obj("open_findings" -> Arr(f)))
+      val f = question.remove("operations").updated("operations" -> Arr(),"pinned_operations" -> Bool(false),"pinned_lines" -> Bool(true))
+      val x = Dispatch(4,Purpose.Implement,Revision("tree","tip"),Obj("open_findings" -> Arr(f),"prior_failures" -> Arr()))
       val v = parse(decision.text("text")).updated("findings_addressed" -> Arr(Str(ref)),
         "operations" -> Obj(ref -> question.required("operations")))
       val response = Review.decode(plan,x,v,Obj.empty,raw,"msg")
       assert(response.report == "ready_for_acceptance")
       assert(response.decision.getOrElse(fail(s"no operations: $response")).obj("operations").keys.toSet == Set("msg_a:tls"))
+      val more = v.updated("status" -> Str("continue"),"remaining_obligations" -> Arr(Str("Retest.")),
+        "progress_evidence" -> Arr(Str("Checked owner.")))
+      val continued = Review.decode(plan,x,more,Obj.empty,raw,"msg")
+      assert(continued.decision.exists(_.field("findings_addressed") == Arr(Str("msg_a:tls"))),continued)
+      assert(Review.decode(plan,x,more.remove("operations"),Obj.empty,raw,"msg").report == "incomplete")
     }
     "retain valid proposal siblings through a restricted confirmation" in {
       val original = parse(decision.text("text")).add("knowledge_proposals",Obj("keepers" -> Str("Preserve"),"seams" -> Arr()))

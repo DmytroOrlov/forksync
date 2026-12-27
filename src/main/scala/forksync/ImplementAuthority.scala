@@ -19,9 +19,17 @@ final case class BoundPath(path: String, key: String):
         !(if file then Files.isRegularFile(p) else Files.isDirectory(p)) then
       reject("DIRECTED_PROFILE_CHANGED", "selected executable or profile identity changed")
 
+// The approval freezes both the prompt bytes and how its answer is read.
+enum ReportContract(val code: Option[String]):
+  case Original extends ReportContract(None)
+  case ProvisionalOwners extends ReportContract(Some("forksync-scala/reports-2"))
+  case Continuation extends ReportContract(Some("forksync-scala/reports-3"))
+  def versioned = code.isDefined
+  def progressEvidence = this == Continuation
+
 final case class ImplementAuthority(executable: BoundPath, sha256: String, version: String, profile: Map[String, BoundPath],
     provider: String, model: String, variant: String, loopback: Option[String], quietSeconds: Int, turnSeconds: Int,
-    instruction: String, interpreter: BoundPath, currentReports: Boolean = true, multilineInputs: Boolean = true):
+    instruction: String, interpreter: BoundPath, reports: ReportContract = ReportContract.Continuation, multilineInputs: Boolean = true):
   import ImplementAuthority.*
   def admissionSeconds = math.min(quietSeconds, turnSeconds)
   val instructionHash = digest(instruction.getBytes(UTF_8))
@@ -51,7 +59,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
     "limits" -> Obj("quiescence_seconds" -> Num(quietSeconds), "turn_seconds" -> Num(turnSeconds),
       "startup_seconds" -> Num(startupSeconds), "request_seconds" -> Num(requestSeconds), "shutdown_seconds" -> Num(shutdownSeconds),
       "max_prompt_bytes" -> Num(promptBytes), "max_response_bytes" -> Num(responseBytes), "max_model_turns" -> Num(1)))
-    .merge(if currentReports then Obj("report_contract" -> Str(reportContract)) else Obj.empty)
+    .merge(reports.code.fold(Obj.empty)(code => Obj("report_contract" -> Str(code))))
     .merge(if multilineInputs then Obj("input_format" -> Str(inputFormat)) else Obj.empty)
 
   def deliveryFields(d: DeliveryApproval): Obj =
@@ -108,8 +116,6 @@ No second turn, full validation, acceptance, destination advancement or publicat
         instructionHash != expectedInstruction then reject("DIRECTED_AUTHORITY_CHANGED", "approved executable or IMPLEMENT instruction changed")
 
 object ImplementAuthority:
-  // Absence freezes the original invocation text and terminal interpretation.
-  private val reportContract = "forksync-scala/reports-2"
   private val inputFormat = "multiline-json/1"
   val tlsMode = "--tls-ca-mode=bundled"
   val validationSeconds = 7200
@@ -159,10 +165,11 @@ object ImplementAuthority:
     def path(value: Obj) = BoundPath(value.text("path"), value.text("identity"))
     val e = o.obj("executable")
     val m = o.obj("model")
+    val reports = ReportContract.values.find(_.code.map(Str(_)) == o.get("report_contract")).getOrElse(throw InvalidEvidence("report_contract"))
     val a = ImplementAuthority(path(e), e.text("sha256"), e.text("version"), names.map(k => k -> path(o.obj("profile").obj(k))).toMap,
       m.text("providerID"), m.text("id"), m.text("variant"), o.field("loopback").asString,
       o.obj("limits").positiveInt("quiescence_seconds"), if o.field("accept") != Null && o.obj("limits").field("turn_seconds") == Null then 3600 else o.obj("limits").positiveInt("turn_seconds"),
-      o.text("instruction"), path(o.obj("validation").obj("interpreter")), o.get("report_contract").contains(Str(reportContract)),
+      o.text("instruction"), path(o.obj("validation").obj("interpreter")), reports,
       o.get("input_format").contains(Str(inputFormat)))
     if !valid(a) then throw InvalidEvidence("runtime")
     a

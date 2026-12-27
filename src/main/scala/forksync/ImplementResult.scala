@@ -43,16 +43,15 @@ private[forksync] object ImplementResult:
       Some((raw,proof))
     catch case _: InvalidEvidence => None
 
-  def report(parts: List[String],slots: Int,current: Boolean = true): Either[TurnIssue,(String,List[String],Obj)] =
+  def report(parts: List[String],slots: Int,reports: ReportContract = ReportContract.Continuation): Either[TurnIssue,(String,List[String],Obj)] =
     for
       (raw,proof) <- extract(parts).toRight(TurnIssue.AmbiguousReport)
       echo = raw.get("previous_owners")
       _ <- Either.cond(echo.forall(v => slots > 0 && v == Obj.empty && raw.field("owners").asObject.isDefined &&
-        (!current || raw.field("status") == Str("ready_for_acceptance"))),(),TurnIssue.InvalidField("previous_owners"))
-      value = raw.remove("previous_owners")
-      result <- Review.implementation(value,slots,current,single = true,findings = false)
-      evidence = if echo.isEmpty then proof else proof.updated("ignored_input_echo" -> Str("previous_owners"),
-        "result_sha256" -> Str(identityHash(value)))
+        (!reports.versioned || raw.field("status") == Str("ready_for_acceptance"))),(),TurnIssue.InvalidField("previous_owners"))
+      result <- Review.implementation(raw.remove("previous_owners"),slots,reports,single = true,findings = false)
+      verified = proof.add("result_sha256",Str(identityHash(result.decision)))
+      evidence = if echo.isEmpty then verified else verified.add("ignored_input_echo",Str("previous_owners"))
     yield (result.status,result.remaining ++ result.blockers,evidence)
 
   private def requireLineage(valid: Boolean): Unit =
@@ -131,7 +130,7 @@ private[forksync] object ImplementResult:
     val auth = outcome == "failed" && idle.field("error").asObject.exists(_.field("type") == Str("provider.auth"))
     val raw = TurnResult(outcome,idle.text("id"),hash,"incomplete",Nil,tools,None,
       issue = if continued then Some(TurnIssue.ContinuedAfterIdle) else if pending then Some(TurnIssue.PendingShell)
-        else Option.when(p.engineering.currentReports && auth)(TurnIssue.ProviderAuth))
+        else Option.when(p.engineering.reports.versioned && auth)(TurnIssue.ProviderAuth))
     Transcript(raw,decision,assistants,attempts.result())
 
   // Verify the exact answer bytes and native tool history. Archive reads
@@ -153,10 +152,10 @@ private[forksync] object ImplementResult:
   def terminal(p: DraftPlan,t: EngineeringTurn,exportRows: List[Obj],hash: String): TurnResult =
     val Transcript(raw,decision,assistants,checks) = transcript(p,t,exportRows,hash)
     def rejected(base: TurnResult,issue: TurnIssue) =
-      base.copy(issue = base.issue.orElse(Option.when(p.engineering.currentReports && base.outcome == "succeeded")(issue)))
+      base.copy(issue = base.issue.orElse(Option.when(p.engineering.reports.versioned && base.outcome == "succeeded")(issue)))
     t.dispatch match
       case None =>
-        decision.toRight(TurnIssue.MissingReport).flatMap(report(_,p.history.ids.size,p.engineering.currentReports)) match
+        decision.toRight(TurnIssue.MissingReport).flatMap(report(_,p.history.ids.size,p.engineering.reports)) match
           case Left(issue) => rejected(raw,issue)
           case Right((status,remaining,proof)) => raw.copy(report = status,obligations = remaining,proof = Some(proof))
       case Some(dispatch) =>

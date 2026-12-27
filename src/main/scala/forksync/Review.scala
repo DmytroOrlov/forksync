@@ -170,18 +170,21 @@ private object Review:
       else nonblank(path)
     })
 
-  final case class Implementation(status: String,remaining: List[String],blockers: List[String])
-  def implementation(value: Obj,slots: Int,current: Boolean,single: Boolean,findings: Boolean): Either[TurnIssue,Implementation] =
+  final case class Implementation(status: String,remaining: List[String],blockers: List[String],decision: Obj)
+  def implementation(value: Obj,slots: Int,reports: ReportContract,single: Boolean,findings: Boolean): Either[TurnIssue,Implementation] =
     import TurnIssue.*
+    val current = reports.versioned
     val status = value.field("status").asString.getOrElse("")
     def field(ok: Boolean,key: String) = Either.cond(ok,(),InvalidField(key))
     def list(key: String) =
       val items = value.field(key).asArray.map(_.toList.flatMap(_.asString.filter(nonblank)))
       items.filter(xs => value.field(key) == array(xs) && (single && !current || xs.distinct == xs)).toRight(InvalidField(key))
     val allowed = implKeys + "owners" ++ (if findings then Set("observations","operations") else Set.empty)
+    val supplement = reports.progressEvidence && status == "continue"
     for
       _ <- required.find(k => !value.contains(k)).map(MissingField(_)).toLeft(())
-      _ <- Either.cond(value.keys.forall(allowed),(),UnexpectedField)
+      _ <- Either.cond(value.keys.forall(k => allowed(k) || supplement && k == "progress_evidence"),(),UnexpectedField)
+      _ <- field(value.get("progress_evidence").forall(_.asArray.exists(_.forall(_.asString.exists(nonblank)))),"progress_evidence")
       _ <- field(value.field("schema_version") == schema,"schema_version")
       _ <- field(value.field("summary").asString.exists(nonblank),"summary")
       _ <- field(value.field("knowledge_proposals").asObject.exists(o =>
@@ -194,7 +197,8 @@ private object Review:
       _ <- field(value.get("owners").forall(v => slots > 0 && (status == ready || current && status == "continue") &&
         assignments(v,slots,current,single)),"owners")
       _ <- field(!single || value.field("findings_addressed") == Arr(),"findings_addressed")
-    yield Implementation(status,remaining,blockers)
+    // Explanations stay in the native fragment. Only Progress can verify a new observation or edit.
+    yield Implementation(status,remaining,blockers,value.remove("progress_evidence"))
 
   def decode(p: DraftPlan, x: Dispatch, raw: Obj, proof: Obj, base: TurnResult, origin: String): TurnResult =
     val m = x.manifest
@@ -211,18 +215,18 @@ private object Review:
       base.copy(report = status,obligations = reasons,decision = Some(value),proof = Some(
         if raw.contains("previous_owners") then attribution.add("ignored_input_echo",Str("previous_owners")) else attribution))
 
-    val current = p.engineering.currentReports
+    val reports = p.engineering.reports
     val slots = if m.field("series") == Bool(true) then p.history.ids.size else 0
-    def incomplete(issue: TurnIssue) = base.copy(proof = Some(proof),issue = Option.when(current)(issue))
+    def incomplete(issue: TurnIssue) = base.copy(proof = Some(proof),issue = Option.when(reports.versioned)(issue))
 
     def engineering(v: Obj): Either[TurnIssue,TurnResult] =
-      implementation(v,slots,current,single = false,findings = open.nonEmpty).flatMap { parsed =>
-        try Right(normalize(v,parsed))
+      implementation(v,slots,reports,single = false,findings = open.nonEmpty).flatMap { parsed =>
+        try Right(normalize(parsed))
         catch case _: InvalidEvidence => Left(TurnIssue.InvalidField("findings_addressed or runtime evidence"))
       }
 
-    def normalize(v: Obj,parsed: Implementation): TurnResult =
-      val Implementation(status,remaining,blockers) = parsed
+    def normalize(parsed: Implementation): TurnResult =
+      val Implementation(status,remaining,blockers,v) = parsed
       val addressed = expand(v.field("findings_addressed"))
       check(status != ready || addressed.toSet == ids)
       val normalized = List("observations","operations").foldLeft(v.add("findings_addressed",array(addressed))) { (obj,key) =>

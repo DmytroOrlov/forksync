@@ -90,7 +90,7 @@ final class ReviewHistoryTest extends AnyWordSpec:
       for invalid <- List(value.add("blockers",Arr(Str("unresolved"))),value.add("findings_addressed",Arr(Str("T9.1"))),
           value.add("owners",Obj("x" -> Num(4))),complete.add("owners",Obj("/escape" -> Num(1)))) do
         assert(decode(invalid).report == "incomplete",render(invalid))
-      val previous = series.copy(runtime = Some(runtime.copy(currentReports = false)))
+      val previous = series.copy(runtime = Some(runtime.copy(reports = ReportContract.Original)))
       assert(Review.decode(previous,x,value,Obj.empty,raw,"msg_1") == raw.copy(proof = Some(Obj.empty)))
     }
   }

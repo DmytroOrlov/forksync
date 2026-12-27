@@ -33,9 +33,14 @@ private[forksync] object Invocation:
     val original = body +
       (if p.engineering.multilineInputs then "Search batch-state.json and history.json by field name and read nearby lines when a page ends early.\n" else "") +
       d.restored.fold("")(r => s"Checkpoint zero already preserves F0 contents or absence at ${r.paths.mkString(", ")}. Git merge evidence predates this restoration. Use draft.conflicted_paths for the remaining original conflicts.\n")
-    if p.engineering.currentReports && p.history.ids.nonEmpty && dispatch.forall(_.purpose == Purpose.Implement) then
+    if p.engineering.reports.versioned && p.history.ids.nonEmpty && dispatch.forall(_.purpose == Purpose.Implement) then
       original + "On continue, owners is optional and provisional. Only ready_for_acceptance assigns ownership. Give the complete assignments then, even if suggestions appeared earlier. Use checkout-relative paths. Omit previous_owners.\n"
     else original
+
+  private val continuation =
+    """Put concrete progress and observed checks in summary. For continue, remaining_obligations must be nonempty and blockers empty. Continuation requires an edit or a new verifiable observation. Use hold with nonempty blockers for a genuine blocker. Use ready_for_acceptance only when all repairs are complete and both lists are empty.
+Example of continue with no open findings
+{"schema_version":"forksync-implement-result/1","status":"continue","summary":"Updated the request handler and checked that both callers reject invalid input.","remaining_obligations":["Check cancellation and its callers."],"blockers":[],"findings_addressed":[],"knowledge_proposals":{}}"""
 
   private def deliveryPrompt(p: DraftPlan,x: Dispatch): String =
     val purpose = x.purpose
@@ -74,9 +79,12 @@ Binary changes show object IDs in the patch. Inspect affected owners and tests i
 Read batch-state.json for resolution_bases, original questions, actual recipe and any applicable profile results. Use the exact references. A readiness pass permits only validation. $gate$comparison Use ${if purpose == Purpose.Compare then "reproduced" else "pass"}, findings or hold under forksync-accept-result/6. Supply resolutions for every required key on pass.
 {"review_ref":"${x.ref}","purpose":"${purpose.label}","verdict":"hold","findings":[],"missing_evidence":["Describe blocker"],"resolved_finding_ids":[],"validation_assessment":null,"knowledge_proposals":{}}
 Each finding needs id, requirement, owner, evidence, required_outcome, decisive_verification and boolean blocking.""")
-    else (p.engineering.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",
-      """Use continue with concrete obligations and new evidence, hold with blockers or ready_for_acceptance after all repairs. Include every blocking ID in findings_addressed at readiness. For a series, use owners for new or ambiguous paths. Use a one-based slot, an array per zero-context hunk (nested per deleted then added line), or reference for a connected mixed history. Keep prior assignments and explain transfers.
-{"schema_version":"forksync-implement-result/1","status":"hold","summary":"Describe actual result","remaining_obligations":[],"blockers":["Describe blocker"],"findings_addressed":[],"knowledge_proposals":{}}""")
+    else
+      val assignments = "Include every blocking ID in findings_addressed at readiness. For a series, use owners for new or ambiguous paths. Use a one-based slot, an array per zero-context hunk (nested per deleted then added line), or reference for a connected mixed history. Keep prior assignments and explain transfers."
+      val result = if p.engineering.reports.progressEvidence then assignments + "\n" + continuation
+        else s"""Use continue with concrete obligations and new evidence, hold with blockers or ready_for_acceptance after all repairs. $assignments
+{"schema_version":"forksync-implement-result/1","status":"hold","summary":"Describe actual result","remaining_obligations":[],"blockers":["Describe blocker"],"findings_addressed":[],"knowledge_proposals":{}}"""
+      (p.engineering.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",result)
     s"""$body
 ## Controller invocation
 Batch: ${p.id}  Role: ${purpose.role}  Purpose: ${purpose.label}
@@ -89,6 +97,14 @@ $guidance
 
   private def singlePrompt(p: DraftPlan,d: Provisional): String =
     val fence = "```"
+    val result = if p.engineering.reports.progressEvidence then
+      "End with one complete JSON object in one text part (forksync-text/2). Replace example content.\n" + continuation + "\n"
+    else s"""Choose status ready_for_acceptance, continue or hold. List concrete remaining_obligations for continue, blockers for hold, neither for readiness.
+End with one JSON object in one text part. Use a JSON fence, the object alone, or a blank line between prose and the object. No following text. Example of a blocked result (forksync-text/2), replace with your actual decision.
+${fence}json
+{"schema_version":"forksync-implement-result/1","status":"hold","summary":"A required check could not run.","remaining_obligations":[],"findings_addressed":[],"blockers":["The required test environment is unavailable."],"knowledge_proposals":{}}
+$fence
+"""
     s"""${p.engineering.instruction}
 ## Controller invocation
 Batch: ${p.id}  Role: implement  Purpose: implement
@@ -97,12 +113,7 @@ Batch state: $statePath
 Use the frozen documents and Git evidence there. changes.patch supplies Git diffs with expanded source context. The shell and complete validation are unavailable. Inspect the ordered reference changes and their new owners, including clean merges. Preserve legitimate upstream changes.
 One engineering turn only. No Git mutations, controller changes, subagents or complete validation. F0 measurement deferred, exit unknown. Final exit must be zero.
 No open findings. Use [] for findings_addressed. Only keepers and seams may appear in knowledge_proposals, with nonblank text values. At readiness use owners for unresolved series assignments. Explain any transfer.
-Choose status ready_for_acceptance, continue or hold. List concrete remaining_obligations for continue, blockers for hold, neither for readiness.
-End with one JSON object in one text part. Use a JSON fence, the object alone, or a blank line between prose and the object. No following text. Example of a blocked result (forksync-text/2), replace with your actual decision.
-${fence}json
-{"schema_version":"forksync-implement-result/1","status":"hold","summary":"A required check could not run.","remaining_obligations":[],"findings_addressed":[],"blockers":["The required test environment is unavailable."],"knowledge_proposals":{}}
-$fence
-"""
+$result"""
 
   // Keep the patch byte-exact. Index only its headings. Even a very long
   // binary or generated line does not need to be decoded or copied here.
