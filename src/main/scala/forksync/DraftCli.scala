@@ -178,6 +178,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         "DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED","DIRECTED_BUDGET","DIRECTED_VALIDATION_INCOMPLETE","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
         s.writersReleased && s.delivery.promotion.isEmpty then
       "preserve this checkpoint and inspect the blocker. Further work needs a new plan"
+    else if s.delivery.pendingRun.exists(_.revision.isEmpty) then "preserve the procedure workspace and reconcile its writers. No relaunch."
     else if s.delivery.pendingComparison.nonEmpty then
       "preserve the upstream checkout and inspect private comparison streams. Missing exit or unresolved cleanup forbids replay"
     else if s.delivery.pendingValidation.exists(_.phase == ValidationPhase.launch_possible) then
@@ -272,6 +273,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
               "sent" -> Bool(t.sent), "phase" -> Str(stage), "model" -> p.engineering.binding))
       })
 
+      .merge(p.delivery.flatMap(_.procedure).fold(Obj.empty)(_ =>
+        Obj("procedure_results" -> Arr(s.delivery.runs.map(_.summary)*))))
       .merge(p.delivery.fold(Obj.empty) { _ =>
         val now = System.currentTimeMillis()
         Obj("timing" -> Timing.status(s,now),

@@ -29,7 +29,7 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     turnSeconds: Option[Int], predecessor: Option[String], baseline: Option[Obj],
     focused: List[String] = Nil, publicTools: Option[Map[String,String]] = None,
     evidence: Option[EvidencePolicy] = None, foregroundWaitMs: Option[Int] = None,
-    execution: Option[ExecutionPolicy] = None) derives JsonCodec:
+    execution: Option[ExecutionPolicy] = None, procedure: Option[Procedure] = None) derives JsonCodec:
   def upstream = execution.toList.flatMap(_.upstream)
   def priorDurations = execution.fold(Map.empty[String,Long])(_.priorDurations)
   def permissions(purpose: Purpose): Arr =
@@ -43,6 +43,7 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
   lazy val fields = parse(this.toJson)
   def verify(a: ImplementAuthority): Unit =
     upstream.foreach(_.verify())
+    procedure.foreach(_.verify(publicTools.getOrElse(Map.empty).keySet))
     for (name,hash) <- publicTools.toList.flatMap(_.toList) do
       val path = Path.of(environment.getOrElse(name,throw InvalidEvidence("tool path")))
       if path.toRealPath() != path || !Files.isExecutable(path) || ImplementAuthority.hash(path) != hash then
@@ -86,7 +87,8 @@ object DeliveryApproval:
       // Freeze its maximum foreground wait in new prompts only.
       Option.when(checks.nonEmpty)(600000),
       Some(ExecutionPolicy(prior.fold(Map.empty[String,Long])(s => Timing.completed(s.plan,s.delivery)),
-        sys.env.get("FORKSYNC_UPSTREAM_CHECKS").toList.flatMap(UpstreamCheck.select(_,plan.checkout,evidence.publicFailureLogs)))))
+        sys.env.get("FORKSYNC_UPSTREAM_CHECKS").toList.flatMap(UpstreamCheck.select(_,plan.checkout,evidence.publicFailureLogs)))),
+      sys.env.get("FORKSYNC_PROCEDURE").map(Procedure.select(_,tools.getOrElse(Map.empty).keySet)))
     approval.verify(a)
     approval
 
@@ -174,7 +176,7 @@ final case class Promotion(gate: Obj, acceptedMs: Option[Long] = None, returned:
 
 final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape] = Nil,
     validations: List[Validation] = Nil, promotion: Option[Promotion] = None,
-    comparisons: Option[List[Comparison]] = None, returns: Option[List[ReviewReturn]] = None) derives JsonCodec:
+    comparisons: Option[List[Comparison]] = None, returns: Option[List[ReviewReturn]] = None, procedures: Option[List[ProcedureRun]] = None) derives JsonCodec:
   lazy val fields = parse(this.toJson)
   def accepted = promotion.exists(_.acceptedMs.nonEmpty)
   def done = promotion.exists(_.returned)
@@ -183,12 +185,21 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
       "accepted_fork" -> m.gate.required("tip"),"knowledge" -> m.gate.required("knowledge"),"updated_at" -> Num(ms))
   })
   def effects(p: DraftPlan,d: Provisional) = turns.zipWithIndex.flatMap { (t,n) =>
-    t.effects(p,d) ++ shapes.filter(_.after == n+1).map(_.effect(p)) ++ validations.filter(_.after == n+1).map(_.effect(p)) ++
+    t.effects(p,d) ++ shapes.filter(_.after == n+1).map(_.effect(p)) ++ runs.filter(_.after == n+1).map(_.effect(p)) ++ validations.filter(_.after == n+1).map(_.effect(p)) ++
       probes.filter(_.after == n+1).map(_.effect(p)) ++ handoffs.filter(_.after == n+1).flatMap(_.effects(p))
   } ++ promotion.toList.flatMap(_.effects(p))
   def before(n: Int) = Delivery(turns.take(n),shapes.filter(_.after <= n),validations.filter(_.after <= n),
     comparisons = comparisons.map(_.filter(_.after <= n)).filter(_.nonEmpty),
-    returns = returns.map(_.filter(_.after <= n)).filter(_.nonEmpty))
+    returns = returns.map(_.filter(_.after <= n)).filter(_.nonEmpty),
+    procedures = procedures.map(_.filter(_.after <= n)).filter(_.nonEmpty))
+  def runs = procedures.getOrElse(Nil)
+  def currentRun = runs.lastOption.filter(_.after == turns.size)
+  def pendingRun = currentRun.filterNot(_.finished)
+  def requested = turns.lastOption.flatMap(ProcedureKind.request).filter(_ => currentRun.isEmpty)
+  def needsPreflight = operation == "readiness" && currentRun.isEmpty
+  def blocked = turns.lastOption.filter(_ => !currentRun.exists(r => r.finished && r.revision.nonEmpty)).flatMap { t =>
+    Progress.blocked(turns,t,requireProgress = currentRun.exists(r => r.finished && !r.passed))
+  }
   def probes = comparisons.getOrElse(Nil)
   def handoffs = returns.getOrElse(Nil)
   def handoff = handoffs.lastOption.filter(_.after == turns.size)
@@ -217,9 +228,11 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
   }
   def anchor(d: Provisional): Revision =
     shapes.lastOption.filter(s => s.adopted && s.after == turns.size).flatMap(_.candidate.map(_.tip))
+      .orElse(currentRun.filter(_.finished).flatMap(_.revision))
       .orElse(turns.lastOption.flatMap(t => t.revision.orElse(t.dispatch.map(_.anchor)))).getOrElse(Revision(d.tree,d.commit))
   def candidate = shapes.reverseIterator.find(_.adopted).flatMap(_.candidate)
   def refs(p: DraftPlan) = (turns.flatMap(t => t.revision.map(r => t.retained(p,r) -> r.commit)) ++
+    runs.filter(_.finished).flatMap(g => g.revision.map(r => g.retained(p,r) -> r.commit)) ++
     shapes.filter(_.adopted).flatMap(_.candidate.map(c => c.retained(p) -> c.tip.commit))).toMap
   def owners = turns.reverseIterator.flatMap(_.result).find(_.report == "ready_for_acceptance")
     .flatMap(_.decision.flatMap(_.get("owners")).flatMap(_.asObject)).getOrElse(Obj.empty)
@@ -238,6 +251,8 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
       case Some(ReviewPhase.Authorized) => "final"
       case Some(ReviewPhase.Returned) => "review_required"
       case _ => "review_checkout"
+    else if pendingRun.isDefined || requested.isDefined then "procedure"
+    else if currentRun.exists(r => !r.passed) then "implement"
     else if pendingShape.nonEmpty then "shape"
     else if shapes.lastOption.exists(s => s.adopted && s.after == turns.size) then
       if validations.lastOption.exists(v => v.green && candidate.contains(v.candidate)) then "final_followup"

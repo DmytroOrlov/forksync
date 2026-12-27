@@ -45,6 +45,20 @@ final class ValidationEvidenceTest extends AnyWordSpec:
     v.copy(phase = ValidationPhase.linked,receipt = Some(ValidationRun.receipt(p,v)))
 
   "A native receipt" should {
+    "require the approved formatter, stages and companion lane when generation is enabled" in fixture { p =>
+      val path = "/tools/rustfmt"
+      val hash = "a"*64
+      val grant = Procedure("pkg",Map("package.json" -> hash,"pkg/package.json" -> hash),List("out"),List("verified"),List("tls"))
+      val approval = DeliveryApproval("","",Map("RUSTFMT_BIN" -> path),0,None,None,None,None,None,None,
+        publicTools = Some(Map("RUSTFMT_BIN" -> hash)),procedure = Some(grant))
+      val plan = p.copy(delivery = Some(approval))
+      def tools(h: String) = receipt.add("tools",Obj("rustfmt" -> Obj("path" -> Str(path),"sha256" -> Str(h))))
+      assert(link(plan,tools(hash)).green)
+      assert(!link(plan).green && !link(plan,tools("other")).green)
+      assert(!link(plan,tools(hash),log = "skipped".getBytes(UTF_8)).green)
+      val both = approval.copy(procedure = Some(grant.copy(lanes = List("tls","protocol"))))
+      assert(!link(p.copy(delivery = Some(both)),tools(hash)).green)
+    }
     for scope <- List("execution","command") do
       s"reject signal numbers even under a claimed success at $scope" in fixture { p =>
         def attempt(flag: zio.json.ast.Json) = if scope == "execution" then link(p,r = receipt.add("interrupted",flag))

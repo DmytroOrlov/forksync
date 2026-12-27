@@ -74,7 +74,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
     case Some(d) => s"""Deliver locally to ${p.destination} by conditional update from F0 after independent final acceptance.
   IMPLEMENT v8 $instructionHash may edit candidate files and the recipe. ACCEPT v8 ${DeliveryApproval.hash} is read only.
   Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents.
-  ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}
+  ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}${d.procedure.fold("")(_.description)}
   OpenCode ${executable.path} $version sha256 $sha256 | $tlsMode | home_memory=false | config ${identityHash(config)}
   Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
   Frozen F0 inputs

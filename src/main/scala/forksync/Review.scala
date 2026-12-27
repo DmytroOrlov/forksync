@@ -127,7 +127,11 @@ private object Review:
       manifest.updated("upstream_comparisons" -> progress.comparisonEvidence,
         "review_authorization" -> progress.permission.map(Str(_)).getOrElse(Null),
         "allow_inherited_preexisting" -> Bool(progress.permission.nonEmpty && purpose == Purpose.Final))
-    Dispatch(n,purpose,s.anchor,evidence)
+    val invocation = policy.procedure.fold(evidence) { procedure =>
+      val results = progress.runs.map(_.summary)
+      evidence.updated("procedure" -> procedure.fields,"procedure_results" -> Arr(results*))
+    }
+    Dispatch(n,purpose,s.anchor,invocation)
 
   private def controls(ops: Json,lines: Json): Unit =
     val observations = strings(lines)
@@ -220,8 +224,12 @@ private object Review:
     def incomplete(issue: TurnIssue) = base.copy(proof = Some(proof),issue = Option.when(reports.versioned)(issue))
 
     def engineering(v: Obj): Either[TurnIssue,TurnResult] =
-      implementation(v,slots,reports,single = false,findings = open.nonEmpty).flatMap { parsed =>
-        try Right(normalize(parsed))
+      val request = v.get("operation")
+      val approved = x.purpose == Purpose.Implement && p.deliveryPolicy.procedure.isDefined &&
+        v.field("status") == Str("continue") && ProcedureKind.values.exists(k => request.contains(Str(k.code)))
+      if request.nonEmpty && !approved then Left(TurnIssue.UnexpectedField)
+      else implementation(v.remove("operation"),slots,reports,single = false,findings = open.nonEmpty).flatMap { parsed =>
+        try Right(normalize(parsed.copy(decision = request.fold(parsed.decision)(parsed.decision.add("operation",_)))))
         catch case _: InvalidEvidence => Left(TurnIssue.InvalidField("findings_addressed or runtime evidence"))
       }
 

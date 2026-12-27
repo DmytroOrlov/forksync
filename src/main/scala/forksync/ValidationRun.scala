@@ -54,7 +54,7 @@ private object ValidationRun:
       Option.when(delta >= 0)(delta)
     catch case _: java.io.IOException | _: Rejected => None
 
-  private def retainFile(p: DraftPlan,actual: Path): String =
+  def retainFile(p: DraftPlan,actual: Path): String =
     regular(actual)
     val stamp = (key(actual),Files.size(actual),Files.getLastModifiedTime(actual))
     val hash = ImplementAuthority.hash(actual)
@@ -154,7 +154,16 @@ private object ValidationRun:
       val covered = List("selected_commands","selected").forall(key => r.get(key).forall(_.asArray.exists { list =>
         list.size == ids.size && list.toSet == ids.map(Str(_)).toSet
       }))
-      val complete = o.error.isEmpty && covered && o.exit >= 0 && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
+      val generated = p.delivery.flatMap(_.procedure).forall { grant =>
+        val formatter = r.field("tools").asObject.flatMap(_.field("rustfmt").asObject)
+        grant.lanes.forall(ids.contains) && formatter.exists(f => f.field("path") == Str(p.deliveryPolicy.environment("RUSTFMT_BIN")) &&
+          p.deliveryPolicy.publicTools.flatMap(_.get("RUSTFMT_BIN")).exists(h => f.field("sha256") == Str(h))) &&
+          commands.find(_.text("id") == grant.lanes.head).exists { c =>
+            val output = text(read(c.text("log")))
+            grant.signals.forall(output.contains)
+          }
+      }
+      val complete = generated && o.error.isEmpty && covered && o.exit >= 0 && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
         r.field("error") == Null && lanes.forall(_.complete) && r.get("all_selected_commands_green").forall(_ == Bool(passed)) &&
         ((o.exit == 0) == passed)
       val approved = p.delivery.toList.flatMap(_.upstream).map(_.lane)
@@ -179,7 +188,7 @@ private object ValidationRun:
       if compare.isEmpty then details else details.add("compare_lanes",Arr(compare.map(Str(_))*))
     }
 
-  private def excerpt(p: DraftPlan,hash: String): String =
+  def excerpt(p: DraftPlan,hash: String): String =
     val file = objectPath(p,hash)
     regular(file)
     check(ImplementAuthority.hash(file) == hash,"comparison stream changed")
@@ -273,6 +282,44 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
           result <- waitFor(pid,until,groups ++ current,stop,stderr,started,next,label)
         yield result
     }
+
+  // Procedure children inherit the same repository lock and use the same
+  // group observation, real wait and retained streams as full validation.
+  def procedure(s: Preparation,invocation: ProcedureCommand): Result[Execution] =
+    val ProcedureCommand(command,cwd,env,label) = invocation
+    val p = s.plan
+    val output = base(p).resolve(label)
+    val started = System.nanoTime()
+    val until = (p.engineering.turnSeconds * 1000L).min(s.remainingMs).millis.fromNow
+    for
+      pid <- io {
+        directory(cwd)
+        Files.createDirectory(output)
+        List("stdin","stdout","stderr").foreach(n => Files.createFile(output.resolve(n)))
+        val builder = new ProcessBuilder(command*).directory(cwd.toFile)
+        builder.environment().clear()
+        env.foreach((k,value) => builder.environment().put(k,value))
+        services.capacity(lock.repo).requireReserve()
+        lock.verify()
+        p.deliveryPolicy.verify(p.engineering)
+        journal.verify(s)
+        s.budget()
+        terminal.checkStop()
+        terminal.notice(s"$label | ${command.mkString(" ")} | $cwd")
+        NativeProcess.validation(builder,lock.fd,output)
+      }
+      waited <- waitFor(pid,until,Set(pid),None,output.resolve("stderr"),started,5.seconds.fromNow,label)
+      (code,groups,error) = waited
+      observation <- io {
+        val duration = (System.nanoTime()-started).nanos.toMillis
+        val stdout = retainFile(p,output.resolve("stdout"))
+        val stderr = retainFile(p,output.resolve("stderr"))
+        val released = groups.forall(NativeProcess.groupAbsent)
+        terminal.notice(s"$label | exit $code | released $released | ${duration/1000.0}s")
+        Execution(code,error,pid,groups.toList.sorted,released,stdout,stderr,None,s.anchor.commit,
+          s.anchor.commit,System.currentTimeMillis(),Some(duration))
+      }
+    yield observation
 
   // One comparison per approved operation and E, reused across repairs.
   // Losing the wait leaves the effect pending. No new caller can launch it.

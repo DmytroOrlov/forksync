@@ -143,6 +143,8 @@ private[forksync] object DraftJournal:
         EngineeringTurn.validate(t,p,draft.getOrElse(throw InvalidEvidence("missing draft")))
       }
       val all = progress.turns ++ turn
+      if progress.turns.nonEmpty then ProcedureRun.checkHistory(p,progress,draft.getOrElse(throw InvalidEvidence("missing draft")))
+      else check(progress.runs.isEmpty)
       check(all.zipWithIndex.forall((t,i) => t.number == i+1) && all.distinctBy(_.message) == all && all.distinctBy(_.attempt) == all)
       check(progress.shapes.forall(s => s.after > 0 && s.after <= progress.turns.size && (!s.adopted || s.candidate.nonEmpty)))
       check(progress.validations.forall(v => v.id.matches("v-[0-9a-f]{32}") && v.after > 0 && v.after <= progress.turns.size &&

@@ -37,9 +37,14 @@ object CrashController:
                 crash(t.phase.code)
               saved
             def advance(s: Preparation,progress: Delivery): Preparation =
+              if progress.currentRun.exists(r => r.finished && r.revision.nonEmpty) then crash("generated-cas")
               if !s.delivery.accepted && progress.accepted then crash("after-cas")
               if !s.delivery.done && progress.done then crash("after-return")
               val saved = sqlite.advance(s,progress)
+              progress.pendingRun.foreach { r =>
+                if r.launching && r.executions.nonEmpty then crash("generate-launch")
+                if r.revision.isDefined then crash("generated-pinned")
+              }
               if progress.pendingShape.nonEmpty then crash("shape")
               progress.pendingValidation.foreach(v => crash(v.phase.code))
               if progress.promotion.nonEmpty && !progress.accepted then crash("before-cas")

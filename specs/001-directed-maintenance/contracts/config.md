@@ -127,6 +127,47 @@ and recipe checks must be selected afresh for a new batch. Use a simple
 absolute PATH without spaces for recipe checks. Never put secrets into
 these settings or the command. Approve only trusted local code.
 
+### Optional generation and candidate preflight
+
+For a new Scala delivery, set `FORKSYNC_PROCEDURE` to a JSON object with all
+five fields below. Omit the variable to retain the original workflow.
+
+| Field | Operator selection |
+| --- | --- |
+| `workdir` | One checkout-relative Bun package directory |
+| `inputs` | SHA-256 map for reviewed entrypoints, including the root and package manifests, generator scripts and any nested dispatcher |
+| `outputs` | Exact checkout-relative file names, including generated manifests |
+| `signals` | Required literal stage markers in generation output and the first listed validation lane's log |
+| `lanes` | Required validation lane IDs, generation first |
+
+Set `BUN_BIN` and `RUSTFMT_BIN` in `FORKSYNC_TOOL_PATHS`. Review the tool
+identities, scripts, output list and diagnostics disclosure before approval.
+Only approve trusted code. The scripts run under your account. The disposable
+copy and private environment do not provide OS containment. The candidate
+recipe must expose the same rustfmt on its private PATH and record its
+resolved path and SHA-256 in `tools.rustfmt` in the native receipt.
+
+IMPLEMENT can add `"operation":"generate"` or `"operation":"preflight"` to
+a `continue` result. Neither changes role permissions. The controller first
+verifies native attribution, release and the edit checkpoint. It journals
+each possible launch before executing on a separate committed copy.
+Generation uses `bun install --frozen-lockfile --ignore-scripts --offline`
+from the local Bun cache, then `bun run generate` in the approved package with
+`CI=1`. A changed pinned script prevents execution. Only the exact verified
+delta can enter the working checkout. ForkSync stores its Git objects before
+applying it and conditionally updates the work and retention refs together.
+A lost ref acknowledgement can be reconciled. A lost wait blocks relaunch.
+
+Preflight uses a protected copy of the current commit's `script/n.py --quick`.
+It runs zero tests and costs no validation slot. The shaped candidate must
+also pass before independent readiness. Frozen F0 checks remain separate.
+The next invocation carries `procedure_results` including at most 2048
+characters of diagnostic output per operation. A request, no-op or plan
+check alone cannot fund a continuation. A verified edit or genuinely new
+eligible observation is required. A hold remains terminal.
+
+### Validation log disclosure
+
 `FORKSYNC_PUBLIC_FAILURE_LOGS` accepts a JSON array such as `["unit"]`.
 It defaults to `[]` on every new approval. Select at most four distinct
 command IDs matching `[a-zA-Z0-9._-]{1,100}`. For each complete red run

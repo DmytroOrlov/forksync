@@ -61,13 +61,13 @@ private object Progress:
     yield identityHash(f.select("id","operations","observations").add("source",Str(source)))
     Questions(introduced.values.toSet,missing.map(k => introduced.getOrElse(k,k)),evidence.toSet)
 
-  def blocked(history: List[EngineeringTurn],turn: EngineeringTurn): Option[Diagnostic] =
+  def blocked(history: List[EngineeringTurn],turn: EngineeringTurn,requireProgress: Boolean = false): Option[Diagnostic] =
     val previous = history.filterNot(_.message == turn.message)
     val known = previous.filter(_.dispatch.map(_.anchor.tree) == turn.dispatch.map(_.anchor.tree))
       .flatMap(_.result.flatMap(_.observations).getOrElse(Nil)).toSet
     val novel = turn.result.flatMap(_.observations).exists(_.exists(v => !known(v)))
     turn.result.map(_.report) match
-      case Some("continue") if turn.revision.isEmpty && !novel =>
+      case Some(report) if (report == "continue" || requireProgress) && turn.revision.isEmpty && !novel =>
         Some(Diagnostic("DIRECTED_PROGRESS_UNVERIFIED","no new source observation or edit on this tree. Preserve the checkpoint and review the last report"))
       case Some("correct_review") if previous.lastOption.exists(_.result.exists(_.report == "correct_review")) =>
         Some(Diagnostic("DIRECTED_VETO_OPEN","review evidence correction did not resolve the original objection"))

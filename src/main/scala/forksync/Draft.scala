@@ -147,7 +147,8 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
   }
   def budget(): Unit =
     if remainingMs <= 0 then DraftIO.reject("DIRECTED_BUDGET","approved active time exhausted or clock unavailable")
-  def writersReleased = !turn.exists(_.possibleWriter) && !delivery.pendingValidation.exists(_.charged) && delivery.pendingComparison.isEmpty
+  def writersReleased = !turn.exists(_.possibleWriter) && !delivery.pendingValidation.exists(_.charged) && delivery.pendingComparison.isEmpty &&
+    !delivery.pendingRun.exists(r => r.launching || r.executions.exists(!_.released))
   def allTurns = delivery.turns ++ turn
   def reservations = allTurns.count(_.reserved)
   def charges = delivery.validations.count(_.charged)
@@ -172,7 +173,8 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
   def anchor = delivery.anchor(prepared)
   import DraftStep.*
   def checkpoints = draft.filter(_ => step == Activate || step == Prepared).toList.flatMap(d =>
-    d.checkpoint(plan) :: allTurns.flatMap(_.checkpoint(plan, d)))
+    d.checkpoint(plan) :: allTurns.flatMap(t => t.checkpoint(plan,d).toList ++
+      delivery.runs.filter(_.after == t.number).flatMap(_.checkpoint(plan))))
   def checkpoint = checkpoints.lastOption
   lazy val effects = draft.toList.flatMap(d => delivery.effects(plan,d) ++ turn.toList.flatMap(_.effects(plan,d)))
   def operation = effects.find(_.observed.isEmpty).fold(

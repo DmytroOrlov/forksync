@@ -84,7 +84,8 @@ Each finding needs id, requirement, owner, evidence, required_outcome, decisive_
       val result = if p.engineering.reports.progressEvidence then assignments + "\n" + continuation
         else s"""Use continue with concrete obligations and new evidence, hold with blockers or ready_for_acceptance after all repairs. $assignments
 {"schema_version":"forksync-implement-result/1","status":"hold","summary":"Describe actual result","remaining_obligations":[],"blockers":["Describe blocker"],"findings_addressed":[],"knowledge_proposals":{}}"""
-      (p.engineering.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",result)
+      (p.engineering.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",
+        result + p.deliveryPolicy.procedure.fold("")(_.instructions))
     s"""$body
 ## Controller invocation
 Batch: ${p.id}  Role: ${purpose.role}  Purpose: ${purpose.label}

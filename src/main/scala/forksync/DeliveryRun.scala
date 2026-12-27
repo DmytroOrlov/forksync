@@ -32,6 +32,7 @@ private object DeliveryRun:
     val d = s.delivery
     val repo = Checkout(java.nio.file.Path.of(p.checkout))
     val legacy = s.legacyDelivery && d.done
+    d.runs.foreach(ProcedureRun.verify(p,_))
     val messages = d.turns.zipWithIndex.map { (t,i) =>
       val before = s.copy(delivery = d.before(i),turn = None)
       val matches = if legacy then historical(before,t) else t.dispatch.contains(dispatch(before))
@@ -118,7 +119,7 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
         if t.sent || t.withdrawn then io(replay(s)).void
         else exact(s).void
       else for
-        _ <- F.fromEither(d.turns.lastOption.flatMap(Progress.blocked(d.turns,_)).orElse(s.reservationLimit).toLeft(()))
+        _ <- F.fromEither(d.blocked.orElse(s.reservationLimit).toLeft(()))
         _ <- exact(s)
         _ <- io {
           s.budget()
@@ -129,7 +130,8 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
       completed <- runner.run()
       state = completed.state
       turn = state.activeTurn
-      _ <- F.fromEither(turn.failure.orElse(Progress.blocked(d.turns,turn)).toLeft(()))
+      _ <- F.fromEither(turn.failure.orElse(Progress.blocked(d.turns,turn)
+        .filterNot(_ => ProcedureKind.request(turn).nonEmpty)).toLeft(()))
       _ <- io {
         val r = turn.result.getOrElse(throw InvalidEvidence("missing completed decision"))
         terminal.notice(Timing.line(state,turn,System.currentTimeMillis()) + " | " + r.report)
@@ -296,7 +298,10 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
     else if s.delivery.incomplete then F.fail(Diagnostic("DIRECTED_VALIDATION_INCOMPLETE",
       "validation or comparison incomplete or inconsistent. Preserve the observed exit and private evidence. No repair, repeat or promotion authorized"))
     else
-      val step = if s.turn.nonEmpty then runTurn(s) else s.delivery.operation match
+      val step = if s.turn.nonEmpty then runTurn(s)
+      else if s.delivery.operation == "procedure" || s.plan.deliveryPolicy.procedure.isDefined && s.delivery.needsPreflight then
+        new ProcedureRunner(lock,git,journal,preparation,terminal,services,s).execute(exact)
+      else s.delivery.operation match
         case "shape" => shape(s)
         case "validation" => validate(s)
         case "compare_upstream" => services.validation(lock,journal,terminal,git).compare(s,preparation,checkCandidate)

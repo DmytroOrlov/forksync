@@ -326,6 +326,12 @@ profile after readiness review. You can approve trusted read-only
 in advance. Project scripts run with
 the local account's privileges. A finding never adds command permissions.
 
+For packages with reviewed generated files, the optional
+[procedure approval](specs/001-directed-maintenance/contracts/config.md#optional-generation-and-candidate-preflight)
+lets IMPLEMENT request isolated generation or a candidate plan check
+before readiness. Generation creates a checkpoint only when verified files
+change. The candidate plan check runs zero tests. Neither adds a shell grant.
+
 Use [delivery settings](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
 to bind public tool paths or allow a specific foreground package check
 through the frozen F0 recipe. The shaped candidate recipe has a separate

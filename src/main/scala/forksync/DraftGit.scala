@@ -217,6 +217,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
         case Some(x) => verifyRevision(x.anchor.commit,revision)
         case None => F.fail(Diagnostic("DIRECTED_EVIDENCE_CHANGED","missing checkpoint dispatch"))
     }
+    _ <- F.traverse(s.delivery.runs)(verifyProcedure)
     _ <- s.draft match
       case None => F.unit
       case Some(d) => verifyTree(d.merge).flatMap(_ => verifyCommit(s.plan, d))
@@ -289,7 +290,8 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
         "DIRECTED_DESTINATION_MOVED", "the destination differs from its recorded tip")
       activation = s.step == Activate || s.step == Prepared
       revision = s.turn.flatMap(t => t.revision.map(r => t.retained(p,r) -> r))
-      possible = revision.orElse(s.delivery.pendingShape.flatMap(_.candidate.map(c => c.retained(p) -> c.tip)))
+      generated = s.delivery.pendingRun.flatMap(g => g.revision.map(r => g.retained(p,r) -> r))
+      possible = revision.orElse(generated).orElse(s.delivery.pendingShape.flatMap(_.candidate.map(c => c.retained(p) -> c.tip)))
       advanced = possible.exists((_, r) => work.contains(r.commit))
       allowed = expected ++ possible.map((ref,r) => ref -> r.commit)
       _ <- ensure(refs.forall((k,v) => allowed.get(k).contains(v)) &&
@@ -297,7 +299,19 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
         "GIT_RETENTION_CHANGED", "retained Git objects differ from the recorded draft")
       _ <- ensure((!s.turn.exists(t => t.complete && t.revision.isDefined) || advanced) &&
         (work.isEmpty || (activation && work == s.draft.map(d => s.delivery.anchor(d).commit)) || advanced), "GIT_BRANCH_CONFLICT", "unexpected work branch tip")
-      position <- workspace(requireClean = !s.turn.exists(t => t.sent && !t.complete))
+      position <- workspace(requireClean = !s.turn.exists(t => t.sent && !t.complete) && generated.isEmpty)
+      _ <- F.traverse(generated.toList) { (_,r) =>
+        val delta = s.delivery.pendingRun.toList.flatMap(_.delta)
+        for
+          installed <- staged(s.anchor,delta)
+          _ <- F.ifThenFail(advanced && !installed)(unknown)
+          tree = if installed then r.tree else s.anchor.tree
+          _ <- verifyIndex(tree)
+          changes <- cmd("diff","--name-only","-z",tree,"--")
+          untracked <- cmd("ls-files","--others","--exclude-standard","-z")
+          _ <- F.ifThenFail(changes.bytes.nonEmpty || untracked.bytes.nonEmpty)(unknown)
+        yield ()
+      }
       _ <- ensure(position.config == p.configHash, "GIT_CONFIG_CHANGED", "local Git configuration changed after approval")
       active = activation && position.branch == p.work && work.contains(position.head) &&
         (s.draft.exists(_ => position.head == s.anchor.commit && position.tree == s.anchor.tree) ||
@@ -459,8 +473,27 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
               !Files.readAllBytes(path).sameElements(expected.text.getBytes(UTF_8)) then throw DraftIO.Rejected(unknown)
     }
 
+  private def verifyProcedure(run: ProcedureRun): Result[Unit] = for
+    recipe <- cmd("cat-file","blob",run.source.commit + ":script/n.py")
+    lock <- cmd("cat-file","blob",run.source.commit + ":bun.lock")
+    _ <- F.ifThenFail(digest(recipe.bytes) != run.recipe || digest(lock.bytes) != run.lock)(unknown)
+    _ <- F.traverse(run.revision.toList) { r =>
+      for
+        _ <- verifyRevision(run.source.commit,r)
+        actual <- cmd("diff","--raw","--no-abbrev","--no-renames","-z",run.source.commit,r.commit,"--")
+        verified <- fileDeltas(actual)
+        _ <- F.ifThenFail(verified != run.delta)(unknown)
+      yield ()
+    }
+  yield ()
+
   def staged(d: Revision, files: List[FileDelta]): Result[Boolean] = for
     changes <- cmd("diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", d.commit, "--")
+    actual <- fileDeltas(changes)
+    _ <- F.ifThenFail(actual.nonEmpty && actual != files)(unknown)
+  yield actual == files
+
+  private def fileDeltas(changes: GitResult): Result[List[FileDelta]] = for
     entries <- io {
       names(changes.bytes).grouped(2).map {
         case List(meta,path) =>
@@ -477,8 +510,7 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
         if mode == "000000" then FileDelta(path,"deleted","") else FileDelta(path,mode,digest(blobs.next()))
       }
     }
-    _ <- F.ifThenFail(actual.nonEmpty && actual != files)(unknown)
-  yield actual == files
+  yield actual
 
   def verifyIndex(tree: String): Result[Unit] =
     optional("diff", "--quiet", "--cached", "--ignore-submodules=none", tree, "--")
