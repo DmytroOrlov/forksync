@@ -164,7 +164,7 @@ def _read_prompt_line(prompt):
         return ""
 
 
-DEFAULT_MODEL = "openai/gpt-6.2-sol#low"
+DEFAULT_MODEL = "openai/gpt-6.2-sol-fast#low"
 
 
 def default_opencode(repository):

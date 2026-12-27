@@ -19,6 +19,13 @@ inside a snapshot belongs to that snapshot.
 | 2026-12-08 | [First direct run](v02-direct-loop-2026-12-08/observation.md) | Move from a separate coordinator to direct engineering and review |
 | From 2026-12-11 | [Decision retrospective](forksync-decision-retrospective-2026-12-11.md) | Decisions, observed failures and later corrections |
 | 2026-12-22 | [Independent product and architecture review](product-architecture-review-2026-12-22.md) | What to retain, what to simplify, prompt admission and delivery of the selected history |
+| 2026-12-27 | [Blind product memo](product-design-memo-2026-12-27.md) · [Full review of `40c67fd`](product-architecture-review-2026-12-27.md) | All 18 sections, including history, recovery, project operations, unattended work and the proposed paired experiment |
+
+## December 27 review sources
+
+The [blind brief](../docs/reviews/2026-12-27/01-product.md) preceded the first memo. The reviewer received the [assignment](../docs/reviews/2026-12-27/02-review.md) afterwards. The report is archived as supplied. The [maintainer assessment and next decision](../docs/directed-roadmap.md#27-december-2026-review-follow-up) are separate. The 381 source and reference files in §2 exclude three assignment documents and the packet manifest.
+
+In §4.5, [`Preparation.launchLimit`](../src/main/scala/forksync/Draft.scala#L161-L170) checks remaining validation and turn counts. It cannot guarantee review time or price. For §5.2, compare the [historical Python tests](../tests/directed/test_series.py#L466-L542) and [record of the earlier reversal](../specs/001-directed-maintenance/testing.md#L384-L386) with [Scala reconstruction](../src/main/scala/forksync/Series.scala#L148-L215) and the [scripted Scala delivery](../tests/directed/test_scala_delivery.py#L135-L277). The [trial record](../docs/reviews/2026-12-27/03-evidence.md) distinguishes those controls from live outcomes.
 
 ## Reading old references
 

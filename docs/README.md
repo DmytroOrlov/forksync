@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [Operator quickstart](../specs/001-directed-maintenance/quickstart.md) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
 
-Start with [the roadmap](directed-roadmap.md) for the current assignment and the next product milestone. The [independent product review](../design-history/product-architecture-review-2026-12-22.md) explains why safe prompt recovery comes first and why preserving the selected Git history matters.
+Start with [the proposed next decision](directed-roadmap.md#27-december-2026-review-follow-up). Compare the [blind design memo](../design-history/product-design-memo-2026-12-27.md) with the [complete independent review](../design-history/product-architecture-review-2026-12-27.md). Its conclusions cover [unattended work](../design-history/product-architecture-review-2026-12-27.md#17-what-the-evidence-warrants-about-unattended-work) and [a blinded comparison](../design-history/product-architecture-review-2026-12-27.md#18-one-next-experiment). The [December 22 review](../design-history/product-architecture-review-2026-12-22.md) covers prompt recovery and the selected Git history.
 
 ## Operate a maintenance clone
 

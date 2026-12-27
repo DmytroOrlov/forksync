@@ -30,7 +30,7 @@ The maintained repository was [OpenCode](https://github.com/DmytroOrlov/opencode
 
 | Observation | Earlier | Later |
 |---|---:|---:|
-| Model | `openai/gpt-6.2-sol-fast#low` | `openai/gpt-6.2-sol#low` |
+| Model | `openai/gpt-6.2-sol-fast#low` | `openai/gpt-6.2-sol-fast#low` |
 | Live wall time | 977.525 s | 2,080.587 s |
 | Turn reservations used | 7 | 11 |
 | Retained engineering checkpoints | 6 | 10 |
