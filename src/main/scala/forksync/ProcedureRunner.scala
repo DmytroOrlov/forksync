@@ -57,7 +57,8 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
     yield files
 
   private def run(s: Preparation,r: ProcedureRun,root: Path,before: Map[String,FileDelta]): Result[(Preparation,ProcedureRun)] =
-    val cmd = r.commands(p).lift(r.executions.size).getOrElse(throw InvalidEvidence("procedure step"))
+    val commands = r.commands(p)
+    val cmd = commands.lift(r.executions.size).getOrElse(throw InvalidEvidence("procedure step"))
     val install = r.kind == Generate && r.executions.isEmpty
     for
       intent <- save(s,r.copy(launching = true))
@@ -69,22 +70,22 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
       _ <- io(check(e.released && e.error.isEmpty && e.before == e.after,"lost release, interruption or changed source"))
       after <- io(snapshot(root))
       changes = delta(before,after)
-      recorded <- if install || changes.isEmpty then F.pure(saved) else save(saved,waited.copy(delta = changes))
-      _ <- io {
+      // Check every boundary, including the last one. A later script must
+      // neither overwrite an earlier result nor clean up an unapproved write.
+      result <- io {
         if install then check(changes.forall(c => c.path.split("/").contains("node_modules") && !before.contains(c.path)),
           "frozen install changed committed inputs")
         else if r.kind == Preflight then check(changes.isEmpty,"preflight wrote to its input")
-        else authorize(grant,changes)
-      }
-      result <- io {
+        val rejected = cmd.script.flatMap(step => unexpected(step.outputs,changes))
         val text = ProcedureRun.output(p,e)
-        val missing = !install && r.kind == Generate && !ValidationRun.stages(p,e,grant)
+        val missing = cmd.script.exists(step => !ValidationRun.stages(p,e,step))
         val problem = if e.exit != 0 then Some(s"${cmd.label} exited ${e.exit}")
           else Option.when(missing)("required generation stages were not observed")
-        waited.copy(delta = if install then Nil else changes,issue = problem,diagnostic = Some(text.takeRight(Procedure.diagnosticLimit)))
+        waited.copy(delta = if install then Nil else (r.delta ++ changes).sortBy(_.path),
+          issue = problem,diagnostic = Some(text.takeRight(Procedure.diagnosticLimit)),rejectedOutput = rejected)
       }
-      next <- if install && result.issue.isEmpty then run(recorded,result,root,after)
-        else F.pure((recorded,result))
+      next <- if result.executions.size < commands.size && !result.failed then run(saved,result,root,after)
+        else F.pure((saved,result))
     yield next
 
   private def perform(s: Preparation,r: ProcedureRun,work: Path,recipe: Array[Byte]): Result[(Preparation,ProcedureRun)] =
@@ -109,9 +110,14 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
         check(file(root,"bun.lock").sha256 == r.lock && file(root,"script/n.py").sha256 == r.recipe &&
           ImplementAuthority.hash(script) == r.recipe,"lock or recipe mismatch")
         if r.kind == Generate then
-          directory(root.resolve(grant.workdir))
           grant.inputs.foreach((name,hash) => check(file(root,name).sha256 == hash,"changed approved input " + name))
-          grant.outputs.foreach(name => file(root,name))
+          grant.steps.foreach { step =>
+            val dir = root.resolve(step.workdir)
+            directory(dir)
+            val pkg = parse(Files.readString(dir.resolve("package.json")))
+            check(pkg.obj("scripts").field(step.script).asString.exists(_.nonEmpty),"missing package script " + step.description)
+          }
+          grant.allOutputs.foreach(name => file(root,name))
       }
       result <- run(s,r,root,before)
       _ <- io {
@@ -190,12 +196,12 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
         work = r.workspace
         (saved,result) <- perform(intent,r,work,recipe.bytes)
         _ <- gate(saved)
-        next <- if result.delta.isEmpty || result.issue.nonEmpty then F.pure(Option.empty[Revision])
+        next <- if result.delta.isEmpty || result.failed then F.pure(Option.empty[Revision])
           else revision(saved,result,work.resolve("repo")).map(Some(_))
         pinned <- save(saved,result.copy(revision = next,finished = next.isEmpty))
         _ <- io {
-          terminal.notice(s"${r.kind.code} | ${result.delta.size} paths | ${if result.issue.isEmpty then "verified" else "failed"}")
-          if result.issue.isEmpty then
+          terminal.notice(s"${r.kind.code} | ${result.delta.size} paths | ${if result.failed then "failed" else "verified"}")
+          if !result.failed then
             Using.resource(Files.walk(work))(_.iterator().asScala.toList.reverse.foreach(Files.delete))
         }
       yield pinned

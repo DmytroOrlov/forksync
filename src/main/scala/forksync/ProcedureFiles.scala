@@ -54,8 +54,5 @@ private object ProcedureFiles:
     (before.keySet ++ after.keySet).iterator.filter(k => before.get(k) != after.get(k))
       .map(k => after.getOrElse(k,FileDelta(k,"deleted",""))).toList.sortBy(_.path)
 
-  def authorize(procedure: Procedure,changes: List[FileDelta]): Unit =
-    changes.foreach { f =>
-      check(procedure.outputs.contains(f.path) && Set("100644","100755","deleted")(f.mode),
-        "unexpected generated output " + f.path)
-    }
+  def unexpected(outputs: List[String],changes: List[FileDelta]): Option[String] =
+    changes.find(f => !outputs.contains(f.path) || !Set("100644","100755","deleted")(f.mode)).map(_.path)

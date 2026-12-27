@@ -21,7 +21,7 @@ private object Progress:
     val reads = for
       message <- assistants
       part <- message.records("content")
-      if part.field("type") == Str("tool") && part.field("name").asString.exists(Set("read","glob","grep"))
+      if part.field("type") == Str("tool") && part.field("name").asString.exists(Set("read","glob","grep","git_source"))
       state = part.obj("state") if state.field("status") == Str("completed")
       input <- state.field("input").asObject.toList
       path <- input.field("path").asString.orElse(input.field("filePath").asString).toList

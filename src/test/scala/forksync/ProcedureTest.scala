@@ -38,7 +38,7 @@ final class ProcedureTest extends AnyWordSpec:
       succeed
     }
 
-    "leave shell and edit attribution unchanged even for an allowed output" in StatusFixture.repository { f =>
+    "preserve legacy permissions and require edit attribution even for an allowed output" in StatusFixture.repository { f =>
       val command = """[{"workdir":".","argv":["--extended","bun","run","generate"]}]"""
       intercept[DraftIO.Rejected](Focused.native(command,f.root.toString,"/bin/python",Map.empty))
       val shell = Obj("type" -> Str("tool"),"name" -> Str("shell"),
@@ -49,11 +49,60 @@ final class ProcedureTest extends AnyWordSpec:
       for purpose <- Purpose.values do
         assert(policy.permissions(purpose) == seed.plan.deliveryPolicy.permissions(purpose))
       assert(!render(policy.permissions(Purpose.Readiness)).contains("generate"))
-      assert(Procedure.select(render(grant.fields),tools.keySet) == grant)
+      assert(Procedure.select(render(grant.fields),tools.keySet) == grant.copy(script = Some("generate")))
       for invalid <- List("../outside","pkg/.git/index","node_modules/link","script/n.py","docs/fork/validation.md",
           "pkg/gen.ts","pkg/package.json","bun.lock","a//file") do
         intercept[DraftIO.Rejected](grant.copy(outputs = List(invalid)).verify(tools.keySet))
       intercept[DraftIO.Rejected](Procedure.select(render(grant.fields.add("command",Str("other"))),tools.keySet))
+    }
+
+    "bind the Git reader and reserve generated edits only on a fresh delivery" in {
+      val fresh = policy.copy(sourceReader = Some(DeliveryApproval.readerHash),
+        procedure = Some(Procedure.select(render(grant.fields),tools.keySet)))
+      assert(policy.generatedPaths.isEmpty && fresh.generatedPaths == grant.outputs)
+      val current = plan.copy(delivery = Some(fresh))
+      assert(DraftPlan.decode(current.authority).hash == current.hash)
+      assert(plan.hash != current.hash)
+      assert(!render(plan.authority).contains("git_source"))
+      assert(!Invocation.prompt(plan,seed.prepared,Some(x)).contains("git_source"))
+      assert(Invocation.prompt(current,seed.prepared,Some(x)).contains("git_source"))
+      for purpose <- Purpose.values do
+        val rules = fresh.permissions(purpose).elements.toList.flatMap(_.asObject)
+        assert(rules.exists(_.field("action") == Str("git_source")) == (purpose != Purpose.Clarify))
+        val before = policy.permissions(purpose).elements.toList.flatMap(_.asObject)
+        assert(rules.filter(_.field("action") == Str("shell")) == before.filter(_.field("action") == Str("shell")))
+        assert(rules.exists(r => r.field("action") == Str("edit") && r.field("resource") == Str("pkg/output") &&
+          r.field("effect") == Str("deny")) == (purpose == Purpose.Implement))
+      val stale = fresh.copy(sourceReader = Some("0"*64))
+      assert(intercept[DraftIO.Rejected](stale.verify(plan.engineering)).problem.code == "DIRECTED_AUTHORITY_CHANGED")
+    }
+
+    "freeze ordered scripts and attribute each output to just its own producer" in {
+      val extra = PackageScript("other","build:registry",List("other/table"),List("indexed"),List("registry"))
+      val both = grant.copy(inputs = inputs.updated("other/package.json","d"*64),script = Some("generate"),additional = Some(List(extra)))
+      val current = plan.copy(delivery = Some(policy.copy(procedure = Some(both))))
+      assert(Procedure.select(render(both.fields),tools.keySet) == both)
+      assert(DraftPlan.decode(current.authority).hash == current.hash)
+      val approval = both.description
+      val second = approval.indexOf(extra.description)
+      assert(approval.indexOf("pkg/output") > approval.indexOf("bun run generate in pkg") &&
+        approval.indexOf("pkg/output") < second && second < approval.indexOf("other/table"))
+      assert(both.inputs.forall((path,hash) => approval.contains(hash + "  " + path)))
+      val chain = run.commands(current)
+      assert(chain.map(_.argv.drop(1)) == List(Procedure.install.tail,List("run","generate"),List("run","build:registry")))
+      assert(chain.map(_.cwd.getFileName.toString) == List("repo","pkg","other"))
+      val change = FileDelta("other/table","100644","e"*64)
+      assert(ProcedureFiles.unexpected(both.outputs,List(change)).contains(change.path))
+      assert(ProcedureFiles.unexpected(extra.outputs,List(change)).isEmpty)
+      for bad <- List(extra.copy(script = "--shell"),extra.copy(script = "build && bad"),extra.copy(workdir = "unbound"),
+          extra.copy(outputs = List("PKG/output")),extra.copy(outputs = List("pkg/gen.ts")),extra.copy(lanes = Nil)) do
+        intercept[DraftIO.Rejected](both.copy(additional = Some(List(bad))).verify(tools.keySet))
+      val stopped = run.copy(delta = List(change),rejectedOutput = Some(change.path))
+      val d = Delivery(turns = List(turn),procedures = Some(List(stopped)))
+      ProcedureRun.checkHistory(current,d,seed.prepared)
+      assert(d.pendingRun.isEmpty && !stopped.passed && d.blocked.exists(_.code == "DIRECTED_GENERATION_OUTPUT"))
+      intercept[InvalidEvidence](ProcedureRun.checkHistory(current,d.copy(procedures =
+        Some(List(stopped.copy(executions = List.fill(3)(execution))))),seed.prepared))
     }
 
     "select only the two literal operations on an approved IMPLEMENT continuation" in {
@@ -103,7 +152,7 @@ final class ProcedureTest extends AnyWordSpec:
       Files.writeString(dir.resolve(".ignored"),"unexpected")
       val changes = ProcedureFiles.delta(before,ProcedureFiles.snapshot(dir))
       assert(changes.map(r => r.path -> r.mode) == List(".ignored" -> "100644","existing" -> "100755","old" -> "deleted"))
-      intercept[DraftIO.Rejected](ProcedureFiles.authorize(grant,changes))
+      assert(ProcedureFiles.unexpected(grant.allOutputs,changes).contains(".ignored"))
       Files.createSymbolicLink(output,other.getFileName)
       intercept[DraftIO.Rejected](ProcedureFiles.file(dir,"old"))
     }

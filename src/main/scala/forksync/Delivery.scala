@@ -29,19 +29,27 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     turnSeconds: Option[Int], predecessor: Option[String], baseline: Option[Obj],
     focused: List[String] = Nil, publicTools: Option[Map[String,String]] = None,
     evidence: Option[EvidencePolicy] = None, foregroundWaitMs: Option[Int] = None,
-    execution: Option[ExecutionPolicy] = None, procedure: Option[Procedure] = None) derives JsonCodec:
+    execution: Option[ExecutionPolicy] = None, procedure: Option[Procedure] = None,
+    sourceReader: Option[String] = None) derives JsonCodec:
   def upstream = execution.toList.flatMap(_.upstream)
   def priorDurations = execution.fold(Map.empty[String,Long])(_.priorDurations)
   def permissions(purpose: Purpose): Arr =
     if purpose == Purpose.Clarify then purpose.permissions else
-      Arr((purpose.permissions.elements.toList ++ focused.map(cmd =>
+      val history = sourceReader.toList.map(_ =>
+        Obj("action" -> Str("git_source"),"resource" -> Str("*"),"effect" -> Str("allow")))
+      val generated = if purpose != Purpose.Implement then Nil else generatedPaths.map(path =>
+        Obj("action" -> Str("edit"),"resource" -> Str(path),"effect" -> Str("deny")))
+      Arr((purpose.permissions.elements.toList ++ history ++ generated ++ focused.map(cmd =>
         Obj("action" -> Str("shell"),"resource" -> Str(cmd),"effect" -> Str("allow"))))*)
+  def generatedPaths = procedure.toList.flatMap(_.reservedOutputs)
   def checks = if focused.isEmpty then "No shell commands." else
     foregroundWaitMs.fold("")(ms =>
       s"Set the shell tool's timeout to $ms ms and leave background off. A shellID means the command is still running. Reporting before it finishes invalidates the decision. ") +
     "Only these literal foreground checks at checkout root are approved " + render(Arr(focused.map(Str(_))*))
   lazy val fields = parse(this.toJson)
   def verify(a: ImplementAuthority): Unit =
+    if sourceReader.exists(_ != DeliveryApproval.readerHash) then
+      reject("DIRECTED_AUTHORITY_CHANGED","approved Git source reader differs")
     upstream.foreach(_.verify())
     procedure.foreach(_.verify(publicTools.getOrElse(Map.empty).keySet))
     for (name,hash) <- publicTools.toList.flatMap(_.toList) do
@@ -53,6 +61,9 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
 
 object DeliveryApproval:
   val hash = "cda5fa9a40ae258550082beac0222f728663d034ecc71123bfbc9e51fc28603e"
+  lazy val reader = Using.resource(Option(getClass.getResourceAsStream("/git-source.mjs")).getOrElse(
+    reject("DIRECTED_INSTRUCTION_MISSING","missing private Git source reader")))(in => String(in.readAllBytes(),UTF_8))
+  lazy val readerHash = digest(reader.getBytes(UTF_8))
   def select(a: ImplementAuthority, prior: Option[Preparation],plan: DraftPlan): DeliveryApproval =
     val body = Using.resource(Option(getClass.getResourceAsStream("/accept-v8.md")).getOrElse(
       reject("DIRECTED_INSTRUCTION_MISSING","missing packaged ACCEPT v8")))(in => String(in.readAllBytes(),UTF_8))
@@ -88,7 +99,8 @@ object DeliveryApproval:
       Option.when(checks.nonEmpty)(600000),
       Some(ExecutionPolicy(prior.fold(Map.empty[String,Long])(s => Timing.completed(s.plan,s.delivery)),
         sys.env.get("FORKSYNC_UPSTREAM_CHECKS").toList.flatMap(UpstreamCheck.select(_,plan.checkout,evidence.publicFailureLogs)))),
-      sys.env.get("FORKSYNC_PROCEDURE").map(Procedure.select(_,tools.getOrElse(Map.empty).keySet)))
+      sys.env.get("FORKSYNC_PROCEDURE").map(Procedure.select(_,tools.getOrElse(Map.empty).keySet)),
+      Some(readerHash))
     approval.verify(a)
     approval
 
@@ -197,9 +209,11 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
   def pendingRun = currentRun.filterNot(_.finished)
   def requested = turns.lastOption.flatMap(ProcedureKind.request).filter(_ => currentRun.isEmpty)
   def needsPreflight = operation == "readiness" && currentRun.isEmpty
-  def blocked = turns.lastOption.filter(_ => !currentRun.exists(r => r.finished && r.revision.nonEmpty)).flatMap { t =>
-    Progress.blocked(turns,t,requireProgress = currentRun.exists(r => r.finished && !r.passed))
-  }
+  def blocked = currentRun.flatMap(_.rejectedOutput).map(path => Diagnostic("DIRECTED_GENERATION_OUTPUT",
+    "unexpected generated output " + path + ". No generated changes applied. Inspect the isolated workspace before a fresh approval"))
+    .orElse(turns.lastOption.filter(_ => !currentRun.exists(r => r.finished && r.revision.nonEmpty)).flatMap { t =>
+      Progress.blocked(turns,t,requireProgress = currentRun.exists(r => r.finished && !r.passed))
+    })
   def probes = comparisons.getOrElse(Nil)
   def handoffs = returns.getOrElse(Nil)
   def handoff = handoffs.lastOption.filter(_.after == turns.size)

@@ -164,6 +164,15 @@ For `run --target`, hold the repository lock from admission through execution. B
    managed service; persist batch-owned launch/session intent. An optional
    scratch probe has no dispatch or promotion authority. Reconcile earlier
    probe writers before admitting work.
+   For new deliveries expose pinned historical Git blobs through the private
+   OpenCode tool. When the [package grant](contracts/config.md#optional-generation-and-candidate-preflight)
+   is selected, check the fork's generated conflict declarations before
+   reserving IMPLEMENT. Release the writer and checkpoint its edits before
+   executing the selected scripts in order on one isolated committed copy.
+   Record each intent before launch and wait before inspecting that producer's
+   delta. Persist the verified combined Git revision before applying bytes
+   and conditionally advancing both work and retention refs. A lost wait
+   stops execution. Recovery can finish adoption of an already pinned result.
    Prepare protected input copies and exact current prompt intent before POST;
    observe the actual current turn via bounded requests; no whole-turn expiry unless explicitly configured. Preserve exact optional deadlines across restart. Terminal idle can precede a shell job/process exit. Keep observing positively identified activity under that same deadline, not a new whole-turn limit derived from quiescence_seconds. Bound each fresh inventory and keep unknown evidence and release fail-closed; do not export or checkpoint until the full writer gate passes.
    Checkpoint all completed attributable unprotected changes, including

@@ -21,6 +21,23 @@ private final class DraftGit[F[+_, +_]: IO2: BlockingIO2](git: GitRepository[F],
     case _: IOException => F.fail(Diagnostic("GIT_UNAVAILABLE", "cannot read the local Git repository"))
   }
   def cmd(args: String*) = read(git.checked(repo, args*))
+  // Only an opted-in generator prohibits manual conflict repair. Check the
+  // project's own marks on the actual merge before reserving a model turn.
+  def checkGeneration(p: DraftPlan,d: Provisional): Result[Unit] =
+    val outputs = p.deliveryPolicy.generatedPaths.toSet
+    val paths = d.conflicts.map(name => MergeEvidence.display(name).value).filterNot(outputs)
+    if outputs.isEmpty || paths.isEmpty then F.unit
+    else for
+      attrs <- read(git.run(repo,List("check-attr","--source=" + p.fork,"-z","--stdin","linguist-generated"),
+        paths.mkString("","\u0000","\u0000")))
+      rows = attrs.output.split("\u0000",-1).toList.dropRight(1).grouped(3).toList
+      _ <- ensure(attrs.code == 0 && rows.map(_.take(2)) == paths.map(name => List(name,"linguist-generated")),
+        "DIRECTED_GENERATION_UNVERIFIED","cannot verify generated conflicts at the approved fork")
+      missing = rows.collect { case List(path,_,"set" | "true") => path }
+      _ <- ensure(missing.isEmpty,"DIRECTED_GENERATION_REQUIRED",
+        "generated conflicts outside the approved procedure. No model turn reserved. Include the responsible script and outputs in a fresh approval for " +
+          missing.mkString(", "))
+    yield ()
   private def optional(args: String*) = read(git.optional(repo, args*))
   private def ensure(ok: Boolean, code: String, message: String): Result[Unit] = F.ifThenFail(!ok)(Diagnostic(code, message))
   private def heads(name: String) = "refs/heads/" + name

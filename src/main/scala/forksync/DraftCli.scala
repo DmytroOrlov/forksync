@@ -175,7 +175,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     else if s.turn.exists(t => t.complete && t.failure.isDefined) then
       "preserve this checkpoint and diagnostics. Resume cannot replay a completed turn. A fresh attempt needs a new approval in a separate clone"
     else if s.hold.exists(d => Set("DIRECTED_PROGRESS_UNVERIFIED","DIRECTED_VETO_OPEN","DIRECTED_HISTORY_CONFLICT",
-        "DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED","DIRECTED_BUDGET","DIRECTED_VALIDATION_INCOMPLETE","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
+        "DIRECTED_GENERATION_REQUIRED","DIRECTED_GENERATION_OUTPUT","DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED",
+        "DIRECTED_BUDGET","DIRECTED_VALIDATION_INCOMPLETE","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
         s.writersReleased && s.delivery.promotion.isEmpty then
       "preserve this checkpoint and inspect the blocker. Further work needs a new plan"
     else if s.delivery.pendingRun.exists(_.revision.isEmpty) then "preserve the procedure workspace and reconcile its writers. No relaunch."

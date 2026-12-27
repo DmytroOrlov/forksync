@@ -322,6 +322,9 @@ checkpoints remain reachable under `refs/forksync/retained/scala/`.
 New approvals require the [private OpenCode edit observer](docs/scala-edit-boundary-2026-12-27.md#decision-for-new-approvals).
 An invalid Add can be corrected in the same prompt. Preserve the checkout
 and private evidence if an edit cannot be attributed after release.
+On new deliveries IMPLEMENT and independent ACCEPT can use `git_source`
+to read exact files at the approved base, fork, endpoint and selected
+references, including deleted files. Review that disclosure before approval.
 
 By default, the agents have no shell access. ForkSync still runs the full
 profile after readiness review. You can approve trusted read-only
@@ -331,9 +334,13 @@ the local account's privileges. A finding never adds command permissions.
 
 For packages with reviewed generated files, the optional
 [procedure approval](specs/001-directed-maintenance/contracts/config.md#optional-generation-and-candidate-preflight)
-lets IMPLEMENT request isolated generation or a candidate plan check
-before readiness. Generation creates a checkpoint only when verified files
-change. The candidate plan check runs zero tests. Neither adds a shell grant.
+lets IMPLEMENT request an ordered set of project scripts or a candidate
+plan check before readiness. Each script owns an exact set of output files.
+ForkSync checks marked generated conflicts before the first turn and
+checkpoints changes together only after every script succeeds within scope.
+The candidate plan check runs zero tests. Neither adds a shell grant.
+See the [OpenCode exercise](docs/scala-qualification.md#opencode-capability-qualification)
+for the tested scope and limitations.
 
 Use [delivery settings](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
 to bind public tool paths or allow a specific foreground package check

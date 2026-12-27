@@ -77,11 +77,22 @@ Reconciliation remains possible. An exhausted validation allowance still
 permits review of an applicable green receipt within the model and time
 limits. ForkSync takes no future reservation in advance.
 
+New local delivery approvals include a private read-only OpenCode tool,
+`git_source`, for IMPLEMENT and ACCEPT. Give it the full approved base,
+fork, endpoint or selected reference ID and a repository-relative path.
+Git reads the blob directly, without checkout filters or replacement
+objects. A symlink returns its stored text. The response includes the
+blob size, SHA-256, byte offset, data (UTF-8 or base64) and, when needed,
+the next byte offset. The local limit is 16 MiB per blob and five seconds
+per read. The plan binds the tool digest. Earlier approvals keep their
+original tool set. These reads expose historical content to the approved
+provider even when it no longer exists in the candidate.
+
 For optional focused evidence, set `FORKSYNC_FOCUSED_COMMANDS` to a JSON
 array such as `["grep -x generation shared"]`. The default is an empty
 list. On repeat, use `[]` to clear the previous list. Both ordinary roles
 receive the exact grants shown in the plan. Clarification receives none.
-This opts the private generation into direct tools with Code Mode disabled.
+The history tool and focused grants use direct tools with Code Mode disabled.
 Only approve trusted, read-only foreground checks from the checkout root.
 The supported forms are literal `grep` and `python3 path/to/check.py` with
 single ASCII spaces. Each token matches `[a-zA-Z0-9_./:@+-]+`. A grep grant
@@ -150,6 +161,22 @@ five fields below. Omit the variable to retain the original workflow.
 | `signals` | Required literal stage markers in generation output and the first listed validation lane's log |
 | `lanes` | Required validation lane IDs, generation first |
 
+The optional `script` names a literal package script (default `generate`).
+For another producer, add an `additional` array. Each entry has `workdir`,
+`script`, `outputs`, `signals` and `lanes`. The top-level `inputs` map
+must pin every package manifest. Include each reviewed script and dispatcher.
+Use disjoint exact output paths. The plan shows the complete ordered command
+list. No arguments, new commands or wildcard paths come from the agent.
+See the [disposable example](../../../tests/directed/opencode/qualification.py)
+for a selection derived from reviewed project manifests.
+
+Fresh grants reserve these outputs for the controller. After drafting and
+before the first reservation, Git checks actual conflicts against F0's
+`linguist-generated` attribute. A marked path missing from the inventory
+stops with `DIRECTED_GENERATION_REQUIRED`. This check is deliberately
+limited to opted-in projects and their declared paths. It cannot infer
+an unmarked obligation or prove a script produces the right bytes.
+
 Set `BUN_BIN` and `RUSTFMT_BIN` in `FORKSYNC_TOOL_PATHS`. Review the tool
 identities, scripts, output list and diagnostics disclosure before approval.
 Only approve trusted code. The scripts run under your account. The disposable
@@ -162,9 +189,15 @@ a `continue` result. Neither changes role permissions. The controller first
 verifies native attribution, release and the edit checkpoint. It journals
 each possible launch before executing on a separate committed copy.
 Generation uses `bun install --frozen-lockfile --ignore-scripts --offline`
-from the local Bun cache, then `bun run generate` in the approved package with
-`CI=1`. A changed pinned script prevents execution. Only the exact verified
-delta can enter the working checkout. ForkSync stores its Git objects before
+from the local Bun cache, then `bun run <script>` in each approved package
+with `CI=1`. A changed pinned script prevents execution. ForkSync compares
+the working copy before and after each producer, including ignored paths.
+An unexpected output after a verified exit and release ends the operation
+with `DIRECTED_GENERATION_OUTPUT`. Inspect the retained private workspace.
+No earlier producer's changes are adopted either. New file names outside
+the inventory, including timestamped migrations, require a new decision.
+Only the verified combined delta can enter the checkout.
+ForkSync stores its Git objects before
 applying it and conditionally updates the work and retention refs together.
 A lost ref acknowledgement can be reconciled. A lost wait blocks relaunch.
 
@@ -173,7 +206,7 @@ It runs zero tests and costs no validation slot. The shaped candidate must
 also pass before independent readiness. Frozen F0 checks remain separate.
 The next invocation carries `procedure_results` including at most 2048
 characters of diagnostic output per operation. The controller checks signals
-against the complete verified generator streams and the full log for the
+against each producer's complete verified streams and the full log for its
 first declared generated lane. A request, no-op or plan
 check alone cannot fund a continuation. A verified edit or genuinely new
 eligible observation is required. A hold remains terminal.

@@ -50,7 +50,7 @@ final class ValidationEvidenceTest extends AnyWordSpec:
         val hash = digest(text.getBytes(UTF_8))
         Files.writeString(ValidationRun.base(p).resolve(hash),text)
         hash
-      val grant = Procedure("pkg",Map.empty,Nil,List("first stage","last stage"),Nil)
+      val grant = PackageScript("pkg","generate",Nil,List("first stage","last stage"),Nil)
       val out = keep("first stage" + "x"*5000 + "last ")
       val err = keep("stage" + "y"*5000 + "last stage")
       val e = Execution(0,None,123,List(123),true,out,err,None,"refs","refs",100)
@@ -76,6 +76,9 @@ final class ValidationEvidenceTest extends AnyWordSpec:
       assert(!link(plan,tools(hash),log = "skipped".getBytes(UTF_8)).green)
       val both = approval.copy(procedure = Some(grant.copy(lanes = List("tls","protocol"))))
       assert(!link(p.copy(delivery = Some(both)),tools(hash)).green)
+      val extra = PackageScript("pkg","protocol",List("bindings"),List("indexed"),List("protocol"))
+      val steps = approval.copy(procedure = Some(grant.copy(additional = Some(List(extra)))))
+      assert(!link(p.copy(delivery = Some(steps)),tools(hash),log = "verified indexed".getBytes(UTF_8)).green)
     }
     for scope <- List("execution","command") do
       s"reject signal numbers even under a claimed success at $scope" in fixture { p =>

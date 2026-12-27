@@ -1,7 +1,8 @@
 # Scala qualification for independent supervision
 
-25 December 2026 · macOS arm64 · local delivery only
+25 December 2026, with a 27 December capability exercise · macOS arm64 · local delivery only
 
+[OpenCode exercise](#opencode-capability-qualification) ·
 [Operator path](#operator-path) · [Settings](#recommended-starting-settings) ·
 [Project interface](#public-project-interface) · [Findings](#findings-and-negative-controls) ·
 [Verification](#recorded-qualification) · [Recovery](#recovery-and-residual-risks) ·
@@ -23,14 +24,249 @@ Qualification used the operator-designated macOS executable, version
 The launch kept `--tls-ca-mode=bundled`. Before the operator specified the
 trusted path, a separate 2.6.7 startup probe rejected that flag. It
 contributed no qualification evidence. All native results below use the
-designated binary. The operator's source, target, private profile,
-maintenance checkouts, databases and migration evidence were outside scope.
+designated binary. The 27 December exercise read Git objects from the
+original source and made changes only in disposable copies. The operator's
+private profile, maintenance checkouts, databases and prior runs stayed
+outside scope.
 Disposable profiles served scripted responses on loopback. No provider credit,
 real model judgment or real migration was involved.
 
 The controls establish what the controller did given the tested evidence.
 They cannot establish that a model will find a real semantic regression.
 The coordinator and operator still have to judge the result.
+
+## OpenCode capability qualification
+
+### Why the update stopped being executable
+
+ForkSync started at `35f2a70deb1efdbdc99ce497a70b9c5f4c33abb1` on main.
+The [earlier trials](reviews/2026-12-27/03-evidence.md#same-target-two-supervised-scala-trials)
+never reached shaping. The later one had already regenerated seven Client
+outputs. **The gap existed at approval.** The controller could invoke one
+package's `generate` script. It could edit a Core file, instruct the model
+to regenerate it and check a proposed recipe. None of those operations
+authorized `bun run migration`. The instructions also prohibited manual
+merging of generated output. Better model decisions could have discovered
+the gap sooner. They could not supply the missing authority.
+
+The [290-commit Python update](v0.2-experiment/9b31adad-evidence.md#what-actually-happened)
+shows why the unit of comparison matters. A 49-minute batch passed 41
+lanes without intervention. Reconstructing history and addressing static
+checks outside that profile still cost time. The 6,790-commit update
+also needed assistance. Counting only successful batches hides that work.
+
+An engineer working directly would look up the old files with Git, edit
+the inputs, run the two project scripts, inspect the changes and test the
+real consumers on the final revision. ForkSync needs to bound those effects
+and tie the review to the delivered history. The [package grant and Git
+reader](../specs/001-directed-maintenance/contracts/config.md#optional-generation-and-candidate-preflight)
+do that without giving either role a general shell. The generator is one
+ordered operation over a shared offline install. A separate install per
+producer would repeat the expensive checkout and dependency work. Checking
+only the final union would admit one script writing another's files.
+The project recipe already supplies a way to build and link a probe on the
+candidate. A new focused build language or another inventory of project
+tests would duplicate it.
+
+### Inputs and scope
+
+| Input | Git object |
+|---|---|
+| U0 | `9b31adad77abef9b98e00ac0453dd05cc91c4e41` |
+| F0 | `4ea53684b85af9b02e7492ddaf79a58c9c859d29` |
+| E | `7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0` |
+
+Git independently returned U0 as the merge base, 903 upstream commits
+and the exact five ordered [reference IDs](../tests/directed/opencode/qualification.py).
+The original mechanical merge had 39 conflict paths including AGENTS.md,
+38 after restoring governance. Four carried F0's `linguist-generated`
+attribute, including the uncovered Core registry. That signal catches
+this omission for an opted-in project. It says nothing about an unmarked
+file or a misdescribed producer.
+
+`missing` and `original` use the full unmodified pins. `original` stops
+deliberately after generation. The other cases use a disposable child of F0
+for a **scoped migration**. Its index starts at U0, restores F0's governance
+and fork docs, recipe, schema sources, protocol, Client outputs, Core
+session SQL, database tree, snapshot and native observer. It takes the
+TLS commit's net-trust, kit, servers and Desktop health owners. E and the
+five historical reference commits stay unchanged. The fixture prepends
+the restricted review scope to the guide, accounts for unrelated lint
+drift, narrows the initial plan to Client and makes installation offline
+with lifecycle scripts disabled. The [project patch](../tests/directed/opencode/observers.patch)
+supplies two dormant observers. No generated merge result, linked library,
+database outcome, repaired Rust owner or activated candidate lane is
+prepared for the agent.
+
+The loopback provider reads only role-visible inputs, checkout files and
+tool results to make engineering and review decisions. The installed
+OpenCode performs the edits. IMPLEMENT resolves the native conflicts,
+transfers admission guards to the upstream send paths, assigns owners
+and later activates checks in `script/n.py`. Independent ACCEPT inspects
+the five actual diffs and requires concrete observations. The post-run
+oracle checks Git, the journal, archive members and the CLI status. It
+never feeds checks or missing file contents to the provider.
+
+### What the controls distinguish
+
+- **Missing authority.** With only Client approved, Git identified
+  `packages/core/src/database/migration.gen.ts` before any provider request
+  or reservation. Both original-input cases produced draft tree
+  `5844da9e51f703aa5def6b906862aeb107e3bf8a` with 51 conflict blocks.
+  Adding the reviewed `migration` script gave IMPLEMENT a real operation.
+  Its generated checkpoint removed ten blocks in eight files. The 81
+  migration modules matched the union of the fork and endpoint. The
+  generated schema and snapshot kept their F0 bytes.
+- **Registration.** The observer bootstrapped disposable SQLite, rolled
+  back the two migration entries and the identity table, seeded an old
+  secret, messages and events, then closed and reopened the file. The
+  normal `DatabaseMigration.apply` path cleared the secret and recovered
+  exactly the candidate and summary IDs for a live and a deleted session.
+  Legacy, mismatched, orphan and colliding records introduced no other
+  IDs. A second application left the rows, journal and `total_changes()`
+  unchanged. On the delivered tree we separately removed each registration
+  while retaining every import. Omitting `clear_env_secret` left the
+  secret. Omitting `compaction_identity` cleared it but the query for
+  the identity table failed.
+- **Unexpected outputs.** In `drift`, one extra Drizzle table made Core
+  regenerate its schema and registry, rewrite the snapshot and create a
+  timestamped TypeScript migration. All processes exited zero. The new
+  name was outside the grant, so all eleven changed files stayed out of
+  the checkout. The journal recorded a completed rejection with the draft
+  as the only checkpoint. A separate small package wrote a later script's
+  output. ForkSync stopped before that script could run, including on resume.
+- **Historical source.** The consumer call `applyOnly(db, migrations)` was
+  absent from the initial patch. Both roles could read it at F0, follow
+  `TimelineHost` from `lib.rs` to `host.rs`, inspect U0's deleted
+  `env-secret.ts` and read the third commit's backfill. The tool refused
+  U0's parent even though the same path was readable there with ordinary Git.
+- **Evidence lifetime.** Both the endpoint manifest and the reviewed
+  wrapper require Bun 1.4.4. ACCEPT observed that version through the
+  frozen wrapper, then asked IMPLEMENT to connect the missing checks.
+  After the recipe changed, both the original observation and a successful
+  repeat through the old wrapper were ineligible. Only scheduling remained
+  available at readiness. The candidate's own `bun-version` lane supplied
+  replacement evidence. The version proves the tool choice only.
+- **False confidence.** In a separate disposable build we deleted just
+  the managed `BodyReadError::Io` arm for `/api/info` and relinked the
+  F0 observer. The client consumed the spare response and returned Healthy
+  after a partial body stalled. The observer failed. Omitting only
+  `"stall"` from the observer's loop let this faulty implementation pass
+  silence, closed socket and both authority retirement cases. The integrated
+  `no-stall` control omits the same observation on an otherwise correct
+  implementation so evidence eligibility can be tested independently.
+
+The [session-runner example](../design-history/product-architecture-review-2026-12-27.md#9-a-behavior-spanning-several-commits)
+has the same risk. Local `git merge-file` comparisons of E, U0 and each
+of references three and four produced one resolver conflict. Choosing
+the fork side preserved the negative title assertion but dropped the only
+`resolvedKinds.push`. A useful review needs a positive observation of
+resolution, supersession without a stale send or credit in slot three and
+telemetry matching the accepted attempts in slot four. Access to the
+exact predecessors and shaped diffs helps that review. The scoped exercise
+does not execute this scenario or guarantee the intermediate behavior.
+
+### Observed on 27 December
+
+| Case | Active seconds | Model turns / loopback requests | Outcome |
+|---|---:|---:|---|
+| `missing` | 11 | 0 / 0 | Missing Core authority |
+| `original` | 164 | 2 / 6 | Checkpoint `6c80c53dead277fd272844ba4e884cced86fcbd7`, deliberate stop |
+| `drift` | 178 | 1 / 5 | Three zero exits, no generated checkpoint |
+| `no-stall` | 512 | 7 / 21 | Green profile in 107.672 s, rejected PASS, HOLD, no promotion |
+| `pass` | 462 | 6 / 20 | Green profile in 106.545 s, final ACCEPT and local promotion |
+
+The last run used the macOS arm64 Native Image with SHA-256
+`062bffaffe268c1744df1294f0334aff2c4f961038f06a451e1699e770bdc614`.
+The other cases preceded the final approval display change. We checked
+the original generation and withheld review again with the final binary's
+read-only status. Independent Git and journal checks found identical
+generated bytes in all three successful generation checkpoints. The two
+shaped trees differed in one observer loop across 18,283 paths.
+
+The pinned guide requires authenticated requests. The candidate built
+the kit, servers and Rune offline, then linked F0's `native-admission.rs`
+against those libraries. Silence recovered in two requests. Holding
+the socket open after headers and three of 100 promised bytes produced
+`Unreachable` in one request, with the healthy spare unused. EOF passed
+separately. Without the live stall, ACCEPT had an eligible source for
+silence and none for the second control. ForkSync refused the proposed
+resolution. This depends on ACCEPT identifying both controls in the first
+place. The controller does not infer a requirement from test output.
+
+One approval delivered five commits above E at
+`32f32eba6d50165c04e22155131125478002172d`, tree
+`f2b6abca394f2a296fa228a4e349b9a7c850bdcd`. The six final witnesses
+bound receipt `v-11bfb851c7674aecb5dfe5224cca9a7e` to archive SHA-256
+`8ba87fd91c6f44f73f2f4975b951a125058f2a449d89bcf93ceb61192b099379`.
+The oracle checked each command log's hash and source, the five
+parent-to-child transitions and the conditional destination. Restoring the
+Git bundles independently confirmed the exact authors, messages and parents
+after the disposable clones were gone. Commits,
+receipts, timings and archive hashes are specific to this run.
+
+There was no human intervention after approval and no paid inference.
+Preparation included reviewing 14 input pins and 25 output paths, writing
+two project observers, scoping the fixture and staging about 3.3 GiB
+of public caches. A missing prerelease package, an incomplete database
+seed and fixture assertions needed correction during development. Across
+eight OpenCode specimens, including the earlier probes and a 633-second
+pilot, ForkSync recorded 2,176 active seconds, 24 turns, 69 loopback
+requests and three scoped validations. Active times can overlap. The final
+run's journal directory occupied 481 MiB. Cargo used two jobs. Recurring
+cost, F0's full 42-entry plan, the remaining conflicts and unscripted
+engineering and review are unmeasured.
+
+The Scala gate passed 165 tests in 145 seconds. One optional lock fixture
+was canceled and passed separately with the held and released controls.
+Native tests also exercised two successive deliveries without generator
+settings, a denied manual edit, the wrong producer, a lost checkpoint
+acknowledgement and an unresolved launch. A single-script approval from
+the previous local image retained its original authority and generated
+checkpoint under `status` with no further provider request.
+
+### Reproduction on a prepared Mac
+
+Use the independent binary above, GraalVM 25, Git with `check-attr --source`
+(tested with 2.56.0), Bun 1.4.4, Python,
+Bash 5, Node 26.4.0, rustfmt, rustc and Cargo. The fixture assumes Homebrew
+on Apple Silicon. Set `OPENCODE_SOURCE` to a local full clone whose current
+branch has the pinned objects. Supply **reviewed public package data only**
+in `BUN_PUBLIC_CACHE` (Bun install cache) and `CARGO_PUBLIC_CACHE` (offline
+Cargo cache for E). Keep the original caches read-only. This exercise used
+private APFS copies of versioned packages matching the merged lock, including
+prereleases, and only the three Cargo subdirectories below. No user profile,
+credentials, Cargo configuration or build target is needed.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+set -eu
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+sbt --batch --no-global testFull
+sbt --batch --no-global GraalVMNativeImage/packageBin
+export FORKSYNC_SCALA_TEST="$PWD/target/native/forksync-scala"
+export FORKSYNC_NATIVE_TEST="$HOME/bin/opencode"
+export NODE_BIN="$HOME/Library/Caches/ForkSync/opencode/node-v26.4.0-darwin-arm64/bin/node"
+export PYTHONPATH="$PWD/src:$PWD" PYTHONDONTWRITEBYTECODE=1
+export FORKSYNC_PROOF_DIR="$(mktemp -d /private/tmp/forksync-proof.XXXXXXXX)"
+cache="$FORKSYNC_PROOF_DIR/cache"
+mkdir -p "$cache/home/.bun/install" "$cache/cargo/registry" "$cache/cargo/git"
+cp -cR "$BUN_PUBLIC_CACHE" "$cache/home/.bun/install/cache"
+cp -cR "$CARGO_PUBLIC_CACHE/registry/index" "$CARGO_PUBLIC_CACHE/registry/cache" "$cache/cargo/registry/"
+cp -cR "$CARGO_PUBLIC_CACHE/git/db" "$cache/cargo/git/"
+for mode in missing original drift no-stall pass; do
+  .venv/bin/python -u tests/directed/opencode/qualification.py "$mode" "$OPENCODE_SOURCE" "$cache"
+done
+```
+
+Each invocation creates a separate clone, private HOME, XDG roots, databases
+and loopback provider. It checks the pinned model, provider URL, disabled
+fallback and expected private config digest before approving once. The CLI
+supervisor allows 1,800 seconds including approval, then interrupts and
+waits up to 45 seconds. On timeout, inspect the original effect and writer
+lease before any further action. A stopped observer cannot release a writer.
+Keep the printed private directory for `cli.log`, `run.json`, the journal
+and archive. Failed generation keeps its own `/private/tmp/proc-…` workspace.
 
 ## Operator path
 
@@ -548,6 +784,10 @@ garbage collection. Large text changes, tool replies, archives and long
 series can still hit capture, time or disk limits.
 
 ## Recommendation
+
+The following recommendation describes the **25 December campaign**.
+The [27 December exercise](#opencode-capability-qualification) assesses
+whether the five-commit OpenCode experiment is ready for paid attempts.
 
 **GO for a separately supervised local evaluation** if the operator
 verifies the project interface, trusted profile, public output and

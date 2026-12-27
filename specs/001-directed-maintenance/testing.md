@@ -136,6 +136,18 @@ a separate SQLite connection. It checks status, repeated resume, immutable
 history, conditional destination and independently approved maintenance.
 A missing executable setting skips the corresponding cases.
 
+## OpenCode engineering and independent acceptance
+
+Follow the [macOS reproduction](../../docs/scala-qualification.md#opencode-capability-qualification)
+for an offline, opt-in exercise of the real five references. The public CLI
+must detect the uncovered Core conflict before dispatch, let both ordinary
+roles read exact historical files and refuse a different revision. Require
+both project generators under one approval. Reject a newly created migration
+outside the inventory without applying even the allowed changes. The scoped
+delivery must bind the live partial-response and existing-database controls
+to the final candidate and refuse a green profile missing the stalled response.
+Remove each registration separately on disposable copies of the accepted tree.
+
 ## Focused recipe evidence
 
 Run `tests.directed.test_recipe_operations` and `tests.directed.test_runtime_sources`

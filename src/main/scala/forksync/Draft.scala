@@ -30,6 +30,7 @@ final case class DraftPlan(id: String, checkout: String, repository: String, con
                            delivery: Option[DeliveryApproval] = None, preserveGovernance: Boolean = false):
   val work = s"forksync/directed/$id"
   val namespace = s"refs/forksync/retained/scala/$id/$id"
+  def sourceRevisions = (List(base,fork,endpoint) ++ history.ids).distinct
   val authorization = if delivery.isDefined then "deliver_local" else if runtime.isEmpty then "prepare_draft_only" else "prepare_and_implement_once"
   val qualification =
     val original = Obj("status" -> Str("unmeasured"), "commit" -> Str(fork), "tree" -> Str(tree))

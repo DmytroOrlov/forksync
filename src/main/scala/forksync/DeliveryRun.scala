@@ -121,6 +121,7 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
       else for
         _ <- F.fromEither(d.blocked.orElse(s.reservationLimit).toLeft(()))
         _ <- exact(s)
+        _ <- if d.turns.isEmpty then git.checkGeneration(p,s.prepared) else F.unit
         _ <- io {
           s.budget()
           terminal.notice(s"${p.id} | ${d.operation} | ${s.anchor.commit.take(12)} | Ctrl+C to stop")

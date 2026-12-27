@@ -156,11 +156,13 @@ private object ValidationRun:
       }))
       val generated = p.delivery.flatMap(_.procedure).forall { grant =>
         val formatter = r.field("tools").asObject.flatMap(_.field("rustfmt").asObject)
-        grant.lanes.forall(ids.contains) && formatter.exists(f => f.field("path") == Str(p.deliveryPolicy.environment("RUSTFMT_BIN")) &&
+        formatter.exists(f => f.field("path") == Str(p.deliveryPolicy.environment("RUSTFMT_BIN")) &&
           p.deliveryPolicy.publicTools.flatMap(_.get("RUSTFMT_BIN")).exists(h => f.field("sha256") == Str(h))) &&
-          commands.find(_.text("id") == grant.lanes.head).exists { c =>
-            val required = grant.signals.toSet
-            ValidationLog.read(zip,c.text("log"),Some(c.text("sha256")))(ValidationLog.signals(_,required)) == required
+          grant.steps.forall { step =>
+            step.lanes.forall(ids.contains) && commands.find(_.text("id") == step.lanes.head).exists { c =>
+              val required = step.signals.toSet
+              ValidationLog.read(zip,c.text("log"),Some(c.text("sha256")))(ValidationLog.signals(_,required)) == required
+            }
           }
       }
       val complete = generated && o.error.isEmpty && covered && o.exit >= 0 && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
@@ -188,7 +190,7 @@ private object ValidationRun:
       if compare.isEmpty then details else details.add("compare_lanes",Arr(compare.map(Str(_))*))
     }
 
-  def stages(p: DraftPlan,e: Execution,grant: Procedure): Boolean =
+  def stages(p: DraftPlan,e: Execution,grant: PackageScript): Boolean =
     val required = grant.signals.toSet
     val found = List(e.stdout,e.stderr).flatMap { hash =>
       val file = objectPath(p,hash)
@@ -299,7 +301,7 @@ private final class ValidationRun[F[+_,+_]: IO2: BlockingIO2: Temporal2](
   // Procedure children inherit the same repository lock and use the same
   // group observation, real wait and retained streams as full validation.
   def procedure(s: Preparation,invocation: ProcedureCommand): Result[Execution] =
-    val ProcedureCommand(command,cwd,env,label) = invocation
+    val ProcedureCommand(command,cwd,env,label,_) = invocation
     val p = s.plan
     val output = base(p).resolve(label)
     val started = System.nanoTime()

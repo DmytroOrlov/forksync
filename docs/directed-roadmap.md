@@ -4,6 +4,22 @@
 
 **Goal.** Deliver the update the operator requested without human coordination after approval. Preserve required fork behavior, legitimate upstream changes and the selected Git history. Measure the entire update, including failed attempts and later repairs.
 
+## 27 December 2026 offline result
+
+The [OpenCode capability exercise](scala-qualification.md#opencode-capability-qualification)
+reproduced the missing Core authority before model expenditure. With both
+scripts approved, the original 903-commit inputs produced eight generated
+files in one checkpoint. A scoped specimen reached independent acceptance
+and local delivery. A second specimen with a green profile and no partial-body
+stall observation could not close the native finding. The check depends on
+the reviewer identifying the right behavior.
+
+Keep the delivery core and the project-owned procedures. **Defer the paid
+comparison.** The specimen deliberately excluded unrelated conflicts and most
+of the production profile. The preparation and semantic review cost of the
+complete five-commit update remains unknown. No production trial, editing
+comparison or additional unattended work is authorized by this result.
+
 ## 27 December 2026 review follow-up
 
 **Keep the Scala delivery core. First demonstrate that a compliant engineer can finish the work and that ACCEPT can verify it.** This is the maintainer's assessment of the [blind design](../design-history/product-design-memo-2026-12-27.md) and [full review](../design-history/product-architecture-review-2026-12-27.md). The earlier priorities are dated below. This proposal grants no permission to run a migration, retry a closed batch or start Persistent Codex.

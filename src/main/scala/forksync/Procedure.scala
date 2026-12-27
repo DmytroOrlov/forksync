@@ -6,48 +6,73 @@ import zio.json.ast.Json.*
 import DraftIO.*
 import JournalJson.*
 
+final case class PackageScript(workdir: String,script: String,outputs: List[String],
+    signals: List[String],lanes: List[String]) derives JsonCodec:
+  def command = List("bun","run",script)
+  def description = command.mkString(" ") + " in " + workdir
+  def approval = s"""$description
+      May change
+        ${outputs.mkString("\n        ")}
+      Require lanes ${lanes.mkString(", ")}
+      Script and first lane must report ${render(Arr(signals.map(Str(_))*))}"""
+
 /** A package selection is a separate controller grant. No command, path,
   * tool, environment or argument is ever taken from an assistant message.
+  * Older grants encode just the first (generate) script.
   */
 final case class Procedure(workdir: String,inputs: Map[String,String],outputs: List[String],
-    signals: List[String],lanes: List[String]) derives JsonCodec:
+    signals: List[String],lanes: List[String],script: Option[String] = None,
+    additional: Option[List[PackageScript]] = None) derives JsonCodec:
   lazy val fields = parse(this.toJson)
+  val first = PackageScript(workdir,script.getOrElse("generate"),outputs,signals,lanes)
+  val steps = first :: additional.getOrElse(Nil)
+  val allOutputs = steps.flatMap(_.outputs)
+  // Only legacy approvals have an implicit command. They carried advisory
+  // instructions, without the per-output edit denials or conflict check.
+  def reservedOutputs = if script.isDefined then allOutputs else Nil
+  private val commands = steps.map(_.description).mkString(", then ")
   def verify(tools: Set[String]): Unit =
     def path(name: String) = name.split("/",-1).forall(s => s.matches("[A-Za-z0-9._@+-]+") &&
       !Set(".","..",".git","node_modules")(s.toLowerCase(java.util.Locale.ROOT))) && !ImplementAuthority.protectedPath(name)
     val reserved = inputs.keySet ++ Set("bun.lock","script/n.py","bunfig.toml")
-    val names = (outputs ++ reserved).map(_.toLowerCase(java.util.Locale.ROOT))
-    if !path(workdir) || !inputs.contains("package.json") || !inputs.contains(workdir + "/package.json") ||
-        !inputs.forall((name,hash) => path(name) && hash.matches("[a-f0-9]{64}")) ||
-        outputs.isEmpty || !outputs.forall(path) || names.distinct != names ||
+    val names = (allOutputs ++ reserved).map(_.toLowerCase(java.util.Locale.ROOT))
+    def valid(s: PackageScript) =
+      path(s.workdir) && inputs.contains(s.workdir + "/package.json") &&
+        s.script.matches("[a-zA-Z0-9][a-zA-Z0-9:_-]*") && s.outputs.nonEmpty && s.outputs.forall(path) &&
+        s.signals.nonEmpty && s.signals.forall(_.matches("[a-zA-Z0-9 ./_:+-]{1,120}")) &&
+        s.lanes.nonEmpty && s.lanes.forall(_.matches("[a-zA-Z0-9._-]{1,100}"))
+    if !inputs.contains("package.json") || !steps.forall(valid) ||
+        !inputs.forall((name,hash) => path(name) && hash.matches("[a-f0-9]{64}")) || names.distinct != names ||
         names.exists(name => names.exists(_.startsWith(name + "/"))) ||
-        signals.isEmpty || !signals.forall(_.matches("[a-zA-Z0-9 ./_:+-]{1,120}")) ||
-        lanes.isEmpty || !lanes.forall(_.matches("[a-zA-Z0-9._-]{1,100}")) ||
         !Set("BUN_BIN","RUSTFMT_BIN").subsetOf(tools) then Procedure.invalid()
 
   def description: String =
     s"""
   IMPLEMENT may request one controller operation on continue. No new shell permissions.
     Isolated committed input, private tool PATH, CI=1, actual bun.lock, ${Procedure.install.mkString(" ")} (local Bun cache)
-    ${Procedure.generate.mkString(" ")} in $workdir. Only the exact generated delta within these paths may be checkpointed.
-    ${render(fields)}
+    Run in order. Only these scripts may change their listed outputs. Checkpoint together after all succeed.
+    Before the first turn require coverage of conflicts marked linguist-generated at F0.
+    ${steps.map(_.approval).mkString("\n    ")}
+    Pinned input SHA-256
+      ${inputs.toList.sortBy(_._1).map((path,hash) => hash + "  " + path).mkString("\n      ")}
     Protected candidate script/n.py --quick with the approved interpreter, also before independent readiness. Zero tests.
-    Share up to ${Procedure.diagnosticLimit} characters of operation diagnostics with both roles and provider. Require recorded rustfmt identity and generated stage signals in the first listed validation lane."""
+    Require recorded rustfmt identity. Share up to ${Procedure.diagnosticLimit} characters of operation diagnostics with both roles and provider."""
 
   def instructions: String =
     s"""
-Controller operations before readiness (never shell calls). On status continue you may add a single field "operation":"generate" for ${Procedure.generate.mkString(" ")} in $workdir, or "operation":"preflight" for the current candidate's own script/n.py --quick. No arguments. Use generate for generated conflicts after repairing inputs. Do not hand-merge generated output. The controller runs after your edits are checkpointed and the writer is released, then checkpoints verified generated bytes. Assign generated hunks to the actual feature owners in the series.
-Read procedure and procedure_results in batch-state.json for approved inputs, output inventory, exits, diagnostics and checkpoints. Only a verified edit or genuinely new source observation permits continuation. Request preflight early, after an edit or new observation, to diagnose any plan mismatch. It runs zero tests. Review changed entrypoints against frozen F0 and preserve coverage. Ensure the candidate recipe selects the approved RUSTFMT_BIN inside its isolated PATH and records tools.rustfmt.path and sha256. Keep ${lanes.mkString(", ")} and verify every stage. A shaped candidate must pass its own preflight before readiness."""
+Controller operations before readiness (never shell calls). On status continue you may add a single field "operation":"generate" for $commands, or "operation":"preflight" for the current candidate's own script/n.py --quick. No arguments. Use generate for generated conflicts after repairing inputs. Do not hand-merge generated output. The controller runs after your edits are checkpointed and the writer is released, then checkpoints verified generated bytes. Assign generated hunks to the actual feature owners in the series.
+Read procedure and procedure_results in batch-state.json for approved inputs, output inventory, exits, diagnostics and checkpoints. Only a verified edit or genuinely new source observation permits continuation. Request preflight early, after an edit or new observation, to diagnose any plan mismatch. It runs zero tests. Review changed entrypoints against frozen F0 and preserve coverage. Ensure the candidate recipe selects the approved RUSTFMT_BIN inside its isolated PATH and records tools.rustfmt.path and sha256. Keep ${steps.flatMap(_.lanes).mkString(", ")} and verify every stage. A shaped candidate must pass its own preflight before readiness."""
 
 object Procedure:
   val diagnosticLimit = 2048
   val install = List("bun","install","--frozen-lockfile","--ignore-scripts","--offline")
-  val generate = List("bun","run","generate")
   private def invalid(): Nothing = reject("DIRECTED_SETTINGS_INVALID","invalid FORKSYNC_PROCEDURE package, pinned inputs, tools, stage signals, lanes or output inventory")
   def select(raw: String,tools: Set[String]): Procedure =
     val data = try parse(raw) catch case _: InvalidEvidence => invalid()
-    val value = raw.fromJson[Procedure].getOrElse(invalid())
-    if data != value.fields then invalid()
+    val selected = raw.fromJson[Procedure].getOrElse(invalid())
+    if data != selected.fields then invalid()
+    // Freeze the actual first command even for the old input shorthand.
+    val value = selected.copy(script = Some(selected.first.script))
     value.verify(tools)
     value
 
@@ -62,7 +87,8 @@ object ProcedureKind:
     kind <- values.find(_.code == name)
   yield kind
 
-private[forksync] final case class ProcedureCommand(argv: List[String],cwd: Path,env: Map[String,String],label: String):
+private[forksync] final case class ProcedureCommand(argv: List[String],cwd: Path,env: Map[String,String],label: String,
+    script: Option[PackageScript] = None):
   def fields = Obj("argv" -> Arr(argv.map(Str(_))*),"cwd" -> Str(cwd.toString),
     "environment_sha256" -> Str(identityHash(Obj(env.toList.map((k,v) => k -> Str(v))*))),"label" -> Str(label))
 
@@ -72,7 +98,7 @@ private[forksync] final case class ProcedureCommand(argv: List[String],cwd: Path
 final case class ProcedureRun(after: Int,id: String,kind: ProcedureKind,source: Revision,
     recipe: String,lock: String,executions: List[Execution] = Nil,delta: List[FileDelta] = Nil,
     issue: Option[String] = None,revision: Option[Revision] = None,finished: Boolean = false,
-    launching: Boolean = false,diagnostic: Option[String] = None) derives JsonCodec:
+    launching: Boolean = false,diagnostic: Option[String] = None,rejectedOutput: Option[String] = None) derives JsonCodec:
   def workspace: Path = Path.of("/private/tmp",id)
   private[forksync] def commands(p: DraftPlan): List[ProcedureCommand] =
     val env = p.deliveryPolicy.environment
@@ -88,9 +114,12 @@ final case class ProcedureRun(after: Int,id: String,kind: ProcedureKind,source: 
       case ProcedureKind.Generate =>
         val cache = clean.updated("BUN_INSTALL_CACHE_DIR",Path.of(env("HOME"),".bun/install/cache").toString)
         val bun = env("BUN_BIN")
-        List(ProcedureCommand(bun :: Procedure.install.tail,root,cache,id + "-install"),
-          ProcedureCommand(bun :: Procedure.generate.tail,root.resolve(grant.workdir),clean,id + "-generate"))
-  def passed = finished && issue.isEmpty && executions.nonEmpty &&
+        ProcedureCommand(bun :: Procedure.install.tail,root,cache,id + "-install") :: grant.steps.zipWithIndex.map { (step,i) =>
+          ProcedureCommand(bun :: step.command.tail,root.resolve(step.workdir),clean,
+            id + "-generate" + (if i == 0 then "" else s"-${i+1}"),Some(step))
+        }
+  def failed = issue.isDefined || rejectedOutput.isDefined
+  def passed = finished && !failed && executions.nonEmpty &&
     executions.forall(e => e.exit == 0 && e.error.isEmpty && e.released && e.before == e.after)
   def retained(p: DraftPlan,r: Revision) = f"${p.namespace}/provisional/$after%04d-generated-${r.commit}"
   def checkpoint(p: DraftPlan) = revision.filter(_ => finished).map { r =>
@@ -117,8 +146,12 @@ object ProcedureRun:
         (before.requested.contains(r.kind) || r.kind == Preflight && before.needsPreflight) &&
         (r.finished || d.pendingRun.contains(r)))
       check(!r.launching || !r.finished && r.revision.isEmpty && r.executions.size < r.commands(p).size)
-      check(!r.finished || r.passed || r.issue.isDefined && r.executions.forall(e => e.released && e.error.isEmpty && e.after == e.before))
-      check(r.revision.isEmpty || r.kind == Generate && r.issue.isEmpty && r.delta.nonEmpty)
+      check(!r.finished || r.passed || r.failed && r.executions.forall(e => e.released && e.error.isEmpty && e.after == e.before))
+      check(r.revision.isEmpty || r.kind == Generate && !r.failed && r.delta.nonEmpty)
+      r.rejectedOutput.foreach { name =>
+        check(r.finished && r.after == d.turns.size && r.commands(p).lift(r.executions.size - 1).flatMap(_.script)
+          .exists(step => ProcedureFiles.unexpected(step.outputs,r.delta.filter(_.path == name)).contains(name)))
+      }
       check(!r.passed || (r.delta.nonEmpty == r.revision.nonEmpty && r.executions.size == r.commands(p).size))
     }
     if p.deliveryPolicy.procedure.isDefined then
@@ -137,13 +170,13 @@ object ProcedureRun:
     if r.finished || r.revision.isDefined then
       ProcedureFiles.check(r.diagnostic == outputs.lastOption.map(_.takeRight(Procedure.diagnosticLimit)),"procedure diagnostic")
     if r.revision.nonEmpty || r.passed then
-      ProcedureFiles.authorize(grant,r.delta)
+      ProcedureFiles.check(ProcedureFiles.unexpected(grant.allOutputs,r.delta).isEmpty,"unexpected generated output")
       ProcedureFiles.check(r.kind == ProcedureKind.Generate || r.delta.isEmpty,"preflight modified the source")
       ProcedureFiles.check(r.executions.forall(e => e.exit == 0 && e.error.isEmpty && e.released && e.before == e.after),
         "procedure exit or release")
       if r.kind == ProcedureKind.Generate then
         ProcedureFiles.check(r.executions.size == r.commands(p).size &&
-          r.executions.lastOption.exists(ValidationRun.stages(p,_,grant)),"missing generated stages")
+          r.executions.drop(1).zip(grant.steps).forall((e,step) => ValidationRun.stages(p,e,step)),"missing generated stages")
 
   def output(p: DraftPlan,e: Execution): String =
     List(e.stdout,e.stderr).map(ValidationRun.excerpt(p,_)).mkString("\n").strip()

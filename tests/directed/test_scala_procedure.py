@@ -61,7 +61,7 @@ class ScalaProcedure(unittest.TestCase):
         self.journal = repo.path / ".git/forksync-directed"
         self.files = {
             "package.json": json.dumps(dict(name="example", workspaces=["pkg"], scripts=dict(lint=UPDATED))).encode(),
-            "pkg/package.json": b'{"name":"pkg","scripts":{"generate":"bun run gen.js"}}',
+            "pkg/package.json": b'{"name":"pkg","scripts":{"generate":"bun run gen.js","registry":"exit 90"}}',
             "pkg/gen.js": generator,
         }
         for path, data in self.files.items():
@@ -191,13 +191,39 @@ class ScalaProcedure(unittest.TestCase):
     def test_bad_output(self):
         self.stop = True
         self.setup_package(GENERATOR + b'await Bun.write("../.extra", "wrong")\n')
+        # This path is approved, but only for the later script. Checking
+        # the union after both commands would let the first write through.
+        grant = json.loads(self.env["FORKSYNC_PROCEDURE"])
+        grant["additional"] = [dict(workdir="pkg", script="registry", outputs=[".extra"],
+                                    signals=["registered"], lanes=["registry"])]
+        self.env["FORKSYNC_PROCEDURE"] = json.dumps(grant)
         data = self.invoke(*self.launch,answer="y\n")
         self.assertIn("unexpected generated output .extra",data["blocker"]["message"])
         self.assertTrue(data["writer_released"])
-        self.assertEqual(data["pending_effect"]["kind"],"generate")
+        self.assertIsNone(data["pending_effect"])
+        result, = data["procedure_results"]
+        self.assertEqual(result["rejectedOutput"],".extra")
+        self.assertEqual([e["exit"] for e in result["executions"]],[0,0])
+        again = self.invoke("resume","--run-id",data["batch_id"])
+        self.assertEqual(again["blocker"],data["blocker"])
+        self.assertEqual(again["consumption"]["turns"],1)
         self.assertEqual([x["path"] for x in data["procedure_results"][0]["delta"]],[".extra","pkg/client.rs"])
         self.assertFalse((self.repo.path/".extra").exists())
         self.assertIn("<<<<<<<",(self.repo.path/"pkg/client.rs").read_text())
+
+    def test_reserved_output(self):
+        self.stop = True
+        self.setup_package()
+        self.edit = ("pkg/client.rs", "manual replacement")
+        data = self.invoke(*self.launch,answer="y\n")
+        messages = self.journal/data["batch_id"]/"turn-1/messages.json"
+        action, = [c["state"] for m in json.loads(messages.read_bytes())["data"]
+                   for c in m.get("content",[]) if c.get("id") == "alter"]
+        self.assertEqual(action["status"],"error",action)
+        self.assertTrue(data["writer_released"])
+        self.assertIsNone(data["pending_effect"])
+        self.assertNotIn("implement",[r["kind"] for r in data["checkpoints"]])
+        self.assertNotIn("manual replacement",(self.repo.path/"pkg/client.rs").read_text())
 
     def test_nonzero(self):
         self.stop = True

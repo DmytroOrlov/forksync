@@ -110,6 +110,9 @@ private[forksync] object ImplementResult:
             if name == "shell" && p.delivery.exists(_.focused.nonEmpty) then
               attempts += Focused.read(p,m.text("id"),part)
               pending ||= Focused.backgrounded(state)
+            else if name == "git_source" && state.text("status") == "completed" then
+              requireLineage(p.delivery.exists(_.sourceReader.isDefined) &&
+                p.sourceRevisions.contains(state.obj("input").text("revision")))
             else
               requireLineage(Set("read","glob","grep","edit","write","patch","apply_patch")(name) || state.text("status") != "completed")
               requireLineage(!t.purpose.review || state.text("status") != "completed" || Set("read","glob","grep")(name))

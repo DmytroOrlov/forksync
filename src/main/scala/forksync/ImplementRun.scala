@@ -426,7 +426,12 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       ensure(t.stopped.forall(_ == actual) && t.delta.contains(actual),changed)
       verifiedMessages(t)
     }
-    _ <- io(ensure(t.purpose == Purpose.Implement || actual.isEmpty,changed))
+    _ <- io {
+      ensure(t.purpose == Purpose.Implement || actual.isEmpty,changed)
+      val generated = p.delivery.toList.flatMap(_.generatedPaths)
+      ensure(!actual.exists(f => generated.exists(_.equalsIgnoreCase(f.path))),
+        Diagnostic("DIRECTED_UNKNOWN_WORK","only the approved procedure may change generated files"))
+    }
     _ <- if a.observedEdits then for
       proof <- io(EditReceipts.read(files,p.checkout,t,rows))
       base <- git.originalDeltas(d,proof.paths)

@@ -82,15 +82,21 @@ a duplicated decision or an operator task while preserving its guarantee.
 |---|---|
 | Operator | Choose scope, starting pair, target, history, runtime, model, budgets, validation authority and local destination. |
 | Scala controller | Freeze approval, establish what may run next, preserve actual outcomes and reconcile interruptions. Use the same decisions in `run` and `resume`. |
-| Git and SQLite | Git supplies the draft, checkpoints, commit identities and conditional ref update. SQLite records intent, consumption and completion. |
+| Git and SQLite | Git supplies exact historical files, the draft, checkpoints, commit identities and conditional ref update. SQLite records intent, consumption and completion. |
 | OpenCode and IMPLEMENT | OpenCode owns authentication, tools and sessions. IMPLEMENT chooses the engineering approach, adapts the net fork changes to the target and repairs findings. |
-| Maintained project | Supply the native validation procedure and behavioral obligations. |
+| Maintained project | Supply the generators, native validation procedure and behavioral observers. |
 | Independent ACCEPT | Review the shaped series for readiness, assess the final evidence and resolve material objections against the exact candidate. |
 
 Start with these responsibilities in the existing sbt project. Introduce
 module boundaries only where they clarify actual dependencies. Keep the
 CLI and JSON as views of the result. The advice printed by `status`
 cannot authorize a write.
+
+The [OpenCode exercise](scala-qualification.md#opencode-capability-qualification)
+illustrates the boundary. A conflict label can expose a missing grant, but
+only an approved project script can produce the files. A clean registry
+still needs an upgrade through the actual consumer. A reviewer can schedule
+a check at readiness and must cite fresh evidence on the final candidate.
 
 Express decisions as pure functions over immutable Scala 3 enums and case
 classes. Use opaque types for identities that are easy to confuse. Decode
