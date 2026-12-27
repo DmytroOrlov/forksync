@@ -13,6 +13,7 @@ to the state observed at the time.
 
 | OpenCode trial | Recorded outcome |
 |---|---|
+| [Later Scala trial to `7a892a11`, 27 December](../../docs/reviews/2026-12-27/03-evidence.md#same-target-two-supervised-scala-trials) | Explicit IMPLEMENT hold after 11 reservations with two paths still conflicted. Ten engineering checkpoints and one generated above the draft. No pending effect, full validation or delivery. [Qualification and controls](../../docs/scala-edit-boundary-2026-12-27.md#qualification-and-one-supervised-outcome). |
 | [Scala delivery to `7a892a11`, 27 December](../../docs/scala-edit-boundary-2026-12-27.md#the-observed-scala-stop) | Generation and candidate plan checks succeeded. An existing-file overwrite stopped checkpoint admission on turn seven. Five files preserved, zero full validations, no delivery. Includes separate Python and Scala controls. |
 | [Repeated pre-dispatch stop at `a258b4aceb`](../../docs/writer-admission-2026-12-22.md#recurrence-on-23-december-2026) | `b-acd15d02` held at +139.2 s. First IMPLEMENT unsent. The recorded peer was an archived OpenCode memory maintenance session. The new private launch policy in `1cbebdf` awaits native verification with maintenance due. |
 | [First attempt at `e143468798`](../../docs/writer-admission-2026-12-22.md) | Batch `b-a47068d8` held after 18.054 seconds with its first prompt unsent. A [separate replay](../../docs/writer-admission-2026-12-22.md#reproduction-across-roles) exposed inconsistent writer admission on two revisions. The operator selected a fresh trial after correction. |

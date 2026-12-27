@@ -49,6 +49,7 @@ Read the [measures for a whole update](v0.2-design.md#measuring-product-outcomes
 alongside the [independent review of the accepted 9b31adad batch](../specs/001-directed-maintenance/research.md#independent-review-of-the-accepted-9b31adad-update-2026-12-21).
 A single accepted batch can follow earlier unsuccessful attempts.
 
+- [Independent review brief, December 27](reviews/2026-12-27/01-product.md) starts in a fresh conversation outside this project. Give the reviewer only the text of the first brief. After the first memo, send [the review assignment](reviews/2026-12-27/02-review.md). It separates product design, implementation, observed outcomes and earlier opinions.
 - [December 27 Scala edit boundary](scala-edit-boundary-2026-12-27.md) connects earlier Python failures to the observed overwrite refusal, compares checkpoint guarantees and separates model repair from an unsafe continuation.
 - [December 22 investigation](writer-admission-2026-12-22.md) separates the real pre-dispatch HOLD from a reproduced unsafe dispatch. The [reference experiment](writer-admission-review.md#reference-experiment) remains runnable.
 - [9b31adad measurements](v0.2-experiment/9b31adad-evidence.md) preserve ownership counts, runtime controls, validation cost, history reconstruction and endpoint comparisons.
