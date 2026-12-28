@@ -30,7 +30,7 @@ The maintained repository was [OpenCode](https://github.com/DmytroOrlov/opencode
 
 | Observation | Earlier | Later |
 |---|---:|---:|
-| Model | `openai/gpt-6.2-sol-fast#low` | `openai/gpt-6.2-sol-fast#low` |
+| Model | `openai/gpt-6.2-sol-fast#low` | `openai/gpt-6.2-sol#low` |
 | Live wall time | 977.525 s | 2,080.587 s |
 | Turn reservations used | 7 | 11 |
 | Retained engineering checkpoints | 6 | 10 |
@@ -40,6 +40,8 @@ The maintained repository was [OpenCode](https://github.com/DmytroOrlov/opencode
 | Full validations / final ACCEPT dispatches | 0 / 0 | 0 / 0 |
 | Terminal reason | `DIRECTED_UNKNOWN_WORK` | `DIRECTED_IMPLEMENT_HOLD` |
 | Destination | F0 | F0 |
+
+Correction on 28 December. The original approval transcripts and recorded status agree that only the earlier run selected Fast. The earlier table repeated its model ID in the later column.
 
 The earlier checkout had five additional unstaged changed files and 16 paths with markers. The table compares retained trees. Both writers released. The later run had one approval, no manual intervention and no resume. The controller, instructions and Fast selection changed together. Neither trial establishes the marginal effect of any one change. Live time excludes preparation. Provider request counts and charges are unknown.
 

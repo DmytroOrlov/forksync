@@ -4,6 +4,26 @@
 
 **Goal.** Deliver the update the operator requested without human coordination after approval. Preserve required fork behavior, legitimate upstream changes and the selected Git history. Measure the entire update, including failed attempts and later repairs.
 
+## 28 December 2026 on the original fork
+
+**Defer the paid run.** The [macOS interruption exercise](scala-qualification.md#bounded-unattended-work-on-macos-28-december)
+distinguished a stalled observer from a live Git writer and recovered
+opposite Git results after controller exit. A known input rejection now
+survives restart without allowing a launch.
+
+[Offline preparation](scala-qualification.md#preparing-the-original-five-commits-28-december)
+keeps F0, all five references and the original validation plan. A scripted
+engineer used the installed Sol patch tool and approved project checks,
+regenerated Client and Core and diagnosed real recipe drift. The exercise
+left source repair, ownership and judgment open. The project still needs
+a working Wasm toolchain to exercise the required browser behavior.
+
+Qualify that build and the served browser controls offline before
+considering **one** fresh, separately authorized delivery with
+`openai/gpt-6.2-sol#low`. Measure the whole update, including setup, failures
+and review. The previous [model comparison](reviews/2026-12-27/03-evidence.md#same-target-two-supervised-scala-trials)
+used Fast only in the first run. No closed run should be resumed.
+
 ## 27 December 2026 offline result
 
 The [OpenCode capability exercise](scala-qualification.md#opencode-capability-qualification)
@@ -46,7 +66,7 @@ Use one supervised development session with the pinned inputs, a local scripted 
 
 **Recommended refinement.** Give both sides the same required historical access. Vary only the editing operation if the pinned runtime can actually offer a second safe option with the same model. Use the existing native patch path as A. Qualify B offline on the same long deletion, a stale input and a case requiring both sides. Defer both paid attempts if B requires another runtime or saves no measurable work.
 
-If separately approved, run both on `openai/gpt-6.2-sol-fast#low` without Fast, with equivalent caches and separate disposable clones. The proposed limits per attempt are 16 reservations, one full validation and four active hours. These do not cap provider charges. Supply both engineers the required contract. Withhold the other run, earlier solutions and independent test answers. Stop on delivery, exhausted authority, unresolved effects, a material operator decision or deadline. Never resume the closed trials.
+If separately approved, run both on `openai/gpt-6.2-sol#low` without Fast, with equivalent caches and separate disposable clones. The proposed limits per attempt are 16 reservations, one full validation and four active hours. These do not cap provider charges. Supply both engineers the required contract. Withhold the other run, earlier solutions and independent test answers. Stop on delivery, exhausted authority, unresolved effects, a material operator decision or deadline. Never resume the closed trials.
 
 Judge the exact five diffs, full validation, independent acceptance and local return against the held-back checks, including the [moved Desktop owner](https://github.com/DmytroOrlov/opencode/blob/7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0/packages/desktop/crates/session-view/src/host.rs). Count preparation, failed work, model usage, later repairs and human attention across the update. Keep unknown billing explicit. Comparable success favors the simpler interface. A shared semantic miss shifts attention to engineering and review. A false acceptance blocks qualification. An unrelated runtime failure leaves the comparison open. If B alone succeeds, trace the difference to work actually saved before adopting it. One pair cannot rank models or establish weekly reliability.
 

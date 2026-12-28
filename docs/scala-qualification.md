@@ -3,7 +3,8 @@
 25–28 December 2026 · macOS arm64 · local delivery only
 
 [Unattended work](#bounded-unattended-work-on-macos-28-december) ·
-[OpenCode exercise](#opencode-capability-qualification) ·
+[Original OpenCode preparation](#preparing-the-original-five-commits-28-december) ·
+[Scoped exercise](#opencode-capability-qualification) ·
 [Operator path](#operator-path) · [Settings](#recommended-starting-settings) ·
 [Project interface](#public-project-interface) · [Findings](#findings-and-negative-controls) ·
 [Verification](#recorded-qualification) · [Recovery](#recovery-and-residual-risks) ·
@@ -25,10 +26,13 @@ Qualification used the operator-designated macOS executable, version
 The launch kept `--tls-ca-mode=bundled`. Before the operator specified the
 trusted path, a separate 2.6.7 startup probe rejected that flag. It
 contributed no qualification evidence. All native results below use the
-designated binary. The 27 December exercise read Git objects from the
-original source and made changes only in disposable copies. The operator's
-private profile, maintenance checkouts, databases and prior runs stayed
-outside scope.
+designated binary. The OpenCode exercises read Git objects from the
+original source and made changes only in disposable copies. The 28
+December session began on clean main at
+`8c1c1d373f8c227f3eca04e99616a40ed9fd807f`. We compared the earlier
+approval transcripts, status and generated hashes read-only. The
+operator's profile, maintenance checkouts, databases and prior runs
+were unchanged.
 Disposable profiles served scripted responses on loopback. No provider credit,
 real model judgment or real migration was involved.
 
@@ -127,6 +131,495 @@ tests in 145 s. The optional borrowed-lock case canceled without its
 external fixture. The [earlier provided controls](#recorded-qualification)
 cover that unchanged implementation.
 
+### Low disk space before OpenCode starts
+
+The original-input rehearsal exposed a second false uncertainty. A
+concurrent disposable Cargo build left 22.7 GiB free against the
+controller's 25 GiB reserve on this volume. The controller refused to
+launch after publishing inputs. It left an older `Launch` intent, with
+`writer_released=false`. The active charge rose from 15 s to 35 s on
+observation despite zero reservations. We checked the refusal's position
+in the code, the returned process and group, free repository lock, empty
+runtime directory and private database, unchanged destination, exact
+draft and absence of requests. We left that journal as recorded and
+never replayed the operation.
+
+Publishing inputs cannot spawn a writer. With a new runtime path the
+controller now records `PreparingRuntime` and `start_possible=false`
+immediately after publication. It verifies inputs, disk and budget before
+the durable `Starting` transition. Only its live caller may spawn. An
+existing runtime path or legacy `Launch` still requires reconciliation.
+The reserve is unchanged.
+
+A separate Native Image refusal at 19.6 GiB free paused after 6.434 s.
+Status confirmed a stable charge, released writer, no runtime directory,
+zero reservations and no request. The
+[recovery controls](../tests/directed/test_scala_native_controls.py)
+also reproduced the refusal deterministically, recovered across durable
+writes and interrupted a launch immediately after `Starting`. Repeated
+recovery of that last case retained `DIRECTED_RUNTIME_UNRECONCILED`
+without a second start.
+
+## Preparing the original five commits, 28 December
+
+**Defer the paid attempt on this host.** The two generators, missing
+observers and the Sol editing path are available. The frozen contract
+also requires Web model selection and generation telemetry. This update
+changes the Web entry, build and shared application. The original 42
+checks do not exercise a browser. The installed Mac toolchain cannot
+build this Web target. A successful rehearsal does not clear that gap.
+
+The [original objects](#inputs-and-scope) support an offline rehearsal from
+**unchanged F0**. Git returned exactly the five ordered references and 903
+upstream commits. The CLI produced draft tree
+`5844da9e51f703aa5def6b906862aeb107e3bf8a` with 51 blocks in 38 paths.
+The [previous scoped delivery](#opencode-capability-qualification) remains
+evidence about a different fork. It started with two extra checks, a
+reduced plan and selected engineering responsibilities.
+
+For a repeat, [prepare one fresh clone](#prepare-once-per-checkout),
+review [what will be approved](#what-the-operator-approves) and check
+[what changes between endpoints](#what-repeats-next-week). The
+[loopback exercise](#rehearse-without-live-inference) is a test of the
+engineering path. It is not part of weekly setup.
+
+### Prepare once per checkout
+
+Use the [Mac toolchain](#reproduction-on-a-prepared-mac) and a local full
+source clone at F0. Include the two [observer trees](#archived-project-observers)
+outside the branch ancestry. All objects must already exist. Supply only trusted
+public packages, Cargo index, crate archives and bare dependency databases.
+No developer home, credentials, personal Cargo configuration or compiled
+target tree belongs in these caches. The following example uses local
+cache keys from this host. Substitute the corresponding public paths on
+another Mac. The registry cache alone lacked the locked Rune revision.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+set -eu
+umask 077
+export BUN_PUBLIC_CACHE="$HOME/.bun/install/cache"
+cargo="$HOME/Library/Caches/ForkSync/opencode/cargo"
+export CARGO_PUBLIC_CACHE="$cargo/e1d1e7f8469f0fb12f19315d"
+export CARGO_PUBLIC_GIT_DB="$cargo/556c6f5f3e69b07a865b32bf/git/db"
+target=7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0
+work="$(mktemp -d /private/tmp/forksync-opencode.XXXXXXXX)/prepared"
+/usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
+  .venv/bin/python -u projects/opencode/prepare.py "$HOME/git/opencode" "$target" "$work"
+```
+
+[Preparation](../projects/opencode/prepare.py) prints the object IDs and
+verifies pins before writing settings. It previews the merge in a
+private clone because **neither parent has the merged lock and workspace
+set**. The preview tree was `9d86efbba9aa9df1b9d0812069788818aa84abfa`.
+ForkSync separately restores the fork's deletion of root `AGENTS.md` at
+draft time. Preparation creates no commit, removes the clone's remote,
+installs the merged locked working dependencies offline with scripts
+disabled, lists untrusted scripts, and checks frozen Cargo metadata for
+the host and Web, including Rust AI's full feature selection. It restores the
+private index and tracked files to F0 and requires clean Git status.
+Only ignored dependencies remain in the checkout. The separate recipe
+install retains the project's normal lifecycle policy.
+
+The reviewed commands used Bash 5.3.20, Bun 1.4.4, Node v26.4.0 from
+`~/Library/Caches/ForkSync/opencode/node-v26.4.0-darwin-arm64/bin/node`,
+Homebrew Cargo and rustc 1.100.1, and rustfmt 1.11.0. The ambient Node
+was v26.15.1. The project already permits this Rust toolchain for the Mac
+profile. The private Cargo cache also receives the native archive from
+`~/.cache/seer/ghostty-vt/ghostty-83fb95624b04-aarch64-apple-darwin-releasefast/libghostty-vt.a`
+or an explicit `GHOSTTY_VT_LIB`. The observed SHA-256 was
+`72f24c48efb09d07e71305e32a2cf78e11e0ebe975bf97bc6b70df50d8b766dc`.
+This is a trusted dependency like the public caches. Approval binds the
+selected executables. It does not attest the entire dependency graph.
+
+### Web prerequisites and actual limits
+
+The script writes **`rehearsal.sh` only** when it finds Web gaps. This
+Mac lacked `pwsh`, `wasm-bindgen` 0.2.129, Rust's standard library for
+`wasm32-unknown-unknown` and that target's ReleaseSmall Ghostty archive.
+The host compiler returned E0463 for a small Wasm library using `std`.
+No tool was installed. For a future run provide compatible executables
+on the prepared PATH or through `PWSH_BIN`, `WASM_BINDGEN_BIN`,
+`RUSTC_BIN`, `CARGO_BIN` and `RUSTFMT_BIN`. Keep the Rust tools together.
+Supply `WASM_GHOSTTY_VT_LIB` or the matching
+`ghostty-83fb95624b04-wasm32-unknown-unknown-releasesmall/libghostty-vt.a`
+under the same cache root. Never substitute the native archive.
+
+The locked Playwright 1.59.1 selected Chromium headless shell 1217.
+Preparation copies that revision from
+`~/Library/Caches/ForkSync/opencode/playwright` or `PLAYWRIGHT_CACHE_DIR`.
+Chromium 147.0.7727.15 opened an offline in-memory page with that exact
+copy. Tesseract 5.5.3 had English data. The project clock scan covered
+2,078 files in 59 crates. Frozen metadata resolved 329 Desktop packages
+on arm64 and 308 for Wasm, plus the Mermaid, spelling and terminal guest
+graphs used by the development build. Release-only Rune CLI metadata
+lacked `jxl-oxide`. The chosen `-Dev` path disables that split build.
+These observations establish neither a working Wasm link nor a browser
+action on the fork.
+
+There is a real negative control. Fetch F0 into an empty repository over
+the local file transport with depth six and check it out detached. Stage
+its own locked dependencies and browser. With no `target/web`, run
+`python3 script/n.py --quick node packages/cli/test/fixture/telemetry.mjs`
+from the root. The test process here was confined to loopback. The recipe
+launched the source CLI and Chromium. The authenticated request to `/`
+returned 404. The observer exited 1 in 5.7 s with clean shutdown and
+neither success line. The same depth-six copy reached U0 via `HEAD~5` and
+the UI selector processed two files.
+
+Before spending, exercise the supplied Web toolchain with the project's
+`scripts/web.ps1 -Check` and `-Dev -NoServe` in order, then its
+`packages/cli/test/fixture/telemetry.mjs` through the native recipe on a
+buildable control. Check actual behavior again on the resolved candidate.
+Telemetry uses the existing served-Web fixture, including the authenticated
+local server, synthetic provider, asset hashes, keyboard, mouse, touch,
+persisted selections, refusal and fallback, live and completed rates and
+painted hover. Include the broader observations below. Their older results
+cannot stand in for changed runtime paths.
+Only native-only UI parity has the stated exception. Packaged F04 remains
+a separate release gate.
+
+### Archived project observers
+
+F0's guide calls for the broader controls when the HTTP client, Web boot,
+picker, build or connection epochs change. This interval touches all those
+paths, including reconnect scheduling. The archive is outside F0 ancestry.
+It was present as local objects, without the dedicated tag. Preparation
+checks the trees and availability of every blob at
+`d5a5880a76126c140a9ece1b9f8f295eb45b842b` against the frozen guide.
+It never fetches or creates a tag. An ancestry-only clone may require
+separately authorized provisioning.
+
+The recipe stages only those two trees from the original local clone into
+its own fresh validation checkout under `.cache/fork-observations`.
+It rejects redirections, existing destinations and wrong Git identities.
+It verifies every staged regular file against the pinned blob before use.
+The recipe owns the whole disposable directory through cleanup. There is
+no operator staging inside a live turn and no extension of `git_source`.
+The roles see the frozen guide, archive IDs, staging code and expected
+observations. They cannot browse unrelated archive commits. Review the
+two pinned trees once when deciding whether to trust the project checks.
+
+- `native-admission` at `b72f362af33807d071d1eee10b0b28a2188c8928`
+  links the broader caller against the freshly built kit, including media,
+  ticket, reducer and retirement observations. Run the independent headless
+  process group as well. On a fresh F0 control the two-job offline debug
+  app build took 615 s. The maintained kit check took 62 s. The archive
+  exercised ten kit cases plus reducer and sidecar checks in 11 s, then
+  thirteen headless process cases in 22 s. Exits and cleanup were clean.
+  Removing the individual stall result in either archive log made the
+  candidate's evidence check fail.
+- `served-web` at `040c1e4f9fd177fa284a4286322ef1a6a078d3a6` adds
+  model exchange, variants, current and superseded failures, RTL, retry,
+  title timing, localized rates and reconnect. The maintained Web test
+  already compares the assets and observed Wasm transfer. In a separate
+  F0 routing control the archive's `identity` mode retrieved four clearly
+  labelled temporary text files and matched all four digests. Even this
+  passed without a real build. Only the mounted tests can demonstrate
+  the required behavior.
+
+### What the operator approves
+
+Inspect `$work/settings.sh` and the [project sources](../projects/opencode)
+when the prerequisites are available. Keep `rehearsal.sh` for offline use.
+The file contains public grants, limits and paths. It selects no provider,
+authenticates nobody and starts no migration. Use it in a fresh subshell
+only after review. Keep its absolute paths, including the prepared private
+HOME. For a separately authorized delivery, supply the existing dedicated
+profile's XDG data, cache and state roots, `OPENCODE_DB` and the absolute
+`FORKSYNC_OPENCODE` path as in [Operator path](#operator-path). Clear stale
+ForkSync settings including loopback and probe settings. Select
+`openai/gpt-6.2-sol#low` without Fast. From `$work/repo`, use the trusted
+image with `run --target "$target" --deliver`. The default linear series
+must match all five printed IDs in order. Review the actual plan before approval.
+Do not use a rehearsal checkout or a closed batch for this run.
+
+- The [generator selection](../projects/opencode/procedure.json) restores
+  all 15 Client input hashes, 22 output paths, five stage strings including
+  `script/generate.ts` and the original spaces, and both `client-generated`
+  and `protocol-generated`. The scoped fixture had omitted Rust's
+  `methods.ts`, `types.ts`, `example.ts` and the HTTP API generator's
+  manifest and `src/index.ts`. The API generator imports the Rust helpers,
+  methods imports the examples, and both generation paths use the HTTP API
+  package. The canonical original selection matches both historical
+  approvals. Four more pins cover the Core script, manifest, Bun and
+  Drizzle configuration. Its three allowed outputs are the registry,
+  schema and snapshot. New migrations need a separate authority decision.
+- The frozen guide supplies 11 literal focused commands. Direct shell
+  grants are empty. IMPLEMENT may request ordered generation and candidate
+  preflight. The controller checks each producer's own delta before making
+  one generated checkpoint. Both roles can read the original history and
+  the [approved public text](../specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
+  at `node_modules/.forksync-inputs/project-checks.md`. The approval shows
+  the size and SHA-256. The text becomes part of the durable approval.
+  The new database, native and browser commands run in the candidate's
+  full profile. They are unavailable as ad hoc agent commands. The
+  component experiments below ran separately on disposable copies.
+- Neither F0 nor E contains the [registry check](../projects/opencode/check-registry.ts)
+  or [native link script](../projects/opencode/check-native-admission.sh).
+  They are byte-identical to the files added by the earlier fixture's
+  patch. Keep the linker beside the CLI observers under
+  `packages/cli/test/fixture/tls-ca-mode`. F0 reserves top-level `script/`
+  for its single fork recipe. Only missing files get Add instructions.
+  The [recipe addition](../projects/opencode/recipe.patch) uses F0's
+  existing runner, build instructions and observers. Together these
+  form 17,327 public bytes, SHA-256
+  `d538e008c006abed6c54ab2b5f90c13fdde50b281fb06a9a725d0a0a522a63af`.
+  The engineer must review and integrate them through normal edits. They
+  supply no runtime fix, lint resolution, ownership map or acceptance
+  verdict. Adoption changes the candidate and is visible in the five
+  parent diffs. The text itself confers no execution permission.
+- Preparation takes the original lane IDs from F0's literal plan without
+  running its Python. The existing grant requires all of them plus the
+  additions in the final receipt. The rehearsal compared each original
+  command, directory and kind in order, and checked exclusions, inventory
+  and reviewed entrypoints. Presence of an ID alone cannot establish
+  equivalent assertions. ACCEPT still needs to inspect the candidate and
+  evidence. The 42 original entries cover AI typechecking, the selected
+  package suites, compatibility, parity, lint rules, Client and Protocol
+  regeneration, Rust AI, Desktop guardrails and Cargo examples. The sixteen
+  additions cover Bun version, Core generation, registry, Desktop build,
+  linked admission, native service, Web check, Web build, browser telemetry,
+  the five archived observations, explicit changed TypeScript lint and
+  the local pre-push hook. Cargo metadata selects only two
+  `session-view` examples from the original Desktop command. Build the
+  actual app, then rebuild and link the kit immediately, then exercise the
+  headless app. Cargo uses two jobs and the private offline cache. The
+  Web build requests serial companion builds.
+- The hook's UI selector exited zero **after skipping** the comparison in
+  a shallow checkout without a dev ref. With E explicit, it checked two
+  changed files and passed. The full recipe fetches six revisions locally
+  so the edited project's `LINT_BASE=HEAD~5` reaches the upstream parent
+  after shaping. Require a comparison line as well as a successful hook.
+  Running the hook locally never pushes.
+- The guide also asks to lint changed TypeScript outside UI. Explicit
+  Oxlint paths reached only 234 of 237 files. Even `--no-ignore` left the
+  CLI-RS paths out. For this extra command use the project's actual rules
+  without `ignorePatterns` in a temporary config next to the original.
+  Supply the five-commit change list and compare the reported file count.
+  The new check passed on all 236 F0 paths. Against E it selected all
+  237 paths, reached the unresolved syntax and rejected the wrong count
+  control. All three omitted paths passed separately. The normal hook
+  keeps its upstream configuration.
+
+### Rehearse without live inference
+
+Use a **new** prepared directory. From ForkSync run the following in a
+shell with normal macOS process visibility. Applying the optional network
+filter used for setup to the controller also prevented `/bin/ps` from
+running on this host. The focused runner refused to start a test. That
+batch was closed at the original draft with one charged reservation and
+no generation. Keep process accounting enabled.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
+export FORKSYNC_SCALA_TEST="$PWD/target/native/forksync-scala"
+export FORKSYNC_NATIVE_TEST="$HOME/bin/opencode"
+export PYTHONPATH="$PWD/src:$PWD" PYTHONDONTWRITEBYTECODE=1
+.venv/bin/python -u tests/directed/opencode/original.py "$work"
+/usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
+  .venv/bin/python -u tests/directed/opencode/original.py --components "$work"
+```
+
+The [rehearsal](../tests/directed/opencode/original.py) uses a fresh
+profile and scripted loopback only. It checks the provider URL, config
+digest, public checks, pins and lane selection at the actual CLI prompt.
+The request uses `scripted/gpt-6.2-sol#low` to exercise OpenCode's native
+tool selection. The request exposed `patch`, `read`, `grep`, `glob`,
+`shell` and `git_source`, with neither `edit` nor `write`. This tests the
+installed editing path. It cannot predict how well Sol will use it.
+
+### What ran and what it proves
+
+The final rehearsal used Native Image SHA-256
+`ca6a189fc6e702e4fe4e0aabff5808562d70f9e73245d51f01eb9fbb5ee2ba30`.
+The Scala gate passed 167 tests across 13 suites with the same optional
+external-lock cancellation. A separate small five-commit native delivery
+on the preceding build
+`132be03f2c0cf3d0ff217a65afe5aee17fe423f10d5a922e0e1ed6b06dd2af4e`
+verified that both roles received the approved text and that a changed
+environment could not replace it on restart. The later change concerned
+the [pre-launch refusal](#low-disk-space-before-opencode-starts).
+
+The CLI charged four reservations for ten scripted requests, 271 active
+seconds over 279.53 seconds wall time. It produced
+the original draft and followed the ordinary released-writer checkpoint
+path. It stopped deliberately at IMPLEMENT HOLD. Status agreed on the
+authority, consumption, operations and reason. No effect remained pending.
+The checkout was clean on the work ref, the destination stayed at F0,
+and no full validation, shaping, ACCEPT or delivery occurred.
+
+1. The engineer read the actual API dispatcher and ran the approved AI
+   timeout and executor tests. Both files ran, with 110 passes, 475
+   assertions, exit zero and verified cleanup. It requested generation.
+   The frozen install, Client and Core each exited zero. All eight adopted
+   paths belonged to the original conflict list. The seven Client results
+   matched the earlier real generated bytes. Core regenerated the registry.
+   **Thirty paths with 41 conflict blocks remained.**
+2. The engineer read the protected text back through OpenCode and passed
+   the returned patch to the native tool. Git recorded two additions and
+   an update to `script/n.py`. Preflight rejected a real change to the
+   root lint script. The rehearsal read the two command definitions,
+   updated just that reviewed line and got a successful plan review.
+   The plan contained 58 unique checks. Preflight ran zero tests.
+   Only the test driver knows that edit.
+3. `--components` checked out the exact held checkpoint separately. The
+   locked offline install ran the normal lifecycle, installed 976 packages
+   and reported three blocked postinstalls. No trust list changed.
+   Bun version, Client, Protocol, Core and the database observer all ran.
+   With CI and the selected rustfmt, Client reported 208 endpoints, 1,266
+   items, 21 flags, 106 definitions and the compatibility bundle. Protocol
+   checked OpenAPI. Core ran its incremental and full checks. No tracked
+   file drifted. Each missing migration registration was then tested
+   separately on a fresh database. Omitting `clear_env_secret` left a
+   secret behind. Omitting `compaction_identity` left the table absent.
+   The unmodified consumer reopened an existing database, recovered two
+   identities each from a retained and a deleted session, invented none
+   and wrote nothing on reapplication.
+4. The shallow copy could not supply either archived tree. The candidate
+   recipe recovered both from the prepared clone. We compared all eight
+   files with their pinned blobs and ran Node's syntax checks. The model
+   picker, telemetry and reconnect commands each reached the expected
+   `target/web/index.html` path and exited 1 on missing assets before
+   starting a server. All three lacked the required observations. These
+   component checks took 21.41 s together, including setup and controls.
+
+We checked the install warning separately. `bun pm untrusted` listed
+eight entries, including four Workerd versions. On the same held copy
+both native lint-rule suites ran via `script/n.py --quick` and passed
+6 and 10 tests. Ast-grep used its packaged binary lookup. All four
+Workerd wrappers printed the expected versions, Sharp encoded a small
+PNG, Parcel's watcher loaded and the Plex fonts were present. These
+isolated checks needed no new lifecycle permissions. The affected
+package suites still need to run on the resolved candidate.
+
+**Further controls, on separate disposable copies.** Reuse the same
+preparation and change only the indicated input. Never test a failure
+by replaying an uncertain operation.
+
+- In place of turn one's normal work, use a patch to add a comment to
+  `packages/httpapi-codegen/src/index.ts`, then request generation. Both
+  run and status reported the changed approved input, with zero launches.
+  In a different copy add the test table from the scoped `drift` case
+  under Core instead. Three successful commands produced an unapproved
+  migration file. The controller adopted **nothing** from either workspace.
+- On the buildable F0 sources use the frozen guide's native commands,
+  isolated homes, offline Cargo and native Ghostty. The debug Desktop
+  build took 9 min 38 s after warming kit dependencies. The rebuilt and
+  immediately linked kit observed two requests after silence, one after
+  a partial body with the spare unused, refusal on cut and retirement
+  with identical and rotated credentials. The real headless application
+  produced protected reads only in bundled and single-rotation cases.
+  All six denials included probes. No installed service was addressed.
+- Reverse only the incomplete-body guard as described in the F0 guide,
+  then relink. The spare response was consumed, the result was Healthy
+  and the observer exited 101. Removing only the stall case on that faulty
+  kit gave exit zero. The candidate recipe rejected the missing stall
+  observation. Deleting a per-case rotation report from the saved process
+  log also failed despite an intact summary. These are tests of the
+  recipe's evidence check against real logs. On the final tree inspect
+  the assertions and the application paths that produced the lines.
+- On clean E select the unavailable-session-model title case in
+  `packages/core/test/session-runner.test.ts`. Muting its
+  `resolvedKinds.push` left the negative assertion green. Requiring a
+  positive primary observation alongside it passed on the intact control
+  and failed on the muted one. This was an isolated experiment. Preserve
+  upstream tests and check the producer before trusting a negative.
+
+**Source-dependent results.** In independent copies the AI typecheck
+completed both 398- and 461-file checks and the promise scanner. The Rust
+AI test command reached a conflict in `client.rs` and exited 101 before
+running tests. Desktop passed 13 of 14 guardrails. The architecture check
+caught an 802-line clean merge and a conflicted 859-line file under an
+800-line limit. The actual hook reached repository lint, which reported
+ten errors on unresolved code and stopped before typechecking. None of
+these diagnostics authorizes changing a limit or skipping a test.
+
+We also ran the frozen guide's three focused trust selections from the
+appropriate package directories on F0 with its own locked dependencies,
+and on the held checkpoint with the merged dependencies. The parent
+recipe had process visibility. Test children used loopback-only networking.
+
+| Selection | Unchanged F0 | Held checkpoint |
+|---|---|---|
+| CLI TLS bootstrap, integration and network gates | 131 passed, including Bun and Node private HTTPS, WSS and npm | 75 passed, two fixture failures building through conflicted Core history |
+| CLI server connection and service lifecycle | 20 passed, one port-owner failure under the filter | 13 passed, eight failures including service startup on conflicted source |
+| Client admission, reconnect and PTY | 46 passed | 37 passed, one failed, one error in conflicted Solid data |
+
+On this Mac the extra network filter allowed `lsof` but denied execution
+of the setuid `/bin/ps` with exit 71. The port diagnostic lacked the
+command after the PID. With normal process visibility the same lookup
+worked and F0's unmodified service selection passed all 21 cases using
+its private loopback services. Both outcomes were retained. All six
+filtered commands and the normal service check had verified cleanup.
+
+The engineer must still repair source, preserve legitimate upstream
+changes, assign the five diffs and submit the result for independent
+review. Only the controller can run the exact shaped candidate's full
+profile. Rebuild and recheck all affected native and Web behavior there.
+Any further affected controls from the guide must be addressed on their
+actual owners. Earlier F0, E and component results confer no acceptance.
+
+### What repeats next week
+
+The two final offline preparations took **57.84 s and 48.15 s**. The
+first overlapped a two-job Cargo build in a separate clone. The script took
+one invocation per fresh directory, zero interactive decisions, zero
+per-file edits and no reconstruction of grants. Every exported value
+matched except the private HOME path. The first clone with dependencies
+measured 3.83 GiB and the private home 3.52 GiB by `du -sk`. APFS clones
+can share blocks. Prepare one checkout at a time. Leave the 25 GiB
+reserve here **plus** space for disposable procedures, the profile
+checkout and compiled artifacts. The native control alone used 7.76 GiB
+for its target tree. No complete build peak was measured.
+
+We also sourced the generated rehearsal settings in a fresh shell and
+declined the default plan after verifying its five references, caps,
+commands, pins and project digest. That took 5.08 s and left no batch,
+ref change or provider request. The approval is still long at 13,241
+bytes in 135 lines. The longest line had 1,058 characters. The saved
+selection avoids retyping it, but a human must still review it.
+
+One-time work included locating two complementary Cargo caches, matching
+the public tools and archive versions, recovering the full Client grant
+and turning the extra project checks into reviewable source. This took
+engineering judgment. A warm preparation time excludes that work, cold
+cache provisioning, account setup, operator review and the migration.
+No person intervened in the measured runs. No human review time was
+measured. There was no live provider use or price measurement.
+
+For another endpoint, choose the accepted fork and target, refresh any
+missing public dependencies outside the run, prepare a new checkout and
+review the printed identities, selection, costs and actual approval.
+Recheck changes to the generator entrypoints, output inventory, build
+and behavior. A pin mismatch stops setup for review. Never blindly
+rehash changed generators. Once the project adopts both observers and
+recipe, keep them in the fork. Preparation omits the supplemental patch
+when both files are present. Review any partial adoption against the
+existing recipe. Novel producer or behavioral changes still need someone
+who understands the project. The setup does not infer a new test plan.
+
+That review has a real cost. In this interval seven first-parent commits
+touched the 19 pins, five changed the Bun lock and five pins differed
+between U0 and E. One edit removed the EnvSecret type reference in the
+Client generator. At the earlier endpoint
+`9ecb40804f905bc62c8febb10c733ba8c504e871`, only Core's manifest differed
+from the grant, in the `htmlparser2` dependency. Preparation reported the
+preview tree, path and both hashes in 4.49 s and stopped before the
+install. It wrote no settings. The unapproved preview is disposable.
+Compare its changed files with the reviewed versions. Keep the judgment
+about dependencies and script effects with the project maintainer.
+
+The proposed ceiling is 16 model reservations, one full run and 14,400
+active seconds. Validation has its own 7,200-second bound subject to the
+remaining budget. This is a single attempt. A failed full run cannot be
+retried within that approval. Reservations do not cap provider charges.
+Qualify the Web tools and establish a separate spending limit before a
+paid decision. Nothing here estimates autonomous success or time to a
+fully verified update.
+
 ## OpenCode capability qualification
 
 ### Why the update stopped being executable
@@ -185,10 +678,13 @@ TLS commit's net-trust, kit, servers and Desktop health owners. E and the
 five historical reference commits stay unchanged. The fixture prepends
 the restricted review scope to the guide, accounts for unrelated lint
 drift, narrows the initial plan to Client and makes installation offline
-with lifecycle scripts disabled. The [project patch](../tests/directed/opencode/observers.patch)
-supplies two dormant observers. No generated merge result, linked library,
-database outcome, repaired Rust owner or activated candidate lane is
-prepared for the agent.
+with lifecycle scripts disabled. The original patch supplied two dormant
+observers, now maintained as [project files](../projects/opencode).
+With a fixed test clock the old and new staging code made identical
+commits and trees for `pass`, `no-stall` and `drift`. The current grants
+also retain the five restored Client dependencies and stronger stage
+signals. No generated merge result, linked library, database outcome,
+repaired Rust owner or activated candidate lane is prepared for the agent.
 
 The loopback provider reads only role-visible inputs, checkout files and
 tool results to make engineering and review decisions. The installed
@@ -421,6 +917,7 @@ Do not place authentication data in arguments, these grants or project files.
 | `FORKSYNC_ACTIVE_SECONDS` | 18000 | Leave room for two 7200-second full profiles and an hour of other activity. Increase only with explicit budget and evidence that it is needed. |
 | `FORKSYNC_FOCUSED_COMMANDS`, `FORKSYNC_RECIPE_CHECKS` | Select a few trusted read-only project checks, or `[]` | Allow useful investigation where the operator understands the code and output. |
 | `FORKSYNC_TOOL_PATHS` | `{}` unless a public tool binding is required | Limit dependencies on ambient tools. |
+| `FORKSYNC_PROJECT_CHECKS` | Omit unless the project needs supplemental checks | Share the approved public text with both roles and provider. No command permission is added. |
 | `FORKSYNC_PUBLIC_FAILURE_LOGS` | `[]` unless the project can vouch for specific lanes on failure | Diagnostic text can contain secrets. |
 
 Budget at least three reservations for the shortest delivery through
@@ -879,9 +1376,9 @@ series can still hit capture, time or disk limits.
 
 ## Recommendation
 
+For the original five-commit OpenCode update see the
+[28 December decision](#preparing-the-original-five-commits-28-december).
 The following recommendation describes the **25 December campaign**.
-The [27 December exercise](#opencode-capability-qualification) assesses
-whether the five-commit OpenCode experiment is ready for paid attempts.
 
 **GO for a separately supervised local evaluation** if the operator
 verifies the project interface, trusted profile, public output and

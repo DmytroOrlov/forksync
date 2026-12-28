@@ -182,8 +182,11 @@ For another producer, add an `additional` array. Each entry has `workdir`,
 must pin every package manifest. Include each reviewed script and dispatcher.
 Use disjoint exact output paths. The plan shows the complete ordered command
 list. No arguments, new commands or wildcard paths come from the agent.
-See the [disposable example](../../../tests/directed/opencode/qualification.py)
-for a selection derived from reviewed project manifests.
+The [OpenCode selection](../../../projects/opencode/procedure.json) pins
+both producers. Its [preparation script](../../../projects/opencode/prepare.py)
+also requires the starting fork's full plan in the receipt. The older
+[scoped exercise](../../../tests/directed/opencode/qualification.py) uses
+only a subset for its deliberately reduced specimen.
 
 Fresh grants reserve these outputs for the controller. After drafting and
 before the first reservation, Git checks actual conflicts against F0's

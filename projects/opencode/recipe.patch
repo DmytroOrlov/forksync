@@ -1,0 +1,144 @@
+*** Update File: script/n.py
+@@
++PLAN += [
++    dict(id="bun-version", cwd=".", argv=["bun", "--version"], kind="tool"),
++    dict(id="core-generated", cwd="packages/core", argv=["bun", "run", "migration", "--check"], kind="generated"),
++    dict(id="registry", cwd="packages/core", argv=["bun", "run", "script/check-registry.ts"], kind="database"),
++    dict(id="desktop-build", cwd="packages/desktop", argv=["cargo", "build", "--locked", "-p", "opencode-desktop"], kind="cargo"),
++    dict(id="native-admission", cwd="packages/desktop", argv=["bash", "../cli/test/fixture/tls-ca-mode/check-native-admission.sh"], kind="admission"),
++    dict(id="native-service", cwd="packages/desktop", argv=["node", "../cli/test/fixture/tls-ca-mode/native-service.mjs"], kind="service"),
++    dict(id="archive-kit", cwd="packages/desktop", argv=["bash", "../../.cache/fork-observations/native-admission/run.sh"], kind="admission"),
++    dict(id="archive-desktop", cwd="packages/desktop", argv=["bash", "../../.cache/fork-observations/native-admission/run.sh", "--only", "desktop"], kind="admission"),
++    dict(id="web-check", cwd="packages/desktop", argv=["pwsh", "-NoProfile", "-File", "scripts/web.ps1", "-Check"], kind="web"),
++    dict(id="web-build", cwd="packages/desktop", argv=["pwsh", "-NoProfile", "-File", "scripts/web.ps1", "-Dev", "-NoServe"], kind="web"),
++    dict(id="web-telemetry", cwd=".", argv=["node", "packages/cli/test/fixture/telemetry.mjs"], kind="browser"),
++    dict(id="archive-models", cwd=".", argv=["node", ".cache/fork-observations/served-web/observe.mjs", "models"], kind="browser"),
++    dict(id="archive-telemetry", cwd=".", argv=["node", ".cache/fork-observations/served-web/observe.mjs", "telemetry"], kind="browser"),
++    dict(id="archive-reconnect", cwd=".", argv=["node", ".cache/fork-observations/served-web/reconnect.mjs"], kind="browser"),
++    dict(id="changed-typescript", cwd=".", argv=["bun", "x", "--no-install", "oxlint", "--threads=2", "--format", "json"], kind="static"),
++    dict(id="pre-push", cwd=".", argv=["sh", ".husky/pre-push"], kind="hook"),
++]
++
++UPSTREAM = "HEAD~5"
++
++def stage_observers(original, repo, role):
++    # The profile owns this whole temporary checkout. Read only the guide's
++    # immutable trees from the original clone, never from a network or tag.
++    def read(*args):
++        return git(original, "--no-lazy-fetch", "--no-replace-objects", *args)
++    tree = {{TREES}}[role]
++    spec = {{ARCHIVE}} + ":script/observations/" + role
++    require(read("rev-parse", spec).decode().strip() == tree, "Unexpected observer tree for " + role)
++    root = repo / ".cache" / "fork-observations"
++    require(not root.parent.is_symlink() and not root.is_symlink(), "Redirected observer directory")
++    (root / role).mkdir(parents=True)
++    for row in read("ls-tree", tree).decode().splitlines():
++        mode, kind, oid, name = row.split()
++        require(mode == "100644" and kind == "blob" and name == Path(name).name, "Unexpected archived entry")
++        file = root / role / name
++        with file.open("xb") as out:
++            out.write(read("cat-file", "blob", oid))
++        require(read("hash-object", "--no-filters", str(file)).decode().strip() == oid, "Observer changed: " + name)
++
++def lint_changed(repo, base, run):
++    # Even explicit paths and --no-ignore skip CLI-RS in the root configuration.
++    # Keep every lint rule. Apply them only to the actual changed TypeScript.
++    paths = git(repo, "diff", "--diff-filter=ACMR", "--name-only", "-z", base, "HEAD").decode().split("\0")
++    files = [p for p in paths if p.endswith((".ts", ".tsx", ".mts", ".cts"))]
++    require(files, "Expected changes to the fork's TypeScript")
++    config = json.loads((repo / ".oxlintrc.json").read_bytes())
++    config.pop("ignorePatterns", None)
++    with tempfile.NamedTemporaryFile(mode="w", dir=repo, suffix=".json") as tmp:
++        json.dump(config, tmp)
++        tmp.flush()
++        return run(["-c", tmp.name, "--", *files])
++
++# These are observations made by the project checks, separate from their exits.
++OBSERVATIONS = {
++    "registry": ["existing database env_secret cleared", "compaction retained=2 deleted=2 fabricated=0",
++                 "registry reapply writes=0"],
++    "native-admission": ["kit silent recovered requests=2", "kit stall refused requests=1 spare=unused",
++                         "kit same retired held=queued=new=AuthorityRetired fresh=ok",
++                         "kit rotate retired held=queued=new=AuthorityRetired fresh=ok"],
++    # Require each real per-case report as well as the final summary.
++    "native-service": [mode + " {" for mode in ("bundled", "system", "missing", "unknown", "pid", "version", "rotate", "once")]
++                      + ["desktop managed reads=bundled,once refused=system,missing,unknown,pid,version,rotate"],
++    "archive-kit": ["kit silent recovered requests=2", "kit stall refused requests=1 spare=unused",
++                    "sidecar: denial rejects joiner, verification revokes, absence stays distinct"],
++    "archive-models": ["superseded Beta aborted, Gamma released", "Beta committed, current Gamma aborted",
++                       "RTL collision resolved without a fallback write"],
++    "archive-telemetry": ["de context 30%", "en context 30%", "first Alpha 503", "terminal beta 22.1", "terminal alpha 1234.5"],
++    "archive-reconnect": ["LIVE SLOT CLEARED after reconnect", "context 30% (fresh prefill after reconnect)",
++                          "second generation completed, live slot removed"],
++    "web-telemetry": ["served Web prefill=30% live=one estimate cleared completed=Gamma hover=1,234.5 tok/s",
++                      "served Web keyboard=Gamma mouse=Beta refused=Beta completed=Gamma touch=Gamma/Beta persisted"],
++}
++
++def missing_observations(label, log, argv=()):
++    if label in ("archive-kit", "archive-desktop"):
++        cases = ["healthy", "silent", "stall", "cut", "unauthorized", "malformed", "html", "system"]
++        cases += ["same", "rotate"] if label == "archive-kit" else ["unknown", "wrong-pid", "wrong-version", "replacement", "recover"]
++        lines = log.read_text(errors="replace").splitlines()
++        cases = [label.removeprefix("archive-") + " " + case + " exit 0 info " for case in cases]
++        return [s for s in cases if not any(line.startswith(s) for line in lines)] + [s for s in OBSERVATIONS.get(label, []) if s not in lines]
++    if label == "changed-typescript":
++        count = len(argv) - argv.index("--") - 1
++        try:
++            report = json.loads(log.read_bytes())
++        except ValueError:
++            return ["Oxlint report"]
++        return [] if isinstance(report, dict) and report.get("number_of_files") == count else [f"{count} changed files"]
++    if label == "pre-push":
++        # The native selector can exit zero after skipping a clone without dev refs.
++        compared = re.search(r"^lint:changed: .+ since [0-9a-f]{10}$", log.read_text(errors="replace"), re.M)
++        return [] if compared else ["lint:changed base comparison"]
++    if label not in OBSERVATIONS:
++        return []
++    lines = set(log.read_text(errors="replace").splitlines())
++    return [line for line in OBSERVATIONS[label] if line not in lines]
++
+ EXCLUSIONS = [
+@@
++        "rustfmt": [shutil.which("rustfmt",path=PATH)],
++        "cargo": [shutil.which("cargo",path=PATH)],
++        "rustc": [shutil.which("rustc",path=PATH)],
++        "pwsh": [], "wasm-bindgen": [], "tesseract": [],
+         "node": [str(durable_node), shutil.which("node",path=PATH)],
+@@
+-        override = os.environ.get(name.upper() + "_BIN")
++        override = os.environ.get(name.upper().replace("-", "_") + "_BIN")
++        if not candidates and not override:
++            continue
+@@
++        if missing := missing_observations(label, log, argv):
++            note(f"[{label}] missing observations {missing}")
++            rec["incomplete"] = True
++            rec["test_ok"] = False
+         # Test outcome and process cleanup are distinct facts. Unknown cleanup
+@@
+-        for label,argv in [("git-init",["git","init","-q"]),("git-fetch",["git","-c","protocol.file.allow=always","fetch","--depth=1","--no-tags",str(original),source["head"]]),("git-checkout",["git","-c","core.hooksPath=/dev/null","checkout","--detach","-q",source["head"]])]:
++        require({"pwsh", "wasm-bindgen", "tesseract"} <= tools.keys(), "Missing approved Web tools")
++        # The hook must compare all five commits with their upstream parent.
++        for label,argv in [("git-init",["git","init","-q"]),("git-fetch",["git","-c","protocol.file.allow=always","fetch","--depth=6","--no-tags",str(original),source["head"]]),("git-checkout",["git","-c","core.hooksPath=/dev/null","checkout","--detach","-q",source["head"]])]:
+@@
+-        require(run("locked-install",["bun","install","--frozen-lockfile"],repo,env)["ok"],"Locked install failed")
++        require(run("locked-install",["bun","install","--frozen-lockfile","--offline"],repo,env)["ok"],"Locked install failed")
+@@
++            if kind in {"guardrails", "cargo", "admission", "web"}:
++                cache = cargo_cache(original)
++                lib = Path(cache) / ("wasm" if kind == "web" else "") / "libghostty-vt.a"
++                require(lib.is_file(), f"Missing Ghostty archive for {label}")
++                e.update(CARGO_HOME=cache, CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="2", GHOSTTY_VT_LIB=str(lib))
++            if kind == "web":
++                e.update(OPENCODE_WEB_SERIAL_COMPANIONS="1", POWERSHELL_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off")
++            if kind == "browser": cache_env(e)
++            if label == "archive-kit": stage_observers(original, repo, "native-admission")
++            if label == "archive-models": stage_observers(original, repo, "served-web")
++            if kind == "hook": e.update(LINT_BASE=UPSTREAM, TURBO_TELEMETRY_DISABLED="1")
++            if kind == "generated": e["CI"] = "1"
+             if label=="packages-gui-plugins-non-electron": argv += ["./"+p for p in gui_files if p not in lane["excluded"]]
+@@
+-            if label=="app-stability":
++            if label == "changed-typescript":
++                rec = lint_changed(repo, UPSTREAM, lambda paths: run(label, argv + paths, cwd, e, kind))
++            elif label=="app-stability":

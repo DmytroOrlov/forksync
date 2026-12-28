@@ -1,0 +1,93 @@
+{
+  "workdir": "packages/client",
+  "script": "generate",
+  "inputs": {
+    "bunfig.toml": "12f569867ebb13050d9523d87007962614b7676c52a0c460a72f78156d969a24",
+    "package.json": "b8c4ef74fb242b7f9db8f45fd4c1b7bc512161d55b34b5a2e5a5c400e667bb14",
+    "packages/cli-rs/package.json": "1cce38a5875a335df07483abe7a8f39ff7d68e4ef72c176cd83e06d97b6097f3",
+    "packages/cli-rs/script/gen/api.ts": "e3feb639be389baaaa8f25cb885f3ad2c6fc68b76b415cdcc3976476e6b4daef",
+    "packages/cli-rs/script/gen/flags.ts": "14960b7bf73e2cbb8acd0c9c3f3f5e107d986fd11bd728714c1719890713de73",
+    "packages/cli-rs/script/gen/js-host.ts": "e08952f67f7161abc7618eca278097ddbca5ee0e3a75f736eee83be96dbaae15",
+    "packages/cli-rs/script/gen/plugin-types-ts.ts": "fd49e217915558ae56861e9c745da412686124db50bf5296f4389ef9e2d20c63",
+    "packages/cli-rs/script/generate-api.ts": "4a47ff73d078a1b0b3ac9813d6c6cdea7d48c7e40897a892368ee9146dc024d9",
+    "packages/cli-rs/script/rust/example.ts": "e8277e18704a3b05dbabf259d5c1aa1e7cb147475be12d0a45ed2ee8a34b92fd",
+    "packages/cli-rs/script/rust/methods.ts": "c3b6cfc4a0a0af56520e217b5e235513054e1fc6da31ba30d8d50a3ff9a007ae",
+    "packages/cli-rs/script/rust/types.ts": "7b12496d9cbf5ca8ff7f3aa2dff4428567e93d1dc136958e9749c0191eb799cd",
+    "packages/client/package.json": "4f8cb00403384d6c24165138476719d568c968b0e828c48d43e7dcb987b0bb54",
+    "packages/client/script/generate.ts": "cb3d2e9961c881e6a3bb7ff8fb8b6d4dddcc90d700fad60e91c4b3150d48e1c8",
+    "packages/core/bunfig.toml": "e8acd4c297ca1faf0d865fbe79b18484c509930947cef119496c65e21a281491",
+    "packages/core/drizzle.config.ts": "513c6107009513618ba61119e3bd505031985f5fd44ea3e23088efcee23743da",
+    "packages/core/package.json": "f7bb61cb45aa06b1ada0f7bb947c5dfd98943b73212f02b66fbc5458f66791d1",
+    "packages/core/script/migration.ts": "0bebe752b9b295ab4b197175bd288d88321e63715927f20223142f4ec61a15e0",
+    "packages/httpapi-codegen/package.json": "f4d5db7aed44addc2804c6da2395eaf58c0994ad5dd7720b85519e7f971c98c7",
+    "packages/httpapi-codegen/src/index.ts": "103549da637035dbc681af0d3fc7c6637a33a5bc35f9c2de3fbb666cce109fd1"
+  },
+  "outputs": [
+    "packages/cli-rs/crates/api-types/src/client.rs",
+    "packages/cli-rs/crates/api-types/src/types.rs",
+    "packages/cli-rs/crates/api/src/generated/methods.rs",
+    "packages/cli-rs/crates/api/src/generated/mod.rs",
+    "packages/cli-rs/crates/local/src/generated/flags.rs",
+    "packages/cli-rs/crates/plugin/src/client-samples.json",
+    "packages/cli-rs/crates/plugin/src/operations.json",
+    "packages/cli-rs/crates/plugin/src/pipe/compat.js",
+    "packages/cli-rs/crates/plugin/src/pipe/compat/events.gen.ts",
+    "packages/cli-rs/crates/plugin/src/pipe/compat/opentui.gen.ts",
+    "packages/cli-rs/crates/plugin/src/script/opencode-plugin.d.ts",
+    "packages/client/src/effect/api/.httpapi-codegen.json",
+    "packages/client/src/effect/api/api.ts",
+    "packages/client/src/effect/generated/.httpapi-codegen.json",
+    "packages/client/src/effect/generated/client-error.ts",
+    "packages/client/src/effect/generated/client.ts",
+    "packages/client/src/effect/generated/index.ts",
+    "packages/client/src/promise/generated/.httpapi-codegen.json",
+    "packages/client/src/promise/generated/client-error.ts",
+    "packages/client/src/promise/generated/client.ts",
+    "packages/client/src/promise/generated/index.ts",
+    "packages/client/src/promise/generated/types.ts"
+  ],
+  "signals": [
+    "script/generate.ts",
+    "api: ",
+    "flags: ",
+    "plugin-types-ts: ",
+    "js-host: "
+  ],
+  "lanes": [
+    "client-generated",
+    "protocol-generated",
+    "bun-version",
+    "desktop-build",
+    "native-admission",
+    "native-service",
+    "archive-kit",
+    "archive-desktop",
+    "web-check",
+    "web-build",
+    "web-telemetry",
+    "archive-models",
+    "archive-telemetry",
+    "archive-reconnect",
+    "changed-typescript",
+    "pre-push"
+  ],
+  "additional": [
+    {
+      "workdir": "packages/core",
+      "script": "migration",
+      "outputs": [
+        "packages/core/src/database/migration.gen.ts",
+        "packages/core/src/database/schema.gen.ts",
+        "packages/core/schema.json"
+      ],
+      "signals": [
+        "incremental.config.ts",
+        "full.config.ts"
+      ],
+      "lanes": [
+        "core-generated",
+        "registry"
+      ]
+    }
+  ]
+}

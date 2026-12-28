@@ -1,7 +1,6 @@
 """Opt-in macOS qualification using local objects, offline package caches and a loopback provider."""
 import argparse
 from contextlib import closing
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +14,7 @@ import time
 import unittest
 import zipfile
 
+from projects.opencode.prepare import HERE as SUPPORT, PATH, sha
 from tests.directed.test_scala_delivery import DEST, assert_released, metadata, profile
 from tests.directed.test_scala_procedure import LINT, UPDATED
 from tests.support.runtime_fixture import ProviderReply, ScriptedProvider, ToolCall
@@ -30,12 +30,6 @@ CLIENT = "packages/client"
 RUST = "packages/cli-rs"
 DESKTOP = "packages/desktop"
 NATIVE = "packages/cli/test/fixture/tls-ca-mode/native-admission.rs"
-HERE = Path(__file__).resolve().parent
-PATH = "/opt/homebrew/bin:/bin:/usr/bin:/usr/sbin:/sbin"
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 class Clone:
@@ -67,24 +61,21 @@ class Clone:
         return self.git("cat-file", "blob", revision + ":" + path).stdout
 
 
-def grant(repo, missing):
-    # The pinned Client manifest itself selects its generated paths.
+def grant(repo, mode):
+    # Check the maintained permission against the actual pinned manifest.
+    package = json.loads((SUPPORT / "procedure.json").read_bytes())
     check = json.loads(repo.blob(CLIENT + "/package.json"))["scripts"]["check:generated"]
     dirs = [os.path.normpath(CLIENT + "/" + s) for s in check.split(" -- ")[1].split()]
     outputs = repo.text("ls-tree", "-r", "--name-only", E, "--", *dirs).splitlines()
-    assert len(outputs) == 22
-    pinned = ["package.json", "bunfig.toml", CLIENT + "/package.json", CLIENT + "/script/generate.ts",
-              RUST + "/package.json", RUST + "/script/generate-api.ts",
-              *(RUST + "/script/gen/" + x + ".ts" for x in ["api", "flags", "plugin-types-ts", "js-host"])]
-    package = dict(workdir=CLIENT, outputs=outputs, signals=["api:", "flags:", "plugin-types-ts:", "js-host:"],
-                   lanes=["client-generated"])
-    if not missing:
-        pinned += ["packages/core/" + name for name in
-                   ["package.json", "bunfig.toml", "script/migration.ts", "drizzle.config.ts"]]
-        package["additional"] = [dict(workdir="packages/core", script="migration",
-                                      outputs=[REGISTRY, CORE + "schema.gen.ts", "packages/core/schema.json"],
-                                      signals=["incremental.config.ts", "full.config.ts"], lanes=["core-generated", "registry"])]
-    package["inputs"] = {name: sha(repo.blob(name)) for name in pinned}
+    assert len(outputs) == 22 and package["outputs"] == outputs
+    for path, digest in package["inputs"].items():
+        assert sha(repo.blob(path)) == digest, path
+    if mode == "missing":
+        del package["additional"]
+        package["inputs"] = {p: d for p, d in package["inputs"].items() if not p.startswith("packages/core/")}
+    elif mode != "original":
+        # Only the deliberately scoped child narrows the Client lanes.
+        package["lanes"] = ["client-generated"]
     return package
 
 
@@ -101,11 +92,15 @@ def isolate(repo, package, mode):
              *(DESKTOP + "/crates/" + name for name in ("net-trust", "opencode-kit", "opencode-servers")),
              DESKTOP + "/apps/desktop/src/workspace/servers/health.rs",
              DESKTOP + "/apps/desktop/src/workspace/servers/health/probe.rs")
-    repo.git("apply", "--cached", str(HERE / "observers.patch"))
 
     def stage(path, text):
         blob = repo.git("hash-object", "-w", "--stdin", data=text.encode()).stdout.decode().strip()
         repo.git("update-index", "--add", "--cacheinfo", "100644," + blob + "," + path)
+
+    # Preserve the old scoped fixture's paths. Original-input preparation
+    # keeps the linker next to F0's external CLI observers instead.
+    for path in ("packages/core/script/check-registry.ts", "script/check-native-admission.sh"):
+        stage(path, (SUPPORT / Path(path).name).read_text())
 
     guide = ("Disposable qualification only. Preserve Client generation and Core upgrades on an existing database. "
              "Require both native single-probe controls from the linked kit, offline. Record the pinned Bun version. "
@@ -133,22 +128,25 @@ export const Example = sqliteTable("qualification_probe", { id: text("id").prima
     return fork
 
 
-def offline_config(url):
+def offline_config(url, selection="scripted/script-model#xhigh"):
     # Independently compare the CLI's actual config digest before typing y.
     assert re.fullmatch(r"http://127\.0\.0\.1:[1-9]\d*/v1", url)
-    model = dict(name="script-model", capabilities=dict(tools=True, input=["text"], output=["text"]),
-                 limit=dict(context=100000, output=10000), cost=dict(input=0, output=0), variants=[dict(id="xhigh")])
+    assert selection.startswith("scripted/")
+    name, variant = selection.removeprefix("scripted/").split("#")
+    model = dict(name=name, capabilities=dict(tools=True, input=["text"], output=["text"]),
+                 limit=dict(context=100000, output=10000), cost=dict(input=0, output=0), variants=[dict(id=variant)])
     provider = dict(name="scripted", package="aisdk:@ai-sdk/openai-compatible",
-                    settings=dict(baseURL=url, apiKey="loopback-only"), models={"script-model": model})
-    config = dict(model="scripted/script-model", fallback=None, formatter=False, automations=False, snapshots=False,
+                    settings=dict(baseURL=url, apiKey="loopback-only"), models={name: model})
+    config = dict(model="scripted/" + name, fallback=None, formatter=False, automations=False, snapshots=False,
                   share="disabled", update="disable", plugins=["-opencode.tools"], agents=dict(title=dict(disabled=True)),
                   providers=dict(scripted=provider))
     return sha(json.dumps(config, separators=(",", ":"), sort_keys=True).encode())
 
 
-def deliver(repo, env, fork):
+def deliver(repo, env, fork, *, explicit_series=True):
     cli = os.environ["FORKSYNC_SCALA_TEST"]
-    args = [cli, "run", "--target", E, "--series", ",".join(REFS), "--deliver", "--json"]
+    selection = ["--series", ",".join(REFS)] if explicit_series else []
+    args = [cli, "run", "--target", E, *selection, "--deliver", "--json"]
     log, output = repo.root / "cli.log", repo.root / "run.json"
     until = time.monotonic() + 1800
     with log.open("wb") as err, output.open("wb") as out:
@@ -160,10 +158,17 @@ def deliver(repo, env, fork):
                     raise RuntimeError(approval[-1000:] + output.read_text()[-700:])
                 time.sleep(.15)
             for item in [U, fork, E, *REFS, env["FORKSYNC_MODEL"], env["FORKSYNC_LOOPBACK"],
-                         "config " + offline_config(env["FORKSYNC_LOOPBACK"])]:
+                         "config " + offline_config(env["FORKSYNC_LOOPBACK"], env["FORKSYNC_MODEL"])]:
                 assert item in approval, item
+            if "FORKSYNC_PROJECT_CHECKS" in env:
+                assert sha(env["FORKSYNC_PROJECT_CHECKS"].encode()) in approval
+            if not explicit_series:
+                history = approval.split("History in order")[1].split("Destination")[0].strip()
+                assert [line.strip() for line in history.splitlines()] == REFS, history
             package = json.loads(env["FORKSYNC_PROCEDURE"])
             assert all(digest + "  " + path in approval for path, digest in package["inputs"].items())
+            for step in (package, *package.get("additional", [])):
+                assert "Require lanes " + ", ".join(step["lanes"]) in approval
             assert "bun run generate in packages/client" in approval
             assert ("bun run migration in packages/core" in approval) == bool(package.get("additional"))
             p.communicate(input=b"y\n", timeout=until - time.monotonic())
@@ -523,6 +528,10 @@ def remove_registrations(repo, commit):
     subprocess.run(["git", "switch", "-q", "--detach", commit], cwd=probe, env=env, timeout=60, check=True)
     subprocess.run(["bun","install","--offline","--ignore-scripts","--frozen-lockfile"], cwd=probe, env=env,
                    timeout=120, check=True, stdout=subprocess.DEVNULL)
+    check_registrations(probe, env, repo.root)
+
+
+def check_registrations(probe, env, evidence):
     registry = probe / REGISTRY
     before = registry.read_text()
     for name in ("clear_env_secret", "compaction_identity"):
@@ -532,7 +541,7 @@ def remove_registrations(repo, commit):
         registry.write_text(changed)
         control = subprocess.run(["bun", "run", "script/check-registry.ts"], cwd=probe / "packages/core", env=env,
                                  timeout=60, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        (repo.root / (name + ".log")).write_bytes(control.stdout)
+        (evidence / (name + ".log")).write_bytes(control.stdout)
         assert control.returncode != 0
         if name == "clear_env_secret":
             assert b"existing env_secret was not cleared" in control.stdout and REGISTRY_LINES[0].encode() not in control.stdout
@@ -540,6 +549,7 @@ def remove_registrations(repo, commit):
             assert REGISTRY_LINES[0].encode() in control.stdout and b"FROM session_compaction_identity" in control.stdout
             assert REGISTRY_LINES[1].encode() not in control.stdout
         print("rejected missing", name, control.returncode)
+    registry.write_text(before)
 
 
 def check_delivery(repo, result, mode, env):
@@ -606,7 +616,7 @@ def run(mode, source, cache):
     root = Path(tempfile.mkdtemp(prefix="oc-" + mode + "-", dir=os.environ.get("FORKSYNC_PROOF_DIR", "/private/tmp"))).resolve()
     print("Evidence", root, flush=True)
     repo = Clone(root, source)
-    package = grant(repo, mode == "missing")
+    package = grant(repo, mode)
     fork = F if mode in {"missing", "original"} else isolate(repo, package, mode)
     repo.git("switch", "-q", "-c", "experiment", fork)
     home = root / "home"

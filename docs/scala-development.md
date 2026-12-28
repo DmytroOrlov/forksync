@@ -92,11 +92,14 @@ module boundaries only where they clarify actual dependencies. Keep the
 CLI and JSON as views of the result. The advice printed by `status`
 cannot authorize a write.
 
-The [OpenCode exercise](scala-qualification.md#opencode-capability-qualification)
-illustrates the boundary. A conflict label can expose a missing grant, but
-only an approved project script can produce the files. A clean registry
-still needs an upgrade through the actual consumer. A reviewer can schedule
-a check at readiness and must cite fresh evidence on the final candidate.
+The [original OpenCode rehearsal](scala-qualification.md#preparing-the-original-five-commits-28-december)
+illustrates the boundary. A conflict label can expose a missing grant.
+Only the approved project script may generate the files. A clean registry
+still needs an upgrade through the actual consumer. If a necessary check
+is missing from the sources, approval can supply its public text. IMPLEMENT
+integrates it in a reviewable diff. A reviewer can schedule the check at
+readiness and must cite fresh evidence on the final candidate. Keep the
+project's schema, build and observation rules out of Scala.
 
 Express decisions as pure functions over immutable Scala 3 enums and case
 classes. Use opaque types for identities that are easy to confuse. Decode
