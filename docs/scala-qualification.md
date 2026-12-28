@@ -335,7 +335,7 @@ HOME. For a separately authorized delivery, supply the existing dedicated
 profile's XDG data, cache and state roots, `OPENCODE_DB` and the absolute
 `FORKSYNC_OPENCODE` path as in [Operator path](#operator-path). Clear stale
 ForkSync settings including loopback and probe settings. Select
-`openai/gpt-6.2-sol#low` without Fast. From `$work/repo`, use the trusted
+`openai/gpt-6.2-sol-fast#low` without Fast. From `$work/repo`, use the trusted
 image with `run --target "$target" --deliver`. The default linear series
 must match all five printed IDs in order. Review the actual plan before approval.
 Do not use a rehearsal checkout or a closed batch for this run.
