@@ -82,6 +82,7 @@ final class TurnEvidenceTest extends AnyWordSpec:
       val s = Preparation(plan,DraftStep.Destination,None,time = Some(lost))
       assert(s.remainingMs == 0 && s.writersReleased)
       assert(!s.copy(turn = Some(t)).writersReleased)
+      assert(!s.copy(turn = Some(t.copy(phase = Phase.Launch))).writersReleased)
       assert(s.copy(turn = Some(t.copy(phase = Phase.PreparingRuntime))).writersReleased)
     }
   }

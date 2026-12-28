@@ -557,7 +557,14 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       case PossiblyDispatched | Acknowledged | Terminal if !t.stopping && deadline(t,false).isOverdue() =>
         advance(save(s,t.copy(stopReason = Some("turn deadline expired"))))
       case Inputs => advance(patch.flatMap(patch => stage(s,patch)))
-      case Publishing => advance(io(input.publish(t)).flatMap(keys => save(s,t.copy(phase = Launch,locatorKeys = keys))))
+      // Input publication cannot spawn a writer. Keep the disk and budget
+      // checks in PreparingRuntime, before the exclusive Starting commit.
+      // A pre-existing generation or an older Launch still needs discovery.
+      case Publishing => advance(for
+        keys <- io(input.publish(t))
+        phase <- io(if exists(files) then Launch else PreparingRuntime)
+        published <- save(s,t.copy(phase = phase,locatorKeys = keys))
+      yield published)
       case Launch => advance(launch(s))
       case PreparingRuntime => advance(spawn(s))
       case Starting => advance(discover(s))

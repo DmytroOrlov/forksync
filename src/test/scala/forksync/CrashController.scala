@@ -22,6 +22,11 @@ object CrashController:
     def crash(where: String): Unit = if stop == where then java.lang.Runtime.getRuntime.halt(77)
     val overrides = new ModuleDef {
       make[Services[IO]].from((gate: Admission[IO]) => new Services[IO](gate):
+        override def capacity(repo: Checkout) =
+          if stop != "disk-before-start" then super.capacity(repo)
+          else
+            val low = Disk.Space(500 * Disk.GiB, 20 * Disk.GiB)
+            Disk(low,low,System.currentTimeMillis() / 1000.0)
         override def open(lock: WriteLock,id: String): DraftStore =
           val sqlite = DraftJournal.open(lock,id)
           new DraftStore:
@@ -90,7 +95,10 @@ object CrashController:
     val terminal = new DraftTerminal
     try
       StatusFixture.run(ForkSync.run({ (controller: DraftController[IO]) =>
-        controller.prepare(request,Some(root.toString),terminal).mapError(f => new AssertionError(f.problem))
+        controller.prepare(request,Some(root.toString),terminal).mapError { f =>
+          if f.problem.code == "DIRECTED_DISK_RESERVE" then crash("disk-before-start")
+          new AssertionError(f.problem)
+        }
       },overrides))
       sys.error("requested boundary not reached " + stop)
     finally terminal.close()

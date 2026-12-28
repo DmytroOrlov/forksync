@@ -296,6 +296,26 @@ print("job done")
             self.assertEqual(done["consumption"]["turns"], 3)
             self.assertEqual(len(self.provider.requests), 4)
 
+    def test_disk_refusal_before_first_runtime(self):
+        self.configure()
+        batch, state = self.crash("disk-before-start", self.target)
+        result = self.invoke("status", timeout=15)
+        self.assertEqual(result["blocker"]["code"], "DIRECTED_DISK_RESERVE", result["detail"])
+        self.assertEqual(result["batch_id"], batch)
+        self.assertTrue(result["writer_released"], result["detail"])
+        self.assertEqual(result["implementation"]["phase"], "PreparingRuntime")
+        self.assertIn("pausedMs", state["active_time"])
+        self.assertEqual(result["consumption"], state["consumption"])
+        self.assertEqual(result["consumption"]["turns"], 0)
+        self.assertFalse(result["possibly_billed"])
+        self.assertFalse(self.provider.requests)
+        self.assertFalse((self.journal / batch / "turn-1").exists())
+        self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+        with closing(sqlite3.connect(f"file:{self.journal}/state.db?mode=ro", uri=True)) as db:
+            row, = db.execute("SELECT kind, intent_json FROM effects WHERE status='pending'").fetchall()
+        self.assertEqual(row[0], "runtime_launch")
+        self.assertIs(json.loads(row[1])["start_possible"], False)
+
     def test_restart_across_durable_writes(self):
         self.configure()
         self.env.update(FORKSYNC_MAX_MODEL_TURNS="3", FORKSYNC_MAX_VALIDATION_RUNS="1")

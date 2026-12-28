@@ -125,11 +125,11 @@ private trait WriteContract extends ControllerSpec:
     val g = Generation(42,"start",501,1234,"lease","password")
     for
       inputs <- store.record(s,t)
-      launch <- store.record(inputs,t.copy(phase = Launch,locatorKeys = List("test")))
-      preparing <- store.record(launch,launch.activeTurn.copy(phase = PreparingRuntime))
+      preparing <- store.record(inputs,t.copy(phase = PreparingRuntime,locatorKeys = List("test")))
       again <- store.reopen
-      _ <- assertIO(again == preparing && !again.activeTurn.sent)
+      _ <- assertIO(again == preparing && !again.activeTurn.sent && again.writersReleased)
       starting <- store.record(again,again.activeTurn.copy(phase = Starting))
+      _ <- assertIO(!starting.writersReleased)
       ready <- store.record(starting,starting.activeTurn.copy(phase = Ready,generation = Some(g),clock = Some(clock)))
       pending <- store.record(ready,ready.activeTurn.copy(phase = Session))
     yield pending

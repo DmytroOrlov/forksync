@@ -66,6 +66,11 @@ unless overridden and supply the defaults for absent caps.
 Resume always uses the existing approval. Changing settings cannot raise its
 limits, add shell permissions or authorize log disclosure. A recorded hold
 with released writers pauses active time. Unknown time after controller loss counts conservatively.
+After publishing inputs for a new generation, the controller records
+`PreparingRuntime` with `start_possible=false`. A refusal there consumes
+no reservation and a recorded stop pauses the budget. Only the live
+transition to `Starting` can spawn OpenCode. Preserve uncertainty for an
+older `Launch`, an existing generation or a missing startup acknowledgement.
 Startup, per-request, admission, reconciliation and shutdown bounds remain
 in force. The private generation disables home memory. Other services retain
 their own settings. The controller never switches models automatically.
