@@ -5,6 +5,8 @@ It works in a dedicated local clone. OpenCode implements the update and a
 separate session reviews it. ForkSync runs the project's full validation
 and advances the local destination only after final acceptance.
 
+- [Prepare the fork once](specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared). Keep the preparation skill out of migration. Run every local OpenCode test through `script/n.py`.
+- [What still needs work](docs/directed-roadmap.md#current-priority) · [Documentation by task](docs/README.md)
 - [Python CLI](#python-cli) runs, resumes and validates updates.
 - [Scala CLI](#scala-cli) supports a local draft, one IMPLEMENT turn or an explicitly approved local delivery.
 
@@ -63,8 +65,9 @@ its batch history intact.
 
 ### First update
 
-Use a prepared fork with the [tracked inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input)
-and the tools its validation recipe needs. Have a trusted OpenCode executable
+Check the [tracked inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input)
+and [current environment requirements](docs/directed-roadmap.md#current-priority).
+Have a trusted OpenCode executable
 outside the maintenance clone and a signed-in profile with model access.
 When developing OpenCode in parallel, select a stable installation outside
 the build output you replace. ForkSync proposes `opencode` on PATH and
@@ -291,6 +294,7 @@ Scala never upgrades draft-only authority or resumes Python batches.
 ### Deliver a selected update locally with Scala
 
 Start on the original fork branch in a [dedicated clone](#prepare-a-scala-draft).
+For the OpenCode fork, check [current gaps](docs/directed-roadmap.md#current-priority) before paying for a turn.
 Have `forksync-scala` on PATH and a [configured native profile](#approve-one-scala-implement-turn).
 Replace `COMMIT` with a local upstream commit ID or a unique hex prefix
 of at least four characters.

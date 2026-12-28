@@ -1,8 +1,40 @@
 # Directed maintenance roadmap
 
-[Operator guide](../specs/001-directed-maintenance/quickstart.md) · [Active specification](../specs/001-directed-maintenance/spec.md) · [December 27 review](../design-history/product-architecture-review-2026-12-27.md) · [December 22 review](../design-history/product-architecture-review-2026-12-22.md) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
+[Operator guide](../specs/001-directed-maintenance/quickstart.md) · [Prepared fork requirement](../specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
 
 **Goal.** Deliver the update the operator requested without human coordination after approval. Preserve required fork behavior, legitimate upstream changes and the selected Git history. Measure the entire update, including failed attempts and later repairs.
+
+## Current priority
+
+**28 December 2026 · Open.** Finish preparing the OpenCode fork itself.
+A less capable model should be able to locate the code responsible for a
+behavior and run its decisive test through `script/n.py` in a fresh clone.
+Keep the preparation skill outside migration. Defer the paid attempt.
+
+| What still gets in the way | Where the work belongs |
+|---|---|
+| The [offline rehearsal](scala-qualification.md#what-repeats-next-week) started with warm caches and hand-selected tools. Focused Cargo reuse is checkout-specific. | OpenCode should supply the CI-compatible environment on a supported Mac, reuse compatible work across clones and retire inactive cache data. Measure cold and repeat cost, including space. |
+| The [focused list](https://github.com/DmytroOrlov/opencode/blob/4ea53684b85af9b02e7492ddaf79a58c9c859d29/docs/fork/validation.md#focused-approvals-for-forksync-scala) gives preflight and ten Bun commands. The original 42 checks omit browser behavior. The [58-entry preflight](scala-qualification.md#what-ran-and-what-it-proves) ran zero tests. [Web prerequisites](scala-qualification.md#web-prerequisites-and-actual-limits) were missing. | Exercise the actual Web build and browser behavior through the project recipe. Preserve existing coverage. Make the relevant command available under the approved procedure. |
+| [Two archived observers](scala-qualification.md#archived-project-observers) live outside the five-commit ancestry. GitHub served the [pinned commit](https://github.com/DmytroOrlov/opencode/commit/d5a5880a76126c140a9ece1b9f8f295eb45b842b) on 28 December but had no `archive/fork-observers-d5a5880a` tag. | Make the reviewed inputs available to a fresh clone before verification. An existing local object cannot establish repeatability. |
+| The [rehearsal helper](../projects/opencode/prepare.py) assembles project setup and [supplemental checks](../projects/opencode/recipe.patch). The latter use `HEAD~5` for lint comparisons. | Move reusable setup and checks into the fork. Compare against the approved endpoint. Keep the five-commit policy separate from the calculation of the base. |
+
+For one-time work see the [OpenCode preparation and test guide](https://github.com/DmytroOrlov/opencode/blob/573d6dc78dadae0f99059f0c1c044aabab8ac41b/docs/fork/README.md)
+on `codex/forksync-validation`. Its documentation changes leave the five
+commits on `dev` intact. An existing approval still uses its own frozen inputs.
+
+**Why restore this now?** The [10 December design](https://github.com/DmytroOrlov/forksync/blob/bb9a35a33ad99617adbf589cffd92e6199f0e5aa/docs/v0.2-design.md#L197-L205)
+assigned locked installation and reuse to the project. The [13 December revision](https://github.com/DmytroOrlov/forksync/commit/a45d552b1324ceb33ed95b236c5847962e306494)
+dropped that explicit wording while addressing [overly rigid recipe identity](https://github.com/DmytroOrlov/forksync/blob/a45d552b1324ceb33ed95b236c5847962e306494/design-history/forksync-decision-retrospective-2026-12-11.md#L114-L120).
+The [earlier skill](https://github.com/DmytroOrlov/opencode/blob/61ff932d3683bba170ad61e32beefe02113d3bb9/.opencode/skills/migration-friendly-fork/SKILL.md)
+focused on simplifying the fork. The [later description](https://github.com/DmytroOrlov/opencode/blob/4ea53684b85af9b02e7492ddaf79a58c9c859d29/.opencode/skills/migration-friendly-fork/SKILL.md#L1-L8)
+recommended using it during porting. The maintainer has clarified the one-time boundary.
+[Earlier acceptance](https://github.com/DmytroOrlov/opencode/blob/61ff932d3683bba170ad61e32beefe02113d3bb9/specs/017-migration-friendly-fork/evidence/g9-acceptance.md#L18-L22)
+left future cost and weaker-model performance unproven.
+
+---
+
+**Earlier decisions and measurements.** Everything below records past priorities,
+experiments and proposals. For the next action use [Current priority](#current-priority).
 
 ## 28 December 2026 on the original fork
 
@@ -18,8 +50,8 @@ regenerated Client and Core and diagnosed real recipe drift. The exercise
 left source repair, ownership and judgment open. The project still needs
 a working Wasm toolchain to exercise the required browser behavior.
 
-Qualify that build and the served browser controls offline before
-considering **one** fresh, separately authorized delivery with
+The rehearsal proposed qualifying the build and browser controls offline
+before considering **one** fresh, separately authorized delivery with
 `openai/gpt-6.2-sol#low`. Measure the whole update, including setup, failures
 and review. The previous [model comparison](reviews/2026-12-27/03-evidence.md#same-target-two-supervised-scala-trials)
 used Fast only in the first run. No closed run should be resumed.

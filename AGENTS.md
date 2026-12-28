@@ -1,4 +1,5 @@
 - Follow the [Constitution](.specify/memory/constitution.md). Keep each subtask tied to the requested outcome. If your approach creates new problems, try simplifying it first.
+- For work on project preparation or validation, use the [prepared fork requirement](specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared). Keep the one-time preparation skill out of migration.
 - Test the original user scenario and required guarantees. Explain critical invariants and write ordering.
 - Run `unset TELEGRAM TELEGRAM_CHAT_ID` in each shell before any development command, including tests and CLI checks. Use dummy values only with a stubbed transport.
 - Never pass or return `null` in Scala. Use `Option` for absence.

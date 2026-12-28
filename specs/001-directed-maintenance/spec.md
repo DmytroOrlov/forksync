@@ -18,6 +18,45 @@ larger trials. The [accepted `9b31adad` batch](research.md#independent-review-of
 completed without intervention after approval. Earlier attempts, remaining
 behavioral gaps and unknown hands-on effort limit the whole-update claim.
 
+## What makes a fork prepared
+
+**Product requirement · 28 December 2026.** A maintainer, coordinator or
+strong model uses the project's single preparation skill **once**, outside
+ForkSync. The result should be easy to update with a less capable model.
+Keep each customization close to the upstream code that owns the decision.
+Remove duplicate logic. Leave a short route from the user's action to its
+owner, a regression that catches a plausible mistake and a working command.
+Make the exact working directory and arguments easy to find. The next agent
+must be able to use the approved command without reconstructing the setup.
+
+**During migration the skill is absent by design.** Keep project skill
+discovery off. Neither IMPLEMENT nor ACCEPT may load, invoke or depend on
+the preparation skill. They use the approved project inputs, exact available
+commands and current evidence. Maintain these outputs as upstream evolves.
+Weekly updates must work without the original coordinator or conversation.
+
+### OpenCode on macOS
+
+Use one project script, `script/n.py`, for **every local test**, from one file
+to the full profile. Encode the relevant CI jobs, manifests and locks once.
+Given an authorized source of dependencies, the script must work with empty
+project caches, supply missing tools and substitute compatible private versions
+when macOS tools are too new or too old. Leave global installs and credentials
+alone. Preserve upstream assertions, selection, exits and real failures.
+
+Keep installs isolated. Reuse verified downloads and compatible build work
+across fresh clones. Refresh changed inputs. Bound disk use and reclaim only
+owned, inactive data. A cache hit never establishes a passing result.
+ForkSync controls permissions, invocation, evidence and local delivery.
+OpenCode owns the environment and tests. Independent ACCEPT judges coverage.
+
+**How to tell.** Without the skill, previous checkout or chat, can another
+engineer find and run an affected test, see a real failure and verify the
+fix? Try a conflicting system tool, a second clone and a changed dependency.
+Compare hands-on work, downloads, builds and retained space. Do this during
+preparation. Keep the ordinary migration free of extra setup gates.
+[Current gaps and evidence](../../docs/directed-roadmap.md#current-priority).
+
 ## Directed decisions and recovery
 
 For every new dispatch, establish [native origin and freshness](data-model.md#decision-origin-and-admission-t032)
@@ -191,7 +230,7 @@ As an operator I can use the maintained project's actual native recipe and retai
 - **FR-007**: The operator provides exclusive checkout write access to the controller and its admitted writer for as long as an unresolved operation may write, including during HOLD. After every completed file-changing model prompt, establish writer quiescence, protect inputs/refs/index, observe the attributable delta and retain its exact checkpoint. Preserve valid partial work. Verify the exact staged paths, staged tree, commit parent and observed result. The ownership premise provides neither OS containment nor detection of indistinguishable unauthorized concurrent writes. Preserve edits and incomplete receipts across an operator stop. Check the stopped workspace before attributing a later terminal observation.
 - **FR-008**: Persist sufficient compact state, immutable history, source refs and receipts to continue after session or controller loss. Expose an actionable run/resume/status path, including expected identities, current checkpoint, pending effect, blocker, next action and consumption. Do not require database inspection to recover routine failures.
 - **FR-009**: On interruption, establish the actual effect outcome and writer quiescence before retry, rollback or another write. Reconcile lost prompt acknowledgement with exact current turn; never blindly redispatch. Restore only attributable work to a known pre-turn anchor when permitted; unknown writes/effects or contradictory observations give HOLD with evidence preserved. Keep one stop request effective through bounded cleanup, including observation of positively running jobs and PTY descendants after cancellation. Ordinary resume of a recorded unresolved stop continues that same stop before any new engineering; return the verified release or precise HOLD, never replay an attempted cancellation. Record session and job requests before sending them. Preserve ambiguous responses for read-only reconciliation. Recheck actual sessions, jobs, process family, database binding and PTY state before claiming release. Retain validation as incomplete if interrupted, with its actual exit and separate cleanup evidence.
-- **FR-010**: Use the existing project-owned recipe. IMPLEMENT adapts consequential native drift under frozen coverage and runs proportionate native checks. Use decisive evidence and the affected native lane where isolated checks have missed a real failure. At shaping pin the exact candidate recipe, authorized path, argv, environment and metadata. Retain the original and delta. Independent ACCEPT judges semantic preservation, witnesses and equivalent coverage before the controller runs the full profile. Retain actual source, runtime, recipe identity, child exit and cleanup. Weakened obligations or expanded exclusions need explicit operator authority. Use the existing runner and native reports.
+- **FR-010**: Use the existing project-owned recipe for [focused and full checks](#opencode-on-macos). IMPLEMENT adapts consequential native drift under frozen coverage and runs proportionate native checks. Use decisive evidence and the affected native lane where isolated checks have missed a real failure. At shaping pin the exact candidate recipe, authorized path, argv, environment and metadata. Retain the original and delta. Independent ACCEPT judges semantic preservation, witnesses and equivalent coverage before the controller runs the full profile. Retain actual source, runtime, recipe identity, child exit and cleanup. Weakened obligations or expanded exclusions need explicit operator authority. Use the existing runner and native reports.
 - **FR-011**: Freeze the approved scope and sufficient applicable F0 evidence before migration as required by the selected authority. Reuse a complete exact F0 receipt when available. On a new first-target run only, if there is no such receipt, the operator-approved plan may explicitly supersede the selected authority’s timing requirement and defer the full initial measurement. Freeze the exact F0 commit/tree and original recipe/guide hashes with status unmeasured, no exit or synthetic receipt; do only material F0 comparisons as needed. In this case full exact final native validation must complete green with verified cleanup and independent final ACCEPT. No inherited-red policy is permitted by default at deferred admission. A stopped batch with a clean unchanged candidate and complete red receipt may receive an explicit receipt-bound operator authorization for independent review of applicable executed comparison evidence. This supersedes only the exit-zero condition for that candidate and receipt, never authorizes acceptance itself or waives unproven failures. Explicit-config admission and repeat receipt reuse retain their exact F0 requirements. An accepted complete nonzero receipt with its independent assessment qualifies the next F0 without remeasurement. Known red and incomplete or unresolved measurements remain subject to the existing repair/recovery gates. The operator may explicitly admit a measured F0 for a bounded repair-and-maintenance batch, with a named existing defect assigned as mandatory work before final ACCEPT; this is not a F0 PASS or permission to waive the defect. Obtain relevant E evidence when required by a material behavior or failure-attribution claim or the selected authority. The inherited-red permission flag alone does not require an E/T archive at init: applicable executed F0 evidence may suffice for unchanged inherited failures. Bind all evidence used for final assessment to that review; material evidence changes invalidate affected assessment. Use the existing frozen-reference mechanism or the receipt-bound review authorization for a held complete red candidate. Hash and retain the raw comparison evidence in the final review manifest; no new framework-specific inventory. Missing necessary evidence blocks acceptance. Retain original source and recipe identities and archive hashes; compare actual applicability, not equality with the final recipe hash. Never relabel historical evidence. T supplies future context, not unconditional current obligations. Use T evidence for E only when applicability is established. Reuse sufficient retained evidence; acquire only missing material prerequisites, not mandatory fresh full-profile reference runs. Permission for inherited red requires actual applicable executed reference evidence. On the ordinary target path return a complete red result to IMPLEMENT. Preserve the receipt. An unchanged tree may receive one autonomous controller retry only after a new successful shell observation and independent readiness review explaining its relevance to the specific failure in `validation_assessment`. A known upstream failure that still blocks delivery requires HOLD. Neither role runs the full profile.
 - **FR-012**: Distinguish complete nonzero execution from incomplete execution, lost exit and unknown writer state. Independent ACCEPT accounts for observed failures and material evidence/coverage gaps using native reports, explicitly explains permitted inherited failures against candidate and reference evidence, and establishes preservation of required behavior. A red lane, matching test name or excluded test alone is not reference proof. Python enforces observed exit, completion, exact evidence identity, policy and final review binding. Permission for inherited red defaults to false. No mechanical per-test accounting, coverage-difference registry or parsing of semantic claims is required. This deliberately gives up machine proof of exhaustive failure enumeration; omission or misjudgment by the reviewer remains a semantic risk.
 

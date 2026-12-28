@@ -10,6 +10,11 @@
 [Verification](#recorded-qualification) · [Recovery](#recovery-and-residual-risks) ·
 [Measurements](#scale-and-storage) · [Recommendation](#recommendation)
 
+**Reproduction record.** The offline rehearsal used pre-existing caches.
+See the [current priority](directed-roadmap.md#current-priority) for what remains
+open and the [prepared fork requirement](../specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared)
+for what the project must provide independently of this exercise.
+
 ## Scope and trust boundary
 
 The starting tree on `main` was clean at the independently reviewed

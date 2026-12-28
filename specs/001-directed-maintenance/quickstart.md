@@ -4,6 +4,7 @@
 
 | Situation | Start here |
 |---|---|
+| Preparing the fork once | [What to leave for the next engineer](spec.md#what-makes-a-fork-prepared) · [Current OpenCode gaps](../../docs/directed-roadmap.md#current-priority) |
 | Preparing a clone | [Install and run](#operator-quickstart-first-update-from-a-prepared-fork) · [Compare endpoints](#try-endpoint-advice) · [Troubleshoot admission](#if-there-is-no-plan) |
 | Considering a full run | [Baseline evidence](#baseline-evidence) · [Validation and retries](#when-to-expect-the-full-run) |
 | Work in progress | [Read progress](#automatic-process-rechecks) · [Request a stop](#stop-and-check-release) |

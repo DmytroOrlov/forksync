@@ -183,8 +183,8 @@ must pin every package manifest. Include each reviewed script and dispatcher.
 Use disjoint exact output paths. The plan shows the complete ordered command
 list. No arguments, new commands or wildcard paths come from the agent.
 The [OpenCode selection](../../../projects/opencode/procedure.json) pins
-both producers. Its [preparation script](../../../projects/opencode/prepare.py)
-also requires the starting fork's full plan in the receipt. The older
+both producers. The [offline rehearsal helper](../../../projects/opencode/prepare.py)
+requires the starting fork's full plan in the receipt. The older
 [scoped exercise](../../../tests/directed/opencode/qualification.py) uses
 only a subset for its deliberately reduced specimen.
 
@@ -280,6 +280,10 @@ receive separate review permission. These grants are absent by default
 and are never inherited from the environment on resume.
 
 ## Who supplies each input
+
+A [prepared fork](../spec.md#what-makes-a-fork-prepared) supplies the results
+of one-time preparation. Keep the preparation skill out of the input set and
+the runtime. Use `script/n.py` for every OpenCode test, including focused checks.
 
 | Source | Inputs for a first OpenCode update |
 |---|---|
