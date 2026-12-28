@@ -104,6 +104,9 @@ class ScalaProcedure(unittest.TestCase):
     def decide(self, body, state, n, fresh):
         self.assertEqual(state["reference_series"], [] if getattr(self,"single",False) else self.refs)
         self.assertEqual(state["approved_commands"], [])
+        if hasattr(self, "checks"):
+            self.assertIn("node_modules/.forksync-inputs/project-checks.md", str(body["messages"]))
+            self.assertEqual((self.inputs / "project-checks.md").read_bytes(), self.checks)
         if state["role"] == "accept":
             self.assertNotIn("edit", [p["action"] for p in state["permissions"] if p["effect"]=="allow"])
             self.assertTrue(state["procedure_results"][-1]["passed"])
@@ -162,9 +165,13 @@ class ScalaProcedure(unittest.TestCase):
     def test_delivery(self):
         self.stop = False
         self.setup_package()
+        self.checks = "Reviewed project checks\nπ\n".encode()
+        self.env["FORKSYNC_PROJECT_CHECKS"] = self.checks.decode()
         data = self.invoke(*self.launch,answer="y\n")
         self.assertEqual(self.last.returncode,0,self.last.stderr[-2000:] + self.last.stdout[-900:])
         self.assertIn("bun run generate in pkg",self.last.stderr)
+        self.assertIn(hashlib.sha256(self.checks).hexdigest(), self.last.stderr)
+        self.assertNotIn(self.checks.decode(), self.last.stderr)
         self.assertEqual(data["reference_series"],self.refs)
         self.assertTrue(data["writer_released"] and data["checkout_returned"])
         self.assertEqual(data["consumption"]["validation_runs"],1)
@@ -181,6 +188,7 @@ class ScalaProcedure(unittest.TestCase):
             self.assertEqual(metadata(self.repo,original),metadata(self.repo,actual))
         self.assertIn("pkg/client.rs",self.repo.text("diff","--name-only",*chain[:2]))
         calls = list(self.visited)
+        self.env["FORKSYNC_PROJECT_CHECKS"] = "changed after approval"
         for _ in range(2):
             status = self.invoke("status")
             self.assertEqual(status["accepted"],data["accepted"])

@@ -80,7 +80,10 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   IMPLEMENT v8 $instructionHash may edit candidate files and the recipe. ACCEPT v8 ${DeliveryApproval.hash} is read only.
   Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents.$observer${d.sourceReader.fold("")(hash =>
     s"\n  Both may send files from the base, fork, endpoint and selected references to the provider, including deleted files.\n  git_source $hash")}
-  ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}${d.procedure.fold("")(_.description)}
+  ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}${d.procedure.fold("")(_.description)}${d.projectChecks.fold("") { text =>
+    val data = text.getBytes(UTF_8)
+    s"\n  Share ${DeliveryApproval.checksFile} with both roles and provider, ${data.length} bytes sha256 ${digest(data)}. Reference only, no execution grant."
+  }}
   OpenCode ${executable.path} $version sha256 $sha256 | $tlsMode | home_memory=false | config ${identityHash(config)}
   Profile ${profile.toList.sortBy(_._1).map((k,v) => k + "=" + v.path).mkString(" ")}
   Frozen F0 inputs

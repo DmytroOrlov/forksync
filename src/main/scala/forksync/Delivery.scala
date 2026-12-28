@@ -30,7 +30,7 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     focused: List[String] = Nil, publicTools: Option[Map[String,String]] = None,
     evidence: Option[EvidencePolicy] = None, foregroundWaitMs: Option[Int] = None,
     execution: Option[ExecutionPolicy] = None, procedure: Option[Procedure] = None,
-    sourceReader: Option[String] = None) derives JsonCodec:
+    sourceReader: Option[String] = None, projectChecks: Option[String] = None) derives JsonCodec:
   def upstream = execution.toList.flatMap(_.upstream)
   def priorDurations = execution.fold(Map.empty[String,Long])(_.priorDurations)
   def permissions(purpose: Purpose): Arr =
@@ -60,6 +60,7 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
       reject("DIRECTED_AUTHORITY_CHANGED","approved interpreter or ACCEPT body differs")
 
 object DeliveryApproval:
+  val checksFile = "project-checks.md"
   val hash = "cda5fa9a40ae258550082beac0222f728663d034ecc71123bfbc9e51fc28603e"
   lazy val reader = Using.resource(Option(getClass.getResourceAsStream("/git-source.mjs")).getOrElse(
     reject("DIRECTED_INSTRUCTION_MISSING","missing private Git source reader")))(in => String(in.readAllBytes(),UTF_8))
@@ -100,7 +101,7 @@ object DeliveryApproval:
       Some(ExecutionPolicy(prior.fold(Map.empty[String,Long])(s => Timing.completed(s.plan,s.delivery)),
         sys.env.get("FORKSYNC_UPSTREAM_CHECKS").toList.flatMap(UpstreamCheck.select(_,plan.checkout,evidence.publicFailureLogs)))),
       sys.env.get("FORKSYNC_PROCEDURE").map(Procedure.select(_,tools.getOrElse(Map.empty).keySet)),
-      Some(readerHash))
+      Some(readerHash),sys.env.get("FORKSYNC_PROJECT_CHECKS"))
     approval.verify(a)
     approval
 

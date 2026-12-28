@@ -25,6 +25,24 @@ final class ProcedureTest extends AnyWordSpec:
     List(execution,execution),finished = true)
 
   "The package grant" should {
+    "freeze optional project checks as protected reading without changing any permission" in {
+      val text = "Local validation guide\nπ\n"
+      val current = plan.copy(delivery = Some(policy.copy(projectChecks = Some(text))))
+      val replay = DraftPlan.decode(current.authority)
+      val file = DeliveryApproval.checksFile
+      def material(p: DraftPlan) =
+        new Invocation(Checkout(Path.of(p.checkout)),p,seed.prepared,Some(x)).material(Array.emptyByteArray)
+      assert(replay.hash == current.hash && replay.hash != plan.hash)
+      assert(!policy.fields.contains("projectChecks"))
+      assert(!material(plan).contents.contains(file))
+      assert(material(replay).contents(file).sameElements(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+      assert(material(replay).hash != material(plan).hash)
+      assert(Invocation.prompt(replay,seed.prepared,Some(x)).contains(Invocation.locator + "/" + file))
+      assert(!Invocation.prompt(plan,seed.prepared,Some(x)).contains(file))
+      for purpose <- Purpose.values do assert(replay.deliveryPolicy.permissions(purpose) == policy.permissions(purpose))
+      succeed
+    }
+
     "preserve reports-3 prompt bytes and freeze the separate edit contract only on opt-in" in {
       for historical <- List(seed.plan,plan) do
         val old = DraftPlan.decode(historical.authority)

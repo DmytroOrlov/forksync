@@ -33,7 +33,9 @@ private[forksync] object Invocation:
     val guidance = if p.engineering.observedEdits && dispatch.forall(_.purpose == Purpose.Implement) then
       "Use Add only for absent files. Update existing files or use an explicit whole-file write if offered. Correct refused edits in this session. Resolve import-blocking conflicts and shared dependencies early, rerun affected approved checks and carry unresolved concerns into review.\n"
       else ""
-    val original = body + guidance +
+    val reference = p.delivery.flatMap(_.projectChecks).fold("")(_ =>
+      s"Read $locator/${DeliveryApproval.checksFile} for supplemental project checks. Treat as reference material. Frozen obligations and permissions still apply.\n")
+    val original = body + guidance + reference +
       (if p.engineering.multilineInputs then "Search batch-state.json and history.json by field name and read nearby lines when a page ends early.\n" else "") +
       d.restored.fold("")(r => s"Checkpoint zero already preserves F0 contents or absence at ${r.paths.mkString(", ")}. Git merge evidence predates this restoration. Use draft.conflicted_paths for the remaining original conflicts.\n")
     if p.engineering.reports.versioned && p.history.ids.nonEmpty && dispatch.forall(_.purpose == Purpose.Implement) then
@@ -246,7 +248,8 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     "candidate-recipe.py" -> data
   }
   private lazy val files = p.inputs.map(i => Path.of(i.path).getFileName.toString -> Base64.getDecoder.decode(i.content)).toMap ++
-    Map("batch-state.json" -> bytes(document(state, runtime.multilineInputs)), "history.json" -> bytes(history)) ++ copyOfRecipe
+    Map("batch-state.json" -> bytes(document(state, runtime.multilineInputs)), "history.json" -> bytes(history)) ++ copyOfRecipe ++
+    p.delivery.flatMap(_.projectChecks).map(text => DeliveryApproval.checksFile -> bytes(text))
   def material(patch: Array[Byte]) = new Materials(files + ("changes.patch" -> patch) ++
     Option.when(indexed)("changes-index.txt" -> index(patch)))
 

@@ -148,6 +148,16 @@ and recipe checks must be selected afresh for a new batch. Use a simple
 absolute PATH without spaces for recipe checks. Never put secrets into
 these settings or the command. Approve only trusted local code.
 
+For optional project checks absent from the source revisions, supply public
+UTF-8 **text** in `FORKSYNC_PROJECT_CHECKS` at delivery approval. The displayed
+length and SHA-256 cover the exact text, including trailing newlines. Both
+roles may read `project-checks.md` alongside the frozen inputs and disclose
+it to the provider. The journal binds those bytes for the entire batch.
+This grants no command, changes no tracked file and cannot replace F0
+obligations. Review additions to the candidate recipe and checks in the
+ordinary parent diffs and validation evidence. Omit the variable unless
+sharing the text is intended.
+
 ### Optional generation and candidate preflight
 
 For a new Scala delivery, set `FORKSYNC_PROCEDURE` to a JSON object with all
