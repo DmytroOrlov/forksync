@@ -6,6 +6,24 @@
 
 ## Current priority
 
+Use the [interactive Scala delivery command](../README.md#deliver-a-selected-update-locally-with-scala)
+in a fresh maintenance clone with the target already local. Check the
+proposed setup, foreground checks, Client and Core output lists and
+single validation allowance before approving. The project owns the
+installation. The controller runs it at the activated checkpoint before
+the first model request. The earlier helper and supplemental patch
+belong to the historical exercise.
+
+In the 28 December macOS arm64 loopback rehearsal, the complete
+`cf8b0ef3` fork delta on `7a892a11` needed one approval. The frozen
+recipe ran 110 AI tests successfully. Client and Core generated eight
+changed files in one checkpoint. The next turn read the generated
+registry and updated the candidate's lint check and comparison base.
+This exercised the engineering handoff. Conflict repair, independent
+review and the single full validation on a ready candidate remain open.
+
+## Earlier preparation gaps on 28 December (historical)
+
 **28 December 2026 · Open.** Finish preparing the OpenCode fork itself.
 A less capable model should be able to locate the code responsible for a
 behavior and run its decisive test through `script/n.py` in a fresh clone.

@@ -25,6 +25,54 @@ final class ProcedureTest extends AnyWordSpec:
     List(execution,execution),finished = true)
 
   "The package grant" should {
+    "bind only observed tools after the approved preparation without changing the approval" in StatusFixture.repository { f =>
+      val env = Map("HOME" -> "/private/home","GIT_ALLOW_PROTOCOL" -> "")
+      val checks = """[{"workdir":".","argv":["--quick","bun","run","test","test/affected.test.ts"]}]"""
+      // The fixture deliberately has spaces. Use its real parent for literal
+      // command rendering, and its executable child for the containment check.
+      val root = f.root.getParent.toString
+      def native(e: Map[String,String]) = Focused.native(checks,root,plan.engineering.interpreter.path,e)
+      val approval = policy.copy(environment = env,publicTools = None,prepareInputs = Some(inputs),focused = native(env))
+      val original = plan.copy(checkout = root,delivery = Some(approval),inputs = plan.inputs.map(_.copy(sha256 = run.recipe)))
+      val observed = tools.map((k,path) => k -> PublicTool(path,"0"*64))
+      val bound = original.copy(preparedTools = Some(observed))
+      assert(bound.hash == original.hash && DraftPlan.decode(bound.authority) == original)
+      assert(bound.deliveryPolicy.focused == native(env ++ tools))
+      assert(bound.deliveryPolicy.environment == env ++ tools)
+      assert(bound.deliveryPolicy.permissions(Purpose.Implement) != approval.permissions(Purpose.Implement))
+      val setup = run.copy(after = 0,kind = ProcedureKind.Prepare,executions = List(execution),tools = Some(observed))
+      val command = setup.commands(bound).head
+      assert(command == setup.commands(original).head && command.cwd == Path.of(root))
+      assert(command.argv == List(original.engineering.interpreter.path,"-I","-B","-S","script/n.py","--prepare"))
+      assert(command.env == env.updated("GIT_ALLOW_PROTOCOL","https"))
+      assert(run.commands(bound).head.env("BUN_INSTALL_CACHE_DIR") == "/private/home/.bun/install/cache")
+      val d = Delivery(procedures = Some(List(setup)))
+      ProcedureRun.checkHistory(bound,d,seed.prepared)
+      assert(d.before(0) == d && d.blocked.isEmpty)
+      for invalid <- List(setup.copy(after = 1),setup.copy(tools = None),setup.copy(recipe = "f"*64),
+          setup.copy(executions = List(execution,execution)),setup.copy(revision = Some(x.anchor))) do
+        intercept[InvalidEvidence](ProcedureRun.checkHistory(bound,d.copy(procedures = Some(List(invalid))),seed.prepared))
+      intercept[DraftIO.Rejected](approval.bind(observed - "BUN_BIN"))
+      intercept[DraftIO.Rejected](approval.bind(observed.updated("BUN_BIN",PublicTool("/bin/bun ; echo","0"*64))))
+      intercept[DraftIO.Rejected](policy.bind(observed))
+      val path = Files.writeString(f.root.resolve("tool"),"tool")
+      Files.setPosixFilePermissions(path,java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      for raw <- List(s"""{"BUN_BIN":"$path"}""","""{"BUN_BIN":"bin/bun"}""","""{"PATH":"/bin/sh"}""",
+          """{"BUN_BIN":"/bin/sh","BUN_BIN":"/bin/sh"}""") do
+        assert(intercept[DraftIO.Rejected](DeliveryApproval.toolPaths(raw,root)).problem.code == "DIRECTED_SETTINGS_INVALID")
+      val pending = setup.copy(finished = false,launching = true,executions = Nil,tools = None)
+      val s = seed.copy(plan = original,delivery = d.copy(procedures = Some(List(pending))))
+      assert(!s.writersReleased && s.reservations == 0 && s.charges == 0 && s.operation == "prepare")
+      val log = Path.of("/private/retained/stderr")
+      val reason = ProcedureRun.prepareFailure(1,
+        "error: encountered diff marker\n  --> src/client.rs:54:1\nsetup result\nHOLD: Setup failed (exit 101): cargo\n",log)
+      assert(reason.contains("encountered diff marker --> src/client.rs:54:1") && reason.contains("exit 101") && reason.endsWith(log.toString))
+      val failed = setup.copy(tools = None,executions = List(execution.copy(exit = 1)),issue = Some(reason))
+      val stopped = d.copy(procedures = Some(List(failed)))
+      ProcedureRun.checkHistory(original,stopped,seed.prepared)
+      assert(stopped.blocked.contains(Diagnostic("DIRECTED_PREPARATION_FAILED",reason)))
+    }
+
     "freeze optional project checks as protected reading without changing any permission" in {
       val text = "Local validation guide\nπ\n"
       val current = plan.copy(delivery = Some(policy.copy(projectChecks = Some(text))))
@@ -126,13 +174,13 @@ final class ProcedureTest extends AnyWordSpec:
     "select only the two literal operations on an approved IMPLEMENT continuation" in {
       assert(result.decision.contains(report),result)
       assert(ProcedureKind.request(turn).contains(ProcedureKind.Generate))
-      for kind <- ProcedureKind.values do
+      for kind <- ProcedureKind.requested do
         val prompt = Invocation.prompt(plan,seed.prepared,Some(x))
         assert(prompt.contains("\"operation\":\"" + kind.code + "\""))
         val value = report.add("operation",Str(kind.code))
         assert(Review.decode(plan,x,value,Obj.empty,raw,"msg").decision.contains(value))
         assert(Review.decode(seed.plan,x,value,Obj.empty,raw,"msg").report == "incomplete")
-      for value <- List(report.add("operation",Str("generate --force")),report.add("operation",Obj.empty),
+      for value <- List(report.add("operation",Str("prepare")),report.add("operation",Str("generate --force")),report.add("operation",Obj.empty),
           report.updated("status" -> Str("ready_for_acceptance"),"remaining_obligations" -> Arr()),
           report.updated("status" -> Str("hold"),"blockers" -> Arr(Str("stop")))) do
         assert(Review.decode(plan,x,value,Obj.empty,raw,"msg").report == "incomplete",render(value))

@@ -23,6 +23,26 @@ object EvidencePolicy:
 // and receipt format without introducing comparison authority.
 final case class ExecutionPolicy(priorDurations: Map[String,Long],upstream: List[UpstreamCheck]) derives JsonCodec
 
+final case class PublicTool(path: String,sha256: String) derives JsonCodec
+
+// Only reviewed, packaged defaults for this exact frozen guide can opt a
+// new delivery into setup. Never discover grants in the editable draft.
+private[forksync] final case class ProjectProfile(checks: String,procedure: String,inputs: Map[String,String])
+private[forksync] object ProjectProfile:
+  def select(p: DraftPlan): Option[ProjectProfile] =
+    val guide = p.input("docs/fork/validation.md")
+    def resource(name: String) = Option(getClass.getResourceAsStream(s"/projects/${guide.sha256}/$name.json"))
+      .map(in => Using.resource(in)(s => String(s.readAllBytes(),UTF_8)))
+    def invalid = reject("DIRECTED_SETTINGS_INVALID","incomplete packaged procedure or frozen validation guide")
+    resource("procedure").map { procedure =>
+      val text = String(java.util.Base64.getDecoder.decode(guide.content),UTF_8)
+      val checks = text.split("```json\n",-1).toList match
+        case List(_,section) if section.contains("```") => section.take(section.indexOf("```"))
+        case _ => invalid
+      val inputs = resource("prepare-inputs").getOrElse(invalid).fromJson[Map[String,String]].getOrElse(invalid)
+      ProjectProfile(checks,procedure,inputs)
+    }
+
 /** Only this approval authorizes another dispatch or moving the destination. */
 final case class DeliveryApproval(accept: String, interpreterHash: String, environment: Map[String,String],
     approvedMs: Long, maxTurns: Option[Int], maxRuns: Option[Int], activeSeconds: Option[Int],
@@ -30,7 +50,15 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     focused: List[String] = Nil, publicTools: Option[Map[String,String]] = None,
     evidence: Option[EvidencePolicy] = None, foregroundWaitMs: Option[Int] = None,
     execution: Option[ExecutionPolicy] = None, procedure: Option[Procedure] = None,
-    sourceReader: Option[String] = None, projectChecks: Option[String] = None) derives JsonCodec:
+    sourceReader: Option[String] = None, projectChecks: Option[String] = None,
+    prepareInputs: Option[Map[String,String]] = None) derives JsonCodec:
+  def bind(tools: Map[String,PublicTool]): DeliveryApproval =
+    val paths = tools.map((k,v) => k -> v.path)
+    if prepareInputs.isEmpty || !Procedure.requiredTools.subsetOf(paths.keySet) ||
+        publicTools.exists(_.exists((k,h) => !tools.get(k).contains(PublicTool(environment(k),h)))) then
+      reject("DIRECTED_SETTINGS_INVALID","preparation omitted or changed an approved executable")
+    copy(environment = environment ++ paths,publicTools = Some(tools.map((k,v) => k -> v.sha256)),
+      focused = Focused.bind(focused,environment,paths))
   def upstream = execution.toList.flatMap(_.upstream)
   def priorDurations = execution.fold(Map.empty[String,Long])(_.priorDurations)
   def permissions(purpose: Purpose): Arr =
@@ -51,10 +79,12 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
     if sourceReader.exists(_ != DeliveryApproval.readerHash) then
       reject("DIRECTED_AUTHORITY_CHANGED","approved Git source reader differs")
     upstream.foreach(_.verify())
-    procedure.foreach(_.verify(publicTools.getOrElse(Map.empty).keySet))
+    // Explicit overrides may cover only part of the toolchain. The recipe
+    // must supply the entire set before bind can grant a command.
+    procedure.foreach(_.verify(if prepareInputs.isDefined then Procedure.requiredTools else publicTools.getOrElse(Map.empty).keySet))
     for (name,hash) <- publicTools.toList.flatMap(_.toList) do
       val path = Path.of(environment.getOrElse(name,throw InvalidEvidence("tool path")))
-      if path.toRealPath() != path || !Files.isExecutable(path) || ImplementAuthority.hash(path) != hash then
+      if !Files.isExecutable(path) || path.toRealPath() != path || ImplementAuthority.hash(path) != hash then
         reject("DIRECTED_AUTHORITY_CHANGED",s"approved validation executable $name differs")
     if interpreterHash != ImplementAuthority.hash(Path.of(a.interpreter.path)) || digest(accept.getBytes(UTF_8)) != DeliveryApproval.hash then
       reject("DIRECTED_AUTHORITY_CHANGED","approved interpreter or ACCEPT body differs")
@@ -65,32 +95,42 @@ object DeliveryApproval:
   lazy val reader = Using.resource(Option(getClass.getResourceAsStream("/git-source.mjs")).getOrElse(
     reject("DIRECTED_INSTRUCTION_MISSING","missing private Git source reader")))(in => String(in.readAllBytes(),UTF_8))
   lazy val readerHash = digest(reader.getBytes(UTF_8))
+  def toolPaths(raw: String,checkout: String): Map[String,String] =
+    def invalid = reject("DIRECTED_SETTINGS_INVALID","expected public *_BIN names and absolute executable paths outside the checkout")
+    val entries = try parse(raw).fields.toList catch case _: InvalidEvidence => invalid
+    entries.map { (name,item) =>
+      val path = Path.of(item.asString.getOrElse(invalid))
+      if !name.matches("[A-Z][A-Z0-9_]*_BIN") || !path.isAbsolute || !Files.isRegularFile(path) || !Files.isExecutable(path) then invalid
+      val real = path.toRealPath()
+      if real.startsWith(Path.of(checkout)) then invalid
+      name -> real.toString
+    }.toMap
   def select(a: ImplementAuthority, prior: Option[Preparation],plan: DraftPlan): DeliveryApproval =
     val body = Using.resource(Option(getClass.getResourceAsStream("/accept-v8.md")).getOrElse(
       reject("DIRECTED_INSTRUCTION_MISSING","missing packaged ACCEPT v8")))(in => String(in.readAllBytes(),UTF_8))
     def cap(key: String, previous: Option[Int]) = sys.env.get(key).map(v =>
       v.toIntOption.filter(_ > 0).getOrElse(reject("DIRECTED_SETTINGS_INVALID",s"$key must be positive"))).orElse(previous)
     val old = prior.flatMap(_.plan.delivery)
-    val tools = sys.env.get("FORKSYNC_TOOL_PATHS").map { raw =>
-      val entries = raw.fromJson[Map[String,String]].getOrElse(reject("DIRECTED_SETTINGS_INVALID","expected public tool path map"))
-      entries.map { (name,value) =>
-        val path = Path.of(value)
-        if !name.matches("[A-Z][A-Z0-9_]*_BIN") || !path.isAbsolute || !Files.isRegularFile(path) || !Files.isExecutable(path) then
-          reject("DIRECTED_SETTINGS_INVALID","expected a public *_BIN variable and absolute executable path")
-        val real = path.toRealPath()
-        if real.startsWith(Path.of(plan.checkout)) then reject("DIRECTED_SETTINGS_INVALID","public tools must be outside the editable checkout")
-        name -> real.toString
-      }
-    }
-    val env = Map("HOME" -> a.profile("HOME").path, "PATH" -> sys.env.getOrElse("PATH","/usr/bin:/bin"),
+    val profile = ProjectProfile.select(plan)
+    val tools = sys.env.get("FORKSYNC_TOOL_PATHS").map(toolPaths(_,plan.checkout))
+    val procedure = profile match
+      case Some(selected) =>
+        val grant = Procedure.select(selected.procedure,Procedure.requiredTools)
+        if sys.env.get("FORKSYNC_PROCEDURE").exists(Procedure.select(_,Procedure.requiredTools) != grant) then
+          reject("DIRECTED_SETTINGS_INVALID","configured procedure differs from the packaged preparation grant")
+        Some(grant)
+      case None => sys.env.get("FORKSYNC_PROCEDURE").map(Procedure.select(_,tools.getOrElse(Map.empty).keySet))
+    val home = profile.fold(a.profile("HOME").path)(_ => Path.of(a.profile("XDG_CACHE_HOME").path,"forksync").toString)
+    val path = profile.fold(sys.env.getOrElse("PATH","/usr/bin:/bin"))(_ => "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+    val env = Map("HOME" -> home, "PATH" -> path,
       "LANG" -> "C.UTF-8","PYTHONDONTWRITEBYTECODE" -> "1","GIT_CONFIG_GLOBAL" -> "/dev/null",
       "GIT_CONFIG_NOSYSTEM" -> "1","GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1","GIT_OPTIONAL_LOCKS" -> "0") ++ tools.getOrElse(Map.empty)
     val checks = sys.env.get("FORKSYNC_FOCUSED_COMMANDS").fold(old.toList.flatMap(_.focused).filterNot(Focused.recipe))(
-      Focused.approve) ++ sys.env.get("FORKSYNC_RECIPE_CHECKS").toList.flatMap(Focused.native(_,plan.checkout,a.interpreter.path,env))
+      Focused.approve) ++ sys.env.get("FORKSYNC_RECIPE_CHECKS").orElse(profile.map(_.checks)).toList.flatMap(Focused.native(_,plan.checkout,a.interpreter.path,env))
     val evidence = EvidencePolicy.select(sys.env.get("FORKSYNC_PUBLIC_FAILURE_LOGS"))
     val approval = DeliveryApproval(body,ImplementAuthority.hash(Path.of(a.interpreter.path)),env,System.currentTimeMillis(),
       cap("FORKSYNC_MAX_MODEL_TURNS",old.flatMap(_.maxTurns)).orElse(Some(16)),
-      cap("FORKSYNC_MAX_VALIDATION_RUNS",old.flatMap(_.maxRuns)).orElse(Some(2)),
+      if profile.isDefined then Some(1) else cap("FORKSYNC_MAX_VALIDATION_RUNS",old.flatMap(_.maxRuns)).orElse(Some(2)),
       cap("FORKSYNC_ACTIVE_SECONDS",old.flatMap(_.activeSeconds)).orElse(Some(18000)),Some(a.turnSeconds),
       prior.map(_.plan.id),prior.flatMap(_.delivery.baseline),
       checks,tools.map(_.map((k,v) => k -> ImplementAuthority.hash(Path.of(v)))),
@@ -100,8 +140,8 @@ object DeliveryApproval:
       Option.when(checks.nonEmpty)(600000),
       Some(ExecutionPolicy(prior.fold(Map.empty[String,Long])(s => Timing.completed(s.plan,s.delivery)),
         sys.env.get("FORKSYNC_UPSTREAM_CHECKS").toList.flatMap(UpstreamCheck.select(_,plan.checkout,evidence.publicFailureLogs)))),
-      sys.env.get("FORKSYNC_PROCEDURE").map(Procedure.select(_,tools.getOrElse(Map.empty).keySet)),
-      Some(readerHash),sys.env.get("FORKSYNC_PROJECT_CHECKS"))
+      procedure,
+      Some(readerHash),sys.env.get("FORKSYNC_PROJECT_CHECKS"),profile.map(_.inputs))
     approval.verify(a)
     approval
 
@@ -197,7 +237,7 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
     Obj("project_id" -> Str("scala"),"batch_id" -> Str(p.id),"accepted_upstream" -> Str(p.endpoint),
       "accepted_fork" -> m.gate.required("tip"),"knowledge" -> m.gate.required("knowledge"),"updated_at" -> Num(ms))
   })
-  def effects(p: DraftPlan,d: Provisional) = turns.zipWithIndex.flatMap { (t,n) =>
+  def effects(p: DraftPlan,d: Provisional) = setup.toList.map(_.effect(p)) ++ turns.zipWithIndex.flatMap { (t,n) =>
     t.effects(p,d) ++ shapes.filter(_.after == n+1).map(_.effect(p)) ++ runs.filter(_.after == n+1).map(_.effect(p)) ++ validations.filter(_.after == n+1).map(_.effect(p)) ++
       probes.filter(_.after == n+1).map(_.effect(p)) ++ handoffs.filter(_.after == n+1).flatMap(_.effects(p))
   } ++ promotion.toList.flatMap(_.effects(p))
@@ -206,12 +246,14 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
     returns = returns.map(_.filter(_.after <= n)).filter(_.nonEmpty),
     procedures = procedures.map(_.filter(_.after <= n)).filter(_.nonEmpty))
   def runs = procedures.getOrElse(Nil)
+  def setup = runs.find(_.kind == ProcedureKind.Prepare)
   def currentRun = runs.lastOption.filter(_.after == turns.size)
   def pendingRun = currentRun.filterNot(_.finished)
   def requested = turns.lastOption.flatMap(ProcedureKind.request).filter(_ => currentRun.isEmpty)
   def needsPreflight = operation == "readiness" && currentRun.isEmpty
-  def procedureRejection = currentRun.flatMap(_.rejectedOutput).map(path => Diagnostic("DIRECTED_GENERATION_OUTPUT",
-    "unexpected generated output " + path + ". No generated changes applied. Inspect the isolated workspace before a fresh approval"))
+  def procedureRejection = setup.flatMap(_.issue).map(reason => Diagnostic("DIRECTED_PREPARATION_FAILED",reason))
+    .orElse(currentRun.flatMap(_.rejectedOutput).map(path => Diagnostic("DIRECTED_GENERATION_OUTPUT",
+    "unexpected generated output " + path + ". No generated changes applied. Inspect the isolated workspace before a fresh approval")))
     .orElse(currentRun.flatMap(_.inputRejection))
   def blocked = procedureRejection
     .orElse(turns.lastOption.filter(_ => !currentRun.exists(r => r.finished && r.revision.nonEmpty)).flatMap { t =>

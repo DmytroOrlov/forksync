@@ -34,6 +34,19 @@ object Focused:
   def bindings(env: Map[String,String]): List[String] = env.toList.sorted.map((k,v) => k + "=" + v)
   private def launcher(checkout: String,python: String) = List(python,Path.of(checkout,Invocation.locator,"n.py").toString)
 
+  // Only the approved recipe can supply the public executable paths.
+  // The cwd, interpreter, protected script and every argument stay literal.
+  def bind(commands: List[String], env: Map[String,String], paths: Map[String,String]): List[String] =
+    val before = settings(env).mkString(" "," "," ")
+    val after = settings(env ++ paths).mkString(" "," "," ")
+    commands.map(cmd => if recipe(cmd) then cmd.replace(before,after) else cmd)
+
+  private def settings(env: Map[String,String]) =
+    val values = bindings(env)
+    if !values.forall(_.matches("[A-Z0-9_]+=[a-zA-Z0-9_./:@+-]*")) then
+      reject("DIRECTED_SETTINGS_INVALID","focused recipe needs literal paths without whitespace or shell syntax")
+    values
+
   // Abbreviate only the exact shared arguments. The approved strings remain
   // the source of the displayed cwd, argument order and native permissions.
   def describe(commands: List[String],checkout: String,python: String,env: Map[String,String]): String =
@@ -60,9 +73,8 @@ object Focused:
     def invalid = reject("DIRECTED_SETTINGS_INVALID","expected literal focused --quick or --extended checks in an existing checkout directory")
     def relative(path: String) = word.matches(path) && !path.startsWith("-") &&
       path.split("/",-1).forall(s => s.nonEmpty && !s.startsWith(".") && s != "node_modules")
-    val settings = bindings(env)
-    if !List(checkout,python).forall(s => word.matches(s) && Path.of(s).isAbsolute) ||
-        !settings.forall(_.matches("[A-Z0-9_]+=[a-zA-Z0-9_./:@+-]*")) then
+    val variables = settings(env)
+    if !List(checkout,python).forall(s => word.matches(s) && Path.of(s).isAbsolute) then
       reject("DIRECTED_SETTINGS_INVALID","focused recipe needs absolute literal paths and a PATH without whitespace or shell syntax")
     val items = raw.fromJson[List[Check]].getOrElse(invalid)
     if items.distinct != items then invalid
@@ -78,7 +90,7 @@ object Focused:
           case "cargo" :: "test" :: filters if filters.forall(relative) => ()
           case _ => invalid
         case _ => invalid
-      prefix + (List(dir.toString) ++ settings ++ launcher(checkout,python) ++ item.argv).mkString(" ")
+      prefix + (List(dir.toString) ++ variables ++ launcher(checkout,python) ++ item.argv).mkString(" ")
     }
 
   def approve(value: String): List[String] =
@@ -95,7 +107,7 @@ object Focused:
     val command = input.text("command")
     val dir = input.get("workdir").map(_.asString.getOrElse(throw InvalidEvidence("workdir"))).getOrElse(".")
     val ok = state.field("status") == Str("completed")
-    if ok && (!p.delivery.exists(_.focused.contains(command)) || !root(p.checkout,dir)) then
+    if ok && (!p.effectiveDelivery.exists(_.focused.contains(command)) || !root(p.checkout,dir)) then
       reject("AUTH_ATTRIBUTION_AMBIGUOUS","unapproved native command or work directory")
     val meta = state.field("metadata").asObject.getOrElse(Obj.empty)
     val content = state.field("content").asArray.toList.flatMap(_.toList)

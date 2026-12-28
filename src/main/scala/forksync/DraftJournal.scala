@@ -99,13 +99,17 @@ private[forksync] object DraftJournal:
 
   private def decodeBatch(c: Connection,row: ResultSet): Preparation = Using.Manager { use =>
     def field(r: ResultSet, name: String) = Option(r.getString(name)).getOrElse(throw InvalidEvidence(name))
-    val p = DraftPlan.decode(parse(field(row, "authority_json")))
+    val approved = DraftPlan.decode(parse(field(row, "authority_json")))
+    val details = field(row, "details_json")
+    val data = parse(details)
+    val delivery = approved.delivery.fold(Delivery()) { _ =>
+      render(data.obj("delivery"),compact = true).fromJson[Delivery].fold(_ => throw InvalidEvidence("delivery"),identity)
+    }
+    val p = approved.copy(preparedTools = delivery.setup.flatMap(_.tools))
     check(field(row, "authority_sha256") == p.hash && field(row, "batch_id") == p.id && field(row, "project_id") == "scala")
     val status = field(row, "status")
     val operation = field(row, "next_operation")
     val step = DraftStep.values.find(_.name == operation).getOrElse(Prepared)
-    val details = field(row, "details_json")
-    val data = parse(details)
     val hold = data.field("blocker").asObject.map(d => Diagnostic(d.text("code"), d.text("message")))
     val sql = use(c.prepareStatement("SELECT *, typeof(created_at) AS created_type, typeof(completed_at) AS completed_type FROM effects WHERE batch_id=? ORDER BY rowid"))
     sql.setString(1,p.id)
@@ -133,18 +137,18 @@ private[forksync] object DraftJournal:
       check(step == Prepared && p.runtime.nonEmpty && draft.nonEmpty)
       EngineeringTurn.decode(item.asObject.getOrElse(throw InvalidEvidence("turn")), p, draft.getOrElse(throw InvalidEvidence("missing draft")))
     }
-    val delivery = p.delivery.fold(Delivery()) { _ =>
-      val history = data.obj("delivery")
-      val progress = render(history,compact = true).fromJson[Delivery].fold(_ => throw InvalidEvidence("delivery"),identity)
-      check(progress.turns.isEmpty || step == Prepared)
+    p.delivery.foreach { policy =>
+      val progress = delivery
+      check(progress.turns.isEmpty && progress.runs.isEmpty || step == Prepared)
       // The final canonical details comparison covers the original encoding.
       progress.turns.foreach { t =>
         check(t.complete && t.sent)
         EngineeringTurn.validate(t,p,draft.getOrElse(throw InvalidEvidence("missing draft")))
       }
       val all = progress.turns ++ turn
-      if progress.turns.nonEmpty then ProcedureRun.checkHistory(p,progress,draft.getOrElse(throw InvalidEvidence("missing draft")))
-      else check(progress.runs.isEmpty)
+      if progress.turns.nonEmpty || progress.runs.nonEmpty then
+        ProcedureRun.checkHistory(p,progress,draft.getOrElse(throw InvalidEvidence("missing draft")))
+      check(all.isEmpty || policy.prepareInputs.isEmpty || progress.setup.exists(_.passed))
       check(all.zipWithIndex.forall((t,i) => t.number == i+1) && all.distinctBy(_.message) == all && all.distinctBy(_.attempt) == all)
       check(progress.shapes.forall(s => s.after > 0 && s.after <= progress.turns.size && (!s.adopted || s.candidate.nonEmpty)))
       check(progress.validations.forall(v => v.id.matches("v-[0-9a-f]{32}") && v.after > 0 && v.after <= progress.turns.size &&
@@ -159,7 +163,6 @@ private[forksync] object DraftJournal:
         ReviewReturn.scope(p,progress.before(r.after)).contains(r.scope)))
       check(!progress.accepted || progress.candidate.nonEmpty &&
         (progress.validations.lastOption.exists(_.green) || progress.permission.isDefined))
-      progress
     }
     val time = p.delivery.map { _ =>
       val used = render(data.obj("active_time")).fromJson[ActiveTime].fold(_ => throw InvalidEvidence("time"),identity)
@@ -341,7 +344,8 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
 
   def advance(s: Preparation, progress: Delivery): Preparation =
     check(s.plan.delivery.isDefined && s.turn.forall(_.complete))
-    persist(s,s.copy(delivery = progress, turn = None, hold = None))
+    val bound = s.plan.copy(preparedTools = progress.setup.flatMap(_.tools))
+    persist(s,s.copy(plan = bound,delivery = progress, turn = None, hold = None))
 
   private def persist(s: Preparation,proposed: Preparation): Preparation = withCurrent { (c, actual) =>
     val next = proposed.measure(!proposed.delivery.done && !proposed.delivery.awaiting)

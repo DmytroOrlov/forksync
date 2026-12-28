@@ -8,11 +8,20 @@ lazy val `forksync-scala` = project.in(file("."))
     Test / exportJars := false,
     Compile / mainClass := Some("forksync.Main"),
     Compile / resourceGenerators += Def.task {
-      Seq("implement-v8.md", "accept-v8.md").map { name =>
+      val instructions = Seq("implement-v8.md", "accept-v8.md").map { name =>
         val output = (Compile / resourceManaged).value / name
         IO.copyFile(baseDirectory.value / "src/forksync/directed/instructions" / name, output)
         output
       }
+      val profiles = (baseDirectory.value / "projects" * "*" / "validation.sha256").get().flatMap { guide =>
+        val directory = (Compile / resourceManaged).value / "projects" / IO.read(guide).trim
+        Seq("procedure.json", "prepare-inputs.json").map { name =>
+          val output = directory / name
+          IO.copyFile(guide.getParentFile / name, output)
+          output
+        }
+      }
+      instructions ++ profiles
     }.taskValue,
     libraryDependencies ++= Seq(
       "io.7mind.izumi" %% "distage-core" % "1.2.25",

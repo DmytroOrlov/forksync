@@ -27,7 +27,8 @@ final case class ProjectInput(path: String, blob: String, sha256: String, conten
 final case class DraftPlan(id: String, checkout: String, repository: String, configHash: String,
                            source: String, base: String, fork: String, tree: String, endpoint: String,
                            history: History, destination: String, previous: Option[String], inputs: List[ProjectInput], runtime: Option[ImplementAuthority] = None,
-                           delivery: Option[DeliveryApproval] = None, preserveGovernance: Boolean = false):
+                           delivery: Option[DeliveryApproval] = None, preserveGovernance: Boolean = false,
+                           preparedTools: Option[Map[String,PublicTool]] = None):
   val work = s"forksync/directed/$id"
   val namespace = s"refs/forksync/retained/scala/$id/$id"
   def sourceRevisions = (List(base,fork,endpoint) ++ history.ids).distinct
@@ -43,7 +44,10 @@ final case class DraftPlan(id: String, checkout: String, repository: String, con
       "allow_inherited_preexisting" -> Bool(false), "recipe" -> input("script/n.py").fields,
       "guide" -> input("docs/fork/validation.md").fields)
   def engineering = runtime.getOrElse(throw InvalidEvidence("missing engineering approval"))
-  def deliveryPolicy = delivery.getOrElse(throw InvalidEvidence("missing delivery approval"))
+  // Authority hashes the operator's original plan. Execution resolves only
+  // its public tool bindings from the durable, pre-dispatch observation.
+  lazy val effectiveDelivery = delivery.map(d => preparedTools.fold(d)(d.bind))
+  def deliveryPolicy = effectiveDelivery.getOrElse(throw InvalidEvidence("missing delivery approval"))
   def input(path: String) = inputs.find(_.path == path).getOrElse(throw InvalidEvidence(path))
   val config: Obj =
     val settings = Obj("checkout" -> Str(checkout), "project_id" -> Str("scala"),

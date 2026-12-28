@@ -1,0 +1,13 @@
+{
+  "packages/core/script/fix-node-pty.ts": "f5488e74cf12b343852847769d85860f8e24ee2bbb3e34e62deb4fef1a0576ad",
+  "packages/desktop/.cargo/config.toml": "89b404cff628f7d5c6e35268d48cd98c5025d26308c2659058602f897e713dd9",
+  "packages/desktop/crates/terminal/build.rs": "4d4ff83cffe714498c14c2a28d993ac723103924ca9a7683919a58eab952b867",
+  "packages/desktop/crates/terminal/build_support.rs": "7b3aac6f6f9abed8e5ce43783a6b8d373e7a5f38dd659cf579810d56465cd0c9",
+  "packages/desktop/crates/terminal/build_support/cache.rs": "fcce3532c17733d4c8130347e727303fcb600058667d680307ec105e7edf718f",
+  "packages/desktop/crates/terminal/build_support/command.rs": "7cc8a536e36bfa1e54d1fbc2426ad27b03e413f1c9e8d9e4e4c835fe98fa5af1",
+  "packages/desktop/crates/terminal/build_support/entry.rs": "4fc7b40af6ef091a914ac87695d0e2814b4ac09ced7fa4fb1ebc9a44b59a0c41",
+  "packages/desktop/tools/terminal-wasm/Cargo.lock": "2f4eb70f45ad2be0509f636e43a2698c38f6c61dd6825a1e551992c5913ecfcb",
+  "packages/desktop/tools/terminal-wasm/Cargo.toml": "b13c203db27a6758635c2c00112e5484685591221880e54f91c530bb86cee683",
+  "packages/desktop/tools/terminal-wasm/build.rs": "beba57e54d917e90e66fb1bb73cf50a798f5cdbe03f0e3ce0491be09954b8dc0",
+  "packages/desktop/tools/terminal-wasm/rune-shim/Cargo.toml": "f4acff682e18aff4443bf18c9be3beefe57ba1ad4b84b3bc9c5ba2330993c027"
+}

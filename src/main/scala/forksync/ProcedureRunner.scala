@@ -23,6 +23,77 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
   private val grant = policy.procedure.getOrElse(throw InvalidEvidence("procedure"))
   private val validation = services.validation(lock,journal,terminal,git)
 
+  private def checkInputs(root: Path): Unit =
+    grant.inputs.foreach((name,hash) => check(file(root,name).sha256 == hash,"changed approved input " + name))
+    grant.steps.foreach { step =>
+      val dir = root.resolve(step.workdir)
+      directory(dir)
+      val pkg = try parse(Files.readString(dir.resolve("package.json")))
+        catch case _: InvalidEvidence => reject(unverified,"invalid package manifest in " + step.workdir)
+      check(pkg.field("scripts").asObject.flatMap(_.field(step.script).asString).exists(_.nonEmpty),
+        "missing package script " + step.description)
+    }
+    grant.allOutputs.foreach(name => file(root,name))
+
+  // The pinned Git preview, including restored governance, is already the
+  // active checkout. Run its byte-identical F0 recipe here, before publishing
+  // the controlled locator. A separate install would strand the live checks.
+  def prepare(gate: Gate): Result[Preparation] =
+    val root = lock.repo.root
+    val inputs = policy.prepareInputs.getOrElse(throw InvalidEvidence("missing preparation grant"))
+    for
+      (refs,_) <- gate(initial)
+      _ <- git.checkGeneration(p,initial.prepared)
+      ignored <- git.cmd("ls-files","--others","--ignored","--exclude-standard","--directory","-z")
+      tracked <- git.cmd("ls-files","-z")
+      locked <- git.cmd("cat-file","blob",initial.anchor.commit + ":bun.lock")
+      r <- io {
+        check(d.turns.isEmpty && initial.turn.isEmpty && d.runs.isEmpty,"preparation requires checkpoint zero")
+        check(ignored.bytes.isEmpty && !exists(root.resolve("node_modules")) &&
+          !tracked.output.split("\u0000").exists(_.split("/").exists(_.equalsIgnoreCase("node_modules"))),
+          "preparation needs a fresh checkout without ignored files or existing node_modules")
+        val recipe = p.input("script/n.py").sha256
+        check(file(root,"script/n.py").sha256 == recipe,"draft script/n.py differs from the frozen F0 recipe")
+        check(file(root,"bun.lock").sha256 == digest(locked.bytes),"draft bun.lock differs from checkpoint zero")
+        inputs.foreach((name,hash) => check(file(root,name).sha256 == hash,"changed preparation input " + name))
+        checkInputs(root)
+        Focused.verifyDirectories(policy.focused)
+        val home = Path.of(policy.environment("HOME"))
+        mkdir(home)
+        check(Files.getOwner(home) == Files.getOwner(lock.repo.journal) &&
+          PosixFilePermissions.toString(Files.getPosixFilePermissions(home)) == "rwx------","expected a private preparation HOME")
+        mkdir(ValidationRun.base(p))
+        services.capacity(lock.repo).requireReserve()
+        initial.budget()
+        terminal.checkStop()
+        ProcedureRun(0,EngineeringTurn.id("proc-"),Prepare,initial.anchor,recipe,digest(locked.bytes),launching = true)
+      }
+      // Only this caller may cross the launch marker. An unknown wait stays
+      // pending on resume. Retain the real exit before consuming stdout.
+      intent <- save(initial,r)
+      e <- validation.procedure(intent,ProcedureRun.prepareCommand(p,r.id))
+      waited = r.copy(launching = false,executions = List(e))
+      saved <- save(intent,waited)
+      _ <- io(check(e.released && e.error.isEmpty,"unverified preparation release or interruption"))
+      (after,_) <- gate(saved)
+      _ <- io(check(after == refs,"Git references changed during preparation"))
+      observed <- io {
+        if e.exit != 0 then
+          val reason = ProcedureRun.prepareFailure(e.exit,ValidationRun.excerpt(p,e.stderr),ValidationRun.base(p).resolve(e.stderr))
+          waited.copy(finished = true,issue = Some(reason))
+        else
+          val paths = ValidationRun.preparedPaths(p,e)
+          val tools = paths.map((name,path) => name -> PublicTool(path,ImplementAuthority.hash(Path.of(path))))
+          policy.bind(tools).verify(p.engineering)
+          waited.copy(finished = true,tools = Some(tools))
+      }.catchAll { problem =>
+        if problem.code != "DIRECTED_SETTINGS_INVALID" then F.fail(problem)
+        else
+          F.pure(waited.copy(finished = true,issue = Some("Cannot bind script/n.py --prepare output. " + problem.message)))
+      }
+      done <- save(saved,observed)
+    yield done
+
   private def save(s: Preparation,r: ProcedureRun) = io {
     val runs = s.delivery.runs.filterNot(_.after == r.after) :+ r
     journal.advance(s,s.delivery.copy(procedures = Some(runs)))
@@ -110,16 +181,8 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
         check(file(root,"bun.lock").sha256 == r.lock && file(root,"script/n.py").sha256 == r.recipe &&
           ImplementAuthority.hash(script) == r.recipe,"lock or recipe mismatch")
         if r.kind == Generate then
-          grant.inputs.foreach((name,hash) => check(file(root,name).sha256 == hash,"changed approved input " + name))
-          grant.steps.foreach { step =>
-            val dir = root.resolve(step.workdir)
-            directory(dir)
-            val pkg = try parse(Files.readString(dir.resolve("package.json")))
-              catch case _: InvalidEvidence => reject(unverified,"invalid package manifest in " + step.workdir)
-            check(pkg.field("scripts").asObject.flatMap(_.field(step.script).asString).exists(_.nonEmpty),
-              "missing package script " + step.description)
-          }
-          grant.allOutputs.foreach(name => file(root,name))
+          check(d.setup.forall(_.lock == r.lock),"bun.lock changed since preparation")
+          checkInputs(root)
       }.catchAll { problem =>
         // Only these checks prove refusal before the first launch marker.
         // Never translate a lost Git wait or an error from run into a refusal.

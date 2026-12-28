@@ -58,7 +58,7 @@ separates a usable local candidate from an accepted update.
 `FORKSYNC_ACTIVE_SECONDS` are optional positive integers.
 `FORKSYNC_TURN_SECONDS` is optional and has the range 1–86400.
 The first delivery defaults to 16 model reservations, two full validation
-launches and 18,000 seconds of active time. Admission defaults to 120 seconds
+launches (one for the packaged OpenCode procedure) and 18,000 seconds of active time. Admission defaults to 120 seconds
 and a whole turn to 3,600 seconds. Each full invocation has a 7,200-second
 timeout. A reservation can involve multiple tool exchanges and provider
 calls. There is no monetary cap. New approvals reuse prior explicit limits
@@ -134,7 +134,8 @@ relative path or filter must have nonempty components and cannot start
 with a dash. The checkout root can be selected as `.`. Package directories
 must already exist with no symlink redirection. No additional flags or
 shell expansions. The native
-shell grant is the complete command shown at approval, run from the root.
+shell grant is the literal command at the root. When preparation is approved,
+only its verified public executable bindings are filled in after approval.
 It uses `/usr/bin/env -i -C` with the selected directory, public environment,
 absolute interpreter and frozen F0 recipe. The check sees current working
 sources. A shell exit records the wrapper result. Child exit and command-time
@@ -165,8 +166,19 @@ sharing the text is intended.
 
 ### Optional generation and candidate preflight
 
-For a new Scala delivery, set `FORKSYNC_PROCEDURE` to a JSON object with all
-five fields below. Omit the variable to retain the original workflow.
+For a new Scala delivery with the [reviewed OpenCode guide](../../../projects/opencode/validation.sha256),
+the CLI proposes the guide's literal checks, the [packaged procedure](../../../projects/opencode/procedure.json)
+and at most one full validation. Use a fresh clone and simple absolute
+paths. The approval includes public downloads and project build hooks.
+After activation, ForkSync checks the live F0 recipe, lock, [setup inputs](../../../projects/opencode/prepare-inputs.json)
+and procedure pins. It records launch intent before running `script/n.py --prepare`
+once at checkpoint zero. The recipe owns installation and reuse. Its public
+tool paths and hashes bind the exact foreground permissions before the first
+reservation. Keep the private HOME under `XDG_CACHE_HOME/forksync`. An
+unknown wait stops the run. Resume cannot repeat that launch.
+
+For other projects, opt in with `FORKSYNC_PROCEDURE`, a JSON object with
+all five fields below. Existing approvals keep their original grants.
 
 | Field | Operator selection |
 | --- | --- |
@@ -182,9 +194,8 @@ For another producer, add an `additional` array. Each entry has `workdir`,
 must pin every package manifest. Include each reviewed script and dispatcher.
 Use disjoint exact output paths. The plan shows the complete ordered command
 list. No arguments, new commands or wildcard paths come from the agent.
-The [OpenCode selection](../../../projects/opencode/procedure.json) pins
-both producers. The [offline rehearsal helper](../../../projects/opencode/prepare.py)
-requires the starting fork's full plan in the receipt. The older
+The OpenCode selection pins both producers and requires the starting
+fork's full plan in the receipt. The older
 [scoped exercise](../../../tests/directed/opencode/qualification.py) uses
 only a subset for its deliberately reduced specimen.
 
@@ -195,7 +206,7 @@ stops with `DIRECTED_GENERATION_REQUIRED`. This check is deliberately
 limited to opted-in projects and their declared paths. It cannot infer
 an unmarked obligation or prove a script produces the right bytes.
 
-Set `BUN_BIN` and `RUSTFMT_BIN` in `FORKSYNC_TOOL_PATHS`. Review the tool
+For manual procedures set `BUN_BIN` and `RUSTFMT_BIN` in `FORKSYNC_TOOL_PATHS`. Review the tool
 identities, scripts, output list and diagnostics disclosure before approval.
 Only approve trusted code. The scripts run under your account. The disposable
 copy and private environment do not provide OS containment. The candidate

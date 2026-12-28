@@ -80,7 +80,16 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
   IMPLEMENT v8 $instructionHash may edit candidate files and the recipe. ACCEPT v8 ${DeliveryApproval.hash} is read only.
   Both roles use $provider/$model#$variant ${loopback.getOrElse("(selected profile)")} in separate sessions. No subagents.$observer${d.sourceReader.fold("")(hash =>
     s"\n  Both may send files from the base, fork, endpoint and selected references to the provider, including deleted files.\n  git_source $hash")}
-  ${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}${d.procedure.fold("")(_.description)}${d.projectChecks.fold("") { text =>
+  ${d.prepareInputs.fold("") { inputs =>
+    val cmd = ProcedureRun.prepareCommand(p,"approval")
+    s"""Before the first model request, run once at activated checkpoint zero
+    ${cmd.argv.mkString(" ")} (verified F0 recipe, private HOME, GIT_ALLOW_PROTOCOL=https)
+    Allow public downloads, locked installation and project build hooks. No full profile.
+    Bind the returned public *_BIN paths and SHA-256 identities to the checks and generators.
+    Additional preparation input SHA-256
+      ${inputs.toList.sorted.map((name,sha) => sha + "  " + name).mkString("\n      ")}
+  """
+  }}${Focused.describe(d.focused,p.checkout,interpreter.path,d.environment)}${d.procedure.fold("")(_.description)}${d.projectChecks.fold("") { text =>
     val data = text.getBytes(UTF_8)
     s"\n  Share ${DeliveryApproval.checksFile} with both roles and provider, ${data.length} bytes sha256 ${digest(data)}. Reference only, no execution grant."
   }}

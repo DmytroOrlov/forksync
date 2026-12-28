@@ -44,7 +44,7 @@ final case class Procedure(workdir: String,inputs: Map[String,String],outputs: L
     if !inputs.contains("package.json") || !steps.forall(valid) ||
         !inputs.forall((name,hash) => path(name) && hash.matches("[a-f0-9]{64}")) || names.distinct != names ||
         names.exists(name => names.exists(_.startsWith(name + "/"))) ||
-        !Set("BUN_BIN","RUSTFMT_BIN").subsetOf(tools) then Procedure.invalid()
+        !Procedure.requiredTools.subsetOf(tools) then Procedure.invalid()
 
   def description: String =
     s"""
@@ -64,6 +64,7 @@ Controller operations before readiness (never shell calls). On status continue y
 Read procedure and procedure_results in batch-state.json for approved inputs, output inventory, exits, diagnostics and checkpoints. Only a verified edit or genuinely new source observation permits continuation. Request preflight early, after an edit or new observation, to diagnose any plan mismatch. It runs zero tests. Review changed entrypoints against frozen F0 and preserve coverage. Ensure the candidate recipe selects the approved RUSTFMT_BIN inside its isolated PATH and records tools.rustfmt.path and sha256. Keep ${steps.flatMap(_.lanes).mkString(", ")} and verify every stage. A shaped candidate must pass its own preflight before readiness."""
 
 object Procedure:
+  val requiredTools = Set("BUN_BIN","RUSTFMT_BIN")
   val diagnosticLimit = 2048
   val install = List("bun","install","--frozen-lockfile","--ignore-scripts","--offline")
   private def invalid(): Nothing = reject("DIRECTED_SETTINGS_INVALID","invalid FORKSYNC_PROCEDURE package, pinned inputs, tools, stage signals, lanes or output inventory")
@@ -77,14 +78,17 @@ object Procedure:
     value
 
 enum ProcedureKind(val code: String) derives JsonCodec:
+  @jsonHint("prepare") case Prepare extends ProcedureKind("prepare")
   @jsonHint("generate") case Generate extends ProcedureKind("generate")
   @jsonHint("preflight") case Preflight extends ProcedureKind("preflight")
 
 object ProcedureKind:
+  // Preparation is controller-only, once, before the first reservation.
+  val requested = List(Generate,Preflight)
   def request(turn: EngineeringTurn): Option[ProcedureKind] = for
     result <- turn.result if turn.purpose == Purpose.Implement && result.report == "continue"
     name <- result.decision.flatMap(_.field("operation").asString)
-    kind <- values.find(_.code == name)
+    kind <- requested.find(_.code == name)
   yield kind
 
 private[forksync] final case class ProcedureCommand(argv: List[String],cwd: Path,env: Map[String,String],label: String,
@@ -98,7 +102,8 @@ private[forksync] final case class ProcedureCommand(argv: List[String],cwd: Path
 final case class ProcedureRun(after: Int,id: String,kind: ProcedureKind,source: Revision,
     recipe: String,lock: String,executions: List[Execution] = Nil,delta: List[FileDelta] = Nil,
     issue: Option[String] = None,revision: Option[Revision] = None,finished: Boolean = false,
-    launching: Boolean = false,diagnostic: Option[String] = None,rejectedOutput: Option[String] = None) derives JsonCodec:
+    launching: Boolean = false,diagnostic: Option[String] = None,rejectedOutput: Option[String] = None,
+    tools: Option[Map[String,PublicTool]] = None) derives JsonCodec:
   def workspace: Path = Path.of("/private/tmp",id)
   private[forksync] def commands(p: DraftPlan): List[ProcedureCommand] =
     val env = p.deliveryPolicy.environment
@@ -108,6 +113,7 @@ final case class ProcedureRun(after: Int,id: String,kind: ProcedureKind,source: 
       "HOME" -> home,"TMPDIR" -> home,"CI" -> "1","BUN_CONFIG_NO_TELEMETRY" -> "1")
     val root = workspace.resolve("repo")
     kind match
+      case ProcedureKind.Prepare => List(ProcedureRun.prepareCommand(p,id))
       case ProcedureKind.Preflight =>
         List(ProcedureCommand(List(p.engineering.interpreter.path,workspace.resolve("n.py").toString,"--quick"),
           root,clean,id + "-preflight"))
@@ -136,17 +142,38 @@ final case class ProcedureRun(after: Int,id: String,kind: ProcedureKind,source: 
     TurnEffect(id,kind.code,intent,Option.when(finished)(fields.add("checkpoint",checkpoint(p).getOrElse(Null))))
 
 object ProcedureRun:
+  // Always reconstruct this command from the original approval, never
+  // from its own output. The controlled environment keeps Git disabled.
+  private[forksync] def prepareCommand(p: DraftPlan,id: String): ProcedureCommand =
+    val approved = p.delivery.getOrElse(throw InvalidEvidence("missing approval"))
+    ProcedureCommand(List(p.engineering.interpreter.path,"-I","-B","-S","script/n.py","--prepare"),
+      Path.of(p.checkout),approved.environment.updated("GIT_ALLOW_PROTOCOL","https"),id + "-prepare")
+
+  // The final wrapper error may name only the child and its exit. Keep
+  // the compiler's reason and location private to the operator as well.
+  private[forksync] def prepareFailure(exit: Int,tail: String,log: Path): String =
+    val lines = tail.linesIterator.map(_.strip()).filter(_.nonEmpty).toList
+    val cause = lines.dropWhile(s => !s.startsWith("error:") && !s.startsWith("fatal:")).take(2)
+    val reason = (cause ++ lines.takeRight(1)).distinct.map(_.take(350)).mkString(" ")
+    s"script/n.py --prepare exited $exit. ${CliOutput.terminal(reason)} See private stderr at $log"
+
   def checkHistory(p: DraftPlan,d: Delivery,draft: Provisional): Unit =
     import ProcedureKind.*
     def check(ok: Boolean): Unit = if !ok then throw InvalidEvidence("procedure history")
     check(d.runs.map(_.after) == d.runs.map(_.after).distinct.sorted)
     d.runs.foreach { r =>
       val before = d.before(r.after).copy(procedures = None)
-      check(p.deliveryPolicy.procedure.isDefined && r.after > 0 && r.after <= d.turns.size &&
+      val setup = r.kind == Prepare
+      check(p.deliveryPolicy.procedure.isDefined && r.after >= 0 && r.after <= d.turns.size &&
         r.id.matches("proc-[a-f0-9]{32}") && r.source == before.anchor(draft) &&
         List(r.recipe,r.lock).forall(_.matches("[a-f0-9]{64}")) &&
-        (before.requested.contains(r.kind) || r.kind == Preflight && before.needsPreflight) &&
+        (if setup then r.after == 0 && p.deliveryPolicy.prepareInputs.isDefined && r.recipe == p.input("script/n.py").sha256
+         else r.after > 0 && (before.requested.contains(r.kind) || r.kind == Preflight && before.needsPreflight)) &&
         (r.finished || d.pendingRun.contains(r)))
+      check(r.tools.isDefined == (setup && r.passed))
+      if setup then
+        check(r.executions.size <= 1 && r.delta.isEmpty && r.rejectedOutput.isEmpty)
+        check(r.tools.forall(m => Procedure.requiredTools.subsetOf(m.keySet) && m.values.forall(_.sha256.matches("[a-f0-9]{64}"))))
       check(!r.launching || !r.finished && r.revision.isEmpty && r.executions.size < r.commands(p).size)
       check(!r.finished || r.passed || r.failed && r.executions.forall(e => e.released && e.error.isEmpty && e.after == e.before))
       if r.inputRejection.isDefined then
@@ -169,10 +196,14 @@ object ProcedureRun:
     val grant = p.deliveryPolicy.procedure.getOrElse(throw InvalidEvidence("procedure approval"))
     val outputs = r.executions.map { e =>
       ProcedureFiles.check(e.pid > 1 && e.groups.contains(e.pid) && e.before == r.source.commit,"procedure attribution")
+      r.tools.foreach { tools =>
+        ProcedureFiles.check(ValidationRun.preparedPaths(p,e) == tools.map((name,tool) => name -> tool.path),
+          "prepared executables differ from recipe output")
+      }
       output(p,e)
     }
     if r.finished || r.revision.isDefined then
-      ProcedureFiles.check(r.diagnostic == outputs.lastOption.map(_.takeRight(Procedure.diagnosticLimit)),"procedure diagnostic")
+      ProcedureFiles.check(r.diagnostic == outputs.lastOption.filter(_ => r.kind != ProcedureKind.Prepare).map(_.takeRight(Procedure.diagnosticLimit)),"procedure diagnostic")
     if r.revision.nonEmpty || r.passed then
       ProcedureFiles.check(ProcedureFiles.unexpected(grant.allOutputs,r.delta).isEmpty,"unexpected generated output")
       ProcedureFiles.check(r.kind == ProcedureKind.Generate || r.delta.isEmpty,"preflight modified the source")

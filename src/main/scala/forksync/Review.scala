@@ -128,7 +128,7 @@ private object Review:
         "review_authorization" -> progress.permission.map(Str(_)).getOrElse(Null),
         "allow_inherited_preexisting" -> Bool(progress.permission.nonEmpty && purpose == Purpose.Final))
     val invocation = policy.procedure.fold(evidence) { procedure =>
-      val results = progress.runs.map(_.summary)
+      val results = progress.runs.filterNot(_.kind == ProcedureKind.Prepare).map(_.summary)
       evidence.updated("procedure" -> procedure.fields,"procedure_results" -> Arr(results*))
     }
     Dispatch(n,purpose,s.anchor,invocation)
@@ -226,7 +226,7 @@ private object Review:
     def engineering(v: Obj): Either[TurnIssue,TurnResult] =
       val request = v.get("operation")
       val approved = x.purpose == Purpose.Implement && p.deliveryPolicy.procedure.isDefined &&
-        v.field("status") == Str("continue") && ProcedureKind.values.exists(k => request.contains(Str(k.code)))
+        v.field("status") == Str("continue") && ProcedureKind.requested.exists(k => request.contains(Str(k.code)))
       if request.nonEmpty && !approved then Left(TurnIssue.UnexpectedField)
       else implementation(v.remove("operation"),slots,reports,single = false,findings = open.nonEmpty).flatMap { parsed =>
         try Right(normalize(parsed.copy(decision = request.fold(parsed.decision)(parsed.decision.add("operation",_)))))

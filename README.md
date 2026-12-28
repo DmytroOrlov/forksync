@@ -294,7 +294,6 @@ Scala never upgrades draft-only authority or resumes Python batches.
 ### Deliver a selected update locally with Scala
 
 Start on the original fork branch in a [dedicated clone](#prepare-a-scala-draft).
-For the OpenCode fork, check [current gaps](docs/directed-roadmap.md#current-priority) before paying for a turn.
 Have `forksync-scala` on PATH and a [configured native profile](#approve-one-scala-implement-turn).
 Replace `COMMIT` with a local upstream commit ID or a unique hex prefix
 of at least four characters.
@@ -303,6 +302,15 @@ of at least four characters.
 unset TELEGRAM TELEGRAM_CHAT_ID FORKSYNC_LOOPBACK
 forksync-scala run --target COMMIT
 ```
+
+For the prepared OpenCode fork on macOS arm64, use a fresh clone with no
+installed dependencies. Look for `script/n.py --prepare`, the foreground
+tests, Client and Core generation and **one** full validation in the plan.
+Approve once with `y`. ForkSync checks the activated draft and runs the
+frozen setup recipe before contacting the model. Allow public downloads
+during setup. The project supplies the tools and locked dependencies.
+Keep the checkout and private profile together. No helper or grant exports
+are needed. See [current scope](docs/directed-roadmap.md#current-priority).
 
 On first use, ForkSync prompts for the trusted OpenCode executable and
 `provider/model#variant` if you have not supplied them. Enter accepts a
@@ -315,7 +323,8 @@ preparation or `--implement` for a single engineering turn.
 
 The [first delivery defaults](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
 allow 120 seconds for admission, 3,600 seconds per turn, 16 model
-reservations, two full validations and 18,000 seconds of active time.
+reservations, two full validations (one for the packaged OpenCode procedure)
+and 18,000 seconds of active time.
 Each full validation has a 7,200-second timeout. Each reservation can
 involve several paid requests. There is no monetary cap. Review the
 effective limits on every approval.
@@ -330,7 +339,7 @@ On new deliveries IMPLEMENT and independent ACCEPT can use `git_source`
 to read exact files at the approved base, fork, endpoint and selected
 references, including deleted files. Review that disclosure before approval.
 
-By default, the agents have no shell access. ForkSync still runs the full
+Outside a packaged procedure, agents default to no shell access. ForkSync runs the full
 profile after readiness review. You can approve trusted read-only
 [focused checks](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
 in advance. Project scripts run with

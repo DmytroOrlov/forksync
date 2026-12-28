@@ -209,6 +209,16 @@ private object ValidationRun:
     check(ImplementAuthority.hash(file) == hash,"comparison stream changed")
     Using.resource(Files.newInputStream(file))(in => ValidationLog.tail(in,Files.size(file)))
 
+  // A display tail cannot authorize an executable. Decode the complete
+  // retained document, including on replay, without consulting the shell.
+  def preparedPaths(p: DraftPlan,e: Execution): Map[String,String] =
+    val file = objectPath(p,e.stdout)
+    regular(file)
+    check(Files.size(file) <= ImplementAuthority.promptBytes,"oversized preparation tool map")
+    val bytes = Files.readAllBytes(file)
+    check(digest(bytes) == e.stdout,"preparation stdout changed")
+    DeliveryApproval.toolPaths(text(bytes),p.checkout)
+
   def verifyComparison(p: DraftPlan,c: Comparison): Unit =
     c.observation.foreach { o =>
       check(c.valid && p.deliveryPolicy.upstream.contains(c.check) && c.source.commit == p.endpoint &&

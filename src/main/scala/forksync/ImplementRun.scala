@@ -47,7 +47,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
       input.verify(t)
       if requireDisk then
         a.verify(lock.repo.root)
-        p.delivery.foreach { policy =>
+        p.effectiveDelivery.foreach { policy =>
           policy.verify(a)
           Focused.verifyDirectories(policy.focused)
         }
@@ -111,7 +111,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
   yield ready
 
   private def sessionBody(t: EngineeringTurn) = Obj("id" -> Str(t.session), "model" -> a.binding, "agent" -> Str("build"),
-    "location" -> Obj("directory" -> Str(p.checkout)), "permissions" -> p.delivery.fold(t.purpose.permissions)(_.permissions(t.purpose)))
+    "location" -> Obj("directory" -> Str(p.checkout)), "permissions" -> p.effectiveDelivery.fold(t.purpose.permissions)(_.permissions(t.purpose)))
   private def session(t: EngineeringTurn) = "/session/" + t.session
   private def verifySession(t: EngineeringTurn, row: Obj): Unit =
     ensure(sessionBody(t).fields.forall((k,v) => row.field(k) == v) && row.field("parentID") == Null &&
@@ -386,7 +386,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         val interval = ImplementResult.interval(p,t,rows)
         if interval.nonEmpty then ImplementResult.correlate(t,interval)
       }
-      activity = p.delivery.flatMap(policy => Timing.activity(rows,policy.focused,now))
+      activity = p.effectiveDelivery.flatMap(policy => Timing.activity(rows,policy.focused,now))
       observed <- if !rows.lastOption.exists(_.field("type") == Str("idle")) then
         if ids.isEmpty && rows.isEmpty then F.fail(uncertain)
         else if until.timeLeft < 200.millis then F.fail(Diagnostic("DIRECTED_DEADLINE","turn observation expired"))
