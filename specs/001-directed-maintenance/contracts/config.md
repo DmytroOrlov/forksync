@@ -190,8 +190,14 @@ verifies native attribution, release and the edit checkpoint. It journals
 each possible launch before executing on a separate committed copy.
 Generation uses `bun install --frozen-lockfile --ignore-scripts --offline`
 from the local Bun cache, then `bun run <script>` in each approved package
-with `CI=1`. A changed pinned script prevents execution. ForkSync compares
-the working copy before and after each producer, including ignored paths.
+with `CI=1`. A changed pinned input or missing approved package script
+stops before the install. The finished procedure records its reason in
+`issue` with zero executions. The same approval cannot authorize the
+changed inputs on resume. An unfinished record without a verified
+revision remains uncertain even when it contains no execution receipt.
+
+ForkSync compares the working copy before and after each producer,
+including ignored paths.
 An unexpected output after a verified exit and release ends the operation
 with `DIRECTED_GENERATION_OUTPUT`. Inspect the retained private workspace.
 No earlier producer's changes are adopted either. New file names outside

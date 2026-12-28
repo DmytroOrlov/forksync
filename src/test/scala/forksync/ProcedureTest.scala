@@ -124,6 +124,19 @@ final class ProcedureTest extends AnyWordSpec:
       assert(quick.map(_.argv) == List(List(plan.engineering.interpreter.path,run.workspace.resolve("n.py").toString,"--quick")))
     }
 
+    "distinguish a recorded input refusal from an unfinished operation without a wait" in {
+      val refused = run.copy(executions = Nil,issue = Some("changed approved input pkg/gen.ts"))
+      val d = Delivery(turns = List(turn),procedures = Some(List(refused)))
+      ProcedureRun.checkHistory(plan,d,seed.prepared)
+      assert(d.pendingRun.isEmpty && d.blocked.exists(_.code == "DIRECTED_PROCEDURE_UNVERIFIED"))
+      for launching <- List(false,true) do
+        val unknown = refused.copy(finished = false,launching = launching,issue = None)
+        val pending = d.copy(procedures = Some(List(unknown)))
+        assert(pending.pendingRun.contains(unknown) && unknown.inputRejection.isEmpty)
+      intercept[InvalidEvidence](ProcedureRun.checkHistory(plan,d.copy(procedures =
+        Some(List(refused.copy(launching = true)))),seed.prepared))
+    }
+
     "require actual progress after a request, no-op, nonzero exit or plan check" in {
       val d = Delivery(turns = List(turn))
       assert(d.operation == "procedure")

@@ -30,7 +30,7 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
   private def write(s: Preparation,args: List[String],bytes: Array[Byte] = Array.emptyByteArray,index: Option[Path] = None) =
     writes.writeBytes(s,args,bytes,index).flatMap { result =>
       if result.code == 0 then F.pure(String(result.stdout,UTF_8).stripSuffix("\n"))
-      else F.fail(Diagnostic("DIRECTED_PROCEDURE_UNVERIFIED","procedure Git " + args.head + " failed. Preserve the workspace"))
+      else F.fail(Diagnostic(unverified,"procedure Git " + args.head + " failed. Preserve the workspace"))
     }
 
   // Pack just the committed tree and its commit. No linked worktree, remote,
@@ -114,10 +114,17 @@ private final class ProcedureRunner[F[+_,+_]: IO2: BlockingIO2: Temporal2](
           grant.steps.foreach { step =>
             val dir = root.resolve(step.workdir)
             directory(dir)
-            val pkg = parse(Files.readString(dir.resolve("package.json")))
-            check(pkg.obj("scripts").field(step.script).asString.exists(_.nonEmpty),"missing package script " + step.description)
+            val pkg = try parse(Files.readString(dir.resolve("package.json")))
+              catch case _: InvalidEvidence => reject(unverified,"invalid package manifest in " + step.workdir)
+            check(pkg.field("scripts").asObject.flatMap(_.field(step.script).asString).exists(_.nonEmpty),
+              "missing package script " + step.description)
           }
           grant.allOutputs.foreach(name => file(root,name))
+      }.catchAll { problem =>
+        // Only these checks prove refusal before the first launch marker.
+        // Never translate a lost Git wait or an error from run into a refusal.
+        if problem.code != unverified then F.fail(problem)
+        else save(s,r.copy(finished = true,issue = Some(problem.message))).flatMap(_ => F.fail(problem))
       }
       result <- run(s,r,root,before)
       _ <- io {

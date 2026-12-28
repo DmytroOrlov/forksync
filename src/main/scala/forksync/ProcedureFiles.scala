@@ -9,8 +9,9 @@ import scala.jdk.CollectionConverters.*
 import DraftIO.*
 
 private object ProcedureFiles:
+  val unverified = "DIRECTED_PROCEDURE_UNVERIFIED"
   def check(ok: Boolean,reason: String): Unit =
-    if !ok then reject("DIRECTED_PROCEDURE_UNVERIFIED",reason + ". Preserve the procedure workspace")
+    if !ok then reject(unverified,reason + ". Preserve the procedure workspace")
 
   def file(root: Path,name: String): FileDelta =
     val path = root.resolve(name)

@@ -209,8 +209,10 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
   def pendingRun = currentRun.filterNot(_.finished)
   def requested = turns.lastOption.flatMap(ProcedureKind.request).filter(_ => currentRun.isEmpty)
   def needsPreflight = operation == "readiness" && currentRun.isEmpty
-  def blocked = currentRun.flatMap(_.rejectedOutput).map(path => Diagnostic("DIRECTED_GENERATION_OUTPUT",
+  def procedureRejection = currentRun.flatMap(_.rejectedOutput).map(path => Diagnostic("DIRECTED_GENERATION_OUTPUT",
     "unexpected generated output " + path + ". No generated changes applied. Inspect the isolated workspace before a fresh approval"))
+    .orElse(currentRun.flatMap(_.inputRejection))
+  def blocked = procedureRejection
     .orElse(turns.lastOption.filter(_ => !currentRun.exists(r => r.finished && r.revision.nonEmpty)).flatMap { t =>
       Progress.blocked(turns,t,requireProgress = currentRun.exists(r => r.finished && !r.passed))
     })

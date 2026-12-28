@@ -174,8 +174,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       "preserve the uncheckpointed files and index. Inspect git status and git diff. This work cannot be adopted automatically"
     else if s.turn.exists(t => t.complete && t.failure.isDefined) then
       "preserve this checkpoint and diagnostics. Resume cannot replay a completed turn. A fresh attempt needs a new approval in a separate clone"
-    else if s.hold.exists(d => Set("DIRECTED_PROGRESS_UNVERIFIED","DIRECTED_VETO_OPEN","DIRECTED_HISTORY_CONFLICT",
-        "DIRECTED_GENERATION_REQUIRED","DIRECTED_GENERATION_OUTPUT","DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED",
+    else if s.delivery.procedureRejection.isDefined || s.hold.exists(d => Set("DIRECTED_PROGRESS_UNVERIFIED","DIRECTED_VETO_OPEN","DIRECTED_HISTORY_CONFLICT",
+        "DIRECTED_GENERATION_REQUIRED","DIRECTED_AUTHORITY_CHANGED","DIRECTED_DELIVERY_UNVERIFIED",
         "DIRECTED_BUDGET","DIRECTED_VALIDATION_INCOMPLETE","DIRECTED_VALIDATION_UNRECONCILED")(d.code)) &&
         s.writersReleased && s.delivery.promotion.isEmpty then
       "preserve this checkpoint and inspect the blocker. Further work needs a new plan"
@@ -203,7 +203,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         .flatMap(_.field("reason").asString)).fold("")(" | " + _)
       val cost = if s.delivery.accepted || s.delivery.awaiting then ""
         else if s.turn.exists(_.sent) then " | possibly billed, no resend"
-        else if s.delivery.incomplete || s.historicalHold.isDefined || s.remainingMs <= 0 ||
+        else if s.delivery.incomplete || s.delivery.procedureRejection.isDefined ||
+            s.historicalHold.isDefined || s.remainingMs <= 0 ||
             s.writersReleased && s.hold.exists(_.code == "DIRECTED_BUDGET") then " | no continuation authorized"
         else " | continuation may incur cost"
       val now = System.currentTimeMillis()

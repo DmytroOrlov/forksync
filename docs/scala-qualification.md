@@ -1,7 +1,8 @@
 # Scala qualification for independent supervision
 
-25 December 2026, with a 27 December capability exercise · macOS arm64 · local delivery only
+25–28 December 2026 · macOS arm64 · local delivery only
 
+[Unattended work](#bounded-unattended-work-on-macos-28-december) ·
 [OpenCode exercise](#opencode-capability-qualification) ·
 [Operator path](#operator-path) · [Settings](#recommended-starting-settings) ·
 [Project interface](#public-project-interface) · [Findings](#findings-and-negative-controls) ·
@@ -34,6 +35,97 @@ real model judgment or real migration was involved.
 The controls establish what the controller did given the tested evidence.
 They cannot establish that a model will find a real semantic regression.
 The coordinator and operator still have to judge the result.
+
+## Bounded unattended work on macOS, 28 December
+
+The [proposed interruption exercise](scala-edit-boundary-2026-12-27.md#proposed-first-exercise)
+ran on macOS 26.7.3 arm64, Git 2.56.0 and the original Native Image
+`062bffaffe268c1744df1294f0334aff2c4f961038f06a451e1699e770bdc614`.
+The session started at 09:25:32 UTC. Its private directory recorded
+the 10:25:32 safety cutoff, 12:10:32 end of engineering work and
+12:25:32 final deadline before launch. A separate parent waited against
+the earlier of a per-command deadline and the fixed phase cutoff. No
+status read renewed either. With the CLI awaiting approval and a suspended
+observer, a 12-second limit sent one SIGINT. The CLI exited 3 in 12.02 s,
+leaving a free lock, no batch and no ref change.
+
+To reproduce the writer cases, start with the disposable
+[delivery fixture](../tests/directed/test_scala_delivery.py), isolated
+profile and loopback provider. Approve `run --deliver --target <first> --json`
+with one reservation, 300 active seconds and a 90-second turn. Script
+one edit of `new.py` followed by an explicit hold. In the **fixture PATH
+only**, forward Git to the real executable. On the checkpoint
+`update-ref --no-deref --stdin` transaction that updates the work branch,
+pass a private `-c core.hooksPath=…` after the normal options. Retain the
+stdin and actual child exit, inheriting the lock. Pause a bounded
+`reference-transaction` hook at `prepared` and record both PIDs. Production
+Git has hooks disabled. Each case used a fresh repository.
+
+| Observer and controller | Git result | Journal and work branch | Active time |
+|---|---|---|---:|
+| Healthy | 0 | Checkpoint completed once | 22.314 s |
+| Two suspended status processes, started one minute apart | 0 | Checkpoint completed once | 97.289 s |
+| Lost observer, controller interrupted, hook allowed | 0 | Pending checkpoint, new tip and retained ref | 21.460 s |
+| Lost observer, controller interrupted, hook refused | 128 | Pending checkpoint, old tip, staged edit, no new retained ref | 21.377 s |
+
+Both stalled reads returned control in 15.01 s or less. Rechecking the
+controller and Git by executable, PID and start time showed the original
+processes and held lock. For each interruption, save a live sample, stop
+the next status process, then signal only the verified controller once.
+It exited 3 with `DIRECTED_INTERRUPTED`. **Git still held the lock with
+the old ref visible in both cases.** The status field `writer_released`
+covered the already closed OpenCode writer. Always check the repository
+lock separately. Its owner metadata can still name the exited controller.
+
+After releasing each hook, reconcile read-only. Compare two bounded
+terminal reads with the saved batch ID, authority, pending effect ID,
+parent and proposed revision in SQLite. Check Git exit, actual refs,
+index, tree and worktree, nonblocking flock, process and group absence
+and the server lease. Use `git for-each-ref` for the expected absent ref.
+The first harness expected exit 1 from `show-ref --verify --hash` on
+absence and saw 128. Independent inspection of the same four repositories
+verified all outcomes without another write. Each retained one reservation,
+two loopback requests in that turn, zero validations and unchanged source
+and destination. The two interrupted journals deliberately remain pending.
+Read-only observation cannot acknowledge an effect. No resume was needed
+to discover its outcome. This qualifies bounded local work with the
+independent timer and retained waits. A lost wait without adequate evidence,
+unknown lock or surviving writer still requires a stop.
+
+### Input refusal before a procedure
+
+On the original image, [the altered entrypoint](../tests/directed/test_scala_procedure.py)
+was rejected before the install. Restart changed the reason to
+`DIRECTED_PROCEDURE_UNKNOWN`. The workspace intent preceded checkout,
+and recovery saw an unfinished operation without a revision.
+
+Keep that write order. Only the input checks between verified checkout and
+the first launch marker can finish the intent with an input error and zero
+executions. The ordinary delivery gate blocks further dispatch using that
+same receipt. A changed environment cannot replace the grant. An unfinished
+intent with an empty list supplies no such proof. Old ambiguous records,
+a crash after a launch marker and an interrupted command remain blocked.
+
+For the focused native controls, use the [Scala test environment](../specs/001-directed-maintenance/testing.md#scala-controller-and-process-recovery)
+including the test classpath, with Bun, Bash, Node and rustfmt available.
+Run `.venv/bin/python -m unittest -v tests.directed.test_scala_procedure`.
+The changed manifest and absent script cases each repeat status across
+a fresh CLI resume with a replacement grant in the environment. Check
+the unchanged approval hash, one charged turn, original reason, absent
+launch marker file and lack of command stream directories.
+
+The rebuilt arm64 image
+`bd88bc623528a745e37034c2738faf9f50f738b247e988d247088b31e83db303`
+passed six focused cases in 213 s. In addition to both input refusals,
+the suite blocked another producer's output and retained an observed
+exit 9 for engineering. A test JVM halted synchronously after committing
+the generator launch marker and before spawning it. A separate real
+generator was interrupted after writing its start marker. Both restarts
+kept the original effect and denied retry. All observed groups exited
+and leases and locks were free. The Scala regression gate passed 166
+tests in 145 s. The optional borrowed-lock case canceled without its
+external fixture. The [earlier provided controls](#recorded-qualification)
+cover that unchanged implementation.
 
 ## OpenCode capability qualification
 
@@ -677,6 +769,8 @@ uncertain request, kill a server by PID alone or force the destination.
 |---|---|
 | Busy, stopping, unsent or possible dispatch | Keep exclusive ownership. Use the same ID to reconcile an authenticated generation. Unsent work may still spend if admission and time remain. A possible dispatch is observation-only for that message. |
 | Possible validation launch without a wait | Preserve the validation streams and investigate writers. Neither an archive nor an empty process list recovers the lost exit. This run cannot repeat the launch. |
+| Procedure refused before launch | A finished failure with zero executions retains the input or package error. Preserve the checkpoint. A changed grant needs a fresh plan. |
+| Procedure pending without a pinned revision | No relaunch. Check the original workspace, streams, group and lock. An empty execution list alone cannot establish that nothing ran. |
 | Observed validation | A matching durable wait can be linked after verification. Missing cleanup, damaged evidence or an incomplete run blocks further engineering. |
 | Budget, unresolved veto or incompatible authority | Preserve the checkpoint. Resolve the cause before a new plan. No setting expands an existing approval. Historical holds require the original build. |
 | Accepted, return pending | Check the actual tip. Reconcile checkout return in this batch. No second update is needed to acknowledge the intended tip. |

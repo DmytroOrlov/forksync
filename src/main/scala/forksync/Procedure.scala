@@ -119,6 +119,8 @@ final case class ProcedureRun(after: Int,id: String,kind: ProcedureKind,source: 
             id + "-generate" + (if i == 0 then "" else s"-${i+1}"),Some(step))
         }
   def failed = issue.isDefined || rejectedOutput.isDefined
+  def inputRejection = issue.filter(_ => finished && executions.isEmpty)
+    .map(message => Diagnostic(ProcedureFiles.unverified,message))
   def passed = finished && !failed && executions.nonEmpty &&
     executions.forall(e => e.exit == 0 && e.error.isEmpty && e.released && e.before == e.after)
   def retained(p: DraftPlan,r: Revision) = f"${p.namespace}/provisional/$after%04d-generated-${r.commit}"
@@ -147,6 +149,8 @@ object ProcedureRun:
         (r.finished || d.pendingRun.contains(r)))
       check(!r.launching || !r.finished && r.revision.isEmpty && r.executions.size < r.commands(p).size)
       check(!r.finished || r.passed || r.failed && r.executions.forall(e => e.released && e.error.isEmpty && e.after == e.before))
+      if r.inputRejection.isDefined then
+        check(r.after == d.turns.size && r.delta.isEmpty && r.diagnostic.isEmpty && r.rejectedOutput.isEmpty)
       check(r.revision.isEmpty || r.kind == Generate && !r.failed && r.delta.nonEmpty)
       r.rejectedOutput.foreach { name =>
         check(r.finished && r.after == d.turns.size && r.commands(p).lift(r.executions.size - 1).flatMap(_.script)

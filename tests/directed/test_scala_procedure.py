@@ -126,7 +126,8 @@ class ScalaProcedure(unittest.TestCase):
                 return ProviderReply(tool_calls=tuple(ToolCall("edit"+str(i), "write", dict(path=k,content=v))
                     for i,(k,v) in enumerate([("new.py",'def allow(x): return x != "bad"\n'),
                                               ("test_tls.py",TLS+CHECK),("test_approval.py",APPROVAL)])))
-            self.assertIn("bun run generate in pkg", prompt)
+            script = json.loads(self.env["FORKSYNC_PROCEDURE"]).get("script","generate")
+            self.assertIn(f"bun run {script} in pkg", prompt)
             return self.report("continue", **dict([operations[0]]),progress_evidence=["Edited guard."])
         if self.stop:
             return self.report("hold")
@@ -241,11 +242,44 @@ class ScalaProcedure(unittest.TestCase):
     def test_altered_entrypoint(self):
         self.stop = True
         self.setup_package()
-        self.edit = ("pkg/package.json",'{"name":"pkg","scripts":{"generate":"echo changed"}}')
-        data = self.invoke(*self.launch,answer="y\n")
-        self.assertIn("changed approved input pkg/package.json",data["blocker"]["message"])
-        self.assertEqual(data["procedure_results"][0]["executions"],[])
+        self.edit = ("pkg/package.json",'{"name":"pkg","scripts":{"generate":"echo changed > $HOME/launched"}}')
+        self.rejected_before_launch("changed approved input pkg/package.json")
         self.assertEqual(self.repo.text("show","HEAD:pkg/package.json"),self.edit[1])
+
+    def test_missing_package_script(self):
+        self.stop = True
+        self.setup_package()
+        grant = json.loads(self.env["FORKSYNC_PROCEDURE"])
+        grant["script"] = "missing"
+        self.env["FORKSYNC_PROCEDURE"] = json.dumps(grant)
+        self.rejected_before_launch("missing package script bun run missing in pkg")
+
+    def rejected_before_launch(self, reason):
+        data = self.invoke(*self.launch,answer="y\n")
+        self.assertIn(reason,data["blocker"]["message"])
+        self.assertEqual(data["blocker"]["code"],"DIRECTED_PROCEDURE_UNVERIFIED")
+        result, = data["procedure_results"]
+        self.assertTrue(result["finished"] and not result["passed"],result)
+        self.assertEqual(result["executions"],[])
+        self.assertEqual(result["issue"],data["blocker"]["message"])
+        # A new grant in the environment cannot authorize the edited manifest on resume.
+        grant = json.loads(self.env["FORKSYNC_PROCEDURE"])
+        grant["inputs"]["pkg/package.json"] = hashlib.sha256((self.repo.path/"pkg/package.json").read_bytes()).hexdigest()
+        grant["script"] = "generate"
+        self.env["FORKSYNC_PROCEDURE"] = json.dumps(grant)
+        calls = self.visited.copy()
+        for args in (("status",),("resume","--run-id",data["batch_id"]),("status",)):
+            current = self.invoke(*args)
+            for key in ("blocker","authority_sha256","current_checkpoint","procedure_results"):
+                self.assertEqual(current[key],data[key],key)
+            self.assertTrue(current["writer_released"])
+            self.assertIsNone(current["pending_effect"])
+            self.assertEqual(current["consumption"]["turns"],1)
+            self.assertNotIn("resume",current["next_action"])
+        self.assertEqual(self.visited,calls)
+        self.assertFalse((Path("/private/tmp")/result["id"]/"home/launched").exists())
+        self.assertEqual(list((self.journal/data["batch_id"]).glob(result["id"]+"-*")),[])
+        self.assertEqual(self.repo.rev_parse(DEST),self.refs[-1])
 
     def test_noop(self):
         self.stop = True
