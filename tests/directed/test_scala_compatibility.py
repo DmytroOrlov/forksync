@@ -134,6 +134,70 @@ class PriorJournal(unittest.TestCase):
         self.assert_readable(result, 1)
         self.assertEqual(len(self.provider.requests), 1)
 
+    @unittest.skipUnless(os.getenv("FORKSYNC_SCALA_BEFORE_BUDGET"), "requires the CLI built at fb7eed9")
+    def test_old_proposal_order_still_rejects_replay_and_preserves_the_original_stop(self):
+        inputs = self.repo.path / "node_modules/.forksync-inputs/batch-state.json"
+        observed = set()
+
+        def answer(_):
+            turn = json.loads(inputs.read_bytes())["turn"]
+            if turn == 3:
+                return report("hold")
+            if turn not in observed:
+                observed.add(turn)
+                return ProviderReply(tool_calls=(ToolCall(f"read{turn}", "read",
+                    dict(path="main.py" if turn == 1 else "new.py")),))
+            notes = {"seams": "Active owner", "keepers": "Keep its check"} if turn == 1 else {}
+            return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
+                status="continue", summary="Inspected an import.", remaining_obligations=["Inspect its owner."],
+                blockers=[], knowledge_proposals=notes, findings_addressed=[])))
+
+        self.provider.responder = answer
+        old = self.invoke(os.environ["FORKSYNC_SCALA_BEFORE_BUDGET"], [*self.run_args, "--deliver"], 3)
+        self.assertEqual(old["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD", old["detail"])
+        self.assertEqual(old["implementation"]["phase"], "Complete")
+        # Public usage includes the active reservation. The journal appends
+        # only successful turns, so replay must also verify the active one.
+        self.assertEqual([t["result"] for t in old["turns"]], ["continue", "continue", "hold"])
+        with closing(sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)) as db:
+            persisted = json.loads(db.execute("SELECT details_json FROM batches WHERE batch_id=?",
+                                               (old["run_id"],)).fetchone()[0])
+        self.assertEqual(len(persisted["delivery"]["turns"]), 2)
+        self.assertEqual(persisted["implementation"]["message"], old["turns"][-1]["message"])
+        self.assertEqual(persisted["implementation"]["phase"], "Complete")
+        calls = len(self.provider.requests)
+        for args in (["status"], ["resume", "--run-id", old["run_id"]], ["status"]):
+            current = self.invoke(self.current, args, 0 if args[0] == "status" else 3)
+            self.assertEqual(current["blocker"]["code"], "DIRECTED_DELIVERY_UNVERIFIED", current["detail"])
+            self.assertEqual(current["recorded_stop"], old["blocker"])
+            self.assertIn("DIRECTED_IMPLEMENT_HOLD", current["detail"])
+            self.assertEqual(current["authority_sha256"], old["authority_sha256"])
+            self.assertEqual(current["current_checkpoint"], old["current_checkpoint"])
+            self.assertTrue(current["writer_released"])
+            self.assertIsNone(current["pending_effect"])
+            self.assertEqual(len(self.provider.requests), calls)
+        self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+
+    @unittest.skipUnless(os.getenv("FORKSYNC_SCALA_BEFORE_BUDGET"), "requires the CLI built at fb7eed9")
+    def test_old_readiness_without_final_reservation(self):
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="2", FORKSYNC_MAX_VALIDATION_RUNS="1")
+        self.release.set()
+        old = self.invoke(os.environ["FORKSYNC_SCALA_BEFORE_BUDGET"], [*self.run_args, "--deliver"], 3)
+        self.assertEqual([t["result"] for t in old["turns"]], ["ready_for_acceptance", "pass"])
+        self.env["FORKSYNC_MAX_MODEL_TURNS"] = "20"
+        for args in (["status"], ["resume", "--run-id", old["run_id"]], ["status"]):
+            result = self.invoke(self.current, args, 0 if args[0] == "status" else 3)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_BUDGET", result["detail"])
+            self.assertEqual(result["authority_sha256"], old["authority_sha256"])
+            self.assertEqual(result["final_candidate"], old["final_candidate"])
+            self.assertEqual(result["remaining_model_reservations"], 0)
+            self.assertEqual(result["remaining_validation_runs"], 1)
+            self.assertIsNone(result["pending_effect"])
+            self.assertTrue(result["writer_released"])
+        self.assertFalse(list(self.repo.root.glob("*.zip")))
+        self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+        self.assertEqual(len(self.provider.requests), 2)
+
     @unittest.skipUnless(os.getenv("FORKSYNC_SCALA_REVIEWED"), "requires a Scala CLI built at 2ebc9f5")
     def test_indexed_reservation(self):
         self.env["FORKSYNC_MAX_MODEL_TURNS"] = "3"

@@ -77,6 +77,13 @@ closing the private generation. A strict continuation preserves both
 exports, invalidates the answer and prevents checkpointing. Ownership
 and absence still need independent verification.
 
+Under reports-4 a failed foreground call can retain a shell ID on native
+interruption. Only the approved command, a durable cancellation for that
+session, an explicit interruption error and interrupted terminal idle
+together identify this case. Keep the command incomplete. A stopped turn
+can retain earlier verified edits only after normal writer reconciliation.
+Never treat this as a successful check or resend the prompt.
+
 In a Scala `comparison` turn, ACCEPT reviews all remaining final questions
 using `upstream_comparisons` and the candidate receipt. Verdict
 `reproduced` requires the ordinary PASS fields, explicit assessment and

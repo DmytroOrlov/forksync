@@ -101,13 +101,25 @@ object Focused:
     state.field("metadata").asObject.exists(m => m.field("status") == Str("running") || m.field("shellID") != Null) ||
       state.field("input").asObject.exists(_.field("background") == Bool(true))
 
+  private def approved(p: DraftPlan,command: String,dir: String) =
+    p.effectiveDelivery.exists(_.focused.contains(command)) && root(p.checkout,dir)
+
+  // Native interruption can retain a shell ID on a failed foreground call.
+  // It never supplies a result. Session, job and process release are still
+  // required before checkpointing any earlier authenticated edits.
+  def interruptedForeground(p: DraftPlan,state: Obj,attempt: Focused): Boolean =
+    state.field("status") == Str("error") && approved(p,attempt.command,attempt.workdir) &&
+      state.obj("input").get("background").forall(_ == Bool(false)) &&
+      state.field("metadata").asObject.exists(m => m.field("interrupted") == Bool(true) &&
+        m.field("shellID").asString.exists(_.nonEmpty) && m.field("status") == Null && m.field("timeout") != Bool(true))
+
   def read(p: DraftPlan,assistant: String,part: Obj): Focused =
     val state = part.obj("state")
     val input = state.obj("input")
     val command = input.text("command")
     val dir = input.get("workdir").map(_.asString.getOrElse(throw InvalidEvidence("workdir"))).getOrElse(".")
     val ok = state.field("status") == Str("completed")
-    if ok && (!p.effectiveDelivery.exists(_.focused.contains(command)) || !root(p.checkout,dir)) then
+    if ok && !approved(p,command,dir) then
       reject("AUTH_ATTRIBUTION_AMBIGUOUS","unapproved native command or work directory")
     val meta = state.field("metadata").asObject.getOrElse(Obj.empty)
     val content = state.field("content").asArray.toList.flatMap(_.toList)

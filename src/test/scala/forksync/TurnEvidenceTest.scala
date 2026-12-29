@@ -88,6 +88,32 @@ final class TurnEvidenceTest extends AnyWordSpec:
   }
 
   "A terminal answer" should {
+    "distinguish an interrupted foreground ID from a detached job without granting any result" in {
+      val delivery = DeliveryApproval("","",Map.empty,0,None,None,None,None,None,None,focused = List("python3 probe.py"))
+      val current = p.copy(checkout = "/fixture",runtime = Some(runtime.copy(reports = ReportContract.Completion)),delivery = Some(delivery))
+      val cancel = t.copy(stopReason = Some("operator stop"),cancellations = Map("session" -> t.session))
+      val input = Obj("command" -> Str("python3 probe.py"))
+      val meta = Obj("shellID" -> Str("sh_1"),"interrupted" -> Bool(true),"truncated" -> Bool(false))
+      def read(plan: DraftPlan = current, turn: EngineeringTurn = cancel, settings: Obj = input,
+          evidence: Obj = meta, outcome: String = "interrupted", status: String = "error") =
+        val state = Obj("status" -> Str(status),"input" -> settings,"metadata" -> evidence)
+        val shell = Obj("id" -> Str("call"),"type" -> Str("tool"),"name" -> Str("shell"),"state" -> state)
+        val reply = assistant.add("content",Arr(shell,decision))
+        ImplementResult.terminal(plan,turn,List(user,reply,idle.add("outcome",Str(outcome))),"hash")
+      val stopped = read()
+      assert(stopped.issue.isEmpty && stopped.report == "incomplete" && stopped.decision.isEmpty)
+      assert(cancel.copy(result = Some(stopped)).failure.exists(_.code == "DIRECTED_TURN_STOPPED"))
+      assert(!Focused.read(current,"assistant",Obj("id" -> Str("call"),"state" ->
+        Obj("status" -> Str("error"),"input" -> input,"metadata" -> meta))).success)
+      val blocked = List(read(plan = current.copy(runtime = Some(runtime))), read(turn = t),
+        read(turn = cancel.copy(cancellations = Map("session" -> "other"))),
+        read(settings = input.add("background",Bool(true))), read(settings = input.add("command",Str("python3 other.py"))),
+        read(settings = input.add("workdir",Str("/outside"))), read(evidence = meta.add("status",Str("running"))),
+        read(evidence = meta.remove("interrupted")),read(evidence = meta.add("timeout",Bool(true))),
+        read(status = "completed"),read(outcome = "succeeded"))
+      for r <- blocked do assert(r.issue.contains(TurnIssue.PendingShell) && r.decision.isEmpty,r)
+    }
+
     "classify only an authenticated failed idle, even without an assistant message" in {
       val error = Obj("type" -> Str("provider.auth"),"message" -> Str("PRIVATE-CANARY"))
       def failed(event: Obj) = ImplementResult.terminal(p,t,List(user,event),"hash")

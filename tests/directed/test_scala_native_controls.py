@@ -316,6 +316,26 @@ print("job done")
         self.assertEqual(row[0], "runtime_launch")
         self.assertIs(json.loads(row[1])["start_possible"], False)
 
+    def test_changed_destination_after_final_pass_blocks_the_pending_update(self):
+        self.configure()
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="3", FORKSYNC_MAX_VALIDATION_RUNS="1")
+        batch, state = self.crash("before-cas", self.target)
+        self.assertEqual(state["consumption"]["validation_runs"], 1)
+        self.assertEqual(state["consumption"]["turns"], 3)
+        self.assertEqual(self.repo.rev_parse(DEST), self.fork)
+        self.repo.git("update-ref", "refs/heads/" + DEST, self.target, self.fork)
+        calls = len(self.provider.requests)
+        for args in (["status"], ["resume", "--run-id", batch], ["status"]):
+            result = self.invoke(*args)
+            self.assertEqual(result["blocker"]["code"], "DIRECTED_DESTINATION_MOVED", result["detail"])
+            self.assertIsNone(result["accepted"])
+            self.assertTrue(result["writer_released"])
+            self.assertFalse(result["checkout_returned"])
+            self.assertEqual(self.repo.rev_parse(DEST), self.target)
+            self.assertEqual(self.repo.rev_parse("main"), self.fork)
+            self.assertEqual(len(self.provider.requests), calls)
+            self.assertEqual(len(list(self.repo.root.glob("*.zip"))), 1)
+
     def test_restart_across_durable_writes(self):
         self.configure()
         self.env.update(FORKSYNC_MAX_MODEL_TURNS="3", FORKSYNC_MAX_VALIDATION_RUNS="1")
@@ -1067,6 +1087,11 @@ subprocess.run([sys.executable, "-c", "import time,os,pathlib; pathlib.Path('../
             self.assertEqual(resumed["blocker"]["code"], "DIRECTED_TURN_STOPPED", resumed["detail"])
             self.assertTrue(resumed["writer_released"])
             self.assertEqual(resumed["implementation"]["cancellations"], first["implementation"]["cancellations"])
+            self.assertEqual(resumed["implementation"]["phase"], "Complete")
+            self.assertIsNone(resumed["pending_effect"])
+            self.assertEqual(resumed["consumption"]["validation_runs"], 0)
+            self.assertEqual(resumed["consumption"]["turns"], 1)
+            self.assertEqual(self.repo.git("show", "HEAD:retained").stdout, b"unfinished work\n")
             self.assertEqual((self.repo.path / "retained").read_text(), "unfinished work\n")
             self.assertEqual(self.repo.rev_parse(DEST), before)
         with self.assertRaises(ProcessLookupError):

@@ -108,8 +108,11 @@ private[forksync] object ImplementResult:
             requireLineage(Set("completed","error","cancelled")(state.text("status")))
             val name = part.text("name")
             if name == "shell" && p.delivery.exists(_.focused.nonEmpty) then
-              attempts += Focused.read(p,m.text("id"),part)
-              pending ||= Focused.backgrounded(state)
+              val attempt = Focused.read(p,m.text("id"),part)
+              attempts += attempt
+              val cancelled = p.engineering.reports == ReportContract.Completion && outcome == "interrupted" &&
+                t.cancellations.get("session").contains(t.session) && Focused.interruptedForeground(p,state,attempt)
+              pending ||= Focused.backgrounded(state) && !cancelled
             else if name == "git_source" && state.text("status") == "completed" then
               requireLineage(p.delivery.exists(_.sourceReader.isDefined) &&
                 p.sourceRevisions.contains(state.obj("input").text("revision")))
