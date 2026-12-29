@@ -763,6 +763,12 @@ if Path("script/n.py").exists():
             state = json.loads((inputs / "batch-state.json").read_bytes())
             n = state["turn"]
             if n not in seen:
+                self.assertEqual(body["model"], "gpt-6.2-sol")
+                self.assertEqual(state["model"]["variant"], "low")
+                tools = {tool["function"]["name"] for tool in body["tools"]}
+                self.assertTrue({"read", "git_source"} <= tools, tools)
+                self.assertFalse({"write", "edit"} & tools, tools)
+                self.assertEqual("patch" in tools, state["role"] == "implement", tools)
                 budget = state["completion_budget"]
                 seen[n] = state["purpose"]
                 available = limit - n + 1
@@ -793,7 +799,11 @@ if Path("script/n.py").exists():
                     else:
                         path = "test_tls.py"
                         content = TLS + "".join(f'assert allow("trusted{i}")\n' for i in range(2, n+1))
-                    return ProviderReply(tool_calls=(ToolCall(f"fix{n}", "write", dict(path=path, content=content)),))
+                    before = (self.repo.path / path).read_text()
+                    patch = (f"*** Begin Patch\n*** Update File: {path}\n@@\n"
+                             + "".join(f"-{line}\n" for line in before.splitlines())
+                             + "".join(f"+{line}\n" for line in content.splitlines()) + "*** End Patch")
+                    return ProviderReply(tool_calls=(ToolCall(f"fix{n}", "patch", dict(patchText=patch)),))
             if state["role"] == "implement":
                 status = "ready_for_acceptance" if n == 14 and outcome == "ready" else "hold" if n == 15 else "continue"
                 return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
@@ -821,7 +831,10 @@ if Path("script/n.py").exists():
                 return report("hold")
 
         self.start(respond)
-        self.env.update(FORKSYNC_MAX_MODEL_TURNS=str(limit), FORKSYNC_MAX_VALIDATION_RUNS="1")
+        # Match the native patch-only tool family of this binding. The
+        # provider remains scripted and cannot send any request off loopback.
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS=str(limit), FORKSYNC_MAX_VALIDATION_RUNS="1",
+                        FORKSYNC_MODEL="scripted/gpt-6.2-sol#low")
         result = self.invoke(*self.args, answer="y\n", timeout=900)
         if errors:
             raise errors[0]

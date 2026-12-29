@@ -918,20 +918,30 @@ Do not place authentication data in arguments, these grants or project files.
 | `FORKSYNC_QUIET_SECONDS` | 120 | Maximum allowed admission interval, including model and ownership checks. |
 | `FORKSYNC_TURN_SECONDS` | 3600 | Allow sustained investigation while bounding a stuck request. |
 | `FORKSYNC_MAX_MODEL_TURNS` | 16 | Allow multiple objections and repairs while bounding reservations. |
-| `FORKSYNC_MAX_VALIDATION_RUNS` | 2 | Allow one initial profile and one rerun on a changed candidate. |
-| `FORKSYNC_ACTIVE_SECONDS` | 18000 | Leave room for two 7200-second full profiles and an hour of other activity. Increase only with explicit budget and evidence that it is needed. |
+| `FORKSYNC_MAX_VALIDATION_RUNS` | 1 for the packaged OpenCode profile, 2 otherwise | The packaged profile fixes a single run. A different project can authorize a rerun on a changed candidate. |
+| `FORKSYNC_ACTIVE_SECONDS` | 18000 | Budget for engineering, review, the approved profile and checkout return. Check any separate wall deadline before starting. |
 | `FORKSYNC_FOCUSED_COMMANDS`, `FORKSYNC_RECIPE_CHECKS` | Select a few trusted read-only project checks, or `[]` | Allow useful investigation where the operator understands the code and output. |
 | `FORKSYNC_TOOL_PATHS` | `{}` unless a public tool binding is required | Limit dependencies on ambient tools. |
 | `FORKSYNC_PROJECT_CHECKS` | Omit unless the project needs supplemental checks | Share the approved public text with both roles and provider. No command permission is added. |
 | `FORKSYNC_PUBLIC_FAILURE_LOGS` | `[]` unless the project can vouch for specific lanes on failure | Diagnostic text can contain secrets. |
 
-Budget at least three reservations for the shortest delivery through
-IMPLEMENT, readiness and final ACCEPT. Smaller approvals still work for
-experiments. ForkSync holds before a new full run if no final review slot
-remains, and before automatic repair if a red result used the last run.
-It keeps the checkpoint and evidence. A green receipt can still support
-final review and follow-up on the same candidate. These checks reserve
-nothing in advance. A reservation can generate several provider requests.
+A new delivery needs at least three model reservations. With fewer,
+ForkSync preserves the checkpoint and holds before project preparation
+or inference. For an isolated engineering experiment use the separate
+`run --target "$TARGET" --implement` mode. An experiment cannot promote a candidate.
+
+For example, with 16 shared reservations, a fourteenth IMPLEMENT can
+return ready, reach independent readiness on 15, validate the same
+candidate and reach final ACCEPT on 16. If it continues, even to request
+a procedure, the next IMPLEMENT and two reviews need three reservations.
+ForkSync reports the shortfall of one before dispatch. A technical HOLD
+retains its own reason. A full run needs one remaining review slot and a
+complete red result needs another run before a new repair. An applicable
+green receipt still supports final review and follow-up on the identical
+candidate. Observation and safe release can finish without a new charge.
+
+These checks reserve nothing in advance. A reservation can generate
+several provider requests.
 ForkSync has no monetary cap. Use an independent spending limit if the
 provider supports one. The five numeric settings in the table are the
 current first-delivery defaults. New approvals reuse previously selected

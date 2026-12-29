@@ -128,13 +128,26 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 unset FORKSYNC_DIRECTED_LIVE_PROBE_CONFIG FORKSYNC_DIRECTED_LIVE_PROBE_CHECKOUT
 export FORKSYNC_SCALA_PREVIOUS=/absolute/path/49f0b20/target/universal/stage/bin/forksync-scala
 export FORKSYNC_SCALA_REVIEWED=/absolute/path/2ebc9f5/target/native/forksync-scala
+export FORKSYNC_SCALA_BEFORE_BUDGET=/absolute/path/fb7eed9/target/native/forksync-scala
 PYTHONPATH=src:. .venv/bin/python -m unittest -v tests.directed.test_scala_compatibility
 ```
 
 The test kills its own process after reading a committed operation through
 a separate SQLite connection. It checks status, repeated resume, immutable
 history, conditional destination and independently approved maintenance.
-A missing executable setting skips the corresponding cases.
+The `fb7eed9` control creates a fresh journal with reverse-order proposals.
+Check the original completed HOLD, the current verification failure and
+zero additional sends. A second old journal has a readiness pass with no
+remaining reservation. It must never launch the full profile. A missing
+executable setting skips the corresponding cases.
+
+In the native controls, keep the provider on loopback. The completion
+window tests select the Sol tool family and inspect the actual requests
+on the way to turn 14. With the same 16 reservations and observations,
+readiness can still lead to validation and final acceptance. Continuing
+instead must leave the last checkpoint untouched and disclose the
+one-reservation shortfall. A technical HOLD with budget left remains a
+different failure. These tests do not assess the model's judgment.
 
 ## OpenCode engineering and independent acceptance
 
