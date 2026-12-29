@@ -171,6 +171,10 @@ object Main:
             scan("cursor=" + URLEncoder.encode(next.str, UTF_8), seen + next.str, found)
       scan("order=asc", Set.empty, false)
 
+    private def attached(text: String): Boolean =
+      val header = s"<skill_content name=\"$skillId\">\n# Skill: $skillId\n\n"
+      text == body || text.startsWith(s"$header$body\n\nBase directory for this skill: ${skill.getParent}\n")
+
     def status(): Unit =
       val saved = ujson.read(read(receipt))
       val id = saved("id").str
@@ -183,10 +187,14 @@ object Main:
       val objective = plan("goal").str.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
       val msgs = get(s"session/$id/message?type=$kind&order=asc&limit=1").arr
       val evidence = msgs.headOption.exists { msg =>
-        msg("type").str == kind && msg("text").str.contains(objective) &&
+        val text = msg("text").str
+        val tag = "<untrusted_objective>"
+        val matches = text == objective ||
+          (text.indexOf(tag) == text.lastIndexOf(tag) && text.contains(s"$tag\n$objective\n</untrusted_objective>"))
+        msg("type").str == kind && matches &&
         msg("metadata")("source").str == "goal" && msg("metadata")("goalID") == goal("id") && (if withSkill then
           val skills = msg("skills").arr
-          skills.size == 1 && skills.head("id").str == skillId && skills.head("text").str.contains(body)
+          skills.size == 1 && skills.head("id").str == skillId && attached(skills.head("text").str)
         else !msg.obj.contains("skills"))
       }
       val settled = goal("status").str != "active"
