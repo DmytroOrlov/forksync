@@ -42,7 +42,7 @@ private[forksync] final class Admission[F[+_,+_]: IO2]:
             else if live.nonEmpty then commit(t.busy(live.map(_._1),"jobs",live.flatMap(_._2.map(_.text("id")))))
             else for
               // An earlier controller may have reserved a now futile repair.
-              _ <- F.fromEither(s.repairLimit.toLeft(()))
+              _ <- F.fromEither(s.reservationLimit.toLeft(()))
               _ <- F.ifThenFail(s.remainingMs <= 0)(Diagnostic("DIRECTED_BUDGET","active allowance exhausted before dispatch"))
               marker <- commit(t.drained.copy(phase = PossiblyDispatched,
                 admission = Some(EngineeringTurn.positive(t,s.plan,System.currentTimeMillis()))))

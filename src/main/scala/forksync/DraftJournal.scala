@@ -311,7 +311,8 @@ private[forksync] final class DraftJournal private (lock: WriteLock, id: String,
   def stopped(problem: Diagnostic): Preparation = withCurrent { (c, actual) =>
     if actual.delivery.done || actual.plan.delivery.isEmpty && actual.pending.isEmpty && (actual.plan.runtime.isEmpty || actual.turn.exists(_.complete)) || problem.security then actual
     else
-      val held = actual.copy(hold = Some(problem)).measure(!actual.writersReleased)
+      val original = actual.turn.filter(_.phase == Phase.Complete).flatMap(_.failure).flatMap(f => actual.hold.filter(_.code == f.code))
+      val held = actual.copy(hold = original.orElse(Some(problem))).measure(!actual.writersReleased)
       update(c, "UPDATE batches SET status=?, details_json=? WHERE batch_id=?", held.status,json(held.details),id)
       held
   }

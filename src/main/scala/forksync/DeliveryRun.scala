@@ -301,7 +301,8 @@ private final class DeliveryRun[F[+_,+_]: Async2: BlockingIO2: Fork2: Temporal2]
     else
       val step = if s.turn.nonEmpty then runTurn(s)
       else if s.plan.deliveryPolicy.prepareInputs.isDefined && s.delivery.setup.isEmpty then
-        new ProcedureRunner(lock,git,journal,preparation,terminal,services,s).prepare(exact)
+        F.fromEither(s.reservationLimit.toLeft(())).flatMap(_ =>
+          new ProcedureRunner(lock,git,journal,preparation,terminal,services,s).prepare(exact))
       else if s.delivery.operation == "procedure" || s.plan.deliveryPolicy.procedure.isDefined && s.delivery.needsPreflight then
         new ProcedureRunner(lock,git,journal,preparation,terminal,services,s).execute(exact)
       else s.delivery.operation match

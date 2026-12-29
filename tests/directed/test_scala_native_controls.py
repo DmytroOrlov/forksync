@@ -15,7 +15,7 @@ from uuid import uuid4
 from forksync.project_inputs import Limits
 from forksync.runtime.authority import trusted_config_document
 from forksync.runtime.native import NativeHTTPClient, NativeProcess, identify_executable
-from tests.directed.test_scala_delivery import assert_released, cleanup, fixture, profile, DEST, RECIPE
+from tests.directed.test_scala_delivery import APPROVAL, TLS, assert_released, cleanup, fixture, profile, DEST, RECIPE
 from tests.runtime.test_role_authority import build_profile
 from tests.support.git_fixture import DisposableRepository
 from tests.support.runtime_fixture import ProviderReply, ScriptedProvider, ToolCall
@@ -717,24 +717,182 @@ if Path("script/n.py").exists():
         self.assertIn("reuse exact receipt from " + result["run_id"] + ", exit 1", proposal.stderr)
         self.assertEqual(len(self.provider.requests), 4)
 
-    def test_no_full_run_without_a_final_review_reservation(self):
-        self.check_spending_hold(turns=2, runs=2, expected_runs=0)
+    def test_exactly_two_reviews_left_after_ready(self):
+        self.check_completion_window("ready", 16)
+
+    def test_do_not_buy_an_implement_that_cannot_finish(self):
+        self.check_completion_window("continue", 16)
+
+    def test_completed_hold_keeps_its_own_diagnostic_on_drift(self):
+        self.check_completion_window("hold", 24)
+
+    def check_completion_window(self, outcome, limit):
+        """Same ordered proposals, edit and read-only turns as the long update."""
+        self.repo.write("test_tls.py", TLS.encode())
+        self.repo.write("test_approval.py", APPROVAL.encode())
+        fork = self.repo.commit("Exercise the new owner and external approval")
+        inputs = self.repo.path / "node_modules/.forksync-inputs"
+        notes = {1: {"seams": "Policy moved to new.py"},
+                 3: {"seams": "Active import", "keepers": "Reject bad inputs"},
+                 4: {"keepers": "Keep trusted inputs"},
+                 5: {"seams": "Approval owner", "keepers": "Deny outside writes"}}
+        reads = {11: "main.py", 13: "test_tls.py", 14: "test_approval.py"}
+        seen, views, errors = {}, [], []
+
+        def decide(body):
+            state = json.loads((inputs / "batch-state.json").read_bytes())
+            n = state["turn"]
+            if n not in seen:
+                budget = state["completion_budget"]
+                seen[n] = state["purpose"]
+                available = limit - n + 1
+                route = ["implement", "readiness", "final"] if state["role"] == "implement" else (
+                    ["readiness", "final"] if n == 15 else ["final"])
+                summary = budget.pop("summary")
+                self.assertEqual(budget, dict(available=available, minimum=len(route), path=route,
+                    validation_runs_available=int(n != 16), validation_required=n != 16, shortfall=0))
+                # Inspect the native request as well as the state file. History
+                # alone cannot tell us what the engineer was asked this turn.
+                prompt = str(body["messages"][-1]["content"])
+                self.assertIn(f"Shared model reservations including this turn: {available}.", prompt)
+                self.assertIn(" -> ".join(route), prompt)
+                self.assertIn(summary, prompt)
+                self.assertIn(f"Extra reservations beyond that path: {available - len(route)}.", prompt)
+                if 1 < n <= 14:
+                    self.assertEqual(state["remaining_obligations"], [f"Check input {n}"])
+                if n == 14:
+                    self.assertEqual([state["proposal_index"][f"K{i}"]["text"] for i in range(1, 7)],
+                        ["Policy moved to new.py", "Reject bad inputs", "Active import", "Keep trusted inputs",
+                         "Deny outside writes", "Approval owner"])
+                    views.append(self.invoke("status", timeout=60))
+                if state["role"] == "implement" and n <= 14:
+                    if n in reads:
+                        return ProviderReply(tool_calls=(ToolCall(f"read{n}", "read", dict(path=reads[n])),))
+                    if n == 1:
+                        path, content = "new.py", 'def allow(x): return x != "bad"\n'
+                    else:
+                        path = "test_tls.py"
+                        content = TLS + "".join(f'assert allow("trusted{i}")\n' for i in range(2, n+1))
+                    return ProviderReply(tool_calls=(ToolCall(f"fix{n}", "write", dict(path=path, content=content)),))
+            if state["role"] == "implement":
+                status = "ready_for_acceptance" if n == 14 and outcome == "ready" else "hold" if n == 15 else "continue"
+                return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
+                    status=status, summary="Checked the active policy and its consumers.", findings_addressed=[],
+                    remaining_obligations=[f"Check input {n+1}"] if status == "continue" else [],
+                    blockers=["Missing a decisive effect"] if status == "hold" else [], knowledge_proposals=notes.get(n, {}))))
+            candidate = state["final_candidate"]
+            self.assertEqual(state["current_commit"], candidate["commit"])
+            if n == 15:
+                self.assertIsNone(state["latest_validation"])
+            else:
+                self.assertEqual(state["latest_validation"]["commit"], candidate["commit"])
+                self.assertEqual(state["latest_validation"]["exit_code"], 0)
+            return ProviderReply(text=json.dumps(dict(review_ref=state["review_ref"], purpose=state["purpose"],
+                verdict="pass", findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
+                resolutions={key: dict(basis="covered", explanation="Tests exercise both policy outcomes.")
+                             for key in state["proposal_index"]},
+                validation_assessment="Checked the active import and the positive and negative controls.")))
+
+        def respond(body):
+            try:
+                return decide(body)
+            except Exception as error:
+                errors.append(error)
+                return report("hold")
+
+        self.start(respond)
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS=str(limit), FORKSYNC_MAX_VALIDATION_RUNS="1")
+        result = self.invoke(*self.args, answer="y\n", timeout=900)
+        if errors:
+            raise errors[0]
+        self.assertEqual(len(views), 1, result["detail"])
+        self.assertIsNone(views[0]["blocker"], views[0]["detail"])
+        self.assertEqual(views[0]["consumption"]["turns"], 14)
+        self.assertFalse(views[0]["writer_released"])
+        self.assertEqual(views[0]["pending_effect"]["kind"], "prompt")
+        expected = {"ready": 16, "continue": 14, "hold": 15}[outcome]
+        self.assertEqual(list(seen), list(range(1, expected+1)), result["detail"])
+        self.assertEqual(result["current_checkpoint"]["seq"], 12)
+        self.assertEqual(result["consumption"]["turns"], expected)
+        self.assertEqual(result["remaining_model_reservations"], limit - expected)
+        self.assertEqual(result["remaining_validation_runs"], int(outcome != "ready"))
+        self.assertEqual(result["consumption"]["validation_runs"], int(outcome == "ready"))
+        self.assertTrue(result["writer_released"])
+        self.assertIsNone(result["pending_effect"])
+        self.assertEqual(self.repo.rev_parse("main"), fork)
+        run = result["run_id"]
+        print("Window", run, outcome, result["detail"], "requests", len(self.provider.requests), flush=True)
+        if outcome == "ready":
+            self.assertEqual(result["status"], "accepted", result["detail"])
+            self.assertEqual(list(seen.values())[-2:], ["readiness", "final"])
+            self.assertEqual(result["last_validation"]["commit"], self.repo.rev_parse(DEST))
+            self.assertTrue(result["checkout_returned"])
+        else:
+            self.assertEqual(self.repo.rev_parse(DEST), fork)
+            self.assertEqual(result["current_checkpoint"]["commit"], self.repo.rev_parse("HEAD"))
+            self.assertIsNone(result["last_validation"])
+            if outcome == "continue":
+                self.assertEqual(result["blocker"]["code"], "DIRECTED_BUDGET")
+                self.assertIn("2 model reservations available, need at least 3 (implement -> readiness -> final), short by 1", result["detail"])
+                self.assertFalse((self.journal / run / "turn-15").exists())
+            else:
+                self.assertEqual(result["blocker"]["code"], "DIRECTED_IMPLEMENT_HOLD")
+                self.assertEqual(result["implementation"]["phase"], "Complete")
+                self.assertEqual(result["implementation"]["result"]["report"], "hold")
+        calls = len(self.provider.requests)
+        self.env["FORKSYNC_MAX_MODEL_TURNS"] = "50"  # resume cannot change the grant
+        for args in (["status"], ["resume", "--run-id", run], ["status"]):
+            view = self.invoke(*args, timeout=90)
+            for key in ("blocker", "current_checkpoint", "authority_sha256", "last_validation", "accepted"):
+                self.assertEqual(view[key], result[key], view["detail"])
+            self.assertEqual(len(self.provider.requests), calls)
+            self.assertTrue(view["writer_released"])
+            self.assertIsNone(view["pending_effect"])
+        for n in seen:
+            assert_released(self, self.journal / run / f"turn-{n}")
+        if outcome == "hold":
+            # Alter a retained file only in this disposable fixture. Reject
+            # the drift and still show why the actual last turn stopped.
+            saved = self.journal / run / "turn-4/inputs/batch-state.json"
+            saved.write_bytes(saved.read_bytes() + b"\n")
+            changed = self.invoke("status")
+            self.assertEqual(changed["blocker"]["code"], "DIRECTED_EVIDENCE_CHANGED", changed["detail"])
+            self.assertEqual(changed["recorded_stop"], result["blocker"])
+            self.assertIn("DIRECTED_IMPLEMENT_HOLD", changed["detail"])
+            self.assertEqual(self.repo.rev_parse(DEST), fork)
+            self.assertEqual(len(self.provider.requests), calls)
+
+    def test_insufficient_allowance_before_any_request(self):
+        self.start(self.responding)
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="2")
+        result = self.invoke(*self.args, answer="y\n")
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="20")
+        for view in (result, self.invoke("status"), self.invoke("resume", "--run-id", result["run_id"])):
+            self.assertEqual(view["blocker"]["code"], "DIRECTED_BUDGET", view["detail"])
+            self.assertIn("short by 1", view["detail"])
+            self.assertEqual(view["consumption"]["turns"], 0)
+            self.assertEqual(view["consumption"]["validation_runs"], 0)
+            self.assertTrue(view["writer_released"])
+            self.assertIsNone(view["pending_effect"])
+            self.assertEqual(self.repo.rev_parse(DEST), self.original[-1])
+        self.assertFalse(self.provider.requests)
+        self.assertFalse(list(self.journal.glob("b-*/turn-*")))
 
     def test_no_repair_after_last_red_run(self):
-        self.check_spending_hold(turns=6, runs=1, expected_runs=1)
+        self.check_spending_hold(runs=1)
 
     def test_contradictory_child_success_cannot_trigger_repair_or_disclosure(self):
-        self.check_spending_hold(turns=6, runs=2, expected_runs=1, contradiction=True)
+        self.check_spending_hold(runs=2, contradiction=True)
 
-    def check_spending_hold(self, *, turns, runs, expected_runs, contradiction=False):
-        self.repo.write("test_format.py", b'print("diagnostic")\nraise SystemExit(3)\n' if expected_runs else b'print("ok")\n')
+    def check_spending_hold(self, *, runs, contradiction=False):
+        self.repo.write("test_format.py", b'print("diagnostic")\nraise SystemExit(3)\n')
         recipe = RECIPE.replace(b'["tls", "approval"]', b'["format"]')
         if contradiction:
             recipe = recipe.replace(b'z.writestr("commands.json"', b'commands[0].update(ok=True, test_ok=True)\n    z.writestr("commands.json"')
         self.repo.write("script/n.py", recipe)
         fork = self.repo.commit("Test one command")
         self.start(self.responding)
-        self.env.update(FORKSYNC_MAX_MODEL_TURNS=str(turns), FORKSYNC_MAX_VALIDATION_RUNS=str(runs),
+        self.env.update(FORKSYNC_MAX_MODEL_TURNS="6", FORKSYNC_MAX_VALIDATION_RUNS=str(runs),
                         FORKSYNC_PUBLIC_FAILURE_LOGS='["format"]')
         result = self.invoke(*self.args, answer="y\n")
         self.env.update(FORKSYNC_MAX_MODEL_TURNS="12", FORKSYNC_MAX_VALIDATION_RUNS="4")
@@ -744,7 +902,7 @@ if Path("script/n.py").exists():
             self.assertEqual(data["blocker"]["code"], code, data["detail"])
             self.assertIn("no continuation authorized", data["detail"])
             self.assertEqual(data["consumption"]["turns"], 2, data["detail"])
-            self.assertEqual(data["consumption"]["validation_runs"], expected_runs, data["detail"])
+            self.assertEqual(data["consumption"]["validation_runs"], 1, data["detail"])
             self.assertTrue(data["writer_released"])
             self.assertIsNone(data["pending_effect"])
             self.assertEqual(data["final_candidate"], result["final_candidate"])
@@ -752,19 +910,16 @@ if Path("script/n.py").exists():
             self.assertEqual(data["last_validation"], result["last_validation"])
             self.assertEqual(self.repo.rev_parse(DEST), fork)
             self.assertEqual(len(self.provider.requests), 2)
-            self.assertEqual(len(list(self.repo.root.glob("*.zip"))), expected_runs)
-            if expected_runs:
-                summary = data["last_validation"]
-                self.assertEqual(data["validation_exit"], 1)
-                self.assertEqual(summary["execution_complete"], not contradiction)
-                batch = self.journal / data["run_id"]
-                archive = self.repo.root / (summary["commit"] + ".zip")
-                self.assertEqual((batch / summary["archive_sha256"]).read_bytes(), archive.read_bytes())
-                receipt = json.loads((batch / summary["receipt_sha256"]).read_bytes())
-                self.assertEqual(receipt["commands"][0]["exit"], 3)
-                self.assertEqual("failure_excerpts" in receipt, not contradiction)
-            else:
-                self.assertIsNone(data["last_validation"])
+            self.assertEqual(len(list(self.repo.root.glob("*.zip"))), 1)
+            summary = data["last_validation"]
+            self.assertEqual(data["validation_exit"], 1)
+            self.assertEqual(summary["execution_complete"], not contradiction)
+            batch = self.journal / data["run_id"]
+            archive = self.repo.root / (summary["commit"] + ".zip")
+            self.assertEqual((batch / summary["archive_sha256"]).read_bytes(), archive.read_bytes())
+            receipt = json.loads((batch / summary["receipt_sha256"]).read_bytes())
+            self.assertEqual(receipt["commands"][0]["exit"], 3)
+            self.assertEqual("failure_excerpts" in receipt, not contradiction)
         with closing(sqlite3.connect(self.env["OPENCODE_DB"])) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM session_message WHERE type='user'").fetchone()[0], 2)
 
@@ -1011,7 +1166,7 @@ while not (parent / 'release').exists():
             return report("hold")
 
         self.start(respond)
-        self.env.update(FORKSYNC_FOCUSED_COMMANDS='["grep -x generation shared"]', FORKSYNC_MAX_MODEL_TURNS="1")
+        self.env.update(FORKSYNC_FOCUSED_COMMANDS='["grep -x generation shared"]', FORKSYNC_MAX_MODEL_TURNS="3")
         result = subprocess.run([self.cli, *self.args, "--json"], cwd=self.repo.path, env=self.env,
                                 text=True, capture_output=True, input="y\n", timeout=360)
         self.assertEqual(result.returncode, 3, result.stderr[-500:])

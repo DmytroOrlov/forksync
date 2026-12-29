@@ -300,6 +300,27 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
   def pendingValidation = validations.lastOption.filter(_.receipt.isEmpty)
   def incomplete = validations.exists(v => v.phase == ValidationPhase.linked && !v.complete) ||
     probes.exists(c => c.observation.exists(o => !o.released || o.error.isDefined || o.exit < 0 || o.after != c.source.commit))
+  // A second shape can reuse an exact receipt. A different commit with
+  // identical files cannot. Use this same branch when pricing an unchanged
+  // response to a finding and when choosing the actual next reviewer.
+  private def shapedReview =
+    if validations.lastOption.exists(v => v.green && candidate.contains(v.candidate)) then Purpose.Followup
+    else if comparable.isDefined then Purpose.Compare else Purpose.Readiness
+
+  def purpose = Purpose.values.find(_.label == operation)
+
+  // Lower bound only. Assume a valid answer this turn, no further findings
+  // and, if possible, evidence-only work on the same candidate. Recompute
+  // after every real transition. This does not reserve or authorize anything.
+  def shortestPath(from: Purpose, anchor: Revision): List[Purpose] =
+    import Purpose.*
+    from match
+      case Implement | Clarify =>
+        val review = if candidate.exists(_.tip.tree == anchor.tree) then shapedReview else Readiness
+        from :: shortestPath(review,anchor)
+      case Readiness | Compare => List(from,Final)
+      case Final | Followup => List(from)
+
   def operation =
     if done then "done"
     else if accepted then "return_checkout"
@@ -313,9 +334,7 @@ final case class Delivery(turns: List[EngineeringTurn] = Nil, shapes: List[Shape
     else if pendingRun.isDefined || requested.isDefined then "procedure"
     else if currentRun.exists(r => !r.passed) then "implement"
     else if pendingShape.nonEmpty then "shape"
-    else if shapes.lastOption.exists(s => s.adopted && s.after == turns.size) then
-      if validations.lastOption.exists(v => v.green && candidate.contains(v.candidate)) then "final_followup"
-      else if comparable.isDefined then "comparison" else "readiness"
+    else if shapes.lastOption.exists(s => s.adopted && s.after == turns.size) then shapedReview.label
     else if comparable.exists(_.after == turns.size) then "comparison"
     else if validations.lastOption.exists(v => v.after == turns.size && v.green) then "final"
     else turns.lastOption.flatMap(_.result).map(_.report) match

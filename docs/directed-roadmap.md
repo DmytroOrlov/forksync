@@ -14,6 +14,12 @@ installation. The controller runs it at the activated checkpoint before
 the first model request. The earlier helper and supplemental patch
 belong to the historical exercise.
 
+At each new dispatch, check the route to independent acceptance. Both
+roles can see the remaining shared allowance and the cost of continuing.
+Observe a real delivery through the returned checkout and the next plan.
+Loopback acceptance and targeted project checks alone leave that outcome
+open.
+
 In the 28 December macOS arm64 loopback rehearsal, the complete
 `cf8b0ef3` fork delta on `7a892a11` needed one approval. The frozen
 recipe ran 110 AI tests successfully. Client and Core generated eight

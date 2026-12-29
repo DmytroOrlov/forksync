@@ -52,6 +52,15 @@ The original destination and accepted pair are unchanged. Only
 grant permission for independent final review of the exact receipt and
 comparisons. It cannot bypass the conditional delivery gate.
 
+Delivery status reports `remaining_model_reservations` and
+`remaining_validation_runs` after all reservations and charges, including
+work still in flight. An uncapped limit has no numeric value. A
+`DIRECTED_BUDGET` shortfall identifies the required model steps and
+missing reservations. It does not override recovery of outstanding work.
+When verification fails, `blocker` identifies the current problem and
+`recorded_stop` retains any journaled diagnostic. The older reason is
+evidence only. Neither field grants permission to continue.
+
 Delivery status includes `timing` and per-turn `timing` in milliseconds.
 Wall time runs from journal initialization through stop, including pauses
 between invocations. Active time excludes verified pauses. Model duration

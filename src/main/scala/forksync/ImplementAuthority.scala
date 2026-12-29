@@ -24,8 +24,9 @@ enum ReportContract(val code: Option[String]):
   case Original extends ReportContract(None)
   case ProvisionalOwners extends ReportContract(Some("forksync-scala/reports-2"))
   case Continuation extends ReportContract(Some("forksync-scala/reports-3"))
+  case Completion extends ReportContract(Some("forksync-scala/reports-4"))
   def versioned = code.isDefined
-  def progressEvidence = this == Continuation
+  def progressEvidence = this == Continuation || this == Completion
 
 final case class ImplementAuthority(executable: BoundPath, sha256: String, version: String, profile: Map[String, BoundPath],
     provider: String, model: String, variant: String, loopback: Option[String], quietSeconds: Int, turnSeconds: Int,
@@ -108,6 +109,7 @@ final case class ImplementAuthority(executable: BoundPath, sha256: String, versi
     case Nil => "Command logs stay private."
     case ids => s"Share the last ${ValidationLog.displayBytes} bytes of failed public logs ${ids.mkString(", ")} with both roles and provider. Approve only credential-free output."}
   Recipe checks use frozen F0 n.py on working sources.${d.foregroundWaitMs.fold("")(ms => s" Foreground wait ${ms} ms, background off.")} Shell exit only. A quick preflight runs no tests.
+  Both roles see the remaining shared reservations and shortest review path. A shortfall stops new spending.
   Each reservation can incur multiple provider charges. No monetary cap. Limits ${render(deliveryFields(d).obj("limits"))}
   Active time pauses on a recorded stop with released writers. Only local delivery. No push.
   Authority ${p.hash}""".linesIterator.map(CliOutput.terminal).mkString("\n")

@@ -329,6 +329,14 @@ Each full validation has a 7,200-second timeout. Each reservation can
 involve several paid requests. There is no monetary cap. Review the
 effective limits on every approval.
 
+In a delivery, IMPLEMENT and both independent reviews share the model
+limit. Before a new turn the controller checks the shortest remaining
+path. For example, with 16 reservations, a ready answer on turn 14 can
+still leave readiness, validation and final ACCEPT. A request for more
+engineering instead needs three reservations with only two left. The
+controller stops before another request and keeps the checkpoint. These
+counts assume success at each step. No one must declare readiness to fit.
+
 ForkSync applies the net fork change once on the selected endpoint.
 IMPLEMENT can repair a clean but behaviorally wrong merge. Operational
 checkpoints remain reachable under `refs/forksync/retained/scala/`.
@@ -419,7 +427,9 @@ forksync-scala resume --run-id "$RUN_ID"
 **If a turn fails**, check `forksync-scala status --json`.
 `Complete` means the controller finished recording the turn. The outcome
 can still be `failed`. Check the blocker, `implementation.result`, pending
-effect and writer release. Keep private transcripts and diagnostics local.
+effect and writer release. A fresh verification failure can appear alongside
+the original `recorded_stop`. Preserve both and never retry a possible send.
+Keep private transcripts and diagnostics local.
 
 For [`provider.auth`](docs/scala-development.md#provider-authentication-failure),
 reconnect the provider in the same OpenCode profile. A completed failed

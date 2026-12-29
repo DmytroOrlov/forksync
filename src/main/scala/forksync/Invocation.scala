@@ -51,8 +51,17 @@ Example of continue with no open findings
     val purpose = x.purpose
     val current = x.anchor
     val m = x.manifest
+    val budget = m.get("completion_budget").fold("") { value =>
+      val summary = value.asObject.getOrElse(throw InvalidEvidence("completion budget")).text("summary")
+      val engineering = if purpose != Purpose.Implement then "" else
+        "Combine related repairs, checks, knowledge and ownership in this turn. Each continue (including a procedure request) needs another IMPLEMENT. " +
+        "Reuse sound observations. Distinguish the required effect from a suggested method. A scheduled lane can cover it at readiness only if its actual assertions discriminate the failure. Name the lane, controls and gaps for final review. Never force readiness to fit. "
+      val review = if !purpose.review then "" else
+        "Check required effects independently. Verify that each scheduled check distinguishes the failure at readiness and inspect its actual result at final review. Never pass for budget. "
+      s"$summary Changes can invalidate reuse. $engineering$review\n"
+    }
     if purpose == Purpose.Clarify then
-      return s"""Report clarification only, fields/1. No tools, edits, commands or new engineering.
+      return budget + s"""Report clarification only, fields/1. No tools, edits, commands or new engineering.
 Confirm the unchanged readiness decision with status ready_for_acceptance and only corrected fields listed below.
 Use the complete current finding list for a requested ID correction. Preserve every valid proposal and claim.
 Veto with status hold and blockers if unsure. One JSON object, no trailing text.
@@ -97,7 +106,7 @@ Each finding needs id, requirement, owner, evidence, required_outcome, decisive_
 ## Controller invocation
 Batch: ${p.id}  Role: ${purpose.role}  Purpose: ${purpose.label}
 $identity
-Batch state: $statePath$navigation$sources
+${budget}Batch state: $statePath$navigation$sources
 Review the entire approved scope. Read frozen documents, history and changes.patch there. ${p.deliveryPolicy.checks} No subagents, Git writes, live services or full validation. Controller alone executes the full profile.$coverage Use only the sources in resolution_bases for runtime citations. Use only keepers and seams for nonblank knowledge proposals.
 End with one complete JSON object after all tools (forksync-text/2), alone or in a JSON fence. Replace example content.
 $guidance

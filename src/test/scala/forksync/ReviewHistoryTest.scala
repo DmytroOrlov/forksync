@@ -80,6 +80,57 @@ final class ReviewHistoryTest extends AnyWordSpec:
     }
   }
 
+  "Delivery headroom" should {
+    def at(d: Delivery, available: Int, runs: Int = 1) =
+      val s = state(d)
+      s.copy(plan = p.copy(runtime = Some(runtime.copy(reports = ReportContract.Completion)),
+        delivery = Some(policy.copy(maxTurns = Some(s.reservations + available),maxRuns = Some(s.charges + runs)))))
+    def report(d: Delivery,name: String) = append(d,dispatch(d),raw.copy(report = name,
+      decision = Some(Obj("knowledge_proposals" -> Obj.empty))))
+    def path(d: Delivery) =
+      val w = at(d,8)
+      Review.dispatch(w,(_,_) => Map.empty).manifest.obj("completion_budget").field("path")
+
+    "price corrections by their actual purpose and only reuse evidence for an identical shape" in {
+      val initial = Delivery()
+      val clarification = report(initial,"clarify")
+      assert(path(clarification) == Arr(Str("clarification"),Str("readiness"),Str("final")))
+      assert(at(clarification,2).reservationLimit.exists(_.message.contains("short by 1")))
+      val review = shape(report(initial,"ready_for_acceptance"))
+      assert(path(report(review,"correct_review")) == Arr(Str("readiness"),Str("final")))
+      assert(at(review,1).reservationLimit.exists(_.message.contains("short by 1")))
+      val passed = report(review,"pass")
+      assert(at(passed,0).launchLimit.nonEmpty && at(passed,1).launchLimit.isEmpty)
+      val green = passed.copy(validations = List(validation(passed.turns.size)))
+      val follow = finding(green,Arr())
+      assert(path(follow) == Arr(Str("implement"),Str("final_followup")))
+      assert(at(follow,2,0).reservationLimit.isEmpty)
+      assert(at(follow,1,0).reservationLimit.nonEmpty)
+      val reshaped = shape(report(follow,"ready_for_acceptance"))
+      assert(at(reshaped,1,0).reservationLimit.isEmpty)
+      assert(path(report(reshaped,"correct_review")) == Arr(Str("final_followup")))
+      val different = candidate.copy(commits = List(candidate.tip.copy(commit = "changed")))
+      val moved = reshaped.copy(shapes = reshaped.shapes.init :+ reshaped.shapes.last.copy(candidate = Some(different)))
+      assert(path(moved) == Arr(Str("readiness"),Str("final")))
+      assert(at(moved,5,0).reservationLimit.exists(_.message.contains("validation")))
+    }
+
+    "freeze the prefix, exclude an already paid reservation from new spending and preserve earlier prompt bytes" in {
+      val s = at(Delivery(),3)
+      val x = DeliveryRun.dispatch(s)
+      val facts = x.manifest.obj("completion_budget")
+      assert(facts.field("available") == Num(3) && facts.field("minimum") == Num(3))
+      val pending = EngineeringTurn(Phase.Prepared,"ses","msg","a","","","","",dispatch = Some(x))
+      val reserved = s.copy(turn = Some(pending))
+      assert(reserved.reservations == 1 && reserved.reservationLimit.isEmpty)
+      assert(reserved.completionBudget(x.purpose).fields == facts)
+      val old = dispatch(Delivery())
+      assert(!old.manifest.contains("completion_budget"))
+      assert(!Invocation.prompt(p,draft,Some(old)).contains("Shared model reservations"))
+      assert(Invocation.prompt(s.plan,draft,Some(x)).contains("implement -> readiness -> final"))
+    }
+  }
+
   "Intermediate ownership" should {
     "retain the original report without shaping, binding owners or paying for unsupported progress" in {
       val series = p.copy(history = History.References(List("one","two","three")))

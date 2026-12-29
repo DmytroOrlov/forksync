@@ -259,19 +259,26 @@ private trait WriteContract extends ControllerSpec:
     yield (linked,qualified,receipt)
 
   "Spending after restart" should {
-    "leave a prepared profile uncharged without a final review reservation" in {
+    "charge a prepared profile only with a final review reservation, including the last one" in {
       (store: ContractStore,admit: Admission[IO]) =>
         for
-          (planned,v) <- validation(store,admit,earlier = 4)
+          (planned,v) <- validation(store,admit,earlier = 3)
           _ <- ZIO.foreachDiscard(1 to 2) { _ =>
             for
               s <- store.reopen
-              _ <- assertIO(s == planned && s.reservations == 6 && s.charges == 0 && s.writersReleased)
-              result <- admit.charge(s,v,"validation-1234")(ZIO.succeed(Disk(Disk.Space(100,50),Disk.Space(100,50),0)),
+              _ <- assertIO(s == planned && s.reservations == 5 && s.charges == 0 && s.writersReleased)
+              // Earlier controllers could reach readiness without leaving room
+              // for final review. Exercise that boundary without writing a new
+              // approval or consuming the last reservation in this store.
+              exhausted = s.copy(plan = s.plan.copy(delivery = s.plan.delivery.map(_.copy(maxTurns = Some(s.reservations)))))
+              result <- admit.charge(exhausted,v,"validation-1234")(ZIO.dieMessage("checked disk before budget"),
                 _ => ZIO.dieMessage("validation cannot be reviewed")).either
-              _ <- assertIO(result.left.exists(d => d.code == "DIRECTED_BUDGET" && d.message.contains("model")))
+              _ <- assertIO(result.left.exists(d => d.code == "DIRECTED_BUDGET" && d.message.contains("short by 1")))
             yield ()
           }
+          charged <- admit.charge(planned,v,"validation-1234")(ZIO.succeed(Disk(Disk.Space(100,50),Disk.Space(100,50),0)),
+            item => store.advance(planned,planned.delivery.copy(validations = List(item))))
+          _ <- assertIO(charged.reservations == 5 && charged.charges == 1)
           actual <- store.destination
           _ <- assertIO(actual.contains(store.initial.plan.fork))
         yield ()

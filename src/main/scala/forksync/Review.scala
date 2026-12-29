@@ -34,7 +34,7 @@ private object Review:
     val progress = s.delivery
     val p = s.plan
     val n = progress.turns.size + 1
-    val purpose = Purpose.values.find(_.label == progress.operation).getOrElse(throw InvalidEvidence("purpose"))
+    val purpose = progress.purpose.getOrElse(throw InvalidEvidence("purpose"))
     val history = progress.turns.flatMap(t => t.result.map(r => (t,r)))
     val open = history.flatMap { (t,r) =>
       if r.report != "findings" then Nil else r.decision.toList.flatMap(_.records("findings")).filter(_.field("blocking") == Bool(true)).map { f =>
@@ -133,7 +133,12 @@ private object Review:
       val results = progress.runs.filterNot(_.kind == ProcedureKind.Prepare).map(_.summary)
       evidence.updated("procedure" -> procedure.fields,"procedure_results" -> Arr(results*))
     }
-    Dispatch(n,purpose,s.anchor,invocation)
+    // Regenerate from the same immutable prefix during replay. Earlier
+    // approvals keep their original manifest, prompt, and input file bytes.
+    val frozen = if p.engineering.reports == ReportContract.Completion then
+      invocation.add("completion_budget",s.completionBudget(purpose).fields)
+    else invocation
+    Dispatch(n,purpose,s.anchor,frozen)
 
   private def controls(ops: Json,lines: Json): Unit =
     val observations = strings(lines)

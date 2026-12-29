@@ -152,7 +152,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
     val state = failure.current
     val status = if state.exists(_.delivery.accepted) then "accepted" else if problem.security then "security_failure" else "hold"
     val base = state.fold(Obj.empty)(s => fields(s))
-    val detail = problem.message + state.fold("")(s => " | " + summary(s, None, verified = false))
+    val detail = problem.message + state.fold("")(s => previousStop(s,problem) + " | " + summary(s, None, verified = false))
     val action = problem.action.orElse(state.map(s => if s.delivery.awaiting then
       "preserve the returned candidate and inspect status before any further review" else next(s)))
     val blocker = Obj("code" -> Str(problem.code), "message" -> Str(problem.message))
@@ -246,6 +246,11 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
         val activity = t.lastBusy.flatMap(_.field("reason").asString).fold("")(r => s" | last activity $r")
         s"$summary | IMPLEMENT $phase | $saved | $release | $cost$activity$obligations | validation and acceptance outstanding"
 
+  // A failed verification describes the present observation. It must not
+  // replace the reason a released, completed turn originally stopped.
+  private def previousStop(s: Preparation,problem: Diagnostic): String =
+    s.hold.filter(_.code != problem.code).fold("")(h => s" | recorded stop ${h.code} — ${h.message}")
+
   private def fields(s: Preparation): Obj =
     val p = s.plan
     val draft = s.draft.map(d => d.fields.updated("evidence" -> d.merge.fields,
@@ -260,6 +265,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       "checkpoint_count" -> Num(s.checkpoints.size), "checkpoints" -> Arr(s.checkpoints*), "consumption" -> s.consumption,
       "last_validation" -> s.delivery.validations.lastOption.flatMap(_.summary).getOrElse(Null),
       "final_candidate" -> s.delivery.candidate.map(_.fields).getOrElse(Null), "blocker" -> Null,
+      "recorded_stop" -> s.blocker.getOrElse(Null),
       "pending_effect" -> s.pending.map(op => Obj("effect_id" -> Str(s.effectId(op)), "kind" -> Str(op.name)))
         .orElse(s.effects.find(_.observed.isEmpty).map(e => Obj("effect_id" -> Str(e.id), "kind" -> Str(e.kind)))).getOrElse(Null))
       .merge(s.turn.fold(Obj.empty) { t =>
@@ -280,6 +286,8 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       .merge(p.delivery.fold(Obj.empty) { _ =>
         val now = System.currentTimeMillis()
         Obj("timing" -> Timing.status(s,now),
+          "remaining_model_reservations" -> s.remainingTurns.map(Num(_)).getOrElse(Null),
+          "remaining_validation_runs" -> s.remainingRuns.map(Num(_)).getOrElse(Null),
           "consumption" -> s.consumption.add("active_seconds",Num(s.time.fold(0L)(_.measure(false,now).spentMs/1000L))),
           "accepted" -> s.delivery.acceptedPair(p).getOrElse(Null),"writer_released" -> Bool(s.writersReleased),
           "possibly_billed" -> Bool(s.allTurns.exists(_.sent)), "checkout_returned" -> Bool(s.delivery.done || s.delivery.awaiting),
@@ -314,7 +322,7 @@ approval. Partial results exit 1. Accepted delivery exits 0. No push."""
       "next_action" -> Str(lock.warning.getOrElse(next(s))))
 
   def changed(s: Preparation, tip: Option[String], lock: RepositoryLock, problem: Diagnostic): Obj =
-    val detail = problem.message + " | " + summary(s, tip, verified = false)
+    val detail = problem.message + previousStop(s,problem) + " | " + summary(s, tip, verified = false)
     fields(s).updated("checkout_returned" -> Bool(false),"review_scope" -> Null,"destination_tip" -> tip.map(Str(_)).getOrElse(Null), "owner" -> lock.owner.getOrElse(Null),
       "detail" -> Str(detail), "status" -> Str(if s.delivery.accepted then "accepted" else "hold"),
       "blocker" -> Obj("code" -> Str(problem.code), "message" -> Str(problem.message)),

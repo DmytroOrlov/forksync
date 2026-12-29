@@ -142,6 +142,35 @@ object DraftStep:
       else at :: at.next.toList.flatMap(loop)
     loop(Destination)
 
+/** Snapshot at the dispatch boundary. The first element is the requested
+  * turn, or final ACCEPT when considering a new validation. No clock samples
+  * here: the exact same history prefix must reproduce the same invocation.
+  */
+private[forksync] final case class CompletionBudget(path: List[Purpose], remaining: Option[Int],
+    validations: Option[Int], launching: Boolean):
+  private val needsRun = launching || path.contains(Purpose.Readiness)
+  private val minimum = path.size
+  private val shortfall = remaining.map(n => (minimum - n).max(0))
+  private val route = path.map(_.label).mkString(" -> ")
+  private def count(value: Option[Int]) = value.fold("uncapped")(_.toString)
+  private def guidance =
+    val spare = remaining.fold("")(n => s" Extra reservations beyond that path: ${(n - minimum).max(0)}.")
+    s"Shared model reservations including this turn: ${count(remaining)}. Shortest path: $route.$spare Full runs left: ${count(validations)}."
+  def refusal: Option[Diagnostic] =
+    if needsRun && validations.exists(_ <= 0) then
+      Some(Diagnostic("DIRECTED_BUDGET","validation allowance exhausted. A new full run is required"))
+    else for
+      available <- remaining
+      missing <- shortfall if missing > 0
+    yield Diagnostic("DIRECTED_BUDGET",
+      s"$available model reservations available, need at least $minimum ($route), short by $missing. Preserve the checkpoint")
+  def fields: Obj = Obj(
+    "available" -> remaining.map(Num(_)).getOrElse(Null), "minimum" -> Num(minimum),
+    "shortfall" -> shortfall.map(Num(_)).getOrElse(Null),
+    "path" -> Arr(path.map(p => Str(p.label))*), "summary" -> Str(guidance),
+    "validation_runs_available" -> validations.map(Num(_)).getOrElse(Null),
+    "validation_required" -> Bool(needsRun))
+
 final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Provisional], hold: Option[Diagnostic] = None, turn: Option[EngineeringTurn] = None,
     delivery: Delivery = Delivery(), time: Option[ActiveTime] = None):
   def measure(running: Boolean = true): Preparation = copy(time = time.map(_.measure(running)))
@@ -163,16 +192,21 @@ final case class Preparation(plan: DraftPlan, step: DraftStep, draft: Option[Pro
     Diagnostic("DIRECTED_HISTORICAL_DELIVERY","unversioned or pre-index Scala delivery at " + operation +
       ". This build cannot verify its original dispatch contract. Keep the checkout and private profile exclusive",
       Some("preserve state.db, the batch directory and native database. Reconcile this run with its original ForkSync build. Never resend a possible prompt or rerun a lost wait")))
-  private def modelLimit = Option.when(plan.delivery.flatMap(_.maxTurns).exists(_ <= reservations))(
-    Diagnostic("DIRECTED_BUDGET","model reservation allowance exhausted"))
-  private def validationLimit = Option.when(plan.delivery.flatMap(_.maxRuns).exists(_ <= charges))(
-    Diagnostic("DIRECTED_BUDGET","validation allowance exhausted"))
-  // Every new full run needs a later ACCEPT. Only a completed red result
-  // necessarily needs another run before a repair can be accepted.
-  def launchLimit = validationLimit.orElse(modelLimit)
-  def repairLimit = delivery.validations.lastOption.filter(v => v.complete && !v.green &&
-    !Set("comparison","final","review_required")(delivery.operation)).flatMap(_ => validationLimit)
-  def reservationLimit = modelLimit.orElse(repairLimit)
+  // A Prepared turn already owns one reservation. It counts against the
+  // cap but may use its own place exactly once. Never apply this gate to
+  // observing a possible send, draining a writer or linking a retained wait.
+  def remainingTurns = plan.delivery.flatMap(_.maxTurns).map(_ - reservations)
+  def remainingRuns = plan.delivery.flatMap(_.maxRuns).map(_ - charges)
+  private[forksync] def completionBudget(from: Purpose): CompletionBudget =
+    val credit = if turn.exists(_.phase == Phase.Prepared) then 1 else 0
+    CompletionBudget(delivery.shortestPath(from,anchor),remainingTurns.map(_ + credit),remainingRuns,launching = false)
+  def launchLimit =
+    CompletionBudget(List(Purpose.Final),remainingTurns,remainingRuns,launching = true).refusal
+  def reservationLimit = plan.delivery.flatMap { _ =>
+    val purpose = if delivery.awaiting then Purpose.Final
+      else delivery.purpose.getOrElse(throw InvalidEvidence("missing model operation"))
+    completionBudget(purpose).refusal
+  }
   def prepared = draft.getOrElse(throw InvalidEvidence("missing provisional draft"))
   def activeTurn = turn.getOrElse(throw InvalidEvidence("missing active turn"))
   def anchor = delivery.anchor(prepared)

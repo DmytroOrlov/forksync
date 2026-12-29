@@ -584,7 +584,7 @@ private[forksync] final class ImplementRun[F[+_, +_]: Async2: BlockingIO2: Fork2
         yield next)
       case Closing | ClosingUnsent | ClosingIdle => advance(close(s))
       case Checkpoint => advance(checkpoint(s))
-      case Expired | IdleExpired => F.fail(s.repairLimit.orElse(t.failure).getOrElse(uncertain))
+      case Expired | IdleExpired => F.fail(s.hold.filter(_.code == "DIRECTED_BUDGET").orElse(t.failure).getOrElse(uncertain))
       case Complete =>
         for
           _ <- io {

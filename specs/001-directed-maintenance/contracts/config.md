@@ -75,6 +75,15 @@ Startup, per-request, admission, reconciliation and shutdown bounds remain
 in force. The private generation disables home memory. Other services retain
 their own settings. The controller never switches models automatically.
 
+Model reservations are shared. New local deliveries use the
+`forksync-scala/reports-4` contract. Both roles receive a
+`completion_budget` in the dispatched batch state and a summary in the
+prompt. The counts include the requested turn, follow the shortest path
+from this checkpoint and assume no new findings. An unchanged candidate
+can reuse applicable evidence. Corrections may invalidate it. Every
+`continue`, including a procedure request, needs another engineering turn.
+Earlier approvals keep their exact input and prompt bytes.
+
 A new full validation needs an unused model reservation for final ACCEPT.
 A complete red result needs an unused validation run before an automatic
 repair can start. ForkSync preserves the checkpoint and evidence on hold.

@@ -583,7 +583,7 @@ head, tree =""")
 
             with ScriptedProvider(respond) as provider:
                 env = profile(repo, provider)
-                env.update(FORKSYNC_MAX_MODEL_TURNS="2")
+                env.update(FORKSYNC_MAX_MODEL_TURNS="3")
                 try:
                     args = ["run", "--target", target, "--deliver"]
                     for index in range(3):
