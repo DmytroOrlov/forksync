@@ -58,7 +58,11 @@ After starting and observing that trial, run `"$cli" history "$work/repeat"` and
 "$cli" prepare "$work/real" "$SOURCE" "$FORK" "$TARGET" control
 ```
 
-Use locally available commits. Preparation creates a new directory containing a plan and a remote-free repository at `repo/`. It imports the two histories, leaves the source alone and checks out `result`. Use the same probe, start and status commands. Replace the fixture judge with that project's native checks on the final commit. See the [OpenCode case](experiments/opencode.md). Retain an accepted result until handed off. Remove only known, idle trial directories after recording evidence.
+Use locally available commits. Preparation creates a new directory containing a plan and a remote-free repository at `repo/`. It imports the two histories, leaves the source alone and checks out `result`. Read the contract and validation guide at the original fork tip. Check that the goal allows the required setup. The fixture goal limits writes to the checkout, which blocked generation in the [OpenCode trial](experiments/mac.md#opencode-fork).
+
+Use the same probe, start, status and history commands. Compare each commit with its parent and its original counterpart. Test the changes at the commit that introduces them, including clean picks. A later commit can hide a broken intermediate state. Run the project's required checks on the same clean final commit, observing its readiness requirements. See the [OpenCode procedure](experiments/opencode.md).
+
+Keep an unverified candidate separate from any accepted result. Reuse only a verified branch. Save the plan, exact commit IDs and evidence before removing any of your idle trial directories.
 
 ## Implementation boundary
 
