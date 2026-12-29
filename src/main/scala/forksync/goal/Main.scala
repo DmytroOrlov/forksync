@@ -1,0 +1,193 @@
+package forksync.goal
+
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets.{ISO_8859_1, UTF_8}
+import java.nio.file.{Files, Path, StandardOpenOption}
+import scala.util.control.NonFatal
+import ujson.{Arr, Obj, Value}
+
+object Main:
+  private val usage = """forksync-goal-scala prepare NEW_DIR SOURCE FORK TARGET control|skill
+                       |forksync-goal-scala probe DIR
+                       |forksync-goal-scala start DIR PROVIDER/MODEL[#VARIANT]
+                       |forksync-goal-scala status DIR
+                       |forksync-goal-scala history DIR""".stripMargin
+  private val skillId = "forksync-rebase"
+  private val skillPath = s"skills/$skillId/SKILL.md"
+  private def save(file: Path, data: String): Unit =
+    Files.writeString(file, data, StandardOpenOption.CREATE_NEW)
+  private def read(file: Path) = Files.readString(file)
+  private def exec(cwd: Path, cmd: Seq[String]): Array[Byte] =
+    val builder = new ProcessBuilder(cmd*).directory(cwd.toFile).redirectError(ProcessBuilder.Redirect.INHERIT)
+    val env = builder.environment()
+    Seq("TELEGRAM", "TELEGRAM_CHAT_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES").foreach(k => env.remove(k))
+    env.put("GIT_NO_REPLACE_OBJECTS", "1")
+    env.put("GIT_NO_LAZY_FETCH", "1")
+    val p = builder.start()
+    p.getOutputStream.close()
+    val bytes = p.getInputStream.readAllBytes()
+    val code = p.waitFor()
+    if code != 0 then
+      sys.error(s"${cmd.take(4).mkString(" ")} exited $code: ${new String(bytes, UTF_8).take(400)}")
+    bytes
+
+  private case class Git(dir: Path):
+    def raw(args: String*) = exec(dir, Seq("git", "-c", "core.hooksPath=/dev/null") ++ args)
+    def apply(args: String*) = new String(raw(args*), UTF_8).trim
+    def commit(ref: String) = apply("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+    def series(base: String, tip: String): List[String] =
+      require(apply("rev-list", "--merges", s"$base..$tip").isEmpty, "First experiment supports linear fork series only")
+      apply("rev-list", "--reverse", s"$base..$tip").linesIterator.toList
+    def identity(sha: String) =
+      // A one-to-one byte mapping avoids recoding messages and trimming trailing newlines.
+      val rawCommit = new String(raw("cat-file", "commit", sha), ISO_8859_1)
+      val split = rawCommit.indexOf("\n\n")
+      (rawCommit.take(split).linesIterator.find(_.startsWith("author ")).getOrElse(sys.error("missing author")),
+       rawCommit.drop(split + 2))
+
+  private def prepare(path: String, source: String, fork: String, target: String, mode: String): Unit =
+    require(Set("control", "skill").contains(mode), usage)
+    val src = Git(Path.of(source).toRealPath())
+    val f = src.commit(fork)
+    val t = src.commit(target)
+    val b = src("merge-base", "--all", f, t)
+    require(b.linesIterator.size == 1 && b != t, "Expected a unique base and a newer upstream")
+    val series = src.series(b, f)
+    require(series.nonEmpty, "No local commits to replay")
+    val goal = read(Path.of("goal.md")).trim.replace("{{BASE}}", b).replace("{{FORK}}", f).replace("{{TARGET}}", t)
+    require(Seq(b, f, t).forall(goal.contains(_)) && !goal.contains("{{") && goal.length <= 4000, "Invalid goal template")
+    val dest = Path.of(path).toAbsolutePath.normalize()
+    val root = Path.of(src("rev-parse", "--show-toplevel")).toRealPath()
+    require(!dest.getParent.toRealPath().startsWith(root), "Choose a lab outside the source checkout")
+    val lab = Files.createDirectory(dest).toRealPath()
+    val git = Git(Files.createDirectory(lab.resolve("repo")))
+    git("init", "-q", "--template=", "--object-format=" + src("rev-parse", "--show-object-format"), "-b", "result")
+    git("fetch", "-q", "--no-tags", "--no-write-fetch-head", root.toString,
+        f + ":refs/heads/fork", t + ":refs/heads/onto")
+    git("switch", "-q", "-C", "result", f)
+    git("config", "user.name", "ForkSync Experiment")
+    git("config", "user.email", "experiment@example.invalid")
+    val plan = Obj("mode" -> mode, "base" -> b, "fork" -> f, "target" -> t, "goal" -> goal)
+    if mode == "skill" then
+      val file = lab.resolve(".opencode").resolve(skillPath)
+      Files.createDirectories(file.getParent)
+      Files.copy(Path.of(skillPath), file)
+      plan("skill") = read(file)
+    save(lab.resolve("plan.json"), ujson.write(plan, indent = 2))
+    println(s"$mode  $lab  ${series.size} commits\n/goal $goal")
+
+  private case class Trial(dir: Path):
+    val plan = ujson.read(read(dir.resolve("plan.json")))
+    val git = Git(dir.resolve("repo").toRealPath())
+    val withSkill = plan("mode").str == "skill"
+    val skill = dir.resolve(".opencode").resolve(skillPath)
+    def body = plan("skill").str.split("\n---\n", 2).lift(1).map(_.trim).filter(_.nonEmpty)
+      .getOrElse(sys.error("Missing skill body"))
+    val location = "?location%5Bdirectory%5D=" + URLEncoder.encode(git.dir.toString, UTF_8).replace("+", "%20")
+    val receipt = dir.resolve("session.json")
+    def api(route: String, data: Option[Value] = None): String =
+      val method = if data.isDefined then "POST" else "GET"
+      val args = data.toList.flatMap(d => List("--data", ujson.write(d)))
+      new String(exec(git.dir, Seq("opencode", "api", method, "/api/" + route) ++ args), UTF_8)
+    def get(route: String) = ujson.read(api(route))("data")
+    def state(id: String) = ujson.read(api("rpc/opencode.goal/get" + location,
+      Some(Obj("input" -> Obj("sessionID" -> id)))))("output")
+    def inputs(): Unit =
+      require(git.commit("refs/heads/fork") == plan("fork").str && git.commit("refs/heads/onto") == plan("target").str,
+              "Input ref changed")
+      require(git("symbolic-ref", "HEAD") == "refs/heads/result" && git("status", "--porcelain").isEmpty,
+              "Expected a clean result branch")
+      val meta = git.dir.resolve(".git")
+      require(Seq("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")
+        .forall(name => !Files.exists(meta.resolve(name))), "Unfinished Git operation")
+    private def registered(): Boolean =
+      val registry = ujson.read(api("skill" + location))
+      require(registry("location")("directory").str == git.dir.toString, "Wrong OpenCode location")
+      val entries = registry("data").arr.filter(_("id").str == skillId)
+      if withSkill then
+        require(read(skill) == plan("skill").str, "Changed skill. Prepare a new trial")
+        entries.size == 1 && entries.head("path").str == skill.toString &&
+          entries.head("content").str.trim == body
+      else
+        require(entries.isEmpty, "Control contaminated by the rebase skill")
+        registry("data").arr.nonEmpty
+    def probe(): Unit =
+      inputs()
+      require(git.commit("HEAD") == plan("fork").str && git("remote").isEmpty, "Unexpected starting state")
+      // The registry may initially be empty while the location plugins load.
+      require((0 to 7).exists { i =>
+        if i > 0 then Thread.sleep(400)
+        registered()
+      }, "Skill registry unavailable, overridden or stale")
+      println(s"Location and skill registry verified for ${plan("mode").str}")
+
+    def start(model: String): Unit =
+      require(!Files.exists(receipt), "Session already recorded. Use status, do not submit twice")
+      val ref = """([^/#\s]+)/([^#\s]+)(?:#([^#\s]+))?""".r.findFirstMatchIn(model)
+        .filter(_.matched == model).getOrElse(sys.error(usage))
+      val selected = Obj("providerID" -> ref.group(1), "id" -> ref.group(2))
+      Option(ref.group(3)).foreach(v => selected("variant") = v)
+      probe()
+      val data = Obj("location" -> Obj("directory" -> git.dir.toString), "model" -> selected,
+                     "title" -> s"ForkSync ${plan("mode").str}")
+      val info = ujson.read(api("session", Some(data)))("data")
+      val id = info("id").str
+      // Record the session before the only request that can start model work.
+      save(receipt, ujson.write(Obj("id" -> id, "model" -> selected)))
+      println(s"Session $id saved. If interrupted, check status before taking any further action.")
+      require(info("location")("directory").str == git.dir.toString &&
+        selected.obj.forall((k,v) => info("model").obj.get(k).contains(v)), "Unexpected session location or model")
+      require(state(id) == ujson.Null, "Expected a fresh native goal session")
+      require(registered(), "Skill registry changed before submission")
+      val command = Obj("name" -> "goal", "text" -> plan("goal"))
+      if withSkill then command("skills") = Arr(Obj("id" -> skillId))
+      api(s"session/$id/command", Some(command))
+      println("Submitted. Use status to verify admission and history to check Git.")
+
+    def status(): Unit =
+      val id = ujson.read(read(receipt))("id").str
+      val info = get(s"session/$id")
+      require(info("location")("directory").str == git.dir.toString, "Session has moved")
+      val goal = state(id)
+      require(goal != ujson.Null && goal("objective") == plan("goal"), "Native goal absent or changed. Check session before retrying")
+      val kind = if withSkill then "user" else "synthetic"
+      val msgs = get(s"session/$id/message?type=$kind&order=asc&limit=1").arr
+      val evidence = msgs.headOption.exists { msg =>
+        msg("metadata")("goalID") == goal("id") && (if withSkill then
+          msg("skills").arr.exists(s => s("id").str == skillId && s("text").str.contains(body))
+        else !msg.obj.contains("skills"))
+      }
+      val out = Obj("session" -> id, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
+        "rounds" -> goal("rounds"), "kickoffVerified" -> evidence)
+      Seq("model","cost","tokens","outcome").foreach(k => info.obj.get(k).foreach(v => out(k) = v))
+      goal.obj.get("reason").foreach(v => out("reason") = v)
+      println(ujson.write(out, indent = 2))
+      require(evidence, "Kickoff pending or mismatched. Inspect the existing session")
+
+    def history(): Unit =
+      inputs()
+      val t = plan("target").str
+      val h = git.commit("HEAD")
+      val old = git.series(plan("base").str, plan("fork").str)
+      val fresh = git.series(t, h)
+      require(fresh.size == old.size && fresh.headOption.exists(s => git.commit(s + "^") == t),
+              "Wrong first parent or commit count")
+      old.zip(fresh).foreach { (a,b) =>
+        require(git.identity(a) == git.identity(b), s"Author or message changed: $a -> $b")
+      }
+      println(s"History matches at $h. Behavior still requires independent checks.")
+
+  def main(args: Array[String]): Unit =
+    def trial(d: String) = Trial(Path.of(d).toRealPath())
+    try args.toList match
+      case List("prepare", d, s, f, t, mode) => prepare(d, s, f, t, mode)
+      case List("probe", d) => trial(d).probe()
+      case List("start", d, model) => trial(d).start(model)
+      case List("status", d) => trial(d).status()
+      case List("history", d) => trial(d).history()
+      case List("--help") => println(usage)
+      case _ => sys.error(usage)
+    catch case NonFatal(e) =>
+      System.err.println(e.getMessage)
+      sys.exit(1)

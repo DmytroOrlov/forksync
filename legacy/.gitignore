@@ -1,0 +1,15 @@
+/evidence/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
+*.db.backup-*
