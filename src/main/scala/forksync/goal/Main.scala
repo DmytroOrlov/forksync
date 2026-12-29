@@ -152,25 +152,52 @@ object Main:
       api(s"session/$id/command", Some(command))
       println("Submitted. Use status to verify admission and history to check Git.")
 
+    // Only scan a settled transcript. Checking the session's current selection alone
+    // would miss a fallback or a model switch between two status calls.
+    private def executed(id: String, model: Value): Boolean =
+      val route = s"session/$id/message?type=assistant&limit=100&"
+      @scala.annotation.tailrec
+      def scan(query: String, seen: Set[String], output: Boolean): Boolean =
+        val page = ujson.read(api(route + query))
+        val messages = page("data").arr
+        messages.foreach { msg =>
+          require(msg("type").str == "assistant" && msg("model") == model, "Unexpected assistant model")
+        }
+        val found = output || messages.exists(_.obj.get("tokens").exists(_("output").num > 0))
+        page("cursor").obj.get("next") match
+          case None | Some(ujson.Null) => found
+          case Some(next) =>
+            require(!seen.contains(next.str), "Repeated message cursor")
+            scan("cursor=" + URLEncoder.encode(next.str, UTF_8), seen + next.str, found)
+      scan("order=asc", Set.empty, false)
+
     def status(): Unit =
-      val id = ujson.read(read(receipt))("id").str
+      val saved = ujson.read(read(receipt))
+      val id = saved("id").str
       val info = get(s"session/$id")
-      require(info("location")("directory").str == git.dir.toString, "Session has moved")
+      require(info("id").str == id && info("location")("directory").str == git.dir.toString, "Unexpected session or location")
+      require(info("model") == saved("model"), "Session model changed")
       val goal = state(id)
       require(goal != ujson.Null && goal("objective") == plan("goal"), "Native goal absent or changed. Check session before retrying")
       val kind = if withSkill then "user" else "synthetic"
+      val objective = plan("goal").str.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
       val msgs = get(s"session/$id/message?type=$kind&order=asc&limit=1").arr
       val evidence = msgs.headOption.exists { msg =>
-        msg("metadata")("goalID") == goal("id") && (if withSkill then
-          msg("skills").arr.exists(s => s("id").str == skillId && s("text").str.contains(body))
+        msg("type").str == kind && msg("text").str.contains(objective) &&
+        msg("metadata")("source").str == "goal" && msg("metadata")("goalID") == goal("id") && (if withSkill then
+          val skills = msg("skills").arr
+          skills.size == 1 && skills.head("id").str == skillId && skills.head("text").str.contains(body)
         else !msg.obj.contains("skills"))
       }
+      val settled = goal("status").str != "active"
+      val verified = settled && executed(id, saved("model"))
       val out = Obj("session" -> id, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
-        "rounds" -> goal("rounds"), "kickoffVerified" -> evidence)
+        "rounds" -> goal("rounds"), "kickoffVerified" -> evidence, "executionVerified" -> verified)
       Seq("model","cost","tokens","outcome").foreach(k => info.obj.get(k).foreach(v => out(k) = v))
       goal.obj.get("reason").foreach(v => out("reason") = v)
       println(ujson.write(out, indent = 2))
       require(evidence, "Kickoff pending or mismatched. Inspect the existing session")
+      require(!settled || verified, "No assistant output on the selected model")
 
     def history(): Unit =
       inputs()

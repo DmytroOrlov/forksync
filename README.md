@@ -32,7 +32,7 @@ If both probes repeatedly see an empty registry, check `opencode service status`
 
 `start` saves the session ID before dispatch. It returns while OpenCode works. After interruption, inspect the same session with `status`. A failed request may already have reached OpenCode. Check for pending permissions there. Never blindly resubmit. The service retains its normal access and configuration. A directory boundary is not a sandbox.
 
-`status` compares the native goal ID and objective with the kickoff, including the materialized skill text when attached. An early read can precede delivery. Recheck pending evidence. A paused goal, a completed goal and an idle model each say different things. None establishes a good rebase. After the session is quiescent, check the exact branch.
+`status` compares the session model with the saved selection and checks the native goal ID, objective and delivered attachment. An early read can precede delivery. Recheck pending evidence. While active, `executionVerified` stays false. Once paused or complete, the launcher checks every assistant message against the saved model and requires positive output tokens on at least one. Even a successful session can have a paused goal. Wait for the session to go idle and check the exact branch.
 
 ```sh
 "$cli" history "$arm"

@@ -34,9 +34,24 @@ if test -n "${FORKSYNC_OPENCODE_PORT-}"; then
     test "$1" = --server && test "$2" = http://127.0.0.1:49152 || exit 1
     shift 2
 fi
-test "$1" = GET
-case "$2" in /api/skill\?*) ;; *) exit 1 ;; esac
-printf '{"location":{"directory":"%s"},"data":[{"id":"builtin"}]}\n' "$(pwd -P)"
+model='{"providerID":"stub","id":"selected","variant":"low"}'
+case "$1 $2" in
+  "GET /api/skill?"*)
+    printf '{"location":{"directory":"%s"},"data":[{"id":"builtin"}]}\n' "$(pwd -P)" ;;
+  "GET /api/session/s")
+    printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" ;;
+  "POST /api/rpc/opencode.goal/get?"*)
+    printf '{"output":{"id":"g","objective":"a & b","status":"%s","rounds":0}}\n' "${TEST_STATE-complete}" ;;
+  "GET /api/session/s/message?type=synthetic&"*)
+    printf '{"data":[{"type":"synthetic","text":"a &amp; b","metadata":{"source":"goal","goalID":"%s"}}]}\n' "${TEST_GOAL-g}" ;;
+  "GET /api/session/s/message?type=assistant&"*"order=asc")
+    printf '{"data":[{"type":"assistant","model":%s}],"cursor":{"next":"a+b"}}\n' "$model" ;;
+  "GET /api/session/s/message?type=assistant&"*"cursor=a%2Bb")
+    printf '{"data":[{"type":"assistant","model":%s,"tokens":{"output":%s}}],"cursor":{"next":"end"}}\n' "${TEST_STEP_MODEL-$model}" "${TEST_OUTPUT-1}" ;;
+  "GET /api/session/s/message?type=assistant&"*"cursor=end")
+    echo '{"data":[],"cursor":{"next":null}}' ;;
+  *) exit 1 ;;
+esac
 EOF
 chmod +x "$tmp/bin/opencode"
 export PATH="$tmp/bin:$PATH"
@@ -53,6 +68,22 @@ grep -q 'Invalid FORKSYNC_OPENCODE_PORT' "$tmp/log"
 printf '{}' > "$lab/control/session.json"
 reject "$cli" start "$lab/control" offline/missing
 grep -q 'already recorded' "$tmp/log"
+unset FORKSYNC_OPENCODE_PORT OPENCODE_PASSWORD
+mkdir -p "$tmp/session/repo"
+echo '{"mode":"control","goal":"a & b"}' > "$tmp/session/plan.json"
+echo '{"id":"s","model":{"providerID":"stub","id":"selected","variant":"low"}}' > "$tmp/session/session.json"
+"$cli" status "$tmp/session" > "$tmp/status"
+grep -q '"executionVerified": true' "$tmp/status"
+TEST_STATE=active TEST_OUTPUT=0 "$cli" status "$tmp/session" > "$tmp/status"
+grep -q '"executionVerified": false' "$tmp/status"
+reject env TEST_SESSION_MODEL='{}' "$cli" status "$tmp/session"
+grep -q 'Session model changed' "$tmp/log"
+reject env TEST_STEP_MODEL='{"providerID":"stub","id":"selected","variant":"high"}' "$cli" status "$tmp/session"
+grep -q 'Unexpected assistant model' "$tmp/log"
+reject env TEST_OUTPUT=0 "$cli" status "$tmp/session"
+grep -q 'No assistant output' "$tmp/log"
+reject env TEST_GOAL=other "$cli" status "$tmp/session"
+grep -q 'Kickoff pending or mismatched' "$tmp/log"
 # Known solutions in this offline test only. The experiment sees neither this file nor the judge.
 replay() {
     repo="$1/repo"
@@ -74,6 +105,9 @@ sh experiments/fixture.sh check "$lab/repeat/repo" result next "$lab/skill/repo"
 touch "$repo/uncommitted"
 reject "$cli" history "$lab/repeat"
 rm "$repo/uncommitted"
+git -C "$repo" log -1 --format=%B | git -C "$repo" commit -q --amend --cleanup=verbatim -F -
+reject "$cli" history "$lab/repeat"
+grep -q 'Author or message changed' "$tmp/log"
 git -C "$repo" commit -q --amend -m 'Wrong message'
 reject "$cli" history "$lab/repeat"
 echo 'PASS staged CLI controls'
