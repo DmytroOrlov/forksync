@@ -30,11 +30,30 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 
 Keep each exit, including timeouts. The [Mac comparison](mac.md) found an undeclared request at the third commit that the fourth commit supplied. The SDK file also checks recovery with two hosts sharing a configuration. Identify the title and foreground requests before interpreting a failure injected by arrival number. Check the actual fallback on the wire.
 
+At the TLS commit and at the tip, check startup in a fresh process. A prior test in the same process can establish trust for the rest. Keep the standalone and combined results separate.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+(cd packages/server && python3 ../../script/n.py --quick bun run test test/persistent-pty.test.ts)
+(cd packages/server && python3 ../../script/n.py --quick bun run test test/process.test.ts)
+(cd packages/server && python3 ../../script/n.py --quick bun run test test/process.test.ts test/persistent-pty.test.ts)
+```
+
+Check the split Web feature at the model picker change and at the tip. A development build can serve the browser fixtures while leaving that feature uncompiled. Keep each checkout's build products separate.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+(cd packages/desktop && python3 ../../script/n.py --extended pwsh -NoProfile -File scripts/web.ps1 -Check)
+(cd packages/desktop && python3 ../../script/n.py --extended pwsh -NoProfile -File scripts/web.ps1 -Dev -NoServe)
+```
+
 ### What would falsify success?
 
 - Bundled TLS admits unverified work, explicit system trust breaks, or native Desktop accepts an unchecked service. Check retired terminal frames, coalesced replies and real startup.
+- Retire the client during a partial download. Check the refusal reason, absence of a new request, removal of the partial file and preservation of a previous copy. A fresh client at the same address must still work.
 - Web primary and fallback selection fails via mouse, keyboard or touch, or recovery silently selects the wrong model.
 - Live or final generation telemetry goes stale. Keep the stream open across a discard, late decodes and descendant deletion. A reconnect test cannot cover this.
+- The estimate double-counts generated output. With a known final token count, vary the provisional character count and tool wait independently. At fixed active decode time, the corrected rate should stay the same.
 - A frozen browser check cannot reach its assertion. Preserve both archive trees. Check the idle textbox and the expanded combobox with an active listbox separately. A diagnostic pass cannot replace a failed archive or justify a regression in accessibility.
 - An inherited Windows check was weakened to hide a behavior change. The last matching permission rule wins. Test the order of default ask and explicit grants.
 
