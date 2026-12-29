@@ -68,9 +68,10 @@ object Focused:
 
   // Freeze cwd, tool paths, clean environment, interpreter and F0 recipe
   // into one exact native permission. No evaluation of a model's argv.
-  final case class Check(workdir: String,argv: List[String]) derives JsonDecoder
-  def native(raw: String,checkout: String,python: String,env: Map[String,String]): List[String] =
-    def invalid = reject("DIRECTED_SETTINGS_INVALID","expected literal focused --quick or --extended checks in an existing checkout directory")
+  @jsonNoExtraFields final case class Check(workdir: String,argv: List[String]) derives JsonDecoder
+  def native(raw: String,checkout: String,python: String,env: Map[String,String],
+             optional: Set[Check] = Set.empty): List[String] =
+    def invalid = reject("DIRECTED_SETTINGS_INVALID","expected an approved literal recipe check in an existing checkout directory")
     def relative(path: String) = word.matches(path) && !path.startsWith("-") &&
       path.split("/",-1).forall(s => s.nonEmpty && !s.startsWith(".") && s != "node_modules")
     val variables = settings(env)
@@ -83,6 +84,7 @@ object Focused:
       val dir = Path.of(checkout).resolve(item.workdir).normalize()
       if !Files.isDirectory(dir) || dir.toRealPath() != dir then invalid
       item.argv match
+        case args if optional(item) && args.nonEmpty && args.forall(word.matches) => ()
         case List("--quick") => ()
         case ("--quick" | "--extended") :: tail => tail match
           case List("node","--version") | List("bun","--version") => ()

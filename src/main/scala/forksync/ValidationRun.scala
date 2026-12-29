@@ -154,16 +154,23 @@ private object ValidationRun:
       val covered = List("selected_commands","selected").forall(key => r.get(key).forall(_.asArray.exists { list =>
         list.size == ids.size && list.toSet == ids.map(Str(_)).toSet
       }))
-      val generated = p.delivery.flatMap(_.procedure).forall { grant =>
-        val formatter = r.field("tools").asObject.flatMap(_.field("rustfmt").asObject)
-        formatter.exists(f => f.field("path") == Str(p.deliveryPolicy.environment("RUSTFMT_BIN")) &&
-          p.deliveryPolicy.publicTools.flatMap(_.get("RUSTFMT_BIN")).exists(h => f.field("sha256") == Str(h))) &&
-          grant.steps.forall { step =>
-            step.lanes.forall(ids.contains) && commands.find(_.text("id") == step.lanes.head).exists { c =>
-              val required = step.signals.toSet
-              ValidationLog.read(zip,c.text("log"),Some(c.text("sha256")))(ValidationLog.signals(_,required)) == required
-            }
+      // Disclose only the attested fields from the archive. A planned tool,
+      // a preflight or a different formatter cannot create this observation.
+      val procedure = p.delivery.flatMap(_.procedure)
+      val formatter = for
+        _ <- procedure
+        expected <- p.deliveryPolicy.publicTool("RUSTFMT_BIN")
+        tools <- r.field("tools").asObject
+        actual <- tools.field("rustfmt").asObject
+        identity = actual.select("path","sha256") if identity == expected.fields
+      yield identity
+      val generated = procedure.forall { grant =>
+        formatter.isDefined && grant.steps.forall { step =>
+          step.lanes.forall(ids.contains) && commands.find(_.text("id") == step.lanes.head).exists { c =>
+            val required = step.signals.toSet
+            ValidationLog.read(zip,c.text("log"),Some(c.text("sha256")))(ValidationLog.signals(_,required)) == required
           }
+        }
       }
       val complete = generated && o.error.isEmpty && covered && o.exit >= 0 && intact(r) && r.field("status") == Str("NATIVE_PROFILE_RESULTS_COLLECTED") &&
         r.field("error") == Null && lanes.forall(_.complete) && r.get("all_selected_commands_green").forall(_ == Bool(passed)) &&
@@ -186,7 +193,9 @@ private object ValidationRun:
           else lane
         }*),
         "verified_logs" -> Obj(verified*))
-      val details = if complete && excerpts.nonEmpty then result.add("failure_excerpts",Obj(excerpts*)) else result
+      val attested = formatter.filter(_ => complete && p.runtime.exists(_.reports == ReportContract.Handoff))
+        .fold(result)(tool => result.add("tools",Obj("rustfmt" -> tool)))
+      val details = if complete && excerpts.nonEmpty then attested.add("failure_excerpts",Obj(excerpts*)) else attested
       if compare.isEmpty then details else details.add("compare_lanes",Arr(compare.map(Str(_))*))
     }
 

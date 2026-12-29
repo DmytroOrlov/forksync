@@ -110,7 +110,7 @@ private[forksync] object ImplementResult:
             if name == "shell" && p.delivery.exists(_.focused.nonEmpty) then
               val attempt = Focused.read(p,m.text("id"),part)
               attempts += attempt
-              val cancelled = p.engineering.reports == ReportContract.Completion && outcome == "interrupted" &&
+              val cancelled = p.engineering.reports.completionBudget && outcome == "interrupted" &&
                 t.cancellations.get("session").contains(t.session) && Focused.interruptedForeground(p,state,attempt)
               pending ||= Focused.backgrounded(state) && !cancelled
             else if name == "git_source" && state.text("status") == "completed" then

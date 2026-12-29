@@ -76,13 +76,18 @@ in force. The private generation disables home memory. Other services retain
 their own settings. The controller never switches models automatically.
 
 Model reservations are shared. New local deliveries use the
-`forksync-scala/reports-4` contract. Both roles receive a
+`forksync-scala/reports-5` contract. Both roles receive a
 `completion_budget` in the dispatched batch state and a summary in the
 prompt. The counts include the requested turn, follow the shortest path
 from this checkpoint and assume no new findings. An unchanged candidate
 can reuse applicable evidence. Corrections may invalidate it. Every
 `continue`, including a procedure request, needs another engineering turn.
-Earlier approvals keep their exact input and prompt bytes.
+Earlier approvals keep their exact input and prompt bytes. Reports 4
+introduced the completion budget. Reports 5 also puts the current purpose,
+remaining work, open findings and applicable tool identities before long
+procedure histories in `batch-state.json`. Prepared projects supply the
+literal foreground strings through `approved_commands`. Copy them exactly,
+including the environment. The prompt no longer repeats that list.
 
 A new full validation needs an unused model reservation for final ACCEPT.
 A complete red result needs an unused validation run before an automatic
@@ -135,7 +140,22 @@ report cannot establish its exit or extend the original turn deadline.
 ```
 
 The example test path is illustrative. Use an existing package and test.
-The accepted arguments are a standalone quick preflight or a quick or
+An explicit list replaces the defaults. For the matching packaged guide
+and original F0 recipe only, the list can include the
+[reviewed OpenCode commands](../../../projects/opencode/foreground.json).
+Each entry is eligible only in its stated directory with all arguments in
+order. The selected plan still needs approval. Reading a project guide or
+changing the working recipe cannot authorize a command.
+
+Use `--native-admission` for the Kit observer. For managed Desktop, first
+build the locked native app, then run the service observer. For mounted Web,
+build Wasm with `-Dev -NoServe` before invoking the telemetry observer. Check
+the actual child outcomes, current build and independent controls. Preserve
+the archived checks. When a build will exceed the foreground wait, use the
+corresponding scheduled lanes and inspect their real execution at final
+review. A lane that lacks a decisive assertion cannot cover the risk.
+
+The generally accepted arguments are a standalone quick preflight or a quick or
 extended invocation of `bun run test`, `bun run typecheck`, `cargo test`,
 `node --version` or `bun --version`. Only literal relative test paths or
 filters are supported. Use the same literal token alphabet as above. Each
@@ -185,6 +205,16 @@ once at checkpoint zero. The recipe owns installation and reuse. Its public
 tool paths and hashes bind the exact foreground permissions before the first
 reservation. Keep the private HOME under `XDG_CACHE_HOME/forksync`. An
 unknown wait stops the run. Resume cannot repeat that launch.
+
+With a reports-5 procedure, `procedure_tools` gives IMPLEMENT and ACCEPT
+the approved Bun and Rustfmt paths and SHA-256 hashes. Setup output,
+private logs and other tool hashes stay outside that projection. A
+diagnostic preflight is optional. The controller still checks the shaped
+commit automatically before readiness. Only a complete validation whose
+archive records the matching Rustfmt identity can expose its `path` and
+`sha256` under `latest_validation.tools.rustfmt`. This distinction lets the
+engineer repair the selector before validation and the reviewer inspect
+the actual observation afterward.
 
 For other projects, opt in with `FORKSYNC_PROCEDURE`, a JSON object with
 all five fields below. Existing approvals keep their original grants.

@@ -25,6 +25,30 @@ final class ProcedureTest extends AnyWordSpec:
     List(execution,execution),finished = true)
 
   "The package grant" should {
+    "keep evidence and active decisions ahead of long inventories on every new dispatch" in {
+      val prior = plan.copy(runtime = Some(plan.engineering.copy(reports = ReportContract.Completion)))
+      val next = prior.copy(runtime = Some(plan.engineering.copy(reports = ReportContract.Handoff)))
+      def files(p: DraftPlan) =
+        val dispatch = Review.dispatch(state.copy(plan = p),(_,_) => Map.empty)
+        val material = new Invocation(Checkout(Path.of(p.checkout)),p,seed.prepared,Some(dispatch)).material(Array.emptyByteArray)
+        (dispatch,Invocation.prompt(p,seed.prepared,Some(dispatch)),String(material.contents("batch-state.json"),java.nio.charset.StandardCharsets.UTF_8))
+      val (old,oldText,oldState) = files(prior)
+      val (now,text,document) = files(next)
+      assert(prior.hash != next.hash && prior.engineering.instructionHash == next.engineering.instructionHash)
+      assert(old.manifest.contains("completion_budget") && !old.manifest.contains("procedure_tools"))
+      assert(oldText.contains("Request preflight early") && !oldText.contains("automatic preflight"))
+      assert(!text.contains("Request preflight early") && text.contains("automatic preflight"))
+      assert(!oldState.contains("procedure_tools") && files(DraftPlan.decode(prior.authority)) == files(prior))
+      val bindings = now.manifest.obj("procedure_tools")
+      assert(bindings.keys.toSet == Procedure.requiredTools)
+      assert(bindings.obj("RUSTFMT_BIN") == PublicTool("/bin/rustfmt","0"*64).fields)
+      assert(document.indexOf("remaining_obligations") < document.indexOf("procedure_results"))
+      assert(document.indexOf("procedure_tools") < document.indexOf("procedure_results"))
+      assert(files(DraftPlan.decode(next.authority)) == files(next))
+      val changed = policy.copy(publicTools = policy.publicTools.map(_.updated("RUSTFMT_BIN","1"*64)))
+      assert(files(next.copy(delivery = Some(changed)))._1.hash != now.hash)
+    }
+
     "bind only observed tools after the approved preparation without changing the approval" in StatusFixture.repository { f =>
       val env = Map("HOME" -> "/private/home","GIT_ALLOW_PROTOCOL" -> "")
       val checks = """[{"workdir":".","argv":["--quick","bun","run","test","test/affected.test.ts"]}]"""

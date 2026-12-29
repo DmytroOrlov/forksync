@@ -131,11 +131,20 @@ private object Review:
         "allow_inherited_preexisting" -> Bool(progress.permission.nonEmpty && purpose == Purpose.Final))
     val invocation = policy.procedure.fold(evidence) { procedure =>
       val results = progress.runs.filterNot(_.kind == ProcedureKind.Prepare).map(_.summary)
-      evidence.updated("procedure" -> procedure.fields,"procedure_results" -> Arr(results*))
+      val facts = evidence.updated("procedure" -> procedure.fields,"procedure_results" -> Arr(results*))
+      if p.engineering.reports != ReportContract.Handoff then facts
+      else
+        // Share only public identities needed by these procedures. A setup
+        // record contains private execution facts and is never a test result.
+        val tools = Procedure.requiredTools.toList.sorted.map { key =>
+          val tool = policy.publicTool(key).getOrElse(throw InvalidEvidence("unbound procedure tool"))
+          key -> tool.fields
+        }
+        facts.add("procedure_tools",Obj(tools*))
     }
     // Regenerate from the same immutable prefix during replay. Earlier
     // approvals keep their original manifest, prompt, and input file bytes.
-    val frozen = if p.engineering.reports == ReportContract.Completion then
+    val frozen = if p.engineering.reports.completionBudget then
       invocation.add("completion_budget",s.completionBudget(purpose).fields)
     else invocation
     Dispatch(n,purpose,s.anchor,frozen)

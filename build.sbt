@@ -15,7 +15,7 @@ lazy val `forksync-scala` = project.in(file("."))
       }
       val profiles = (baseDirectory.value / "projects" * "*" / "validation.sha256").get().flatMap { guide =>
         val directory = (Compile / resourceManaged).value / "projects" / IO.read(guide).trim
-        Seq("procedure.json", "prepare-inputs.json").map { name =>
+        Seq("procedure.json", "prepare-inputs.json", "foreground.json").map { name =>
           val output = directory / name
           IO.copyFile(guide.getParentFile / name, output)
           output

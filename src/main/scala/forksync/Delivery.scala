@@ -23,12 +23,17 @@ object EvidencePolicy:
 // and receipt format without introducing comparison authority.
 final case class ExecutionPolicy(priorDurations: Map[String,Long],upstream: List[UpstreamCheck]) derives JsonCodec
 
-final case class PublicTool(path: String,sha256: String) derives JsonCodec
+final case class PublicTool(path: String,sha256: String) derives JsonCodec:
+  def fields = Obj("path" -> Str(path),"sha256" -> Str(sha256))
 
 // Only reviewed, packaged defaults for this exact frozen guide can opt a
 // new delivery into setup. Never discover grants in the editable draft.
-private[forksync] final case class ProjectProfile(checks: String,procedure: String,inputs: Map[String,String])
+private[forksync] final case class ProjectProfile(checks: String,procedure: String,inputs: Map[String,String],
+    optional: Set[Focused.Check])
 private[forksync] object ProjectProfile:
+  // Packaged alongside the procedure for one guide. Eligibility for explicit
+  // selection never changes the default grants or any existing approval.
+  private final case class Foreground(@jsonField("recipe_sha256") recipe: String,checks: List[Focused.Check]) derives JsonDecoder
   def select(p: DraftPlan): Option[ProjectProfile] =
     val guide = p.input("docs/fork/validation.md")
     def resource(name: String) = Option(getClass.getResourceAsStream(s"/projects/${guide.sha256}/$name.json"))
@@ -40,7 +45,11 @@ private[forksync] object ProjectProfile:
         case List(_,section) if section.contains("```") => section.take(section.indexOf("```"))
         case _ => invalid
       val inputs = resource("prepare-inputs").getOrElse(invalid).fromJson[Map[String,String]].getOrElse(invalid)
-      ProjectProfile(checks,procedure,inputs)
+      val offered = resource("foreground").toList.flatMap { raw =>
+        val reviewed = raw.fromJson[Foreground].getOrElse(invalid)
+        if reviewed.recipe == p.input("script/n.py").sha256 then reviewed.checks else Nil
+      }
+      ProjectProfile(checks,procedure,inputs,offered.toSet)
     }
 
 /** Only this approval authorizes another dispatch or moving the destination. */
@@ -70,10 +79,19 @@ final case class DeliveryApproval(accept: String, interpreterHash: String, envir
       Arr((purpose.permissions.elements.toList ++ history ++ generated ++ focused.map(cmd =>
         Obj("action" -> Str("shell"),"resource" -> Str(cmd),"effect" -> Str("allow"))))*)
   def generatedPaths = procedure.toList.flatMap(_.reservedOutputs)
-  def checks = if focused.isEmpty then "No shell commands." else
+  // The approval may acquire public bindings from the verified setup.
+  // The same identity is used for dispatch and for checking the full receipt.
+  def publicTool(key: String): Option[PublicTool] = for
+    hash <- publicTools.flatMap(_.get(key))
+    path <- environment.get(key)
+  yield PublicTool(path,hash)
+
+  def checks(reports: ReportContract) = if focused.isEmpty then "No shell commands." else
     foregroundWaitMs.fold("")(ms =>
       s"Set the shell tool's timeout to $ms ms and leave background off. A shellID means the command is still running. Reporting before it finishes invalidates the decision. ") +
-    "Only these literal foreground checks at checkout root are approved " + render(Arr(focused.map(Str(_))*))
+    (if reports == ReportContract.Handoff && prepareInputs.isDefined then
+      "Copy the complete literal check from approved_commands in batch-state.json, including its environment. No other shell commands."
+    else "Only these literal foreground checks at checkout root are approved " + render(Arr(focused.map(Str(_))*)))
   lazy val fields = parse(this.toJson)
   def verify(a: ImplementAuthority): Unit =
     if sourceReader.exists(_ != DeliveryApproval.readerHash) then
@@ -125,8 +143,11 @@ object DeliveryApproval:
     val env = Map("HOME" -> home, "PATH" -> path,
       "LANG" -> "C.UTF-8","PYTHONDONTWRITEBYTECODE" -> "1","GIT_CONFIG_GLOBAL" -> "/dev/null",
       "GIT_CONFIG_NOSYSTEM" -> "1","GIT_ALLOW_PROTOCOL" -> "", "GIT_NO_LAZY_FETCH" -> "1","GIT_OPTIONAL_LOCKS" -> "0") ++ tools.getOrElse(Map.empty)
+    val requested = sys.env.get("FORKSYNC_RECIPE_CHECKS")
+    val optional = requested.flatMap(_ => profile).fold(Set.empty[Focused.Check])(_.optional)
     val checks = sys.env.get("FORKSYNC_FOCUSED_COMMANDS").fold(old.toList.flatMap(_.focused).filterNot(Focused.recipe))(
-      Focused.approve) ++ sys.env.get("FORKSYNC_RECIPE_CHECKS").orElse(profile.map(_.checks)).toList.flatMap(Focused.native(_,plan.checkout,a.interpreter.path,env))
+      Focused.approve) ++ requested.orElse(profile.map(_.checks)).toList.flatMap(
+        Focused.native(_,plan.checkout,a.interpreter.path,env,optional))
     val evidence = EvidencePolicy.select(sys.env.get("FORKSYNC_PUBLIC_FAILURE_LOGS"))
     val approval = DeliveryApproval(body,ImplementAuthority.hash(Path.of(a.interpreter.path)),env,System.currentTimeMillis(),
       cap("FORKSYNC_MAX_MODEL_TURNS",old.flatMap(_.maxTurns)).orElse(Some(16)),

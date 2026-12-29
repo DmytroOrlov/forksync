@@ -21,11 +21,20 @@ private[forksync] object Invocation:
   // The reader can page by line only. Keep the decision fields ahead of
   // large inventories and make file bytes deterministic on journal replay.
   private val inventories = Set("approved_commands", "permissions", "git_evidence", "latest_validation", "prior_failures", "focused_commands")
-  def document(value: Obj, multiline: Boolean): String =
+  private val decisions = Set("completion_budget","current_commit","purpose","turn","open_findings",
+    "remaining_obligations","series_issue","procedure_tools")
+  def document(value: Obj, multiline: Boolean, handoff: Boolean = false): String =
     if !multiline then render(value)
-    else value.transformDownSome {
-      case o: Obj => Obj(o.fields.sortBy((key, _) => (inventories(key), key)))
-    }.toJsonPretty
+    else
+      val ordered = value.transformDownSome {
+        case o: Obj => Obj(o.fields.sortBy((key, _) => (inventories(key), key)))
+      }
+      // Page the current decision before historical operations. Preserve
+      // ordering within nested evidence and every earlier document format.
+      if !handoff then ordered.toJsonPretty
+      else
+        val (first, rest) = ordered.asObject.getOrElse(throw InvalidEvidence("batch state")).fields.partition(kv => decisions(kv._1))
+        Obj((first ++ rest)*).toJsonPretty
 
   def prompt(p: DraftPlan, d: Provisional, dispatch: Option[Dispatch] = None): String =
     val body = dispatch.fold(singlePrompt(p,d))(x => deliveryPrompt(p,x))
@@ -101,13 +110,13 @@ Each finding needs id, requirement, owner, evidence, required_outcome, decisive_
         else s"""Use continue with concrete obligations and new evidence, hold with blockers or ready_for_acceptance after all repairs. $assignments
 {"schema_version":"forksync-implement-result/1","status":"hold","summary":"Describe actual result","remaining_obligations":[],"blockers":["Describe blocker"],"findings_addressed":[],"knowledge_proposals":{}}"""
       (p.engineering.instruction,s"Current checkpoint: ${current.commit} (tree ${current.tree})",
-        result + p.deliveryPolicy.procedure.fold("")(_.instructions))
+        result + p.deliveryPolicy.procedure.fold("")(_.instructions(p.engineering.reports)))
     s"""$body
 ## Controller invocation
 Batch: ${p.id}  Role: ${purpose.role}  Purpose: ${purpose.label}
 $identity
 ${budget}Batch state: $statePath$navigation$sources
-Review the entire approved scope. Read frozen documents, history and changes.patch there. ${p.deliveryPolicy.checks} No subagents, Git writes, live services or full validation. Controller alone executes the full profile.$coverage Use only the sources in resolution_bases for runtime citations. Use only keepers and seams for nonblank knowledge proposals.
+Review the entire approved scope. Read frozen documents, history and changes.patch there. ${p.deliveryPolicy.checks(p.engineering.reports)} No subagents, Git writes, live services or full validation. Controller alone executes the full profile.$coverage Use only the sources in resolution_bases for runtime citations. Use only keepers and seams for nonblank knowledge proposals.
 End with one complete JSON object after all tools (forksync-text/2), alone or in a JSON fence. Replace example content.
 $guidance
 """
@@ -257,7 +266,7 @@ private[forksync] final class Invocation(repo: Checkout, p: DraftPlan, d: Provis
     "candidate-recipe.py" -> data
   }
   private lazy val files = p.inputs.map(i => Path.of(i.path).getFileName.toString -> Base64.getDecoder.decode(i.content)).toMap ++
-    Map("batch-state.json" -> bytes(document(state, runtime.multilineInputs)), "history.json" -> bytes(history)) ++ copyOfRecipe ++
+    Map("batch-state.json" -> bytes(document(state, runtime.multilineInputs, runtime.reports == ReportContract.Handoff)), "history.json" -> bytes(history)) ++ copyOfRecipe ++
     p.delivery.flatMap(_.projectChecks).map(text => DeliveryApproval.checksFile -> bytes(text))
   def material(patch: Array[Byte]) = new Materials(files + ("changes.patch" -> patch) ++
     Option.when(indexed)("changes-index.txt" -> index(patch)))

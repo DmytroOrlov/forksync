@@ -67,9 +67,23 @@ final class ValidationEvidenceTest extends AnyWordSpec:
       val grant = Procedure("pkg",Map("package.json" -> hash,"pkg/package.json" -> hash),List("out"),List("verified"),List("tls"))
       val approval = DeliveryApproval("","",Map("RUSTFMT_BIN" -> path),0,None,None,None,None,None,None,
         publicTools = Some(Map("RUSTFMT_BIN" -> hash)),procedure = Some(grant))
-      val plan = p.copy(delivery = Some(approval))
+      val plan = p.copy(delivery = Some(approval),inputs = p.inputs :+ ProjectInput("script/n.py","","recipe",""))
       def tools(h: String) = receipt.add("tools",Obj("rustfmt" -> Obj("path" -> Str(path),"sha256" -> Str(h))))
+      val runtime = ContractStore.fixture(java.nio.file.Path.of(p.checkout),"fixture","f"*40,"e"*40).plan.engineering
+      val previous = plan.copy(runtime = Some(runtime.copy(reports = ReportContract.Completion)))
+      val current = plan.copy(runtime = Some(runtime.copy(reports = ReportContract.Handoff)))
       assert(link(plan,tools(hash)).green)
+      assert(link(previous,tools(hash)).receipt.exists(!_.contains("tools")))
+      val recorded = tools(hash).obj("tools")
+      val mixed = recorded.updated("rustfmt" -> recorded.obj("rustfmt").add("private",Str("omit")),
+        "other" -> Str("private"))
+      val observed = link(current,receipt.add("tools",mixed))
+      assert(observed.green && observed.receipt.exists(_.field("tools") == recorded))
+      for bad <- List(receipt,tools("wrong"),receipt.add("tools",Obj("rustfmt" -> recorded.obj("rustfmt").add("path",Str("/wrong"))))) do
+        val rejected = link(current,bad)
+        assert(!rejected.complete && rejected.receipt.exists(!_.contains("tools")))
+      val partial = link(current,tools(hash),log = "missing".getBytes(UTF_8))
+      assert(!partial.green && partial.receipt.exists(!_.contains("tools")))
       for n <- List(0,5000,16380) do
         assert(link(plan,tools(hash),log = ("x"*n + "verified" + "y"*5000).getBytes(UTF_8)).green)
       assert(!link(plan).green && !link(plan,tools("other")).green)

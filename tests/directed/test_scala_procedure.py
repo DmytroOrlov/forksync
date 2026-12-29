@@ -104,6 +104,21 @@ class ScalaProcedure(unittest.TestCase):
     def decide(self, body, state, n, fresh):
         self.assertEqual(state["reference_series"], [] if getattr(self,"single",False) else self.refs)
         self.assertEqual(state["approved_commands"], [])
+        # The generator and the full recipe share the approved executable.
+        # This must be visible before asking for the first operation. No
+        # full execution can be inferred from the binding or the quick plan.
+        tools = json.loads(self.env["FORKSYNC_TOOL_PATHS"])
+        expected = {}
+        for key in ("BUN_BIN", "RUSTFMT_BIN"):
+            path = Path(tools[key]).resolve(strict=True)
+            expected[key] = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(state.get("procedure_tools"), expected)
+        self.assertNotIn("--prepare", str(body["messages"]))
+        if state["role"] == "implement":
+            self.assertIn("automatic preflight", str(body["messages"]))
+            self.assertIsNone(state["latest_validation"])
+        self.assertLess(list(state).index("remaining_obligations"), list(state).index("procedure_results"))
+        self.assertLess(list(state).index("procedure_tools"), list(state).index("procedure_results"))
         if hasattr(self, "checks"):
             self.assertIn("node_modules/.forksync-inputs/project-checks.md", str(body["messages"]))
             self.assertEqual((self.inputs / "project-checks.md").read_bytes(), self.checks)
@@ -113,6 +128,8 @@ class ScalaProcedure(unittest.TestCase):
             self.assertEqual(state["procedure_results"][-1]["source"]["commit"], state["current_commit"])
             self.assertEqual(state["purpose"], "readiness" if n == 4 else "final")
             self.assertEqual(bool(state["latest_validation"]), n == 5)
+            if n == 5:
+                self.assertEqual(state["latest_validation"].get("tools"), {"rustfmt": expected["RUSTFMT_BIN"]})
             self.assertEqual((self.inputs / "changes.patch").read_bytes().count(b"Actual parent-to-child "), 5)
             return ProviderReply(text=json.dumps(dict(review_ref=state["review_ref"], purpose=state["purpose"],
                 verdict="pass", findings=[], missing_evidence=[], resolved_finding_ids=[], knowledge_proposals={},
@@ -165,6 +182,9 @@ class ScalaProcedure(unittest.TestCase):
     def test_delivery(self):
         self.stop = False
         self.setup_package()
+        # Three engineering turns, including a failed plan check and the
+        # corrective edit. A fourth would consume a review reservation.
+        self.env["FORKSYNC_MAX_MODEL_TURNS"] = "5"
         self.checks = "Reviewed project checks\nπ\n".encode()
         self.env["FORKSYNC_PROJECT_CHECKS"] = self.checks.decode()
         data = self.invoke(*self.launch,answer="y\n")
@@ -175,7 +195,9 @@ class ScalaProcedure(unittest.TestCase):
         self.assertEqual(data["reference_series"],self.refs)
         self.assertTrue(data["writer_released"] and data["checkout_returned"])
         self.assertEqual(data["consumption"]["validation_runs"],1)
+        self.assertEqual(data["consumption"]["turns"], 5)
         self.assertEqual([x["passed"] for x in data["procedure_results"]],[True,False,True])
+        self.assertEqual([x["kind"] for x in data["procedure_results"]], ["generate","preflight","preflight"])
         self.assertEqual([x["kind"] for x in data["checkpoints"]],["draft","implement","generate","implement"])
         self.assertEqual(len({t["session"] for t in data["turns"] if t["role"]=="accept"}),1)
         self.assertEqual(len({t["session"] for t in data["turns"] if t["role"]=="implement"} &

@@ -77,7 +77,7 @@ closing the private generation. A strict continuation preserves both
 exports, invalidates the answer and prevents checkpointing. Ownership
 and absence still need independent verification.
 
-Under reports-4 a failed foreground call can retain a shell ID on native
+Under reports-4 and reports-5 a failed foreground call can retain a shell ID on native
 interruption. Only the approved command, a durable cancellation for that
 session, an explicit interruption error and interrupted terminal idle
 together identify this case. Keep the command incomplete. A stopped turn

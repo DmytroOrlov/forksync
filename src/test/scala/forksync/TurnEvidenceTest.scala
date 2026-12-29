@@ -258,6 +258,39 @@ final class TurnEvidenceTest extends AnyWordSpec:
       assert(Progress.observations("/fixture",List(read("./NODE_MODULES/.forksync-inputs/history.json","generated")),Nil).isEmpty)
     }
 
+    "admit a reviewed project operation only with its original directory, recipe and literal arguments" in {
+      val root = java.nio.file.Files.createTempDirectory("offered-").toRealPath()
+      val pkg = java.nio.file.Files.createDirectories(root.resolve("packages/desktop"))
+      try
+        val guideHash = "c4db0d1ae96f7a243d6616f7342a097175e8c3e19a1b2ed1888245d0eb25e04d"
+        val recipe = "414c50ce06b5dfac5d4889ec3c3e0eb1afd18312e5284f70f2b8a5408ce38e7c"
+        val guide = java.util.Base64.getEncoder.encodeToString("```json\n[]\n```".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        def offers(g: String, r: String) = ProjectProfile.select(p.copy(inputs = List(
+          ProjectInput("docs/fork/validation.md","",g,guide), ProjectInput("script/n.py","",r,"")))).toList.flatMap(_.optional).toSet
+        val commands = offers(guideHash,recipe)
+        assert(commands.contains(Focused.Check("packages/desktop",List("--native-admission"))))
+        assert(commands.contains(Focused.Check(".",List("--extended","node","packages/cli/test/fixture/telemetry.mjs"))))
+        assert(offers("0"*64,recipe).isEmpty && offers(guideHash,"f"*64).isEmpty)
+        def allow(c: Focused.Check, extra: Set[Focused.Check]) =
+          val check = Obj("workdir" -> Str(c.workdir),"argv" -> Arr(c.argv.map(Str(_))*))
+          Focused.native(render(Arr(check)),root.toString,"/bin/python",Map.empty,extra)
+        for c <- commands do
+          val granted = allow(c,commands)
+          val cwd = if c.workdir == "." then root else pkg
+          assert(granted == List(s"/usr/bin/env -i -C $cwd /bin/python $root/${Invocation.locator}/n.py ${c.argv.mkString(" ")}"))
+          intercept[DraftIO.Rejected](allow(c,Set.empty))
+          intercept[DraftIO.Rejected](allow(c.copy(workdir = if c.workdir == "." then "packages/desktop" else "."),commands))
+          intercept[DraftIO.Rejected](allow(c.copy(argv = c.argv :+ "extra"),commands))
+        for argv <- List(List("--full"),List("--prepare"),List("--extended","node","other.mjs"),
+            List("--extended","node","-e","code"),List("--extended","cargo","build"),List("--native-admission","--full")) do
+          intercept[DraftIO.Rejected](allow(Focused.Check(".",argv),commands))
+        succeed
+      finally
+        java.nio.file.Files.delete(pkg)
+        java.nio.file.Files.delete(root.resolve("packages"))
+        java.nio.file.Files.delete(root)
+    }
+
     "bind recipe argv, interpreter and package, denying an unapproved variant and preflight evidence" in {
       val root = java.nio.file.Files.createTempDirectory("checks-").toRealPath()
       val pkg = java.nio.file.Files.createDirectory(root.resolve("package"))

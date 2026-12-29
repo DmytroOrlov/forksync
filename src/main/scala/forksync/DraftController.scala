@@ -41,7 +41,7 @@ final class DraftController[F[+_, +_]: Async2: BlockingIO2: Fork2: Temporal2](gi
             selected <- local.select(id, lock.identity, run,prior)
             runtime <- if run.mode != RunMode.DraftOnly then
               io(Invocation.preflight(lock.repo.root)).flatMap(_ => ImplementAuthority.select[F](lock.repo, terminal,prior.flatMap(_.plan.runtime))).map { a =>
-                Some(if run.mode == RunMode.Deliver then a.copy(reports = ReportContract.Completion) else a)
+                Some(if run.mode == RunMode.Deliver then a.copy(reports = ReportContract.Handoff) else a)
               }
             else F.pure(None)
             approval <- io(Option.when(run.mode == RunMode.Deliver)(DeliveryApproval.select(runtime.getOrElse(throw JournalJson.InvalidEvidence("missing runtime")),prior,selected)))

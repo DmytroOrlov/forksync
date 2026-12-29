@@ -352,6 +352,10 @@ profile after readiness review. You can approve trusted read-only
 [focused checks](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
 in advance. Project scripts run with
 the local account's privileges. A finding never adds command permissions.
+For the reviewed OpenCode guide and recipe, a new plan may explicitly
+include the [existing native and Web checks](projects/opencode/foreground.json).
+The normal selection stays unchanged. Review the build and the observer
+together. A stale binary can pass even when the source is broken.
 
 For packages with reviewed generated files, the optional
 [procedure approval](specs/001-directed-maintenance/contracts/config.md#optional-generation-and-candidate-preflight)
@@ -359,7 +363,12 @@ lets IMPLEMENT request an ordered set of project scripts or a candidate
 plan check before readiness. Each script owns an exact set of output files.
 ForkSync checks marked generated conflicts before the first turn and
 checkpoints changes together only after every script succeeds within scope.
-The candidate plan check runs zero tests. Neither adds a shell grant.
+A candidate plan check runs zero tests. Use it to diagnose a changed
+entrypoint or selection. ForkSync automatically checks the exact shaped
+candidate before readiness and returns failures for correction. A plan
+check cannot verify an executable used by the full run. Both roles can
+compare the approved Bun and Rustfmt identities with the recipe. Final
+review can also inspect the Rustfmt identity from the verified archive.
 See the [OpenCode exercise](docs/scala-qualification.md#opencode-capability-qualification)
 for the tested scope and limitations.
 

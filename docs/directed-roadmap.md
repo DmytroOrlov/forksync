@@ -28,6 +28,26 @@ registry and updated the candidate's lint check and comparison base.
 This exercised the engineering handoff. Conflict repair, independent
 review and the single full validation on a ready candidate remain open.
 
+### 29 December 2026 on macOS arm64
+
+The real `fdb54730` to `7a892a11` attempt stopped at IMPLEMENT 20 with
+four unused shared reservations. It reached 20 checkpoints including
+the draft and one generated revision. The 12 preflights executed zero
+tests. The twentieth report identified missing observations for retired
+terminal frames, a coalesced native response, Desktop startup and shared
+telemetry during a backlog discard. Reopening showed the same engineering
+stop with all 137 effects complete and all 20 writers released. Neither
+independent review occurred. There was no full validation or promotion.
+
+For future approvals the verified guide and recipe permit explicit
+selection of existing project checks for these runtimes. Retain the
+actual Web observer and a control that fails on stale output without a
+reconnect. Check the native build early. Neither a green Wasm build nor
+a headless startup trace demonstrates that the native plugin compiles or
+can safely join an in-progress acquisition. Keep engineering observations
+distinct from verified results on the final candidate. A reviewed plan
+still needs an unassisted real delivery before claiming SC-005.
+
 ## Earlier preparation gaps on 28 December (historical)
 
 **28 December 2026 · Open.** Finish preparing the OpenCode fork itself.

@@ -1,0 +1,10 @@
+{
+  "recipe_sha256": "414c50ce06b5dfac5d4889ec3c3e0eb1afd18312e5284f70f2b8a5408ce38e7c",
+  "checks": [
+    {"workdir":"packages/desktop","argv":["--native-admission"]},
+    {"workdir":"packages/desktop","argv":["--extended","cargo","build","--locked","-p","opencode-desktop"]},
+    {"workdir":"packages/desktop","argv":["--quick","node","../cli/test/fixture/tls-ca-mode/native-service.mjs"]},
+    {"workdir":"packages/desktop","argv":["--extended","pwsh","-NoProfile","-File","scripts/web.ps1","-Dev","-NoServe"]},
+    {"workdir":".","argv":["--extended","node","packages/cli/test/fixture/telemetry.mjs"]}
+  ]
+}

@@ -25,8 +25,10 @@ enum ReportContract(val code: Option[String]):
   case ProvisionalOwners extends ReportContract(Some("forksync-scala/reports-2"))
   case Continuation extends ReportContract(Some("forksync-scala/reports-3"))
   case Completion extends ReportContract(Some("forksync-scala/reports-4"))
+  case Handoff extends ReportContract(Some("forksync-scala/reports-5"))
   def versioned = code.isDefined
-  def progressEvidence = this == Continuation || this == Completion
+  def completionBudget = this == Completion || this == Handoff
+  def progressEvidence = this == Continuation || completionBudget
 
 final case class ImplementAuthority(executable: BoundPath, sha256: String, version: String, profile: Map[String, BoundPath],
     provider: String, model: String, variant: String, loopback: Option[String], quietSeconds: Int, turnSeconds: Int,
