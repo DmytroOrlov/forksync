@@ -210,10 +210,14 @@ object Main:
           skills.size == 1 && skills.head("id").str == skillId && attached(skills.head("text").str)
         else !msg.obj.contains("skills"))
       }
-      val settled = goal("status").str != "active"
+      // A background tool can start another turn after an earlier idle event.
+      val idle = info.obj.get("time").flatMap(_.objOpt).exists { time =>
+        time.get("idle").flatMap(_.numOpt).exists(end => time.get("busy").forall(_.num <= end))
+      }
+      val settled = idle && goal("status").str != "active"
       val verified = settled && executed(id, saved("model"))
       val out = Obj("session" -> id, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
-        "rounds" -> goal("rounds"), "kickoffVerified" -> evidence, "executionVerified" -> verified)
+        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence, "executionVerified" -> verified)
       Seq("model","cost","tokens","outcome").foreach(k => info.obj.get(k).foreach(v => out(k) = v))
       goal.obj.get("reason").foreach(v => out("reason") = v)
       println(ujson.write(out, indent = 2))

@@ -39,7 +39,8 @@ case "$1 $2" in
   "GET /api/skill?"*)
     printf '{"location":{"directory":"%s"},"data":[{"id":"builtin"}]}\n' "$(pwd -P)" ;;
   "GET /api/session/s")
-    printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" ;;
+    time='{"busy":1,"idle":2}'
+    printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s,"time":%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" "${TEST_TIME-$time}" ;;
   "POST /api/rpc/opencode.goal/get?"*)
     if test -n "${TEST_RPC-}"; then
       printf r >> "$TEST_READS"
@@ -85,6 +86,7 @@ mkdir -p "$tmp/session/repo"
 echo '{"mode":"control","goal":"a & b"}' > "$tmp/session/plan.json"
 echo '{"id":"s","model":{"providerID":"stub","id":"selected","variant":"low"}}' > "$tmp/session/session.json"
 "$cli" status "$tmp/session" > "$tmp/status"
+grep -q '"idle": true' "$tmp/status"
 grep -q '"executionVerified": true' "$tmp/status"
 TEST_RPC=once TEST_READS="$tmp/once" "$cli" status "$tmp/session" > "$tmp/status" 2> "$tmp/rpc"
 test "$(cat "$tmp/once")" = rr
@@ -95,7 +97,15 @@ test "$(cat "$tmp/always")" = rr
 reject env TEST_RPC=other TEST_READS="$tmp/other" "$cli" status "$tmp/session"
 test "$(cat "$tmp/other")" = r
 TEST_STATE=active TEST_OUTPUT=0 "$cli" status "$tmp/session" > "$tmp/status"
+grep -q '"idle": true' "$tmp/status"
 grep -q '"executionVerified": false' "$tmp/status"
+for time in '{"busy":2,"idle":1}' '{"busy":2}' null; do
+    TEST_STATE=paused TEST_TIME="$time" "$cli" status "$tmp/session" > "$tmp/status"
+    grep -q '"idle": false' "$tmp/status"
+    grep -q '"executionVerified": false' "$tmp/status"
+done
+TEST_STATE=paused TEST_TIME='{"busy":2,"idle":2}' "$cli" status "$tmp/session" > "$tmp/status"
+grep -q '"executionVerified": true' "$tmp/status"
 reject env TEST_SESSION_MODEL='{}' "$cli" status "$tmp/session"
 grep -q 'Session model changed' "$tmp/log"
 reject env TEST_STEP_MODEL='{"providerID":"stub","id":"selected","variant":"high"}' "$cli" status "$tmp/session"
