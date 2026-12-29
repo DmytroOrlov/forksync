@@ -17,6 +17,13 @@ object Main:
   private def save(file: Path, data: String): Unit =
     Files.writeString(file, data, StandardOpenOption.CREATE_NEW)
   private def read(file: Path) = Files.readString(file)
+  private class CommandFailure(cmd: Seq[String], code: Int, output: String)
+      extends RuntimeException(s"${cmd.take(4).mkString(" ")} exited $code: ${output.take(400)}"):
+    def rpcUnavailable: Boolean = scala.util.Try {
+      val error = ujson.read(output)
+      error("_tag").str == "RpcError" && error("type").str == "rpc.unavailable"
+    }.getOrElse(false)
+
   private def exec(cwd: Path, cmd: Seq[String]): Array[Byte] =
     val builder = new ProcessBuilder(cmd*).directory(cwd.toFile).redirectError(ProcessBuilder.Redirect.INHERIT)
     val env = builder.environment()
@@ -28,8 +35,7 @@ object Main:
     p.getOutputStream.close()
     val bytes = p.getInputStream.readAllBytes()
     val code = p.waitFor()
-    if code != 0 then
-      sys.error(s"${cmd.take(4).mkString(" ")} exited $code: ${new String(bytes, UTF_8).take(400)}")
+    if code != 0 then throw new CommandFailure(cmd, code, new String(bytes, UTF_8))
     bytes
 
   private case class Git(dir: Path):
@@ -98,8 +104,15 @@ object Main:
       val args = data.toList.flatMap(d => List("--data", ujson.write(d)))
       new String(exec(git.dir, Seq("opencode", "api") ++ server ++ Seq(method, "/api/" + route) ++ args), UTF_8)
     def get(route: String) = ujson.read(api(route))("data")
-    def state(id: String) = ujson.read(api("rpc/opencode.goal/get" + location,
-      Some(Obj("input" -> Obj("sessionID" -> id)))))("output")
+    def state(id: String): Value =
+      def lookup() = ujson.read(api("rpc/opencode.goal/get" + location,
+        Some(Obj("input" -> Obj("sessionID" -> id)))))("output")
+      // Reopening an idle location can race the goal plugin. Only retry this read.
+      try lookup()
+      catch case e: CommandFailure if e.rpcUnavailable =>
+        System.err.println("Goal plugin unavailable. Retrying the read once.")
+        Thread.sleep(400)
+        lookup()
     def inputs(): Unit =
       require(git.commit("refs/heads/fork") == plan("fork").str && git.commit("refs/heads/onto") == plan("target").str,
               "Input ref changed")

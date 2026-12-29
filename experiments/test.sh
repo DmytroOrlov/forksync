@@ -41,6 +41,15 @@ case "$1 $2" in
   "GET /api/session/s")
     printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" ;;
   "POST /api/rpc/opencode.goal/get?"*)
+    if test -n "${TEST_RPC-}"; then
+      printf r >> "$TEST_READS"
+      if test "$TEST_RPC" != once || test "$(cat "$TEST_READS")" = r; then
+        kind=rpc.unavailable
+        if test "$TEST_RPC" = other; then kind=rpc.invalid; fi
+        printf '{"_tag":"RpcError", "type": "%s", "message":"rpc.unavailable"}\n' "$kind"
+        exit 1
+      fi
+    fi
     printf '{"output":{"id":"g","objective":"a & b","status":"%s","rounds":0}}\n' "${TEST_STATE-complete}" ;;
   "GET /api/session/s/message?type=synthetic&"*)
     printf '%s\n' '{"data":[{"type":"synthetic","text":"<untrusted_objective>\na &amp; b'"${TEST_EXTRA-}"'\n</untrusted_objective>","metadata":{"source":"goal","goalID":"'"${TEST_GOAL-g}"'"}}]}' ;;
@@ -77,6 +86,14 @@ echo '{"mode":"control","goal":"a & b"}' > "$tmp/session/plan.json"
 echo '{"id":"s","model":{"providerID":"stub","id":"selected","variant":"low"}}' > "$tmp/session/session.json"
 "$cli" status "$tmp/session" > "$tmp/status"
 grep -q '"executionVerified": true' "$tmp/status"
+TEST_RPC=once TEST_READS="$tmp/once" "$cli" status "$tmp/session" > "$tmp/status" 2> "$tmp/rpc"
+test "$(cat "$tmp/once")" = rr
+grep -q 'Retrying the read once' "$tmp/rpc"
+grep -q '"executionVerified": true' "$tmp/status"
+reject env TEST_RPC=always TEST_READS="$tmp/always" "$cli" status "$tmp/session"
+test "$(cat "$tmp/always")" = rr
+reject env TEST_RPC=other TEST_READS="$tmp/other" "$cli" status "$tmp/session"
+test "$(cat "$tmp/other")" = r
 TEST_STATE=active TEST_OUTPUT=0 "$cli" status "$tmp/session" > "$tmp/status"
 grep -q '"executionVerified": false' "$tmp/status"
 reject env TEST_SESSION_MODEL='{}' "$cli" status "$tmp/session"

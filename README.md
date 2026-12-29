@@ -34,6 +34,8 @@ If both probes repeatedly see an empty registry, check `opencode service status`
 
 `status` compares the session model with the saved selection and checks the native goal ID and the exact delivered objective. It checks the skill body and its directory in the OpenCode wrapper for `skill`, or the absence of an attachment for `control`. An early read can precede delivery. Recheck pending evidence.
 
+When reopening an idle location, OpenCode may report `rpc.unavailable` while its goal plugin loads. The launcher retries that goal lookup once. It never retries session creation or submission. If the lookup still fails, check the local service and repeat `status` on the same directory.
+
 While active, `executionVerified` stays false. Once paused or complete, the launcher checks every assistant message against the saved model and requires positive output tokens on at least one. Even a successful session can have a paused goal. Wait for the session to go idle and check the exact branch.
 
 ```sh
