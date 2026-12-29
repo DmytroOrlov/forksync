@@ -1,4 +1,4 @@
-- Follow the [Constitution](.specify/memory/constitution.md). Keep each subtask tied to the requested outcome. If your approach creates new problems, try simplifying it first.
+- Follow the [Constitution](.specify/memory/constitution.md). Start from the [operator outcome](specs/001-directed-maintenance/spec.md#operator-outcome-and-first-use-boundary-2026-12-14). Distinguish approved scope from [limits and recovery goals inherited from a trial](design-history/forksync-decision-retrospective-2026-12-11.md#d16-experimental-measurements-became-incorrect-product-constraints--2026-12-13).
 - For work on project preparation or validation, use the [prepared fork requirement](specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared). Keep the one-time preparation skill out of migration.
 - Test the original user scenario and required guarantees. Explain critical invariants and write ordering.
 - Run `unset TELEGRAM TELEGRAM_CHAT_ID` in each shell before any development command, including tests and CLI checks. Use dummy values only with a stubbed transport.

@@ -1,14 +1,12 @@
 # ForkSync
 
-ForkSync carries the changes in a fork onto an upstream commit you choose.
-It works in a dedicated local clone. OpenCode implements the update and a
-separate session reviews it. ForkSync runs the project's full validation
-and advances the local destination only after final acceptance.
+ForkSync brings your fork to an upstream commit you choose. OpenCode
+adapts the changes. An independent session reviews the result before
+ForkSync advances your local branch.
 
-- [Prepare the fork once](specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared). Keep the preparation skill out of migration. Run every local OpenCode test through `script/n.py`.
-- [What still needs work](docs/directed-roadmap.md#current-priority) · [Documentation by task](docs/README.md)
-- [Python CLI](#python-cli) runs, resumes and validates updates.
-- [Scala CLI](#scala-cli) supports a local draft, one IMPLEMENT turn or an explicitly approved local delivery.
+- **Scala** · [Build](#scala-cli) · [Deliver an update](#deliver-a-selected-update-locally-with-scala) · [Check progress or recover](#check-a-scala-update)
+- **Python** · [Install and update](#python-cli) · [Check progress or recover](#check-progress-or-resume)
+- [Prepare a fork once](specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared) · [Documentation by task](docs/README.md) · [Current priority](docs/directed-roadmap.md#current-priority)
 
 ## Python CLI
 
@@ -149,10 +147,7 @@ Selecting and approving the update remains a separate step.
 
 ### Current design
 
-Start with the [documentation index](docs/README.md) for operator guides,
-[CLI reference](specs/001-directed-maintenance/contracts/cli.md),
-[requirements](specs/001-directed-maintenance/spec.md), implementation
-contracts, tests and design history.
+See [documentation by task](docs/README.md) for the design, contracts and tests.
 
 ### Trial evidence
 
@@ -181,14 +176,9 @@ sbt --batch --no-global testFull
 sbt --batch --no-global GraalVMNativeImage/packageBin
 ```
 
-For a full update, go straight to [local delivery](#deliver-a-selected-update-locally-with-scala).
-With terminal input, `run --target COMMIT` proposes a full local delivery.
-With redirected stdin it proposes only a draft unless you add `--deliver`
-or `--implement`. Choose the mode up front. `resume` cannot expand an
-existing approval.
-
-See the [Scala qualification notes](docs/scala-qualification.md) for verified
-boundaries, resource measurements and remaining risks.
+For an update, go straight to [local delivery](#deliver-a-selected-update-locally-with-scala).
+Draft and one-turn runs are separate modes. Resume keeps the original approval.
+See [Scala qualification](docs/scala-qualification.md) for tested boundaries.
 
 ### Prepare a Scala draft
 
@@ -293,10 +283,12 @@ Scala never upgrades draft-only authority or resumes Python batches.
 
 ### Deliver a selected update locally with Scala
 
-Start on the original fork branch in a [dedicated clone](#prepare-a-scala-draft).
-Have `forksync-scala` on PATH and a [configured native profile](#approve-one-scala-implement-turn).
-Replace `COMMIT` with a local upstream commit ID or a unique hex prefix
-of at least four characters.
+Start in the dedicated clone of the fork you want to update. Your ForkSync
+source checkout stays separate. Have `forksync-scala` and `python3` on PATH,
+a trusted OpenCode executable and a configured native profile and database.
+Keep the [project inputs](specs/001-directed-maintenance/contracts/config.md#who-supplies-each-input) tracked and the ignored `node_modules/.forksync-inputs/` free.
+On the fork's clean source branch, use a local upstream commit ID or unique
+hexadecimal prefix of at least four characters for `COMMIT`.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID FORKSYNC_LOOPBACK
@@ -321,13 +313,11 @@ For redirected input use `forksync-scala run --target COMMIT --deliver`.
 Review the plan before sending the approval. Use `--draft-only` for local
 preparation or `--implement` for a single engineering turn.
 
-The [first delivery defaults](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
-allow 120 seconds for admission, 3,600 seconds per turn, 16 model
-reservations, two full validations (one for the packaged OpenCode procedure)
-and 18,000 seconds of active time.
-Each full validation has a 7,200-second timeout. Each reservation can
-involve several paid requests. There is no monetary cap. Review the
-effective limits on every approval.
+Check the [effective limits](specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings)
+in the plan. The two reviews share the model allowance with IMPLEMENT.
+One IMPLEMENT turn followed by readiness and final ACCEPT costs at least
+three reservations. The packaged OpenCode procedure allows one full validation.
+A reservation may involve several paid calls. There is no monetary cap.
 
 In a delivery, IMPLEMENT and both independent reviews share the model
 limit. Before a new turn the controller checks the shortest remaining
@@ -398,40 +388,18 @@ before the conditional local branch update. A changed tip requires a new check e
 The [Scala receipt requirements](specs/001-directed-maintenance/contracts/validation-receipt.md#scala-local-delivery)
 describe what the project must produce.
 
-Use `status --json` to see wall and active time, model and writer waits,
+#### Check a Scala update
+
+Run `forksync-scala status` in the same maintenance clone. Add `--json`
+to see wall and active time, model and writer waits,
 observed focused durations, remaining limits and native lane times. A slow
 warning compares with the most recent comparable execution in this batch
 or the previous accepted one. Missing observations stay unknown. Neither
 silence nor timing history changes a deadline.
 
-If a project has independently runnable upstream checks, approve
-[limited comparisons](specs/001-directed-maintenance/contracts/config.md#targeted-upstream-comparisons)
-with the plan. A complete failed profile can then lead to **review_required**
-(exit 1). The original checkout has been returned and the reviewed series
-is available at `candidate_ref`. The destination is still at F0. Inspect
-`git log`, `last_validation`, `upstream_comparisons`, `assessment` and the
-private evidence before using the exact command printed by status.
-
-```sh
-unset TELEGRAM TELEGRAM_CHAT_ID
-forksync-scala resume --run-id "$RUN_ID" --review-reproduced "$SCOPE"
-```
-
-This authorizes independent final review of that exact result. It can
-spend a model reservation. It cannot waive missing evidence or accept
-the result by itself. Ordinary resume leaves a returned candidate in
-place. Promotion still requires a supported final PASS, verified release
-and unchanged evidence. The actual nonzero exit and assessment remain
-available to the next update.
-
-On interruption run `forksync-scala status` or `forksync-scala status --json`
-first. Keep the checkout exclusive. For a recoverable hold follow the displayed
-command in the same clone.
-
-```sh
-unset TELEGRAM TELEGRAM_CHAT_ID
-forksync-scala resume --run-id "$RUN_ID"
-```
+After an interruption check status first. Keep the checkout exclusive.
+Use the displayed resume command only for a recoverable stop.
+Resuming can spend the remaining allowance.
 
 **If a turn fails**, check `forksync-scala status --json`.
 `Complete` means the controller finished recording the turn. The outcome
@@ -467,6 +435,28 @@ forksync-scala run --target NEXT_COMMIT
 
 The next start pair is the previous upstream endpoint and delivered tip.
 The original source branch stays intact. No command here pushes.
+
+#### Review a reproduced upstream failure
+
+If a project has independently runnable upstream checks, approve
+[limited comparisons](specs/001-directed-maintenance/contracts/config.md#targeted-upstream-comparisons)
+with the plan. A complete failed profile can then lead to **review_required**
+(exit 1). The original checkout has been returned and the reviewed series
+is available at `candidate_ref`. The destination is still at F0. Inspect
+`git log`, `last_validation`, `upstream_comparisons`, `assessment` and the
+private evidence before using the exact command printed by status.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+forksync-scala resume --run-id "$RUN_ID" --review-reproduced "$SCOPE"
+```
+
+This authorizes independent final review of that exact result. It can
+spend a model reservation. It cannot waive missing evidence or accept
+the result by itself. Ordinary resume leaves a returned candidate in
+place. Promotion still requires a supported final PASS, verified release
+and unchanged evidence. The actual nonzero exit and assessment remain
+available to the next update.
 
 ### Inspect an existing Python update
 

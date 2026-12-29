@@ -1,5 +1,7 @@
 # Directed maintenance operator guide
 
+This guide covers Python. For Scala, see [local delivery](../../README.md#deliver-a-selected-update-locally-with-scala) or [progress and recovery](../../README.md#check-a-scala-update).
+
 [Documentation index](../../docs/README.md) · [CLI reference](contracts/cli.md) · [Developer tests](testing.md)
 
 | Situation | Start here |

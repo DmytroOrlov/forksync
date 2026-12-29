@@ -20,10 +20,9 @@ govern both implementations.
 
 The [current CLI](../README.md#deliver-a-selected-update-locally-with-scala)
 proposes a complete local update for interactive `run --target <commit>`.
-The [recommended limits](scala-qualification.md#recommended-starting-settings)
-apply by default on first delivery. Select `--draft-only` to stop at
-checkpoint zero or `--implement` for one turn. Redirected stdin still
-defaults to draft preparation and requires `--deliver` for full delivery.
+Review the [effective limits for the selected project](../specs/001-directed-maintenance/contracts/config.md#scala-delivery-settings).
+Select `--draft-only` to stop at checkpoint zero or `--implement` for one turn.
+With redirected stdin, add `--deliver` for delivery. The default is a draft.
 `resume` cannot expand the recorded approval.
 
 A prepared clone and a target should suffice to reach one informed approval.

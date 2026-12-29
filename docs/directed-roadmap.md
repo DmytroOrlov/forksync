@@ -1,6 +1,6 @@
 # Directed maintenance roadmap
 
-[Operator guide](../specs/001-directed-maintenance/quickstart.md) · [Prepared fork requirement](../specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
+[Scala delivery](../README.md#deliver-a-selected-update-locally-with-scala) · [Python guide](../specs/001-directed-maintenance/quickstart.md) · [Prepared fork](../specs/001-directed-maintenance/spec.md#what-makes-a-fork-prepared) · [Trial index](../specs/001-directed-maintenance/research.md#trial-index)
 
 **Goal.** Deliver the update the operator requested without human coordination after approval. Preserve required fork behavior, legitimate upstream changes and the selected Git history. Measure the entire update, including failed attempts and later repairs.
 
