@@ -23,6 +23,33 @@ reject() {
 reject "$cli" prepare "$lab/skill" "$lab/input" fork upstream skill
 reject "$cli" prepare "$lab/input/nested" "$lab/input" fork upstream skill
 reject "$cli" history "$lab/skill"
+# Exercise the transport without contacting a service or a model.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/opencode" <<'EOF'
+#!/bin/sh
+set -eu
+test "$1" = api
+shift
+if test -n "${FORKSYNC_OPENCODE_PORT-}"; then
+    test "$1" = --server && test "$2" = http://127.0.0.1:49152 || exit 1
+    shift 2
+fi
+test "$1" = GET
+case "$2" in /api/skill\?*) ;; *) exit 1 ;; esac
+printf '{"location":{"directory":"%s"},"data":[{"id":"builtin"}]}\n' "$(pwd -P)"
+EOF
+chmod +x "$tmp/bin/opencode"
+export PATH="$tmp/bin:$PATH"
+unset FORKSYNC_OPENCODE_PORT OPENCODE_PASSWORD
+"$cli" probe "$lab/control"
+export FORKSYNC_OPENCODE_PORT=49152
+reject "$cli" probe "$lab/control"
+grep -q OPENCODE_PASSWORD "$tmp/log"
+export OPENCODE_PASSWORD=offline
+"$cli" probe "$lab/control"
+export FORKSYNC_OPENCODE_PORT=65536
+reject "$cli" probe "$lab/control"
+grep -q 'Invalid FORKSYNC_OPENCODE_PORT' "$tmp/log"
 printf '{}' > "$lab/control/session.json"
 reject "$cli" start "$lab/control" offline/missing
 grep -q 'already recorded' "$tmp/log"

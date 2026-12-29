@@ -86,10 +86,17 @@ object Main:
       .getOrElse(sys.error("Missing skill body"))
     val location = "?location%5Bdirectory%5D=" + URLEncoder.encode(git.dir.toString, UTF_8).replace("+", "%20")
     val receipt = dir.resolve("session.json")
+    // With the managed service disabled each plain API call can get a new, short-lived server.
+    private lazy val server = sys.env.get("FORKSYNC_OPENCODE_PORT").toList.flatMap { raw =>
+      val port = raw.toIntOption.filter(p => p > 0 && p <= 65535)
+        .getOrElse(sys.error("Invalid FORKSYNC_OPENCODE_PORT"))
+      require(sys.env.get("OPENCODE_PASSWORD").exists(_.nonEmpty), "Set OPENCODE_PASSWORD for the local server")
+      List("--server", s"http://127.0.0.1:$port")
+    }
     def api(route: String, data: Option[Value] = None): String =
       val method = if data.isDefined then "POST" else "GET"
       val args = data.toList.flatMap(d => List("--data", ujson.write(d)))
-      new String(exec(git.dir, Seq("opencode", "api", method, "/api/" + route) ++ args), UTF_8)
+      new String(exec(git.dir, Seq("opencode", "api") ++ server ++ Seq(method, "/api/" + route) ++ args), UTF_8)
     def get(route: String) = ujson.read(api(route))("data")
     def state(id: String) = ujson.read(api("rpc/opencode.goal/get" + location,
       Some(Obj("input" -> Obj("sessionID" -> id)))))("output")

@@ -6,7 +6,7 @@ Choose a local fork tip and an upstream commit. OpenCode's native `/goal` replay
 
 ## First experiment
 
-Use a JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. Run from this directory. A working OpenCode v2 CLI with native goals and a local authenticated service is needed for `probe`, `start` and `status`. The [Codex assignment](PERSISTENT.md) uses these commands directly.
+Use a JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. Run from this directory. A working OpenCode v2 CLI with native goals and a local authenticated service is needed for `probe`, `start` and `status`.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -17,6 +17,8 @@ sh experiments/pair.sh "$work/pair"
 arm="$work/pair/skill"
 "$cli" probe "$arm"
 ```
+
+If both probes repeatedly see an empty registry, check `opencode service status` and `opencode service get disabled`. With the background service disabled, each API call may start and stop its own server before plugins load. Keep one authenticated instance alive for the whole experiment. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh, nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the environment of the launcher and export `FORKSYNC_OPENCODE_PORT` with the numeric port printed by the server. Repeat the probe. This selects only loopback and leaves service settings alone. Close the server's stdin after the last session is idle and unset both variables. Keep passwords out of arguments, logs and Git.
 
 `sbt test` stages the program and exercises the external judge and Git controls without an LLM. The pair contains two independent copies of a tiny fork with the same objective. Only the skill copy receives a private parent `.opencode/skills/forksync-rebase/SKILL.md`. OpenCode discovers it outside Git. The control must have no skill with that ID.
 
