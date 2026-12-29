@@ -14,8 +14,9 @@ sbt test
 cli="$PWD/target/universal/stage/bin/forksync-goal-scala"
 work=$(mktemp -d "${TMPDIR:-/tmp}/forksync-goal.XXXXXXXX")
 sh experiments/pair.sh "$work/pair"
-arm="$work/pair/skill"
+arm="$work/pair/control"
 "$cli" probe "$arm"
+"$cli" probe "$work/pair/skill"
 ```
 
 If both probes repeatedly see an empty registry, check `opencode service status` and `opencode service get disabled`. With the background service disabled, each API call may start and stop its own server before plugins load. Keep one authenticated instance alive for the whole experiment. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh, nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the environment of the launcher and export `FORKSYNC_OPENCODE_PORT` with the numeric port printed by the server. Repeat the probe. This selects only loopback and leaves service settings alone. Close the server's stdin after the last session is idle and unset both variables. Keep passwords out of arguments, logs and Git.
@@ -42,7 +43,7 @@ sh experiments/fixture.sh check "$arm/repo" result upstream
 
 ```sh
 git -C "$arm/repo" fetch --no-tags "$work/pair/input" refs/heads/next:refs/heads/next
-"$cli" prepare "$work/repeat" "$arm/repo" result next skill
+"$cli" prepare "$work/repeat" "$arm/repo" result next control
 ```
 
 After starting and observing that trial, run `"$cli" history "$work/repeat"` and `sh experiments/fixture.sh check "$work/repeat/repo" result next "$arm/repo"`. This tests reuse within one project.
@@ -50,7 +51,7 @@ After starting and observing that trial, run `"$cli" history "$work/repeat"` and
 ## Another fork
 
 ```sh
-"$cli" prepare "$work/real" "$SOURCE" "$FORK" "$TARGET" skill
+"$cli" prepare "$work/real" "$SOURCE" "$FORK" "$TARGET" control
 ```
 
 Use locally available commits. Preparation creates a new directory containing a plan and a remote-free repository at `repo/`. It imports the two histories, leaves the source alone and checks out `result`. Use the same probe, start and status commands. Replace the fixture judge with that project's native checks on the final commit. See the [OpenCode case](experiments/opencode.md). Retain an accepted result until handed off. Remove only known, idle trial directories after recording evidence.
@@ -61,6 +62,8 @@ The launcher uses [session.command](https://github.com/DmytroOrlov/opencode/blob
 
 The [previous standalone project](legacy/) is a complete snapshot. Neither former controller is part of this build or the experiment.
 
-## Initial evidence · 29 December 2026
+## Evidence · 29 December 2026
 
-On Linux x64, JDK 21 and Git 2.56.1, `sbt clean test test` passed twice through the staged controls. Known candidates passed both schemas, including a second update from the first result. The judge rejected ten negative cases. With the official OpenCode 2.6.6 binary, both modes returned distinct native goal IDs and verified kickoffs, including the skill body in the attached arm. An intentionally unavailable model left both goals paused with zero model tokens. This tests transport only. The first live comparison remains open.
+On macOS arm64, both invocation paths passed the shipping judge, including every intermediate commit. The shorter goal passed in control and the shorter skill passed with the original goal. Use `control` on a tie. It also passed the second update from its verified result. See the [run table and limits](experiments/mac.md). To compare the other path, set `arm="$work/pair/skill"` after the first session is idle and checked, then use the same start, status and verification steps. For a repeat from that arm choose `skill` in the prepare command as well.
+
+On Linux x64, JDK 21 and Git 2.56.1, `sbt clean test test` passed twice through the staged controls. Known candidates passed both schemas, including a second update from the first result. The judge rejected ten negative cases. With the official OpenCode 2.6.6 binary, both modes returned distinct native goal IDs and verified kickoffs, including the skill body in the attached arm. An intentionally unavailable model left both goals paused with zero model tokens. This tests transport only.
