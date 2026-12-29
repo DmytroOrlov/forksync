@@ -58,7 +58,9 @@ private object Review:
       }
     }.sortBy(_.text("id")).zipWithIndex.map((f,i) => f.add("ref",Str(s"T$n.${i+1}")))
     val notes = history.flatMap { (t,r) =>
-      if Set("clarify","correct_review","incomplete")(r.report) then Nil else r.decision.toList.flatMap(_.obj("knowledge_proposals").fields.toList)
+      // Keep turn order. Within a turn the journal sorts the two document keys.
+      if Set("clarify","correct_review","incomplete")(r.report) then Nil
+      else r.decision.toList.flatMap(_.obj("knowledge_proposals").fields.toList.sortBy(_._1))
         .map((key,text) => (text,key,t.message))
     }
     val proposals = notes.map(_._1).distinct.zipWithIndex.map { (text,i) =>

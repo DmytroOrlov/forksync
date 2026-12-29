@@ -55,6 +55,31 @@ final class ReviewHistoryTest extends AnyWordSpec:
     Review.decode(plan,x,value,Obj.empty,raw.copy(focused = Some(checks.toList)),s"msg_${x.number}")
   private val ready = address(finding(shape(Delivery()),Arr()))
 
+  "Proposal references" should {
+    "survive journal ordering without losing chronology, attribution or changed text" in {
+      import zio.json.*
+      def addNotes(d: Delivery, notes: Obj) = append(d,dispatch(d),raw.copy(
+        report = "continue",decision = Some(Obj("knowledge_proposals" -> notes))))
+      val first = addNotes(Delivery(),Obj("seams" -> Str("first")))
+      val notes = Obj("seams" -> Str("owner"),"keepers" -> Str("control"))
+      val live = addNotes(first,notes)
+      val saved = render(live.fields,compact = true).fromJson[Delivery].fold(e => fail(e),identity)
+      val before = dispatch(live)
+      val after = dispatch(saved)
+      assert(before == after && before.hash == after.hash)
+      val index = before.manifest.obj("proposal_index")
+      assert(index.obj("K1").text("text") == "first")
+      assert(index.obj("K2").text("text") == "control")
+      assert(index.obj("K3").text("text") == "owner")
+      val repeated = addNotes(live,Obj("seams" -> Str("control")))
+      val shared = dispatch(repeated).manifest.obj("proposal_index").obj("K2")
+      assert(shared.field("documents") == Arr(Str("keepers"),Str("seams")))
+      assert(shared.field("turns") == Arr(Str("msg_2"),Str("msg_3")))
+      val changed = addNotes(first,notes.add("seams",Str("moved")))
+      assert(dispatch(changed).manifest.obj("proposal_index") != index)
+    }
+  }
+
   "Intermediate ownership" should {
     "retain the original report without shaping, binding owners or paying for unsupported progress" in {
       val series = p.copy(history = History.References(List("one","two","three")))

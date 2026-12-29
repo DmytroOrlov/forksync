@@ -334,7 +334,9 @@ head, tree =""")
             repo.switch("conflicted", create_from=base)
             repo.write("old.py", b'def allow(x): return x == "trusted"\n')
             target = repo.commit("Enforce the upstream allow list")
-            proposal = "The active policy combines both input restrictions in old.py."
+            # The provider emits the opposite order from the persisted JSON.
+            proposals = {"seams": "The active policy combines both input restrictions in old.py.",
+                         "keepers": "Check the untrusted input as well as the trusted one."}
             repo.switch("main")
             journal = repo.path / ".git/forksync-directed"
             inputs = repo.path / "node_modules/.forksync-inputs"
@@ -353,7 +355,9 @@ head, tree =""")
                             path="old.py", content='def allow(x): return x == "trusted" and x != "bad"\n')),))
                     if n == 2 and fresh:
                         previous, = json.loads((inputs / "history.json").read_bytes())["turns"]
-                        checks.append(previous["result"]["knowledge_proposals"] == {"seams": proposal}
+                        checks.append(previous["result"]["knowledge_proposals"] == proposals
+                                      and state["proposal_index"]["K1"]["text"] == proposals["keepers"]
+                                      and state["proposal_index"]["K2"]["text"] == proposals["seams"]
                                       and state["remaining_obligations"] == ["Supply regression checks."])
                         return ProviderReply(tool_calls=tuple(ToolCall("edit" + str(i), "write", dict(path=k, content=v))
                             for i, (k, v) in enumerate([("test_tls.py", TLS), ("test_approval.py", APPROVAL),
@@ -361,7 +365,7 @@ head, tree =""")
                     return ProviderReply(text=json.dumps(dict(schema_version="forksync-implement-result/1",
                         status="continue" if n == 1 else "ready_for_acceptance",
                         summary="Resolve both policies and supply direct checks.", blockers=[],
-                        knowledge_proposals={"seams": proposal} if n == 1 else {},
+                        knowledge_proposals=proposals if n == 1 else {},
                         remaining_obligations=["Supply regression checks."] if n == 1 else [], findings_addressed=ids)))
                 checks.append(state["final_candidate"]["recipe"]["sha256"] != state["original_recipe"]["sha256"])
                 verdict = dict(review_ref=state["review_ref"], purpose=state["purpose"], verdict="pass", findings=[],
@@ -386,7 +390,9 @@ head, tree =""")
                                        for f in evidence] == [("W5.1", False, 0, True), ("W6.1", True, 0, True)])
                     verdict["resolutions"] = {k: dict(basis="current" if n in (5, 6) else "W6.1",
                         explanation="Literal generation line on this unchanged candidate.") for k in ids}
-                    verdict["resolutions"]["K1"] = dict(basis="deferred",
+                    verdict["resolutions"]["K1"] = dict(basis="covered",
+                        explanation="The tests exercise both acceptance and rejection.")
+                    verdict["resolutions"]["K2"] = dict(basis="deferred",
                         explanation="The test names both restrictions. Revisit the index if the policy moves.")
                 return ProviderReply(text=json.dumps(verdict))
 
@@ -404,6 +410,11 @@ head, tree =""")
                     self.assertEqual(turns, [1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7])
                     self.assertEqual(checks, [True] * 9)
                     self.assertEqual(data["consumption"]["turns"], 7)
+                    reopened = subprocess.run([cli, "status", "--json"], cwd=repo.path, env=env,
+                        capture_output=True, text=True, timeout=60, check=True)
+                    view = json.loads(reopened.stdout)
+                    self.assertIsNone(view["blocker"], view["detail"])
+                    self.assertEqual(view["accepted"], data["accepted"])
                     for _ in range(2):
                         resumed = subprocess.run([cli, "resume", "--run-id", data["run_id"], "--json"],
                             cwd=repo.path, env=env, capture_output=True, text=True, timeout=60, check=True)
