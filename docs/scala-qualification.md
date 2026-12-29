@@ -1,7 +1,8 @@
 # Scala qualification for independent supervision
 
-25–28 December 2026 · macOS arm64 · local delivery only
+25–29 December 2026 · macOS arm64 · local delivery only
 
+[OpenCode on 29 December](#opencode-delivery-and-recovery-29-december) ·
 [Unattended work](#bounded-unattended-work-on-macos-28-december) ·
 [Original OpenCode preparation](#preparing-the-original-five-commits-28-december) ·
 [Scoped exercise](#opencode-capability-qualification) ·
@@ -16,6 +17,9 @@ open and the [prepared fork requirement](../specs/001-directed-maintenance/spec.
 for what the project must provide independently of this exercise.
 
 ## Scope and trust boundary
+
+The earlier controls below cover 25–28 December. The 29 December section
+separates a live HOLD from scripted acceptance and focused project checks.
 
 The starting tree on `main` was clean at the independently reviewed
 `2ebc9f509ac9377c7bfd7b6d56cf9c129c2df416`. There were no intervening
@@ -44,6 +48,79 @@ real model judgment or real migration was involved.
 The controls establish what the controller did given the tested evidence.
 They cannot establish that a model will find a real semantic regression.
 The coordinator and operator still have to judge the result.
+
+## OpenCode delivery and recovery, 29 December
+
+The real update from `fdb54730` to `7a892a11` remains **undelivered**.
+The 903 upstream commits and the five ordered references above
+`9b31adad` were fixed. The operator approved up to 24 reservations per attempt,
+48 in total and a single full profile across both. The first attempt
+stopped at IMPLEMENT after 20 reservations and zero full runs. The
+remaining time could not cover a new engineering pass, two reviews,
+the profile and checkout return. The conditional alternative stayed unused. See the
+[observed stop](directed-roadmap.md#29-december-2026-on-macos-arm64).
+No current plan incorporates any of the laboratory revisions.
+
+### What the controller can establish
+
+* A native loopback delivery with 16 reservations returned a clean
+  checkout after readiness on 15, one validation and final ACCEPT on 16.
+  In the corresponding continuation case the controller kept checkpoint
+  14 and reported two available, three needed and one missing before
+  another dispatch. With a genuine technical stop on 15, reopening
+  retained that reason even when a separate evidence check failed.
+* An independently built earlier CLI supplied the historical journals.
+  New proposals follow a stable order inside each turn. If the
+  original invocation under an earlier approval cannot be reproduced,
+  the controller refuses replay and preserves any recorded stop
+  alongside the verification failure. Never relabel issued references.
+* At `592b829` the Scala full gate passed 175 tests with an independent
+  lock owner. The two native delivery cases exercised a corrective edit,
+  acceptance and another update from that result with scripted replies.
+  Both the real run and the new scripted OpenCode rehearsal began on the
+  same initial tree and lock. The latter verified 19 foreground literals
+  through the native reader, ran 110 AI tests and generated eight changes
+  across 25 approved output paths. It stopped deliberately with 41
+  conflicts in 30 paths.
+
+### What the project still has to prove
+
+The [five optional checks](../projects/opencode/foreground.json) passed
+through the pinned F0 recipe in a separate lab. The real attempt had
+the twelve guide entries plus Core publication and Client compaction
+checks. The five optional checks require a new approval. None replaces a full profile on a shaped result.
+
+* Run each observer against the build from the same sources. Native
+  compilation caught references to two deleted service helpers. A window
+  plugin submitted a request before replacement. Only a distinct new
+  request could use the recovered connection. Separate controls caught
+  buffered terminal frames and shared replies released after retirement.
+  Use separate Cargo target directories for source variants with matching
+  package names. One shared directory reused the previous executable.
+* A real browser kept one stream open across the server discard and saw
+  five late decodes without restoring the stale rate. Reverting just the
+  handler to the upstream implementation left that rate visible. Exercise
+  member-only resync, descendant deletion, a fresh start and independent
+  servers separately. The reconnect archive alone cannot establish them.
+* The upstream permission selection passed 134 tests. The policy revert
+  alone gave 133 passes and the original Windows failure. Preserve the
+  order where the default ask overrides an earlier synthetic allow.
+  Verify explicit grants after defaults, denial, managed exceptions and
+  sibling safety separately. Any changed inherited expectation still
+  requires independent review against the specific approved fork need.
+* Inspect source layout before spending the only full run. Two Rust files
+  exceeded the upstream 800-line limit even though the app built. Keeping
+  the slot with the events and admission with the client identity restored
+  all 14 architecture checks in the lab. The changed TypeScript selection
+  did not include the two JavaScript observers. Verify the actual paths.
+
+For this F0 recipe the 25 GiB reserve must remain free in addition to
+12 GiB at preparation, 10 GiB for focused Cargo work and 24 GiB at
+full-profile entry. Check the free space at each stage. In particular,
+leave **49 GiB free before the full run**, after accounting for any
+foreground builds retained in the checkout. The profile prepares its
+own copy. A build on already prepared sources and a bare preflight
+cannot stand in for execution of that profile or its final receipt.
 
 ## Bounded unattended work on macOS, 28 December
 

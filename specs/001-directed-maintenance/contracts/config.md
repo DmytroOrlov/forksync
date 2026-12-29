@@ -154,6 +154,10 @@ the actual child outcomes, current build and independent controls. Preserve
 the archived checks. When a build will exceed the foreground wait, use the
 corresponding scheduled lanes and inspect their real execution at final
 review. A lane that lacks a decisive assertion cannot cover the risk.
+For this [specific recipe](../../../docs/scala-qualification.md#opencode-delivery-and-recovery-29-december),
+account for the checkout's build products before relying on the full
+profile. Its separate workspace needs 24 GiB above the 25 GiB reserve
+at entry. A launch can consume the approved run even if setup fails.
 
 The generally accepted arguments are a standalone quick preflight or a quick or
 extended invocation of `bun run test`, `bun run typecheck`, `cargo test`,

@@ -48,6 +48,11 @@ can safely join an in-progress acquisition. Keep engineering observations
 distinct from verified results on the final candidate. A reviewed plan
 still needs an unassisted real delivery before claiming SC-005.
 
+The [follow-up controls](scala-qualification.md#opencode-delivery-and-recovery-29-december)
+exercised the five optional checks with the original recipe on independent
+sources. Check available space after any local builds. In this profile the
+full procedure requires 49 GiB free at entry, including the reserve.
+
 ## Earlier preparation gaps on 28 December (historical)
 
 **28 December 2026 · Open.** Finish preparing the OpenCode fork itself.
