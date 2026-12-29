@@ -28,7 +28,14 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 (cd packages/sdk && python3 ../../script/n.py --extended bun run test test/embedded.test.ts)
 ```
 
-Keep each exit, including timeouts. The [Mac comparison](mac.md) found an undeclared request at the third commit that the fourth commit supplied. The SDK file also checks recovery with two hosts sharing a configuration. Identify the title and foreground requests before interpreting a failure injected by arrival number. Check the actual fallback on the wire.
+Keep each exit, including timeouts. The [Mac comparison](mac.md) found an undeclared request at the third commit that the fourth commit supplied. The three-file run can time out before reaching the step test. At each of those two commits, run this additional check and confirm that it selects one test.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+(cd packages/core && python3 ../../script/n.py --quick bun run test test/session-step.test.ts -t '^settles stop on regular step with tool choice default$')
+```
+
+The SDK file checks recovery with two hosts sharing a configuration. Identify the title and foreground requests before interpreting a failure injected by arrival number. Check the actual fallback on the wire.
 
 At the TLS commit and at the tip, check startup in a fresh process. A prior test in the same process can establish trust for the rest. Keep the standalone and combined results separate.
 
@@ -60,6 +67,8 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 ### Qualification
 
 Read the project's [validation guide at the original tip](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/validation.md#qualification-points). Its `python3 script/n.py` is the project's own test runner. The bare `--quick` preflight executes zero tests. Check the selected base, command inventory, protected inputs and all affected behavior. A bounded receipt with pending commands must remain on HOLD.
+
+Use the guide's Client `check:generated` command. Confirm that it selected the pinned `rustfmt`, ran the Rust generator and checked the diff. A direct `generate` can succeed using a host tool or skip Rust output when the tool is missing.
 
 Only after independent readiness passes, run `python3 script/n.py --full` once on the same clean commit as the final focused checks. A blocked profile stays NOT_RUN. The original recipe needs 49 GiB free at full entry, including the reserve, after local build outputs. Check available space first. Keep build products tied to the right sources. A shared Cargo target once reused a different binary.
 

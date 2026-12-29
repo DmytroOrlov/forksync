@@ -36,7 +36,9 @@ If both probes repeatedly see an empty registry, check `opencode service status`
 
 When reopening an idle location, OpenCode may report `rpc.unavailable` while its goal plugin loads. The launcher retries that goal lookup once. It never retries session creation or submission. If the lookup still fails, check the local service and repeat `status` on the same directory.
 
-While active, `executionVerified` stays false. Once paused or complete, the launcher checks every assistant message against the saved model and requires positive output tokens on at least one. Even a successful session can have a paused goal. Wait for the session to go idle and check the exact branch.
+Wait for both an idle session (`idle: true`) and a settled goal. An active goal can outlive a successful turn when a background tool waits for permission. Check that session's pending requests in OpenCode. Keep the judge and sibling trials out of scope. Record any intervention and check the same session again.
+
+`executionVerified` stays false while the goal is active or the latest turn is still busy. Once idle and paused or complete, the launcher checks every assistant message against the saved model and requires positive output tokens on at least one. Require both `kickoffVerified` and `executionVerified` before reviewing the branch.
 
 ```sh
 "$cli" history "$arm"
@@ -73,5 +75,7 @@ The [previous standalone project](legacy/) is a complete snapshot. Neither forme
 ## Evidence · 29 December 2026
 
 On macOS arm64, both invocation paths passed the shipping judge, including every intermediate commit. The shorter goal passed in control and the shorter skill passed with the original goal. Use `control` on a tie. It also passed the second update from its verified result. See the [run table and limits](experiments/mac.md). To compare the other path, set `arm="$work/pair/skill"` after the first session is idle and checked, then use the same start, status and verification steps. For a repeat from that arm choose `skill` in the prepare command as well.
+
+The [OpenCode trial](experiments/mac.md#opencode-fork) stopped short of acceptance. Two clean five-commit branches passed `history`. One had a broken intermediate commit. The other failed a split Web build, standalone startup tests and the original SDK controls. Both retained a stale live rate after a stream gap. Neither qualified for the full profile or reuse.
 
 On Linux x64, JDK 21 and Git 2.56.1, `sbt clean test test` passed twice through the staged controls. Known candidates passed both schemas, including a second update from the first result. The judge rejected ten negative cases. With the official OpenCode 2.6.6 binary, both modes returned distinct native goal IDs and verified kickoffs, including the skill body in the attached arm. An intentionally unavailable model left both goals paused with zero model tokens. This tests transport only.
