@@ -68,7 +68,7 @@ Only `start` requests model work. Choose the authorized `provider/model#variant`
 "$cli" start "$arm" "${MODEL:?authorized provider/model and effort}"
 ```
 
-Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in this session. Keep unrelated skills installed. The [Mac checks](experiments/opencode.md#isolate-the-session) explain the limits. The probe checks registration only. At `start`, the launcher records the returned ID, model selection and permissions in `session.json`. It checks the saved session and live prompt and writes `isolation.json` before the single native goal request. Keep both files. After an interruption, inspect the saved session and pending requests. A failed submission may already have reached the service. Never resubmit an uncertain request.
+Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in this session. Keep unrelated skills installed. The [Mac checks](experiments/opencode.md#isolate-the-session) explain the limits. At `start`, the launcher records the returned ID, model selection and permissions in `session.json`. It checks the saved session and inspects the live Code Mode catalog in memory. `isolation.json` records source names and the check result without prompt text. Keep both files. After an interruption, inspect the saved session and pending requests. A failed submission may already have reached the service. Never resubmit an uncertain request.
 
 ```sh
 "$cli" status "$arm"
@@ -76,9 +76,9 @@ Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in
 
 Repeat **status** on the same directory until the goal is paused or complete and the session is idle. An early read may precede delivery. An active goal can outlive a successful turn, including while a background tool waits for permission. Record any intervention. When a location reopens the launcher retries one unavailable goal lookup. It never retries submission.
 
-Require `isolation: verified` for the saved and current snapshots. `historical` means an older receipt without proof. `unavailable` means missing or unreadable evidence. `failed` indicates a mismatch or a restricted tool call. The settled transcript check reports the first direct violation as `restrictedTool`, even on historical reads. Review indirect work separately. Exclude runs with extra skill use, delegation or outside intervention from an isolated comparison.
+Require `isolation: verified` for the saved and current snapshots. `historical` covers older receipts without a catalog check, including those with source names alone. `unavailable` means missing or unreadable evidence. `failed` indicates a mismatch or a restricted tool call. The settled transcript check reports the first direct violation as `restrictedTool`, even on historical reads. Review indirect work separately. Exclude runs with extra skill use, delegation or outside intervention from an isolated comparison.
 
-Require `idle`, `kickoffVerified` and `executionVerified` all true. Check the saved selection against the authorization. The launcher checks the native goal ID, objective and skill attachment, then checks every assistant message against the saved model and requires positive output tokens. Review the reported goal status, turn outcome and any unfinished work separately.
+Require `idle`, `kickoffVerified` and `executionVerified` all true. Check the saved selection against the authorization. The launcher checks the native goal ID, objective and skill attachment. It requires the selected model and a `content` array on every assistant message, plus positive output tokens on at least one. An empty array is valid. Later tokens cannot fill an earlier gap. Review the reported goal status, turn outcome and any unfinished work separately.
 
 ### Decide whether to reuse it
 

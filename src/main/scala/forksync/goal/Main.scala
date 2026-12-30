@@ -169,18 +169,35 @@ object Main:
       require(info("model") == model, "Session model changed")
       info
 
-    // Keep source names only. A registry listing says nothing about the prompt offered to this session.
-    private def snapshot(id: String, info: Value): Value =
-      val usage = get(s"experimental/session/$id/context/usage")
-      val prompt = usage("prompt")
-      def sources(key: String) = Arr.from(prompt(key).arr.map(_("source")))
-      Obj("sessionID" -> usage("sessionID"), "model" -> usage("window")("model"),
-          "permissions" -> info.obj.getOrElse("permissions", ujson.Null), "source" -> prompt("source"),
-          "system" -> sources("system"), "tools" -> sources("tools"))
+    // Code Mode advertises nested operations in its catalog, not as separate tool sources.
+    private val blockedOperation = """\btools\.(?:opencode\.session\b|skill\b|subagent\b)|\bagent(?:\.start)?\s*\(""".r
+    private def codeModeClear(prompt: Value): Boolean =
+      val system = prompt("system").arr
+      val catalog = system.filter(_("source").str == "core/codemode")
+      val agents = system.filter(_("source").str == "core/codemode-agents")
+      val execute = prompt("tools").arr.filter(_("source").str == "tool/execute")
+      require(catalog.size == execute.size && catalog.size <= 1 && agents.size <= catalog.size)
+      (catalog ++ agents ++ execute).forall { part =>
+        val text = part("text").str
+        require(!text.isBlank && text.length == part("chars").num)
+        blockedOperation.findFirstIn(text).isEmpty
+      }
 
-    private def isolated(proof: Value, id: String, model: Value): Boolean =
+    private def snapshot(id: String, info: Value): Value =
+      try
+        val usage = get(s"experimental/session/$id/context/usage?includeText=true")
+        val prompt = usage("prompt")
+        def sources(key: String) = Arr.from(prompt(key).arr.map(_("source").str))
+        Obj("sessionID" -> usage("sessionID"), "model" -> usage("window")("model"),
+            "permissions" -> info.obj.getOrElse("permissions", ujson.Null), "source" -> prompt("source"),
+            "system" -> sources("system"), "tools" -> sources("tools"), "codeModeClear" -> codeModeClear(prompt))
+      catch case NonFatal(_) =>
+        // CLI and JSON errors can contain the response. Never echo prompt text.
+        sys.error("Live context or Code Mode evidence unavailable or malformed")
+
+    private def isolated(proof: Value, id: String, model: Value, historical: Boolean = false): Boolean =
       proof("sessionID").str == id && proof("model") == model && proof("permissions") == restrictions &&
-        proof("source").str == "live" && Seq("system", "tools").forall { key =>
+        proof("source").str == "live" && (historical || proof("codeModeClear").bool) && Seq("system", "tools").forall { key =>
           val parts = proof(key).arr
           parts.nonEmpty && parts.forall { part =>
             val name = part.str
@@ -191,12 +208,17 @@ object Main:
     private def isolationStatus(saved: Value, info: Value): String =
       val id = saved("id").str
       val model = saved("model")
-      if !saved.obj.contains("permissions") && !Files.exists(isolation) then "historical"
+      if !saved.obj.contains("permissions") && !Files.exists(isolation) then
+        if saved.obj.contains("includeText") then "unavailable" else "historical"
       else if !saved.obj.get("permissions").contains(restrictions) then "failed"
       else if !Files.exists(isolation) then "unavailable"
       else try
-        if isolated(ujson.read(read(isolation)), id, model) && isolated(snapshot(id, info), id, model) then "verified"
-        else "failed"
+        val before = ujson.read(read(isolation))
+        val historical = !saved.obj.contains("includeText") && !before.obj.contains("codeModeClear")
+        if !historical && !saved("includeText").bool then "failed"
+        else if !isolated(before, id, model, historical) || !isolated(snapshot(id, info), id, model) then "failed"
+        else if historical then "historical"
+        else "verified"
       catch case NonFatal(e) =>
         System.err.println(s"Isolation evidence unavailable: ${e.getMessage}")
         "unavailable"
@@ -214,7 +236,7 @@ object Main:
       val id = info("id").str
       // Record the session before the only request that can start model work.
       val permissions = info.obj.getOrElse("permissions", ujson.Null)
-      save(receipt, ujson.write(Obj("id" -> id, "model" -> selected, "permissions" -> permissions)))
+      save(receipt, ujson.write(Obj("id" -> id, "model" -> selected, "permissions" -> permissions, "includeText" -> true)))
       println(s"Session $id saved. If interrupted, check status before taking any further action.")
       require(info("location")("directory").str == git.dir.toString &&
         selected.obj.forall((k,v) => info("model").obj.get(k).contains(v)), "Unexpected session location or model")
@@ -231,7 +253,7 @@ object Main:
 
     // Only scan a settled transcript. Checking the session's current selection alone
     // would miss a fallback or a model switch between two status calls.
-    private case class Execution(output: Boolean = false, restrictedTool: Option[String] = None)
+    private case class Execution(output: Boolean = false, restrictedTool: Option[String] = None, complete: Boolean = true)
     private def execution(id: String, model: Value): Execution =
       val route = s"session/$id/message?type=assistant&limit=100&"
       @scala.annotation.tailrec
@@ -241,11 +263,21 @@ object Main:
         messages.foreach { msg =>
           require(msg("type").str == "assistant" && msg("model") == model, "Unexpected assistant model")
         }
-        val tool = prior.restrictedTool.orElse {
-          messages.iterator.flatMap(_.obj.get("content")).flatMap(_.arr)
-            .filter(_("type").str == "tool").map(_("name").str).find(restricted)
+        // Every assistant message requires a content array. An empty array is valid.
+        val contents = messages.flatMap(_.obj.get("content").flatMap(_.arrOpt))
+        val parts = contents.flatten
+        def field(part: Value, key: String) = part.objOpt.flatMap(_.get(key)).flatMap(_.strOpt)
+        val complete = contents.size == messages.size && parts.forall { part =>
+          field(part, "type") match
+            case Some("tool") => field(part, "name").exists(!_.isBlank)
+            case Some("text" | "reasoning") => field(part, "text").isDefined
+            case _ => false
         }
-        val found = Execution(prior.output || messages.exists(_.obj.get("tokens").exists(_("output").num > 0)), tool)
+        val tool = prior.restrictedTool.orElse {
+          parts.iterator.filter(p => field(p, "type").contains("tool")).flatMap(p => field(p, "name")).find(restricted)
+        }
+        val output = prior.output || messages.exists(_.obj.get("tokens").exists(_("output").num > 0))
+        val found = Execution(output, tool, prior.complete && complete)
         page("cursor").obj.get("next") match
           case None | Some(ujson.Null) => found
           case Some(next) =>
@@ -290,13 +322,17 @@ object Main:
       }
       val settled = idle && goal("status").str != "active"
       val run = if settled then execution(id, saved("model")) else Execution()
-      val check = if run.restrictedTool.isDefined && isolationCheck != "historical" then "failed" else isolationCheck
+      val check =
+        if run.restrictedTool.isDefined && isolationCheck != "historical" then "failed"
+        else if !run.complete && isolationCheck == "verified" then "unavailable"
+        else isolationCheck
       val out = Obj("session" -> id, "isolation" -> check, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
-        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence, "executionVerified" -> run.output)
+        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence, "executionVerified" -> (run.complete && run.output))
       run.restrictedTool.foreach(name => out("restrictedTool") = name)
       Seq("model","cost","tokens","outcome").foreach(k => info.obj.get(k).foreach(v => out(k) = v))
       goal.obj.get("reason").foreach(v => out("reason") = v)
       println(ujson.write(out, indent = 2))
+      require(run.complete, "Missing or malformed assistant content. Transcript incomplete")
       require(check == "verified" || check == "historical", s"Session isolation $check")
       require(evidence, "Kickoff pending or mismatched. Inspect the existing session")
       require(!settled || run.output, "No assistant output on the selected model")

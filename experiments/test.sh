@@ -85,16 +85,28 @@ case "$1 $2" in
     esac
     time='{"busy":1,"idle":2}'
     printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s,"time":%s%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" "${TEST_TIME-$time}" "$permissions" ;;
-  "GET /api/experimental/session/s/context/usage")
-    source=live id=s system='[{"source":"core/system"}]' tools='[{"source":"tool/execute"}]'
+  "GET /api/experimental/session/s/context/usage?includeText=true")
+    # Same sources, lengths and permissions. Only the advertised operation changes.
+    source=live id=s
+    text='  - tools.opencode.project.lookup({})'
+    if test "$fault" = advertised; then text='  - tools.opencode.session.create({})'; fi
+    catalog='{"source":"core/codemode","chars":'"${#text}"',"text":"'"$text"'"}'
+    case "$fault" in
+      no_text) catalog='{"source":"core/codemode"}' ;;
+      truncated) catalog='{"source":"core/codemode","chars":99,"text":"private sample"}' ;;
+      conflicting) catalog="$catalog,$catalog" ;;
+    esac
+    system='[{"source":"core/instructions","text":"Project example tools.opencode.session.create({})"},'"$catalog"']'
+    tools='[{"source":"tool/execute","chars":7,"text":"execute"}]'
     case "$fault" in
       offline) exit 1 ;;
       estimated) source=estimated ;;
       wrong) id=other ;;
       empty) system='[]' ;;
       malformed) tools='[{}]' ;;
-      guidance) system='[{"source":"core/system"},{"source":"core/skill-guidance"}]' ;;
-      skill|subagent|opencode_session_create) tools='[{"source":"tool/'"$fault"'"}]' ;;
+      guidance) system='['"$catalog"',{"source":"core/skill-guidance"}]' ;;
+      no_catalog) system='[{"source":"core/system"}]' ;;
+      skill|subagent|opencode_session_create) tools=${tools%?}',{"source":"tool/'"$fault"'"}]' ;;
     esac
     printf '{"data":{"sessionID":"%s","window":{"model":%s},"prompt":{"source":"%s","system":%s,"tools":%s}}}\n' "$id" "$model" "$source" "$system" "$tools" ;;
   "POST /api/session/s/command")
@@ -123,7 +135,13 @@ case "$1 $2" in
     fi
     printf '%s\n' '{"data":[{"type":"user","text":"a &amp; b","metadata":{"source":"goal","goalID":"g"},"skills":[{"id":"forksync-rebase","text":"<skill_content name=\"forksync-rebase\">\n# Skill: forksync-rebase\n\nInspect each commit.'"${TEST_EXTRA-}"'\n\nBase directory for this skill: '"$dir"'\n'"$files"'</skill_content>'"${TEST_TAIL-}"'"}]}]}' ;;
   "GET /api/session/s/message?type=assistant&"*"order=asc")
-    printf '{"data":[{"type":"assistant","model":%s}],"cursor":{"next":"a+b"}}\n' "$model" ;;
+    first=',"content":[]'
+    case "$fault" in
+      missing_content) first= ;;
+      null_content) first=',"content":null' ;;
+      unknown_part) first=',"content":[{"type":"unknown"}]' ;;
+    esac
+    printf '{"data":[{"type":"assistant","model":%s%s}],"cursor":{"next":"a+b"}}\n' "$model" "$first" ;;
   "GET /api/session/s/message?type=assistant&"*"cursor=a%2Bb")
     printf '{"data":[{"type":"assistant","model":%s,"content":[{"type":"tool","name":"%s"}],"tokens":{"output":%s}}],"cursor":{"next":"end"}}\n' "${TEST_STEP_MODEL-$model}" "${TEST_TOOL-read}" "${TEST_OUTPUT-1}" ;;
   "GET /api/session/s/message?type=assistant&"*"cursor=end")
@@ -183,9 +201,12 @@ grep -q '"isolation": "failed"' "$tmp/log"
 reject "$cli" status "$tmp/api offline"
 grep -q '"isolation": "unavailable"' "$tmp/log"
 for mode in control skill; do
-    transport "collision $mode" "$mode"
-    reject env TEST_FAULT=collision "$cli" start "$arm" stub/selected#low
-    test -s "$arm/session.json" && test ! -e "$arm/dispatch" || exit 1
+    for fault in collision advertised no_text no_catalog truncated conflicting; do
+        transport "$fault $mode" "$mode"
+        reject env TEST_FAULT="$fault" "$cli" start "$arm" stub/selected#low
+        test -s "$arm/session.json" && test ! -e "$arm/dispatch" || exit 1
+        if grep -E 'private sample|tools\.opencode\.' "$tmp/log" "$arm"/*.json; then exit 1; fi
+    done
     transport "submit $mode" "$mode"
     TEST_FAULT=cold TEST_READS="$arm/reads" "$cli" probe "$arm"
     test "$(cat "$arm/reads")" = pp
@@ -202,6 +223,16 @@ for mode in control skill; do
     "$cli" status "$arm" > "$tmp/status"
     grep -q '"isolation": "verified"' "$tmp/status"
     grep -q '"kickoffVerified": true' "$tmp/status"
+    grep -q '"executionVerified": true' "$tmp/status"
+    if grep -Fq 'tools.opencode.' "$arm"/*.json; then exit 1; fi
+    reject env TEST_FAULT=advertised "$cli" status "$arm"
+    grep -q '"isolation": "failed"' "$tmp/log"
+    for fault in missing_content null_content unknown_part; do
+        reject env TEST_FAULT="$fault" "$cli" status "$arm"
+        grep -q '"executionVerified": false' "$tmp/log"
+        grep -q '"isolation": "unavailable"' "$tmp/log"
+        grep -q 'Transcript incomplete' "$tmp/log"
+    done
     reject env TEST_TOOL=skill "$cli" status "$arm"
     grep -q '"isolation": "failed"' "$tmp/log"
     grep -q '"executionVerified": true' "$tmp/log"
@@ -216,7 +247,27 @@ for mode in control skill; do
     mv "$arm/isolation.json" "$arm/withheld"
     reject "$cli" status "$arm"
     grep -q '"isolation": "unavailable"' "$tmp/log"
+    mv "$arm/session.json" "$arm/saved"
+    sed 's/,"permissions":.*,"includeText":/,"includeText":/' "$arm/saved" > "$arm/session.json"
+    reject "$cli" status "$arm"
+    grep -q '"isolation": "unavailable"' "$tmp/log"
+    mv "$arm/saved" "$arm/session.json"
     sed 's/tool\/execute/tool\/skill/' "$arm/withheld" > "$arm/isolation.json"
+    reject "$cli" status "$arm"
+    grep -q '"isolation": "failed"' "$tmp/log"
+    # A missing required observation cannot be filled in by a later clean prompt.
+    sed 's/,"codeModeClear":true//' "$arm/withheld" > "$arm/isolation.json"
+    reject "$cli" status "$arm"
+    grep -q '"isolation": "unavailable"' "$tmp/log"
+    sed 's/,"includeText":true//' "$arm/session.json" > "$arm/old"
+    mv "$arm/old" "$arm/session.json"
+    "$cli" status "$arm" > "$tmp/status"
+    grep -q '"isolation": "historical"' "$tmp/status"
+    cp "$arm/withheld" "$arm/isolation.json"
+    reject "$cli" status "$arm"
+    grep -q '"isolation": "unavailable"' "$tmp/log"
+    sed 's/}$/,"includeText":false}/' "$arm/session.json" > "$arm/conflicting"
+    mv "$arm/conflicting" "$arm/session.json"
     reject "$cli" status "$arm"
     grep -q '"isolation": "failed"' "$tmp/log"
     test "$(wc -l < "$arm/create")" -eq 1

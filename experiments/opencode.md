@@ -58,7 +58,9 @@ The launcher restricts skill, agent and session tools for this session only. Che
 
 On macOS with `0.0.0-dev-202612221049`, the ordinary session exposed both `core/skill-guidance` and `tool/skill`, including guidance for an unrelated matching fixture skill. Denying `skill` alone removed both. A child created with `parentID` inherited the deny, but explicit empty child permissions restored both. Code Mode still advertised agent and cross-session tools. Denying `subagent` and `opencode_session_*` also removed those entry points. Ordinary sessions retained skill access afterward.
 
-With all three session denies, compare `POST /api/session` with the saved session and check `GET /api/experimental/session/{id}/context/usage` for a live prompt. Both [modes](../README.md#submit-once-and-observe) passed with `forksync-implement` still registered. A disposable `POST /api/session/{id}/prompt` with `resume: false` and the inbox read agreed on the same objective, no control attachment and exactly the wrapped local skill in skill mode. No inference or native kickoff was tested here.
+With two and three denies the source names matched. Only `GET /api/experimental/session/{id}/context/usage?includeText=true` showed the difference inside `core/codemode`. With permissions held fixed offline, advertising `tools.opencode.session.create` blocked submission. A project note mentioning it passed. On cold startup two built-ins appeared before `GET /api/plugin` showed active skill discovery.
+
+With all three denies, `POST /api/session` matched the saved permissions. Both [modes](../README.md#submit-once-and-observe) passed with unrelated skills still registered. A disposable `POST /api/session/{id}/prompt` with `resume: false` and the inbox read agreed on the same objective, no control attachment and exactly the wrapped local skill in skill mode. No inference or native kickoff was tested here.
 
 These checks cover automatic discovery and direct tool exposure at observation time. They do not confine file reads, shell commands, separate API clients or subsequent permission edits. Keep the lab private. Check the transcript for unexpected work before comparing runs.
 
