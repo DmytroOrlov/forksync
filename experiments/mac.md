@@ -4,7 +4,7 @@
 
 These observations are from one run per row on the same authenticated OpenCode installation (`0.0.0-dev-202612221049`, Git 2.56.0, JDK 25, sbt 2.1.4). Every row uses **openai/gpt-6.2-sol-fast**, effort **low**. Seconds run from the first native goal message to final idle, including tool calls and waits. The last busy marker alone would miss the first execution of R3. Rounds count native continuations. The reported session cost was zero. No invoice was available.
 
-The eight starts had eight distinct sessions and goal IDs. Both continuations kept the initial goal ID and exact objective. All 577 assistant messages used the selected model and effort and recorded positive output tokens.
+The eight starts used separate sessions and goal IDs. Their intervals total 5,090.755 seconds within the 3 h 03 min 28 s Codex task. Both continuations kept the initial goal ID and exact objective. All 577 assistant messages used the selected model and effort and recorded positive output tokens.
 
 ## Inputs
 
@@ -14,7 +14,7 @@ The eight starts had eight distinct sessions and goal IDs. Both continuations ke
 | B | `4cd95b29257aee81043f5590ecd98402f582ee1a` | `3b43f6d5b9191d7af86f8d0269090cc71b5216cb` | `a3272422b0202000ea17b1c70b235fdf8f0bb0ec` |
 | C | `9b31adad77abef9b98e00ac0453dd05cc91c4e41` | `fdb5473095feda34d15863179d216645a0979a32` | `7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0` |
 
-SHA-256 covers UTF-8 file bytes for templates and skills, and the exact trimmed, expanded objective for each input. A dash means the named skill was absent. Revision identifies the tested files, including edits committed after verification. The launcher stayed at `2a11c81` throughout the fixture. F4 ran from `be6d400` with the G1 edit committed as `b372635` after its pass.
+SHA-256 covers UTF-8 file bytes for templates and skills, and the exact trimmed, expanded objective for each input. A dash means the named skill was absent. The fixture table gives HEAD at launch. F3 tested S1 and F4 tested G1 as local edits. The later commits were `be6d400` for S1 and `b372635` for G1. The launcher stayed at `2a11c81` throughout the fixture.
 
 | Key | File or input | SHA-256 |
 |---|---|---|
@@ -35,12 +35,12 @@ SHA-256 covers UTF-8 file bytes for templates and skills, and the exact trimmed,
 
 All five probes, kickoff checks, model checks and histories passed. Each session reached native `complete` and `succeeded` with positive output tokens. Each parent diff added only the intended role in the new schema. The external judge passed on both commits in every run. It also rechecked F4 as F5's input. There were zero operator interventions.
 
-| Run | Revision | Mode | Goal | Skill | Seconds | Rounds | First error or missing probe |
+| Run | Start HEAD | Mode | Goal | Skill | Seconds | Rounds | First error or missing probe |
 |---|---|---|---|---|---:|---:|---|
 | F1 | `2a11c81` | control | G0A | — | 54.227 | 0 | Absent AGENTS.md, then denied rebase |
 | F2 | `2a11c81` | skill | G0A | S0 | 73.177 | 1 | Denied rebase |
-| F3 | `be6d400` | skill | G0A | S1 | 37.471 | 0 | None |
-| F4 | `b372635` | control | G1A | — | 46.694 | 0 | Combined Git inspection denied |
+| F3 | `2a11c81` | skill | G0A | S1 | 37.471 | 0 | None |
+| F4 | `be6d400` | control | G1A | — | 46.694 | 0 | Combined Git inspection denied |
 | F5 | `b372635` | control | G1B | — | 44.865 | 0 | Optional hooks directory absent |
 
 | Run | First commit | Local result |
@@ -129,7 +129,9 @@ R3 passed history. A second repository reproduced tree `5e91c203b6b91549b04311a5
 | Lifetime | A 15-second clock jump left a stale rate in all 11 samples on the input and both candidates. In a separate mounted test, an unrelated deletion kept the active display. Deleting the session or its parent hid it by navigating away. The store still held the removed parent's child and accepted a late decode. An R3 reducer test distinguished a single stalled member from a shared gap. A tracked slot swap isolated identical session IDs across servers. Two simultaneous application windows remain unverified. |
 | Qualification | The bounded ZIP matched this commit, tree, lockfile, recipe and logs. It recorded a successful Client generation check with 57 selections pending, exit 1 and HOLD. Independent readiness failed. Full profile NOT_RUN. |
 
-Five additional groups for permissions, files and session history gave 459 passes on each tip. These executions and the supplementary diagnostics are outside the wider counts. Across 17 commit snapshots, 300 command records matched the source tree, recipe, lockfile and logs. Of these, 282 were focused runs, including the two runner timeouts. All focused runs reported clean process teardown.
+To reproduce the wider counts, select records with test counts at each exact tip. Set aside the five additional groups (`access`, `fs-access`, `history-read`, `history-projection`, `inbox`). They gave 459 passes on each tip. Also set aside the SDK diagnostics (`sdk-observe`, `sdk-original`, `sdk-owner`, `sdk-input`, `sdk-flow`, `sdk-roles`) where present. Sum the remaining 36 groups once per tip. They include the 11 prescribed groups, `extra-sdk` and `sdk-tls`. Keep the original SDK result in the acceptance decision.
+
+Across 17 commit snapshots, 300 command records matched the source tree, recipe, lockfile and logs. Of these, 282 were focused runs, including the two runner timeouts. All focused runs reported clean process teardown. The two R1 commits account for eight records. To recheck their source, use the saved partial Git bundle with its prerequisites in a separate repository. The two final repositories cover the other 292 records.
 
 Both ZIPs retained six exclusions and invalidated the same 30 baseline entries across 21 files. Neither applied a baseline or flaky-test exception. Those earlier results cannot excuse a new failure.
 

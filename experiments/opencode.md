@@ -2,6 +2,12 @@
 
 Use the same application on the three-feature fork after the small trial. No product code may depend on these IDs. The original [fork contract](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/contract.md) and validation guide at the pinned fork define success.
 
+### Select the goal before preparation
+
+Use absolute paths for `cli` and `work` from the [README](../README.md#first-experiment). Set `GOAL_FILE` to the English template for this trial. The launcher reads `goal.md` in its current directory during `prepare`. It saves the expanded text in `plan.json`. A later edit cannot change that plan.
+
+The repository template G1 blocked generation in R1. Check that the selected goal permits the documented local setup, private caches and temporary files. For historical comparisons, use the saved G2 or G3 template and compare its SHA-256 with the [input table](mac.md#inputs). Both trials remain on HOLD. Keep the selected template outside the source repositories.
+
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
 SOURCE="$HOME/git/opencode"
@@ -9,8 +15,16 @@ FORK=fdb5473095feda34d15863179d216645a0979a32
 TARGET=7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0
 git -C "$SOURCE" merge-base --all "$FORK" "$TARGET"
 git -C "$SOURCE" rev-list --left-right --count "$FORK...$TARGET"
-"$cli" prepare "$work/real" "$SOURCE" "$FORK" "$TARGET" control
-"$cli" probe "$work/real"
+(
+    set -eu
+    test -f "$GOAL_FILE"
+    input=$(mktemp -d "$work/real-goal.XXXXXXXX")
+    cp "$GOAL_FILE" "$input/goal.md"
+    cd "$input"
+    shasum -a 256 goal.md
+    "$cli" prepare "$work/real" "$SOURCE" "$FORK" "$TARGET" control
+    "$cli" probe "$work/real"
+)
 ```
 
 Expect `9b31adad77abef9b98e00ac0453dd05cc91c4e41`, five fork commits and 903 upstream commits. Use a stable OpenCode installation outside the target. Follow the [start and status procedure](../README.md#first-experiment) with `arm="$work/real"`. No rescue of old trial branches.
@@ -35,7 +49,29 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 (cd packages/core && python3 ../../script/n.py --quick bun run test test/session-step.test.ts -t '^settles stop on regular step with tool choice default$')
 ```
 
-The SDK file checks recovery with two hosts sharing a configuration. Identify the title and foreground requests before interpreting a failure injected by arrival number. Check the actual fallback on the wire.
+Check the SDK test itself on the clean candidate. The SDK command above runs the file in that checkout. Compare its Git blob with the pinned fork before accepting the result.
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+(
+    set -eu
+    file=packages/sdk/test/embedded.test.ts
+    original=$(git -C "$SOURCE" rev-parse --verify "${FORK}:$file")
+    current=$(git rev-parse --verify "HEAD:$file")
+    printf 'Fork %s, candidate %s\n' "$original" "$current"
+    if [ "$current" != "$original" ]; then
+        control=$(mktemp -d "$work/sdk.XXXXXXXX")
+        git -C "$SOURCE" cat-file blob "$original" > "$control/embedded.test.ts"
+        test "$(git hash-object --no-filters "$control/embedded.test.ts")" = "$original"
+        printf 'HOLD until the original test is checked independently. File %s/embedded.test.ts\n' "$control"
+        exit 1
+    fi
+)
+```
+
+On a change, this check saves the original and exits 1. Run that test against the code and dependencies in each checkout. Keep the same SDK runtime and resolve relative imports from the SDK test directory. Record both outcomes. If the external test cannot run, report the gap and keep HOLD. In [R3](mac.md#third-run-and-matched-checks) the edited file passed 36/36. The original passed 34/36 on the same code.
+
+Keep title generation active. Identify title and foreground requests by their content before injecting a foreground failure. Verify the actual fallback on the wire.
 
 At the TLS commit and at the tip, check startup in a fresh process. A prior test in the same process can establish trust for the rest. Keep the standalone and combined results separate.
 
