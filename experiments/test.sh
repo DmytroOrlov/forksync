@@ -56,12 +56,23 @@ rules='[{"action":"skill","resource":"*","effect":"deny"},{"action":"subagent","
 dir="$(cd .. && pwd -P)/.opencode/skills/forksync-rebase"
 fault=${TEST_FAULT-}
 case "$1 $2" in
+  "GET /api/plugin?"*)
+    plugin='{"id":"opencode.config.skill","source":{"type":"builtin"},"state":{"status":"active"}}'
+    case "$fault" in
+      cold) printf p >> "$TEST_READS"; if test "$(cat "$TEST_READS")" = p; then plugin=; fi ;;
+      not_ready) plugin= ;;
+      failed_plugin) plugin='{"id":"opencode.config.skill","source":{"type":"builtin"},"state":{"status":"failed"}}' ;;
+      duplicate_plugin) plugin="$plugin,$plugin" ;;
+    esac
+    printf '{"location":{"directory":"%s"},"data":[%s]}\n' "$(pwd -P)" "$plugin" ;;
   "GET /api/skill?"*)
-    extra=
+    entries='{"id":"forksync-implement"}'
     if test -f "$dir/SKILL.md"; then
-      extra=',{"id":"forksync-rebase","path":"'"$dir"'/SKILL.md","content":"Inspect each commit."}'
+      entries="$entries"',{"id":"forksync-rebase","path":"'"$dir"'/SKILL.md","content":"Inspect each commit."}'
     fi
-    printf '{"location":{"directory":"%s"},"data":[{"id":"forksync-implement"}%s]}\n' "$(pwd -P)" "$extra" ;;
+    if test "$fault" = no_skills; then entries=; fi
+    if test "$fault" = collision && test -e ../create; then entries="$entries"',{"id":"forksync-rebase"}'; fi
+    printf '{"location":{"directory":"%s"},"data":[%s]}\n' "$(pwd -P)" "$entries" ;;
   "POST /api/session"|"GET /api/session/s")
     if test "$1" = POST; then
       printf '%s\n' "$4" >> ../create
@@ -128,6 +139,13 @@ reject "$cli" probe "$trial"
 grep -q 'Changed skill' "$tmp/log"
 test ! -e "$trial/session.json"
 "$cli" probe "$lab/control"
+TEST_FAULT=no_skills "$cli" probe "$lab/control"
+reject env TEST_FAULT=not_ready "$cli" probe "$lab/control"
+grep -q 'Skill registry unavailable' "$tmp/log"
+for fault in failed_plugin duplicate_plugin; do
+    reject env TEST_FAULT="$fault" "$cli" probe "$lab/control"
+    grep -q 'Skill discovery plugin' "$tmp/log"
+done
 export FORKSYNC_OPENCODE_PORT=49152
 reject "$cli" probe "$lab/control"
 grep -q OPENCODE_PASSWORD "$tmp/log"
@@ -165,7 +183,12 @@ grep -q '"isolation": "failed"' "$tmp/log"
 reject "$cli" status "$tmp/api offline"
 grep -q '"isolation": "unavailable"' "$tmp/log"
 for mode in control skill; do
+    transport "collision $mode" "$mode"
+    reject env TEST_FAULT=collision "$cli" start "$arm" stub/selected#low
+    test -s "$arm/session.json" && test ! -e "$arm/dispatch" || exit 1
     transport "submit $mode" "$mode"
+    TEST_FAULT=cold TEST_READS="$arm/reads" "$cli" probe "$arm"
+    test "$(cat "$arm/reads")" = pp
     if test "$mode" = control; then
         reject env TEST_FAULT=lost "$cli" start "$arm" stub/selected#low
         expected='{"name":"goal","text":"a & b"}'

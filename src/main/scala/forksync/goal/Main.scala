@@ -135,21 +135,28 @@ object Main:
       val meta = git.dir.resolve(".git")
       require(Seq("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")
         .forall(name => !Files.exists(meta.resolve(name))), "Unfinished Git operation")
+    private def inventory(route: String) =
+      val response = ujson.read(api(route + location))
+      require(response("location")("directory").str == git.dir.toString, "Wrong OpenCode location")
+      response("data").arr
     private def registered(): Boolean =
-      val registry = ujson.read(api("skill" + location))
-      require(registry("location")("directory").str == git.dir.toString, "Wrong OpenCode location")
-      val entries = registry("data").arr.filter(_("id").str == skillId)
+      // Builtins can appear before the location has loaded its configured skills.
+      val plugins = inventory("plugin").filter(_("id").str == "opencode.config.skill")
+      if plugins.isEmpty then return false
+      require(plugins.size == 1 && plugins.head("source")("type").str == "builtin" &&
+        plugins.head("state")("status").str == "active", "Skill discovery plugin failed or overridden")
+      val entries = inventory("skill").filter(_("id").str == skillId)
       if withSkill then
         require(read(skill) == plan("skill").str, "Changed skill. Prepare a new trial")
         entries.size == 1 && entries.head("path").str == skill.toString &&
           entries.head("content").str.trim == body
       else
         require(entries.isEmpty, "Control contaminated by the rebase skill")
-        registry("data").arr.nonEmpty
+        true
     def probe(): Unit =
       inputs()
       require(git.commit("HEAD") == plan("fork").str && git("remote").isEmpty, "Unexpected starting state")
-      // The registry may initially be empty while the location plugins load.
+      // Retry reads only while the location warms up.
       require((0 to 7).exists { i =>
         if i > 0 then Thread.sleep(400)
         registered()

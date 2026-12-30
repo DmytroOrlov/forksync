@@ -58,7 +58,9 @@ The skill reads `repo/.forksync/PROJECT.md`. To reproduce an assisted case, set 
 "$cli" probe "$arm"
 ```
 
-The probe checks the clean starting state, location and registered skill path and body. If the registry stays empty, check `opencode service status` and `opencode service get disabled`. When the service is disabled, separate calls can exit before plugins load. Keep one authenticated server alive for the trial. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the launcher's environment and export `FORKSYNC_OPENCODE_PORT` with the printed port. Repeat the probe. Keep passwords out of arguments, logs and Git. After the last session is idle, close the server's stdin and unset both variables.
+The probe checks the clean starting state and waits for the location's built-in `opencode.config.skill` plugin to be active. Built-ins can appear in the registry during startup. Once ready, control accepts an empty registry and rejects any `forksync-rebase` entry. Skill mode requires one matching path and body. The launcher repeats these checks before submission.
+
+If the plugin stays unavailable, check `opencode service status` and `opencode service get disabled`. When the service is disabled, separate calls can exit before plugins load. Keep one authenticated server alive for the trial. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the launcher's environment and export `FORKSYNC_OPENCODE_PORT` with the printed port. Repeat the probe. Keep passwords out of arguments, logs and Git. After the last session is idle, close the server's stdin and unset both variables.
 
 Only `start` requests model work. Choose the authorized `provider/model#variant` as `MODEL`. Check for saved sessions at this directory first. Run the command once.
 
