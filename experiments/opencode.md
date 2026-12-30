@@ -62,7 +62,9 @@ With two and three denies the source names matched. Only `GET /api/experimental/
 
 With all three denies, `POST /api/session` matched the saved permissions. Both [modes](../README.md#submit-once-and-observe) passed with unrelated skills still registered. A disposable `POST /api/session/{id}/prompt` with `resume: false` and the inbox read agreed on the same objective, no control attachment and exactly the wrapped local skill in skill mode. No inference or native kickoff was tested here.
 
-These checks cover automatic discovery and direct tool exposure at observation time. They do not confine file reads, shell commands, separate API clients or subsequent permission edits. Keep the lab private. Check the transcript for unexpected work before comparing runs.
+The installed build still advertises `llm()`. Its Code Mode implementation records calls under `execute` in `state.metadata.toolCalls`. A row can include a prompt preview and a requested model. ForkSync reads only the tool and status. A helper can retry, and a background job can leave only a job ID. The rows cannot establish the serving model or total provider requests.
+
+These checks cover automatic discovery and tool exposure at observation time. They do not confine file reads, shell commands, separate API clients or subsequent permission edits. Keep the lab private. Check the transcript for unexpected work before comparing runs.
 
 </details>
 

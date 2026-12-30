@@ -108,6 +108,7 @@ case "$1 $2" in
       guidance) system='['"$catalog"',{"source":"core/skill-guidance"}]' ;;
       no_catalog) system="[$project]" ;;
       no_code_mode) system="[$project]"; tools='[{"source":"tool/read"}]' ;;
+      llm_guide) system=${system%?}',{"source":"core/codemode-agents","chars":5,"text":"llm()"}]' ;;
       skill|subagent|opencode_session_create) tools=${tools%?}',{"source":"tool/'"$fault"'"}]' ;;
     esac
     printf '{"data":{"sessionID":"%s","window":{"model":%s},"prompt":{"source":"%s","system":%s,"tools":%s}}}\n' "$id" "$model" "$source" "$system" "$tools" ;;
@@ -138,6 +139,9 @@ case "$1 $2" in
     printf '%s\n' '{"data":[{"type":"user","text":"a &amp; b","metadata":{"source":"goal","goalID":"g"},"skills":[{"id":"forksync-rebase","text":"<skill_content name=\"forksync-rebase\">\n# Skill: forksync-rebase\n\nInspect each commit.'"${TEST_EXTRA-}"'\n\nBase directory for this skill: '"$dir"'\n'"$files"'</skill_content>'"${TEST_TAIL-}"'"}]}]}' ;;
   "GET /api/session/s/message?type=assistant&"*"order=asc")
     first=',"content":[]'
+    if test -n "${TEST_METADATA-}"; then
+        first=',"content":[{"type":"tool","name":"execute","state":{"status":"completed","metadata":'"$TEST_METADATA"'}}]'
+    fi
     case "$fault" in
       missing_content) first= ;;
       null_content) first=',"content":null' ;;
@@ -231,6 +235,23 @@ for mode in control skill; do
     grep -q '"kickoffVerified": true' "$tmp/status"
     grep -q '"executionVerified": true' "$tmp/status"
     if grep -Fq 'tools.opencode.' "$arm"/*.json; then exit 1; fi
+    TEST_FAULT=llm_guide "$cli" status "$arm" > "$tmp/status"
+    grep -Fq '"observedLlmCalls": {}' "$tmp/status"
+    # Only structured rows count. Options can include private data and cannot attest the helper model.
+    calls='{"toolCalls":[{"tool":"read","status":"completed","input":{"text":"llm()"}},{"tool":"llm","status":"completed","input":{"prompt":"private input","model":"option-only"}},{"tool":"llm","status":"error"}]}'
+    TEST_METADATA="$calls" "$cli" status "$arm" > "$tmp/status" 2>&1
+    grep -q '"executionScope": "sessionAssistantMessages"' "$tmp/status"
+    grep -q '"executionVerified": true' "$tmp/status"
+    grep -q '"completed": 1' "$tmp/status"
+    grep -q '"error": 1' "$tmp/status"
+    grep -q '"llmModelVerified": false' "$tmp/status"
+    grep -q '"executeDetailsMissing": false' "$tmp/status"
+    if grep -Eq 'private input|option-only' "$tmp/status" "$arm"/*.json; then exit 1; fi
+    TEST_METADATA='{"jobID":"background"}' "$cli" status "$arm" > "$tmp/status"
+    grep -q '"executeDetailsMissing": true' "$tmp/status"
+    reject env TEST_METADATA='{"toolCalls":[{"tool":"agent.start","status":"completed"}]}' "$cli" status "$arm"
+    grep -q '"restrictedTool": "agent.start"' "$tmp/log"
+    grep -q '"isolation": "failed"' "$tmp/log"
     reject env TEST_FAULT=advertised "$cli" status "$arm"
     grep -q '"isolation": "failed"' "$tmp/log"
     for fault in missing_content null_content unknown_part; do
@@ -308,6 +329,7 @@ test "$(cat "$tmp/other")" = r
 TEST_STATE=active TEST_OUTPUT=0 "$cli" status "$tmp/session" > "$tmp/status"
 grep -q '"idle": true' "$tmp/status"
 grep -q '"executionVerified": false' "$tmp/status"
+if grep -q 'observedLlmCalls' "$tmp/status"; then exit 1; fi
 for time in '{"busy":2,"idle":1}' '{"busy":2}' null; do
     TEST_STATE=paused TEST_TIME="$time" "$cli" status "$tmp/session" > "$tmp/status"
     grep -q '"idle": false' "$tmp/status"

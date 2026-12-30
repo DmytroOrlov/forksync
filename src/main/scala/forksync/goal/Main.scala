@@ -19,7 +19,8 @@ object Main:
     Obj("action" -> action, "resource" -> "*", "effect" -> "deny")
   })
   private def restricted(name: String): Boolean =
-    name == "skill" || name == "subagent" || name.startsWith("opencode_session_")
+    name == "skill" || name == "subagent" || name.startsWith("opencode_session_") ||
+      name == "agent" || name == "agent.start" || name.startsWith("opencode.session.")
   private def save(file: Path, data: String): Unit =
     Files.writeString(file, data, StandardOpenOption.CREATE_NEW)
   private def read(file: Path) = Files.readString(file)
@@ -260,7 +261,34 @@ object Main:
 
     // Only scan a settled transcript. Checking the session's current selection alone
     // would miss a fallback or a model switch between two status calls.
-    private case class Execution(output: Boolean = false, restrictedTool: Option[String] = None, complete: Boolean = true)
+    private def field(part: Value, key: String) = part.objOpt.flatMap(_.get(key)).flatMap(_.strOpt)
+    private val callStates = Set("running", "completed", "error", "interrupted")
+    private case class Execution(output: Boolean = false, restrictedTool: Option[String] = None, complete: Boolean = true,
+                                 llmCalls: Map[String, Int] = Map.empty, missingDetails: Boolean = false):
+      private def observe(name: String): Execution =
+        if restrictedTool.isEmpty && restricted(name) then copy(restrictedTool = Some(name)) else this
+
+      // Count only recorded calls. Never copy inputs or model options into the summary.
+      def tool(part: Value): Execution =
+        val name = field(part, "name").getOrElse("")
+        if name != "execute" then return observe(name)
+        val rows = for
+          state <- part.obj.get("state").flatMap(_.objOpt)
+          metadata <- state.get("metadata").flatMap(_.objOpt)
+          calls <- metadata.get("toolCalls").flatMap(_.arrOpt)
+        yield calls
+        rows match
+          case None => copy(missingDetails = true)
+          case Some(calls) => calls.foldLeft(this) { (run, call) =>
+            val tool = field(call, "tool").getOrElse("")
+            val status = field(call, "status").filter(callStates).getOrElse("unknown")
+            val seen = run.observe(tool)
+            val counts =
+              if tool == "llm" then seen.llmCalls.updated(status, seen.llmCalls.getOrElse(status, 0) + 1)
+              else seen.llmCalls
+            seen.copy(llmCalls = counts, missingDetails = seen.missingDetails || tool.isBlank || status == "unknown")
+          }
+
     private def execution(id: String, model: Value): Execution =
       val route = s"session/$id/message?type=assistant&limit=100&"
       @scala.annotation.tailrec
@@ -273,18 +301,15 @@ object Main:
         // Every assistant message requires a content array. An empty array is valid.
         val contents = messages.flatMap(_.obj.get("content").flatMap(_.arrOpt))
         val parts = contents.flatten
-        def field(part: Value, key: String) = part.objOpt.flatMap(_.get(key)).flatMap(_.strOpt)
         val complete = contents.size == messages.size && parts.forall { part =>
           field(part, "type") match
             case Some("tool") => field(part, "name").exists(!_.isBlank)
             case Some("text" | "reasoning") => field(part, "text").isDefined
             case _ => false
         }
-        val tool = prior.restrictedTool.orElse {
-          parts.iterator.filter(p => field(p, "type").contains("tool")).flatMap(p => field(p, "name")).find(restricted)
-        }
+        val tools = parts.iterator.filter(p => field(p, "type").contains("tool"))
         val output = prior.output || messages.exists(_.obj.get("tokens").exists(_("output").num > 0))
-        val found = Execution(output, tool, prior.complete && complete)
+        val found = tools.foldLeft(prior)(_.tool(_)).copy(output = output, complete = prior.complete && complete)
         page("cursor").obj.get("next") match
           case None | Some(ujson.Null) => found
           case Some(next) =>
@@ -334,7 +359,12 @@ object Main:
         else if !run.complete && isolationCheck == "verified" then "unavailable"
         else isolationCheck
       val out = Obj("session" -> id, "isolation" -> check, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
-        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence, "executionVerified" -> (run.complete && run.output))
+        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence,
+        "executionScope" -> "sessionAssistantMessages", "executionVerified" -> (run.complete && run.output))
+      if settled then
+        out("observedLlmCalls") = Obj.from(run.llmCalls.map((status, n) => status -> ujson.Num(n)))
+        out("executeDetailsMissing") = run.missingDetails
+        if run.llmCalls.nonEmpty then out("llmModelVerified") = false
       run.restrictedTool.foreach(name => out("restrictedTool") = name)
       Seq("model","cost","tokens","outcome").foreach(k => info.obj.get(k).foreach(v => out(k) = v))
       goal.obj.get("reason").foreach(v => out("reason") = v)
