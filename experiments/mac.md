@@ -1,8 +1,10 @@
 # Native goals on macOS arm64
 
-**Decision.** Use G1 in control for the [shipping fixture](#shipping-fixture). The verified branch passed a second update. Keep S1 as the shorter optional attachment. The [OpenCode fork](#opencode-fork) has two clean candidates on HOLD. Neither can serve as the next verified input. All five fixture starts and three fork starts were used.
+**Current decision · 30 December 2026.** HOLD. The [observer review](#observer-review) stopped before model dispatch. G2 and S2 are available for the [skill path](../README.md#one-update). Neither the new pairing nor an unattended update has been demonstrated.
 
-These observations are from one run per row on the same authenticated OpenCode installation (`0.0.0-dev-202612221049`, Git 2.56.0, JDK 25, sbt 2.1.4). Every row uses **openai/gpt-6.2-sol-fast**, effort **low**. Seconds run from the first native goal message to final idle, including tool calls and waits. The last busy marker alone would miss the first execution of R3. Rounds count native continuations. The reported session cost was zero. No invoice was available.
+**Earlier decision · 29 December 2026.** G1 in control passed the [shipping fixture](#shipping-fixture) and a second update. S1 was the shorter optional attachment. The [OpenCode fork](#opencode-fork) has two clean candidates on HOLD. Neither can serve as the next verified input. All five fixture starts and three fork starts were used.
+
+The following eight observations are from one run per row on the same authenticated OpenCode installation (`0.0.0-dev-202612221049`, Git 2.56.0, JDK 25, sbt 2.1.4). Every row uses **openai/gpt-6.2-sol-fast**, effort **low**. Seconds run from the first native goal message to final idle, including tool calls and waits. The last busy marker alone would miss the first execution of R3. Rounds count native continuations. The reported session cost was zero. No invoice was available.
 
 The eight starts used separate sessions and goal IDs. Their intervals total 5,090.755 seconds within the 3 h 03 min 28 s Codex task. Both continuations kept the initial goal ID and exact objective. All 577 assistant messages used the selected model and effort and recorded positive output tokens.
 
@@ -22,6 +24,7 @@ SHA-256 covers UTF-8 file bytes for templates and skills, and the exact trimmed,
 | G0A | G0 on A | `07185c339876036e266c8679821d22cdc4ffac322d5ae7d45a86ce107d249b40` |
 | S0 | skill, 1662 bytes | `7348df608abb60bda7df815437f087e2903128232411efa0b5e6c22b9c136874` |
 | S1 | skill, 420 bytes | `67df08437c1fd2e5e899a21fb184b6268b0e87b9f4f439c9a2292cf91f65d360` |
+| S2 | skill, 1316 bytes | `8cf525e382e821545bb1aec7eb3f73efcb368647a2ea3f28426500d3c9f27cbc` |
 | G1 | goal, 535 bytes | `41c2cebbb2a47028d8bdbaa6d8fffc18bf5537fc39bf4a41ae01dbecc5d82dfb` |
 | G1A | G1 on A | `0dccee2de7e67e741dce0f70987bf4adf1e84b24a881e771d2f2cc31a7af8f90` |
 | G1B | G1 on B | `0a10178a130ed0747a34092a22f412ab79fb816790dd88b5ff1b7673e5a01974` |
@@ -66,7 +69,7 @@ All five probes, kickoff checks, model checks and histories passed. Each session
 | G0 repeated completion criteria. Shorter replay instructions should retain both passes. | F1 → F4, shorten only the goal in control. | History and judge passed both times. F4 used 386 fewer bytes. |
 | A reusable tip should survive another schema change. | F4 → F5, keep G1 and control, change inputs to B. | Both passed. F5 used the previous result as its exact fork. |
 
-Choose **control** on equal outcomes. Only F1 and F2 compare attachment paths at identical settings. The installed agent also selected an unrelated implementation skill in F1 and F5. The comparison cannot isolate the prose or establish a speed advantage. G1 with S1 was outside the five fixture starts.
+The fixture used **control** to break a tie. Only F1 and F2 compare attachment paths at identical settings. The installed agent also selected an unrelated implementation skill in F1 and F5. The comparison cannot isolate the prose or establish a speed advantage. G1 with S1 was outside the five fixture starts.
 
 ## OpenCode fork
 
@@ -83,7 +86,7 @@ All rows use C, **control**, no rebase skill, the same installation, model and e
 | G1 restricted writes to the checkout. Project setup needs private caches and temporary space. Allowing those writes should unblock generation and verification. | R1 → R2, allow documented setup and focused tests, reserve full validation for the operator. | Seven unresolved paths fell to zero. History and clean plan changed from exit 1 to 0. Intermediate tests and required behavior still failed. No acceptance. |
 | R2 hid a broken runner at commit 3 and retained stale state on resync. Expect the runner to work independently and the stale estimate to clear without losing coverage. | R2 → R3, change only the goal's verification instructions. Test each commit, trace lifetimes and failure paths, and fix defects at their source. | The same three runner files at commit 3 changed from 23 failures and timeout to 374 passes. Six Core type errors fell to zero. The standalone PTY tests fell from 8 passes to 8 failures. The split Web check regressed. Reject G3. |
 
-G2 and G3 remained local. All three used the same dispatch path. R2 and R3 used the same launcher. The newer status reader, free space, cache state and independently chosen actions limit attribution. No small-fixture runs remained for G2 or G3. The clauses added together in G3 have no individual comparison.
+G2 and G3 remained local during those trials. All three used the same dispatch path. R2 and R3 used the same launcher. The newer status reader, free space, cache state and independently chosen actions limit attribution. No small-fixture runs remained for G2 or G3. The clauses added together in G3 have no individual comparison.
 
 **One intervention in R3.** The first successful turn left a background command waiting for access to the common parent of the trials. The operator rejected that request without a message. The saved permission lists matched before and after. The same session received a tool notification and settled. Its last busy interval covered only that second execution. No extra start, operator edit or approval occurred.
 
@@ -163,3 +166,30 @@ The following are independent controls. The input column uses the original fork 
 - **SDK.** Upstream `7794afee73` moved title generation after model resolution. R3 fixed the title in two tests and reduced request counts from 3 to 2 and 4 to 3. Its 36 passes no longer include concurrent title requests there. The separate probe identified title requests by message and empty tool list and failed only a foreground request. All three runs dispatched the staged fallback at temperature 0.317 before the rename. The cancelled write committed nothing. The successor reserved revision 2 and renamed once. The fallback arrived fourth on the input and fifth on both candidates after a second title. The diagnostic cannot restore missing coverage in the candidate.
 - **Rate.** An expectation changed from 110 to 60 tok/s. Holding final usage and active time fixed while doubling the character count changed the input and R2 estimates. R3 used the reported total once and was insensitive to tool wait. All nine external cases passed on R3, including missing usage, discard and suppression.
 - **Limits.** The table compares the input and both candidates. Each column refers to the tip unless a commit number is given. The supplementary browser, transfer and decoder probes have narrower coverage. No packaged release check or native UI parity claim. Keep both candidates on HOLD. Use only the verified fixture for another update.
+
+## Observer review
+
+The new preparation paired G2 with S2. S2 asks which action can fail beyond the changed files and follows it through competing work, failure and cleanup. The staged plan matched G2C. The installed registry matched the attached skill path and body. No new session or model request followed. Model execution, delivered kickoff and a new candidate remain unverified. As expected, `history` rejected the untouched input.
+
+Copying just the goal into a private directory used to import both histories before failing to copy the skill. That left the destination unusable for a second preparation. The staged regression reproduced this, then verified that the launcher reports the missing file before creating the directory. Adding its sibling skill now works at the same path. The complete input produces the same plan as before. The control still works with just the goal.
+
+A disposable R2 copy carried separate telemetry and reconnect observers. Only prompt lookup and recipe references changed. Both archive trees and all assertions were intact. The split Web check and development build passed. The browser loaded the same Wasm digest as the earlier R2 observation.
+
+| Check on the copy | Result |
+|---|---|
+| TLS | Fresh PTY and process selections passed alone and together. Bun and Node reached the private HTTPS and WSS peers with explicit system trust. Bundled trust refused both with zero requests or upgrades. |
+| SDK | With titles enabled, only the foreground primary received the injected failure. The staged fallback reached the wire before rename. A cancelled write committed nothing and its successor renamed once. |
+| Prompt accessibility | The idle form contained a textbox. Typing a slash produced an expanded combobox controlling a listbox. Removing the slash and blurring returned the textbox to the form. |
+| Model selection | Keyboard fallback, mouse primary, scripted primary refusal, actual fallback, one live estimate, removal and the completed 1,234.5 tok/s hover passed. Touch persistence and the original model observer including RTL passed. |
+| Revised reconnect | The live slot cleared on the same page. The fallback persisted, the second prompt produced fresh prefill and a rate, and a new fallback write succeeded. |
+| Revised telemetry | Both languages reached prefill, an estimate and foreground completion with a concurrent title. German hover passed. English OCR returned `“1,234.5 tok/s` with an extra leading quote. The unchanged exact assertion failed, as it had on the input fork. The old archive timeouts still stand. |
+| Estimated rate | The earlier error reproduced. At 120 final tokens and two active seconds, the estimate varied between 110 and 160 tok/s. The expected rate was 60. |
+| Receipt | The bounded example verified Client generation and left 57 selections pending. Exit 1, HOLD. No full run. |
+
+The tooltip code separates the date and rate with a middle dot. The OCR transcript alone cannot establish what was painted. The failed check still blocks dispatch.
+
+A second failure occurs **before any text is generated**. It reproduced on the original fork and the R2 copy in separate builds. With normal timing, the mounted composer advanced from 10% to 30% prefill, then showed one rate. With a simulated 15-second gap at 30%, it issued two resync reads without a new event stream. The old percentage stayed on screen. Five subsequent decodes for that attempt produced a rate. The response itself completed. A test starting with an existing rate misses this transition.
+
+The first diagnostic could miss a stream read already in flight. Both setup failures were retained. Sending two distinct progress updates let the independent observer establish the attempt before the gap.
+
+The verified fixture result could still be prepared for reuse without starting a model. The OpenCode candidates remain on HOLD. Neither qualifies as the input to another update. The effect of S2 on delivery remains unknown.

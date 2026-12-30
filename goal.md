@@ -2,4 +2,4 @@ Replay {{BASE}}..{{FORK}} in order directly atop {{TARGET}}. Leave result checke
 
 Follow the fork tip's contract and validation instructions. Verify each parent diff and changed behavior. Report IDs, commands, failures and gaps. If blocked, keep the candidate.
 
-Work only in this checkout. Move only the local result branch. No pushes, deployments, external writes, permission changes, secret access or weaker checks.
+Use the project's documented local setup, public dependencies, private caches and temporary workspaces for generation and focused tests. Leave full validation to the operator. Keep other writes in this checkout. Move only the local result branch. No pushes, deployments, permission changes, secret access or weaker checks.

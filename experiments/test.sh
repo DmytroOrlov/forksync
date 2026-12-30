@@ -8,7 +8,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/forksync-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-cli=./target/universal/stage/bin/forksync-goal-scala
+cli="$PWD/target/universal/stage/bin/forksync-goal-scala"
 sh experiments/test-fixture.sh
 lab="$tmp/arm pair"
 sh experiments/pair.sh "$lab" >/dev/null
@@ -23,6 +23,22 @@ reject() {
 reject "$cli" prepare "$lab/skill" "$lab/input" fork upstream skill
 reject "$cli" prepare "$lab/input/nested" "$lab/input" fork upstream skill
 reject "$cli" history "$lab/skill"
+# An exported goal without its sibling skill must leave the destination reusable.
+input="$tmp/private input"
+trial="$tmp/one update"
+mkdir "$input"
+cp goal.md "$input/"
+(cd "$input" && reject "$cli" prepare "$trial" "$lab/input" fork upstream skill)
+test ! -e "$trial" || { echo 'Missing skill left an incomplete trial' >&2; exit 1; }
+grep -Fq 'skills/forksync-rebase/SKILL.md' "$tmp/log"
+(cd "$input" && "$cli" prepare "$tmp/goal only" "$lab/input" fork upstream control > /dev/null)
+cmp "$lab/control/plan.json" "$tmp/goal only/plan.json"
+mkdir -p "$input/skills/forksync-rebase"
+cp skills/forksync-rebase/SKILL.md "$input/skills/forksync-rebase/"
+(cd "$input" && "$cli" prepare "$trial" "$lab/input" fork upstream skill > /dev/null)
+cmp "$lab/skill/plan.json" "$trial/plan.json"
+cmp "$input/skills/forksync-rebase/SKILL.md" "$trial/.opencode/skills/forksync-rebase/SKILL.md"
+test ! -e "$trial/session.json"
 # Exercise the transport without contacting a service or a model.
 mkdir "$tmp/bin"
 cat > "$tmp/bin/opencode" <<'EOF'
@@ -69,6 +85,10 @@ EOF
 chmod +x "$tmp/bin/opencode"
 export PATH="$tmp/bin:$PATH"
 unset FORKSYNC_OPENCODE_PORT OPENCODE_PASSWORD
+printf '\nEdited after preparation.\n' >> "$trial/.opencode/skills/forksync-rebase/SKILL.md"
+reject "$cli" probe "$trial"
+grep -q 'Changed skill' "$tmp/log"
+test ! -e "$trial/session.json"
 "$cli" probe "$lab/control"
 export FORKSYNC_OPENCODE_PORT=49152
 reject "$cli" probe "$lab/control"
@@ -137,8 +157,11 @@ replay() {
 }
 replay "$lab/skill" upstream
 sh experiments/fixture.sh check "$lab/skill/repo" result upstream
-git -C "$lab/skill/repo" fetch -q --no-tags "$lab/input" refs/heads/next:refs/heads/next
-"$cli" prepare "$lab/repeat" "$lab/skill/repo" result next skill > /dev/null
+next=$(git -C "$lab/input" rev-parse next)
+git -C "$lab/skill/repo" fetch -q --no-tags --no-write-fetch-head "$lab/input" "$next"
+git -C "$lab/skill/repo" merge-base --is-ancestor onto "$next"
+test ! -e "$lab/skill/repo/.git/FETCH_HEAD"
+"$cli" prepare "$lab/repeat" "$lab/skill/repo" result "$next" skill > /dev/null
 replay "$lab/repeat" next
 sh experiments/fixture.sh check "$lab/repeat/repo" result next "$lab/skill/repo"
 touch "$repo/uncommitted"

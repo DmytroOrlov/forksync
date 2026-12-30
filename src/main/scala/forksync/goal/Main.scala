@@ -63,6 +63,12 @@ object Main:
     require(series.nonEmpty, "No local commits to replay")
     val goal = read(Path.of("goal.md")).trim.replace("{{BASE}}", b).replace("{{FORK}}", f).replace("{{TARGET}}", t)
     require(Seq(b, f, t).forall(goal.contains(_)) && !goal.contains("{{") && goal.length <= 4000, "Invalid goal template")
+    // Read both inputs before creating a lab or importing either history.
+    val attachment = Option.when(mode == "skill") {
+      val file = Path.of(skillPath)
+      require(Files.isRegularFile(file), s"Missing $skillPath. Prepare from the directory containing goal.md and skills/")
+      read(file)
+    }
     val dest = Path.of(path).toAbsolutePath.normalize()
     val root = Path.of(src("rev-parse", "--show-toplevel")).toRealPath()
     require(!dest.getParent.toRealPath().startsWith(root), "Choose a lab outside the source checkout")
@@ -75,11 +81,12 @@ object Main:
     git("config", "user.name", "ForkSync Experiment")
     git("config", "user.email", "experiment@example.invalid")
     val plan = Obj("mode" -> mode, "base" -> b, "fork" -> f, "target" -> t, "goal" -> goal)
-    if mode == "skill" then
+    attachment.foreach { content =>
       val file = lab.resolve(".opencode").resolve(skillPath)
       Files.createDirectories(file.getParent)
-      Files.copy(Path.of(skillPath), file)
-      plan("skill") = read(file)
+      save(file, content)
+      plan("skill") = content
+    }
     save(lab.resolve("plan.json"), ujson.write(plan, indent = 2))
     println(s"$mode  $lab  ${series.size} commits\n/goal $goal")
 

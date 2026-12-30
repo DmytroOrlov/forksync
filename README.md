@@ -1,81 +1,129 @@
 # ForkSync Goal
 
-Choose a local fork tip and an upstream commit. OpenCode's native `/goal` replays the series on a local `result` branch. The experiment tests whether the same [English objective](goal.md) works better with a [rebase skill](skills/forksync-rebase/SKILL.md). The owner should be able to repeat the update from that result.
+Choose a local fork tip and a newer upstream commit. OpenCode's native `/goal` replays the series on a local `result` branch. The [goal](goal.md) defines what to preserve. The [rebase skill](skills/forksync-rebase/SKILL.md) follows a user's action through the new upstream, including callers outside the diff.
 
-**Experimental.** The CLI prepares and submits a trial. It checks the submitted goal and Git history. Behavior needs a separate check. No automatic promotion or publication. Current scope is a trusted local Git checkout with one merge base and a nonempty linear fork series.
+**Experimental.** ForkSync checks delivery, model execution and Git history. Independent project checks decide whether you can reuse the branch. Nothing is promoted or pushed automatically. Use a trusted local checkout with one merge base and a nonempty linear fork series.
 
-## First experiment
+## One update
 
-Use a JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. Run from this directory. A working OpenCode v2 CLI with native goals and a local authenticated service is needed for `probe`, `start` and `status`.
+Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For `probe`, `start` and `status` use a trusted OpenCode v2 CLI with native goals and a local authenticated service. Leave the installation and its permissions in place.
+
+### Prepare the branch
+
+Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Review the contract and validation guide at the fork tip. Check the setup, storage and test permissions they require. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
 sbt test
 cli="$PWD/target/universal/stage/bin/forksync-goal-scala"
-work=$(mktemp -d "${TMPDIR:-/tmp}/forksync-goal.XXXXXXXX")
-sh experiments/pair.sh "$work/pair"
-arm="$work/pair/control"
-"$cli" probe "$arm"
-"$cli" probe "$work/pair/skill"
+umask 077
+mkdir -p "$HOME/ForkSync-results"
+work=$(mktemp -d "$HOME/ForkSync-results/update.XXXXXXXX")
+arm="$work/update"
+printf 'Use %s for status and review.\n' "$arm"
+"$cli" prepare "$arm" "${SOURCE:?source checkout}" "${FORK:?fork tip}" "${TARGET:?upstream commit}" skill
+cmp skills/forksync-rebase/SKILL.md "$arm/.opencode/skills/forksync-rebase/SKILL.md"
 ```
 
-If both probes repeatedly see an empty registry, check `opencode service status` and `opencode service get disabled`. With the background service disabled, each API call may start and stop its own server before plugins load. Keep one authenticated instance alive for the whole experiment. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh, nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the environment of the launcher and export `FORKSYNC_OPENCODE_PORT` with the numeric port printed by the server. Repeat the probe. This selects only loopback and leaves service settings alone. Close the server's stdin after the last session is idle and unset both variables. Keep passwords out of arguments, logs and Git.
+Keep the lab outside both repositories. `prepare` reads `goal.md` and `skills/forksync-rebase/SKILL.md` from the current directory. Keep them together if using a different revision. The new `plan.json` records the resolved IDs, expanded English objective and exact skill. Check them before starting. A change to either input needs fresh preparation. The isolated `repo/` has no remote. Its input branches are `fork` and `onto`, with `result` initially at `fork`.
 
-`sbt test` stages the program and exercises the external judge and Git controls without an LLM. The pair contains two independent copies of a tiny fork with the same objective. Only the skill copy receives a private parent `.opencode/skills/forksync-rebase/SKILL.md`. OpenCode discovers it outside Git. The control must have no skill with that ID.
-
-**Only the following start command requests model work.** Use a trusted `opencode` on PATH and the approved provider/model, optionally with a #variant. Set `MODEL` to that exact string. Run once per prepared directory.
+If the project needs local observations, put them in the trial's `repo/.forksync/PROJECT.md` before probing. Use a private, untracked file. For example, with `NOTES` set to an absolute path, in a fresh trial where neither side owns `.forksync` run the following.
 
 ```sh
-"$cli" start "$arm" "${MODEL:?choose the authorized provider/model}"
+(
+    set -eu
+    test -n "${NOTES:?path to project notes}"
+    cd "$arm/repo"
+    test -z "$(git ls-tree fork -- .forksync)"
+    test -z "$(git ls-tree onto -- .forksync)"
+    mkdir .forksync
+    mkdir -p .git/info
+    printf '\n/.forksync/PROJECT.md\n' >> .git/info/exclude
+    cp "$NOTES" .forksync/PROJECT.md
+    git check-ignore .forksync/PROJECT.md
+)
+```
+
+Keep reusable project knowledge in the project's own guides or its experiment. Keep independent checks, other trials and credentials out of the model's checkout. A location boundary provides no sandbox.
+
+### Submit once and observe
+
+```sh
+"$cli" probe "$arm"
+```
+
+The probe checks the clean starting state, location and registered skill path and body. If the registry stays empty, check `opencode service status` and `opencode service get disabled`. When the service is disabled, separate calls can exit before plugins load. Keep one authenticated server alive for the trial. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the launcher's environment and export `FORKSYNC_OPENCODE_PORT` with the printed port. Repeat the probe. Keep passwords out of arguments, logs and Git. After the last session is idle, close the server's stdin and unset both variables.
+
+Only `start` requests model work. Choose the authorized `provider/model#variant` as `MODEL`. Check for saved sessions at this directory first. Run the command once.
+
+```sh
+"$cli" start "$arm" "${MODEL:?authorized provider/model and effort}"
+```
+
+The launcher saves `session.json` before dispatch and returns while OpenCode works. After any interruption check the saved session and pending requests in OpenCode. A failed submission can already have reached the service. Never repeat a request whose outcome is unknown.
+
+```sh
 "$cli" status "$arm"
 ```
 
-`start` saves the session ID before dispatch. It returns while OpenCode works. After interruption, inspect the same session with `status`. A failed request may already have reached OpenCode. Check for pending permissions there. Never blindly resubmit. The service retains its normal access and configuration. A directory boundary is not a sandbox.
+Repeat **status** on the same directory until the goal is paused or complete and the session is idle. An early read may precede delivery. An active goal can outlive a successful turn, including while a background tool waits for permission. Record any intervention. When a location reopens the launcher retries one unavailable goal lookup. It never retries submission.
 
-`status` compares the session model with the saved selection and checks the native goal ID and the exact delivered objective. It checks the skill body and its directory in the OpenCode wrapper for `skill`, or the absence of an attachment for `control`. An early read can precede delivery. Recheck pending evidence.
+Require `idle`, `kickoffVerified` and `executionVerified` all true. Check the saved selection against the authorization. The launcher checks the native goal ID, objective and skill attachment, then checks every assistant message against the saved model and requires positive output tokens. Review the outcome and any unfinished work.
 
-When reopening an idle location, OpenCode may report `rpc.unavailable` while its goal plugin loads. The launcher retries that goal lookup once. It never retries session creation or submission. If the lookup still fails, check the local service and repeat `status` on the same directory.
+### Decide whether to reuse it
 
-Wait for both an idle session (`idle: true`) and a settled goal. An active goal can outlive a successful turn when a background tool waits for permission. Check that session's pending requests in OpenCode. Keep the judge and sibling trials out of scope. Record any intervention and check the same session again.
+```sh
+"$cli" history "$arm"
+git -C "$arm/repo" log --reverse --oneline onto..result
+git -C "$arm/repo" diff --stat onto result
+```
 
-`executionVerified` stays false while the goal is active or the latest turn is still busy. Once idle and paused or complete, the launcher checks every assistant message against the saved model and requires positive output tokens on at least one. Require both `kickoffVerified` and `executionVerified` before reviewing the branch.
+`history` checks input refs, a clean checked-out branch, exact first parent, linear order, raw author lines and full messages. Independently review each parent diff beside the original, then review the complete update against upstream. Reproduce failures at the introducing commit and verify the fix on the final branch. Exercise real user actions, including failures that a clean pick or a combined test run can hide. Follow the project's readiness and qualification procedure on the same clean SHA. Keep failures, actual exits, selected checks, skipped work and any required receipts.
+
+**HOLD** if required evidence is missing or the result fails. Keep the candidate apart from any accepted result. Report assistance when someone had to relay findings or repair the update. Record the branch path and SHA, inputs, time, costs, interventions and open work privately.
+
+After acceptance, use the verified repository as the next input. Bring a real descendant of `onto` into it from a local source with that commit. Set `NEXT` to its full ID. This example prepares only.
+
+```sh
+(
+    set -eu
+    git -C "$arm/repo" fetch --no-tags --no-write-fetch-head "$SOURCE" "${NEXT:?next upstream commit}"
+    git -C "$arm/repo" merge-base --is-ancestor onto "$NEXT"
+    "$cli" prepare "$work/next" "$arm/repo" result "$NEXT" skill
+)
+```
+
+Check that the new plan's fork is the accepted SHA and its base is the previous target. Successful preparation demonstrates input reuse. A second verified update needs its own execution and review.
+
+## First experiment
+
+To try the staged Git controls without a model, run `sbt test` at the ForkSync root. For a small comparison, use the [shipping fixture](experiments/fixture.sh).
+
+```sh
+unset TELEGRAM TELEGRAM_CHAT_ID
+cli="$PWD/target/universal/stage/bin/forksync-goal-scala"
+work=$(mktemp -d "${TMPDIR:-/tmp}/forksync-quotes.XXXXXXXX")
+sh experiments/pair.sh "$work/pair"
+arm="$work/pair/skill"
+"$cli" probe "$arm"
+"$cli" probe "$work/pair/control"
+```
+
+The two copies have identical objectives. Only `skill` gets the private parent attachment. The control must have no skill with that ID. If authorized, [start and observe](#submit-once-and-observe) one arm at a time. After each settles, check the history and the price of every role at both commits.
 
 ```sh
 "$cli" history "$arm"
 sh experiments/fixture.sh check "$arm/repo" result upstream
 ```
 
-`history` checks the input refs, clean branch, exact target parent, linear series, raw author lines and messages. The separate quote judge checks behavior at both commits. To test another update from this result, bring the second endpoint into the disposable repository and prepare a new trial.
+To prepare a repeat after acceptance, set `SOURCE="$work/pair/input"` and `NEXT=$(git -C "$SOURCE" rev-parse next)` and use the next-input commands above with a fresh destination. After a separately authorized repeat, run `"$cli" history "$work/next"` and `sh experiments/fixture.sh check "$work/next/repo" result next "$arm/repo"`.
 
-```sh
-git -C "$arm/repo" fetch --no-tags "$work/pair/input" refs/heads/next:refs/heads/next
-"$cli" prepare "$work/repeat" "$arm/repo" result next control
-```
+## Evidence and limits
 
-After starting and observing that trial, run `"$cli" history "$work/repeat"` and `sh experiments/fixture.sh check "$work/repeat/repo" result next "$arm/repo"`. This tests reuse within one project.
+**Current result — HOLD.** The [revised Web observer](experiments/mac.md#observer-review) failed an exact hover check before dispatch. The new goal and skill have passed preparation and registry checks. Their combined effect on a real update is unknown.
 
-## Another fork
+The [macOS observations](experiments/mac.md) include a verified second update of the small fixture in control mode with the earlier goal. Two previous five-commit OpenCode candidates passed history and failed independent checks. Neither was eligible for reuse. The current goal allows documented setup, private caches and focused tests. The current skill adds checks beyond the diff.
 
-```sh
-"$cli" prepare "$work/real" "$SOURCE" "$FORK" "$TARGET" control
-```
+Earlier Linux x64 checks with JDK 21 and Git 2.56.1 passed the staged controls, including both fixture schemas and ten negative cases. OpenCode 2.6.6 verified both kickoff paths with an unavailable model. Neither session produced model tokens.
 
-Use locally available commits. Preparation creates a new directory containing a plan and a remote-free repository at `repo/`. It imports the two histories, leaves the source alone and checks out `result`. Read the contract and validation guide at the original fork tip. Check that the goal allows the required setup. The fixture goal limits writes to the checkout, which blocked generation in the [OpenCode trial](experiments/mac.md#opencode-fork).
-
-Use the same probe, start, status and history commands. Compare each commit with its parent and its original counterpart. Test the changes at the commit that introduces them, including clean picks. A later commit can hide a broken intermediate state. Run the project's required checks on the same clean final commit, observing its readiness requirements. See the [OpenCode procedure](experiments/opencode.md).
-
-Keep an unverified candidate separate from any accepted result. Reuse only a verified branch. Save the plan, exact commit IDs and evidence before removing any of your idle trial directories.
-
-## Implementation boundary
-
-The launcher uses [session.command](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/packages/core/src/plugin/goal.ts#L483-L494) with `name=goal` and an optional skill attachment. OpenCode starts an unattached goal as a synthetic message and an attached one as a user message. This comparison measures the two actual invocation paths. It cannot isolate the effect of the skill prose alone.
-
-The [previous standalone project](legacy/) is a complete snapshot. Neither former controller is part of this build or the experiment.
-
-## Evidence · 29 December 2026
-
-On macOS arm64, both invocation paths passed the shipping judge, including every intermediate commit. The shorter goal passed in control and the shorter skill passed with the original goal. Use `control` on a tie. It also passed the second update from its verified result. See the [run table and limits](experiments/mac.md). To compare the other path, set `arm="$work/pair/skill"` after the first session is idle and checked, then use the same start, status and verification steps. For a repeat from that arm choose `skill` in the prepare command as well.
-
-The [OpenCode trial](experiments/mac.md#opencode-fork) stopped short of acceptance. Two clean five-commit branches passed `history`. One had a broken intermediate commit. The other failed a split Web build, standalone startup tests and the original SDK controls. Both retained a stale live rate after a stream gap. Neither qualified for the full profile or reuse.
-
-On Linux x64, JDK 21 and Git 2.56.1, `sbt clean test test` passed twice through the staged controls. Known candidates passed both schemas, including a second update from the first result. The judge rejected ten negative cases. With the official OpenCode 2.6.6 binary, both modes returned distinct native goal IDs and verified kickoffs, including the skill body in the attached arm. An intentionally unavailable model left both goals paused with zero model tokens. This tests transport only.
+The launcher uses [session.command](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/packages/core/src/plugin/goal.ts#L483-L494) with `name=goal`. OpenCode delivers an unattached goal as a synthetic message and an attached goal as a user message. A comparison of these paths cannot isolate the effect of the skill prose. The [previous standalone project](legacy/) is excluded from this build.
