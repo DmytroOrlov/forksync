@@ -10,7 +10,9 @@ Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For `probe`, `start` and `s
 
 ### Prepare the branch
 
-Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Use a prepared fork. Its tracked contract, code map, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Check the setup, storage and test permissions they require. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
+Use a prepared fork. Its tracked contract, code map, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Check the required setup, storage and permissions. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
+
+Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Choose `MODE=control` for the goal alone or `MODE=skill` to attach only `forksync-rebase`.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -21,11 +23,10 @@ mkdir -p "$HOME/ForkSync-results"
 work=$(mktemp -d "$HOME/ForkSync-results/update.XXXXXXXX")
 arm="$work/update"
 printf 'Use %s for status and review.\n' "$arm"
-"$cli" prepare "$arm" "${SOURCE:?source checkout}" "${FORK:?fork tip}" "${TARGET:?upstream commit}" skill
-cmp skills/forksync-rebase/SKILL.md "$arm/.opencode/skills/forksync-rebase/SKILL.md"
+"$cli" prepare "$arm" "${SOURCE:?source checkout}" "${FORK:?fork tip}" "${TARGET:?upstream commit}" "${MODE:?control or skill}"
 ```
 
-Keep the lab outside both repositories. `prepare` reads `goal.md` and `skills/forksync-rebase/SKILL.md` from the current directory. Keep them together if using a different revision. The new `plan.json` records the resolved IDs, expanded English objective and exact skill. Check them before starting. A change to either input needs fresh preparation. The isolated `repo/` has no remote. Its input branches are `fork` and `onto`, with `result` initially at `fork`.
+Keep the lab outside both repositories. `prepare` reads `goal.md` and, in skill mode, `skills/forksync-rebase/SKILL.md` from the current directory. Check the resolved IDs, expanded objective and optional skill in `plan.json`. Changed inputs need fresh preparation. The isolated `repo/` has no remote. Its input branches are `fork` and `onto`, with `result` initially at `fork`.
 
 If the project needs local observations, put them in the trial's `repo/.forksync/PROJECT.md` before probing. Use a private, untracked file. For example, with `NOTES` set to an absolute path, in a fresh trial where neither side owns `.forksync` run the following.
 
@@ -60,7 +61,7 @@ Only `start` requests model work. Choose the authorized `provider/model#variant`
 "$cli" start "$arm" "${MODEL:?authorized provider/model and effort}"
 ```
 
-The launcher saves `session.json` before dispatch and returns while OpenCode works. After any interruption check the saved session and pending requests in OpenCode. A failed submission can already have reached the service. Never repeat a request whose outcome is unknown.
+Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in this session. Keep unrelated skills installed. The [Mac checks](experiments/opencode.md#isolate-the-session) explain the limits. The probe checks registration only. At `start`, the launcher records the returned ID, model selection and permissions in `session.json`. It checks the saved session and live prompt and writes `isolation.json` before the single native goal request. Keep both files. After an interruption, inspect the saved session and pending requests. A failed submission may already have reached the service. Never resubmit an uncertain request.
 
 ```sh
 "$cli" status "$arm"
@@ -68,7 +69,9 @@ The launcher saves `session.json` before dispatch and returns while OpenCode wor
 
 Repeat **status** on the same directory until the goal is paused or complete and the session is idle. An early read may precede delivery. An active goal can outlive a successful turn, including while a background tool waits for permission. Record any intervention. When a location reopens the launcher retries one unavailable goal lookup. It never retries submission.
 
-Require `idle`, `kickoffVerified` and `executionVerified` all true. Check the saved selection against the authorization. The launcher checks the native goal ID, objective and skill attachment, then checks every assistant message against the saved model and requires positive output tokens. Review the outcome and any unfinished work.
+Require `isolation: verified` for the saved and current checks. `historical` means an older receipt without proof. `unavailable` means missing or unreadable evidence. `failed` indicates a mismatch. These are snapshots. Reject any run with extra skill use, delegation or outside intervention as an isolated comparison.
+
+Require `idle`, `kickoffVerified` and `executionVerified` all true. Check the saved selection against the authorization. The launcher checks the native goal ID, objective and skill attachment, then checks every assistant message against the saved model and requires positive output tokens. Review the reported goal status, turn outcome and any unfinished work separately.
 
 ### Decide whether to reuse it
 
@@ -89,7 +92,7 @@ After acceptance, use the verified repository as the next input. Bring a real de
     set -eu
     git -C "$arm/repo" fetch --no-tags --no-write-fetch-head "$SOURCE" "${NEXT:?next upstream commit}"
     git -C "$arm/repo" merge-base --is-ancestor onto "$NEXT"
-    "$cli" prepare "$work/next" "$arm/repo" result "$NEXT" skill
+    "$cli" prepare "$work/next" "$arm/repo" result "$NEXT" "$MODE"
 )
 ```
 
@@ -116,7 +119,7 @@ The two copies have identical objectives. Only `skill` gets the private parent a
 sh experiments/fixture.sh check "$arm/repo" result upstream
 ```
 
-To prepare a repeat after acceptance, set `SOURCE="$work/pair/input"` and `NEXT=$(git -C "$SOURCE" rev-parse next)` and use the next-input commands above with a fresh destination. After a separately authorized repeat, run `"$cli" history "$work/next"` and `sh experiments/fixture.sh check "$work/next/repo" result next "$arm/repo"`.
+To prepare a repeat after acceptance, set `MODE=${arm##*/}`, `SOURCE="$work/pair/input"` and `NEXT=$(git -C "$SOURCE" rev-parse next)` and use the next-input commands above with a fresh destination. After a separately authorized repeat, run `"$cli" history "$work/next"` and `sh experiments/fixture.sh check "$work/next/repo" result next "$arm/repo"`.
 
 ## Evidence and limits
 

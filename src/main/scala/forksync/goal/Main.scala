@@ -14,6 +14,10 @@ object Main:
                        |forksync-goal-scala history DIR""".stripMargin
   private val skillId = "forksync-rebase"
   private val skillPath = s"skills/$skillId/SKILL.md"
+  // A child can override inherited permissions. Code Mode also offers independent sessions.
+  private val restrictions = Arr.from(Seq("skill", "subagent", "opencode_session_*").map { action =>
+    Obj("action" -> action, "resource" -> "*", "effect" -> "deny")
+  })
   private def save(file: Path, data: String): Unit =
     Files.writeString(file, data, StandardOpenOption.CREATE_NEW)
   private def read(file: Path) = Files.readString(file)
@@ -60,7 +64,7 @@ object Main:
     val b = src("merge-base", "--all", f, t)
     require(b.linesIterator.size == 1 && b != t, "Expected a unique base and a newer upstream")
     val series = src.series(b, f)
-    require(series.nonEmpty, "No local commits to replay")
+    require(series.nonEmpty, "No local commits to port")
     val goal = read(Path.of("goal.md")).trim.replace("{{BASE}}", b).replace("{{FORK}}", f).replace("{{TARGET}}", t)
     require(Seq(b, f, t).forall(goal.contains(_)) && !goal.contains("{{") && goal.length <= 4000, "Invalid goal template")
     // Read both inputs before creating a lab or importing either history.
@@ -99,6 +103,7 @@ object Main:
       .getOrElse(sys.error("Missing skill body"))
     val location = "?location%5Bdirectory%5D=" + URLEncoder.encode(git.dir.toString, UTF_8).replace("+", "%20")
     val receipt = dir.resolve("session.json")
+    private val isolation = dir.resolve("isolation.json")
     // With the managed service disabled each plain API call can get a new, short-lived server.
     private lazy val server = sys.env.get("FORKSYNC_OPENCODE_PORT").toList.flatMap { raw =>
       val port = raw.toIntOption.filter(p => p > 0 && p <= 65535)
@@ -149,24 +154,68 @@ object Main:
       }, "Skill registry unavailable, overridden or stale")
       println(s"Location and skill registry verified for ${plan("mode").str}")
 
+    private def session(id: String, model: Value): Value =
+      val info = get(s"session/$id")
+      require(info("id").str == id && info("location")("directory").str == git.dir.toString, "Unexpected session or location")
+      require(info("model") == model, "Session model changed")
+      info
+
+    // Keep source names only. A registry listing says nothing about the prompt offered to this session.
+    private def snapshot(id: String, info: Value): Value =
+      val usage = get(s"experimental/session/$id/context/usage")
+      val prompt = usage("prompt")
+      def sources(key: String) = Arr.from(prompt(key).arr.map(_("source")))
+      Obj("sessionID" -> usage("sessionID"), "model" -> usage("window")("model"),
+          "permissions" -> info.obj.getOrElse("permissions", ujson.Null), "source" -> prompt("source"),
+          "system" -> sources("system"), "tools" -> sources("tools"))
+
+    private def isolated(proof: Value, id: String, model: Value): Boolean =
+      proof("sessionID").str == id && proof("model") == model && proof("permissions") == restrictions &&
+        proof("source").str == "live" && Seq("system", "tools").forall { key =>
+          val parts = proof(key).arr
+          parts.nonEmpty && parts.forall { part =>
+            val name = part.str
+            name.nonEmpty && name == name.trim && name != "core/skill-guidance" && name != "tool/skill" &&
+              name != "tool/subagent" && !name.startsWith("tool/opencode_session_")
+          }
+        }
+
+    private def isolationStatus(saved: Value, info: Value): String =
+      val id = saved("id").str
+      val model = saved("model")
+      if !saved.obj.contains("permissions") && !Files.exists(isolation) then "historical"
+      else if !Files.exists(isolation) then "unavailable"
+      else try
+        if saved("permissions") == restrictions && isolated(ujson.read(read(isolation)), id, model) &&
+            isolated(snapshot(id, info), id, model) then "verified"
+        else "failed"
+      catch case NonFatal(e) =>
+        System.err.println(s"Isolation evidence unavailable: ${e.getMessage}")
+        "unavailable"
+
     def start(model: String): Unit =
-      require(!Files.exists(receipt), "Session already recorded. Use status, do not submit twice")
+      require(!Files.exists(receipt) && !Files.exists(isolation), "Session already recorded. Use status, do not submit twice")
       val ref = """([^/#\s]+)/([^#\s]+)(?:#([^#\s]+))?""".r.findFirstMatchIn(model)
         .filter(_.matched == model).getOrElse(sys.error(usage))
       val selected = Obj("providerID" -> ref.group(1), "id" -> ref.group(2))
       Option(ref.group(3)).foreach(v => selected("variant") = v)
       probe()
       val data = Obj("location" -> Obj("directory" -> git.dir.toString), "model" -> selected,
-                     "title" -> s"ForkSync ${plan("mode").str}")
+                     "title" -> s"ForkSync ${plan("mode").str}", "permissions" -> restrictions)
       val info = ujson.read(api("session", Some(data)))("data")
       val id = info("id").str
       // Record the session before the only request that can start model work.
-      save(receipt, ujson.write(Obj("id" -> id, "model" -> selected)))
+      val permissions = info.obj.getOrElse("permissions", ujson.Null)
+      save(receipt, ujson.write(Obj("id" -> id, "model" -> selected, "permissions" -> permissions)))
       println(s"Session $id saved. If interrupted, check status before taking any further action.")
       require(info("location")("directory").str == git.dir.toString &&
         selected.obj.forall((k,v) => info("model").obj.get(k).contains(v)), "Unexpected session location or model")
+      require(permissions == restrictions, "OpenCode did not confirm session restrictions")
       require(state(id) == ujson.Null, "Expected a fresh native goal session")
       require(registered(), "Skill registry changed before submission")
+      val proof = snapshot(id, session(id, selected))
+      require(isolated(proof, id, selected), "Missing or invalid live session isolation")
+      save(isolation, ujson.write(proof))
       val command = Obj("name" -> "goal", "text" -> plan("goal"))
       if withSkill then command("skills") = Arr(Obj("id" -> skillId))
       api(s"session/$id/command", Some(command))
@@ -193,16 +242,21 @@ object Main:
 
     private def attached(text: String): Boolean =
       val header = s"<skill_content name=\"$skillId\">\n# Skill: $skillId\n\n"
-      text == body || text.startsWith(s"$header$body\n\nBase directory for this skill: ${skill.getParent}\n")
+      val wrapped = s"$header$body\n\nBase directory for this skill: ${skill.getParent}\n"
+      val files = "Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.\n" +
+        "Note: file list is sampled.\n\n<skill_files>\n</skill_files>\n"
+      text == body || text == wrapped + "</skill_content>" || text == wrapped + files + "</skill_content>"
 
     def status(): Unit =
       val saved = ujson.read(read(receipt))
       val id = saved("id").str
-      val info = get(s"session/$id")
-      require(info("id").str == id && info("location")("directory").str == git.dir.toString, "Unexpected session or location")
-      require(info("model") == saved("model"), "Session model changed")
+      val info = session(id, saved("model"))
+      val check = isolationStatus(saved, info)
       val goal = state(id)
-      require(goal != ujson.Null && goal("objective") == plan("goal"), "Native goal absent or changed. Check session before retrying")
+      if goal == ujson.Null || goal("objective") != plan("goal") then
+        println(ujson.write(Obj("session" -> id, "isolation" -> check, "kickoffVerified" -> false,
+          "executionVerified" -> false), indent = 2))
+        sys.error("Native goal absent or changed. Inspect the recorded session. Do not resubmit")
       val kind = if withSkill then "user" else "synthetic"
       val objective = plan("goal").str.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
       val msgs = get(s"session/$id/message?type=$kind&order=asc&limit=1").arr
@@ -223,11 +277,12 @@ object Main:
       }
       val settled = idle && goal("status").str != "active"
       val verified = settled && executed(id, saved("model"))
-      val out = Obj("session" -> id, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
+      val out = Obj("session" -> id, "isolation" -> check, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
         "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence, "executionVerified" -> verified)
       Seq("model","cost","tokens","outcome").foreach(k => info.obj.get(k).foreach(v => out(k) = v))
       goal.obj.get("reason").foreach(v => out("reason") = v)
       println(ujson.write(out, indent = 2))
+      require(check == "verified" || check == "historical", s"Session isolation $check")
       require(evidence, "Kickoff pending or mismatched. Inspect the existing session")
       require(!settled || verified, "No assistant output on the selected model")
 

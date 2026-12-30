@@ -51,13 +51,47 @@ if test -n "${FORKSYNC_OPENCODE_PORT-}"; then
     shift 2
 fi
 model='{"providerID":"stub","id":"selected","variant":"low"}'
+rules='[{"action":"skill","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"},{"action":"opencode_session_*","resource":"*","effect":"deny"}]'
+dir="$(cd .. && pwd -P)/.opencode/skills/forksync-rebase"
+fault=${TEST_FAULT-}
 case "$1 $2" in
   "GET /api/skill?"*)
-    printf '{"location":{"directory":"%s"},"data":[{"id":"builtin"}]}\n' "$(pwd -P)" ;;
-  "GET /api/session/s")
+    extra=
+    if test -f "$dir/SKILL.md"; then
+      extra=',{"id":"forksync-rebase","path":"'"$dir"'/SKILL.md","content":"Inspect each commit."}'
+    fi
+    printf '{"location":{"directory":"%s"},"data":[{"id":"forksync-implement"}%s]}\n' "$(pwd -P)" "$extra" ;;
+  "POST /api/session"|"GET /api/session/s")
+    if test "$1" = POST; then
+      printf '%s\n' "$4" >> ../create
+      printf '%s\n' "$rules" > ../expected
+    fi
+    permissions=',"permissions":'"$rules"
+    case "$1:$fault" in
+      POST:ignored|GET:missing) permissions= ;;
+      GET:override) permissions=${permissions%?}',{"action":"*","resource":"*","effect":"allow"}]' ;;
+    esac
     time='{"busy":1,"idle":2}'
-    printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s,"time":%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" "${TEST_TIME-$time}" ;;
+    printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s,"time":%s%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" "${TEST_TIME-$time}" "$permissions" ;;
+  "GET /api/experimental/session/s/context/usage")
+    source=live id=s system='[{"source":"core/system"}]' tools='[{"source":"tool/execute"}]'
+    case "$fault" in
+      offline) exit 1 ;;
+      estimated) source=estimated ;;
+      wrong) id=other ;;
+      empty) system='[]' ;;
+      malformed) tools='[{}]' ;;
+      guidance) system='[{"source":"core/system"},{"source":"core/skill-guidance"}]' ;;
+      skill|subagent|opencode_session_create) tools='[{"source":"tool/'"$fault"'"}]' ;;
+    esac
+    printf '{"data":{"sessionID":"%s","window":{"model":%s},"prompt":{"source":"%s","system":%s,"tools":%s}}}\n' "$id" "$model" "$source" "$system" "$tools" ;;
+  "POST /api/session/s/command")
+    printf '%s\n' "$4" >> ../dispatch
+    test -s ../session.json && test -s ../isolation.json || exit 1
+    test "$fault" != lost || exit 1
+    echo '{}' ;;
   "POST /api/rpc/opencode.goal/get?"*)
+    if test -e ../create && ! test -e ../dispatch; then echo '{"output":null}'; exit 0; fi
     if test -n "${TEST_RPC-}"; then
       printf r >> "$TEST_READS"
       if test "$TEST_RPC" != once || test "$(cat "$TEST_READS")" = r; then
@@ -71,8 +105,11 @@ case "$1 $2" in
   "GET /api/session/s/message?type=synthetic&"*)
     printf '%s\n' '{"data":[{"type":"synthetic","text":"<untrusted_objective>\na &amp; b'"${TEST_EXTRA-}"'\n</untrusted_objective>","metadata":{"source":"goal","goalID":"'"${TEST_GOAL-g}"'"}}]}' ;;
   "GET /api/session/s/message?type=user&"*)
-    dir="$(cd .. && pwd -P)/.opencode/skills/forksync-rebase"
-    printf '%s\n' '{"data":[{"type":"user","text":"a &amp; b","metadata":{"source":"goal","goalID":"g"},"skills":[{"id":"forksync-rebase","text":"<skill_content name=\"forksync-rebase\">\n# Skill: forksync-rebase\n\nInspect each commit.'"${TEST_EXTRA-}"'\n\nBase directory for this skill: '"$dir"'\n</skill_content>"}]}]}' ;;
+    files=
+    if test -e ../create; then
+      files='Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.\nNote: file list is sampled.\n\n<skill_files>\n</skill_files>\n'
+    fi
+    printf '%s\n' '{"data":[{"type":"user","text":"a &amp; b","metadata":{"source":"goal","goalID":"g"},"skills":[{"id":"forksync-rebase","text":"<skill_content name=\"forksync-rebase\">\n# Skill: forksync-rebase\n\nInspect each commit.'"${TEST_EXTRA-}"'\n\nBase directory for this skill: '"$dir"'\n'"$files"'</skill_content>'"${TEST_TAIL-}"'"}]}]}' ;;
   "GET /api/session/s/message?type=assistant&"*"order=asc")
     printf '{"data":[{"type":"assistant","model":%s}],"cursor":{"next":"a+b"}}\n' "$model" ;;
   "GET /api/session/s/message?type=assistant&"*"cursor=a%2Bb")
@@ -102,11 +139,67 @@ printf '{}' > "$lab/control/session.json"
 reject "$cli" start "$lab/control" offline/missing
 grep -q 'already recorded' "$tmp/log"
 unset FORKSYNC_OPENCODE_PORT OPENCODE_PASSWORD
+# Controlled objective and attachment in otherwise real prepared Git labs.
+transport() {
+    arm="$tmp/api $1"
+    mkdir "$arm"
+    cp -R "$lab/control/repo" "$arm/repo"
+    sed '/"goal":/,$d' "$lab/control/plan.json" | sed "s/\"mode\": \"control\"/\"mode\": \"$2\"/" > "$arm/plan.json"
+    printf '  "goal":"a & b"' >> "$arm/plan.json"
+    if test "$2" = skill; then
+        folder="$arm/.opencode/skills/forksync-rebase"
+        mkdir -p "$folder"
+        printf '%s\n' '---' 'name: forksync-rebase' '---' 'Inspect each commit.' > "$folder/SKILL.md"
+        printf '%s' ',"skill":"---\nname: forksync-rebase\n---\nInspect each commit.\n"' >> "$arm/plan.json"
+    fi
+    echo '}' >> "$arm/plan.json"
+}
+for fault in ignored missing override offline estimated wrong empty malformed guidance skill subagent opencode_session_create; do
+    transport "$fault" control
+    reject env TEST_FAULT="$fault" "$cli" start "$arm" stub/selected#low
+    test -s "$arm/session.json" && test ! -e "$arm/dispatch" || exit 1
+done
+reject "$cli" status "$arm"
+grep -q '"isolation": "unavailable"' "$tmp/log"
+for mode in control skill; do
+    transport "submit $mode" "$mode"
+    if test "$mode" = control; then
+        reject env TEST_FAULT=lost "$cli" start "$arm" stub/selected#low
+        expected='{"name":"goal","text":"a & b"}'
+    else
+        "$cli" start "$arm" stub/selected#low
+        expected='{"name":"goal","text":"a & b","skills":[{"id":"forksync-rebase"}]}'
+    fi
+    grep -Fq '"permissions":'"$(cat "$arm/expected")" "$arm/create"
+    reject "$cli" start "$arm" stub/selected#low
+    grep -q 'already recorded' "$tmp/log"
+    "$cli" status "$arm" > "$tmp/status"
+    grep -q '"isolation": "verified"' "$tmp/status"
+    grep -q '"kickoffVerified": true' "$tmp/status"
+    reject env TEST_FAULT=offline "$cli" status "$arm"
+    grep -q '"isolation": "unavailable"' "$tmp/log"
+    reject env TEST_FAULT=override "$cli" status "$arm"
+    grep -q '"isolation": "failed"' "$tmp/log"
+    if test "$mode" = skill; then
+        reject env TEST_TAIL=stale "$cli" status "$arm"
+        grep -q 'Kickoff pending or mismatched' "$tmp/log"
+    fi
+    mv "$arm/isolation.json" "$arm/withheld"
+    reject "$cli" status "$arm"
+    grep -q '"isolation": "unavailable"' "$tmp/log"
+    sed 's/tool\/execute/tool\/skill/' "$arm/withheld" > "$arm/isolation.json"
+    reject "$cli" status "$arm"
+    grep -q '"isolation": "failed"' "$tmp/log"
+    test "$(wc -l < "$arm/create")" -eq 1
+    test "$(cat "$arm/dispatch")" = "$expected"
+done
+echo 'PASS offline session controls'
 mkdir -p "$tmp/session/repo"
 echo '{"mode":"control","goal":"a & b"}' > "$tmp/session/plan.json"
 echo '{"id":"s","model":{"providerID":"stub","id":"selected","variant":"low"}}' > "$tmp/session/session.json"
 "$cli" status "$tmp/session" > "$tmp/status"
 grep -q '"idle": true' "$tmp/status"
+grep -q '"isolation": "historical"' "$tmp/status"
 grep -q '"executionVerified": true' "$tmp/status"
 TEST_RPC=once TEST_READS="$tmp/once" "$cli" status "$tmp/session" > "$tmp/status" 2> "$tmp/rpc"
 test "$(cat "$tmp/once")" = rr

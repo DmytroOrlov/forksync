@@ -20,9 +20,11 @@ Verify the maintained tip with the fixes and tests together. Record the accepted
 
 ## Isolate the session
 
-**Planned for the [launcher](../src/main/scala/forksync/goal/Main.scala).** In both arms, send `"permissions":[{"action":"skill","resource":"*","effect":"deny"}]` in `POST /api/session`. Leave the user profile intact. Attach only `forksync-rebase` in the skill arm. OpenCode handles [explicit attachments](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/packages/core/src/session/prompt.ts#L68) separately from [model selection of skills](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/packages/core/src/skill/instructions.ts#L61).
+On macOS with `0.0.0-dev-202612221049`, the ordinary session exposed both `core/skill-guidance` and `tool/skill`, including guidance for an unrelated matching fixture skill. Denying `skill` alone removed both. A child created with `parentID` inherited the deny, but explicit empty child permissions restored both. Code Mode still advertised agent and cross-session tools. Denying `subagent` and `opencode_session_*` also removed those entry points. Ordinary sessions retained skill access afterward.
 
-Before dispatch, test the installed server with an unrelated skill in the registry. Check the saved rule and `GET /api/experimental/session/{id}/context/usage`. Require a live prompt without `core/skill-guidance` or `tool/skill`. Test the attachment in a separate session via `POST /api/session/{id}/prompt` with `resume: false`. Verify both kickoffs during the comparison. Reject comparisons with extra skill use, including in child sessions. A full registry is normal. File access remains separate.
+With all three session denies, compare `POST /api/session` with the saved session and check `GET /api/experimental/session/{id}/context/usage` for a live prompt. Both [modes](../README.md#submit-once-and-observe) passed with `forksync-implement` still registered. A disposable `POST /api/session/{id}/prompt` with `resume: false` and the inbox read agreed on the same objective, no control attachment and exactly the wrapped local skill in skill mode. No inference or native kickoff was tested here.
+
+These checks cover automatic discovery and direct tool exposure at observation time. They do not confine file reads, shell commands, separate API clients or subsequent permission edits. Keep the lab private. Check the transcript for unexpected work before comparing runs.
 
 ## Test the update
 
