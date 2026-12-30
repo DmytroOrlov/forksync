@@ -1,5 +1,5 @@
-Replay {{BASE}}..{{FORK}} in order directly atop {{TARGET}}. Leave result checked out, clean and reusable. Preserve both sides' behavior and each commit's purpose, raw author line and full message.
+Inspect {{TARGET}} and port the whole delta from {{BASE}} to {{FORK}} directly onto that target. For a three-way draft use that base, target and fork tip. Never replay commits with rebase or cherry-pick. Follow the fork tip's contract and validation guide. Check clean changes too. Preserve upstream improvements and required behavior on every active path. Skip retired code.
 
-Follow the fork tip's contract and validation instructions. Verify each parent diff and changed behavior. Report IDs, commands, failures and gaps. If blocked, keep the candidate.
+Test the complete product together and record its tree ID before rebuilding the original series. Preserve order, responsibilities, raw author lines and full messages. Review each parent diff and require the same final tree ID. Verify the clean tip and leave result checked out for reuse. Report IDs, commands, failures and gaps. If blocked, keep the candidate.
 
-Use the project's documented local setup, public dependencies, private caches and temporary workspaces for generation and focused tests. Leave full validation to the operator. Keep other writes in this checkout. Move only the local result branch. No pushes, deployments, permission changes, secret access or weaker checks.
+Use the project's documented local setup, public dependencies, private caches and temporary workspaces for generation and tests. Keep other writes in this checkout. Move only the local result branch. No pushes, deployments, permission changes, secret access or weaker checks.

@@ -1,6 +1,6 @@
 # ForkSync Goal
 
-Choose a local fork tip and a newer upstream commit. OpenCode's native `/goal` replays the series on a local `result` branch. The [goal](goal.md) defines what to preserve. The [rebase skill](skills/forksync-rebase/SKILL.md) follows a user's action through the new upstream, including callers outside the diff.
+Choose a local fork tip and a newer upstream commit. OpenCode's native `/goal` ports the combined fork changes to that target, tests them together and then reconstructs the series on a local `result` branch. The [goal](goal.md) defines what to preserve. The [rebase skill](skills/forksync-rebase/SKILL.md) follows a user's action through the new upstream, including callers outside the diff.
 
 **Experimental.** ForkSync checks delivery, model execution and Git history. Independent project checks decide whether you can reuse the branch. Nothing is promoted or pushed automatically. Use a trusted local checkout with one merge base and a nonempty linear fork series.
 
@@ -10,7 +10,7 @@ Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For `probe`, `start` and `s
 
 ### Prepare the branch
 
-Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Review the contract and validation guide at the fork tip. Check the setup, storage and test permissions they require. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
+Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Use a prepared fork. Its tracked contract, code map, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Check the setup, storage and test permissions they require. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -78,7 +78,7 @@ git -C "$arm/repo" log --reverse --oneline onto..result
 git -C "$arm/repo" diff --stat onto result
 ```
 
-`history` checks input refs, a clean checked-out branch, exact first parent, linear order, raw author lines and full messages. Independently review each parent diff beside the original, then review the complete update against upstream. Reproduce failures at the introducing commit and verify the fix on the final branch. Exercise real user actions, including failures that a clean pick or a combined test run can hide. Follow the project's readiness and qualification procedure on the same clean SHA. Keep failures, actual exits, selected checks, skipped work and any required receipts.
+`history` checks input refs, a clean checked-out branch, exact first parent, linear order, raw author lines and full messages. Independently review each parent diff beside the original, then review the complete update against upstream. Compare the tested tree ID with `git -C "$arm/repo" rev-parse 'result^{tree}'`. Require intermediate builds or behavior only where the project specifies them. Exercise real user actions, including failures that a clean merge or a combined test run can hide. Follow the project's readiness and qualification procedure on the same clean SHA. Keep failures, actual exits, selected checks, skipped work and any required receipts.
 
 **HOLD** if required evidence is missing or the result fails. Keep the candidate apart from any accepted result. Report assistance when someone had to relay findings or repair the update. Record the branch path and SHA, inputs, time, costs, interventions and open work privately.
 
@@ -120,9 +120,7 @@ To prepare a repeat after acceptance, set `SOURCE="$work/pair/input"` and `NEXT=
 
 ## Evidence and limits
 
-**Current result — HOLD.** The [revised Web observer](experiments/mac.md#observer-review) failed an exact hover check before dispatch. The new goal and skill have passed preparation and registry checks. Their combined effect on a real update is unknown.
-
-The [macOS observations](experiments/mac.md) include a verified second update of the small fixture in control mode with the earlier goal. Two previous five-commit OpenCode candidates passed history and failed independent checks. Neither was eligible for reuse. The current goal allows documented setup, private caches and focused tests. The current skill adds checks beyond the diff.
+**OpenCode remains on HOLD.** [Five fixture runs](experiments/mac.md#shipping-fixture) passed with earlier instructions, including reuse. An unrelated implementation skill appeared in two fixture and all three real sessions. Its effect is unknown. Two clean candidates passed history and failed independent checks. The [observer review](experiments/mac.md#observer-review) stopped before dispatch. See the [next comparison](experiments/opencode.md#test-the-update).
 
 Earlier Linux x64 checks with JDK 21 and Git 2.56.1 passed the staged controls, including both fixture schemas and ten negative cases. OpenCode 2.6.6 verified both kickoff paths with an unavailable model. Neither session produced model tokens.
 
