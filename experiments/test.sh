@@ -114,7 +114,7 @@ case "$1 $2" in
   "GET /api/session/s/message?type=assistant&"*"order=asc")
     printf '{"data":[{"type":"assistant","model":%s}],"cursor":{"next":"a+b"}}\n' "$model" ;;
   "GET /api/session/s/message?type=assistant&"*"cursor=a%2Bb")
-    printf '{"data":[{"type":"assistant","model":%s,"tokens":{"output":%s}}],"cursor":{"next":"end"}}\n' "${TEST_STEP_MODEL-$model}" "${TEST_OUTPUT-1}" ;;
+    printf '{"data":[{"type":"assistant","model":%s,"content":[{"type":"tool","name":"%s"}],"tokens":{"output":%s}}],"cursor":{"next":"end"}}\n' "${TEST_STEP_MODEL-$model}" "${TEST_TOOL-read}" "${TEST_OUTPUT-1}" ;;
   "GET /api/session/s/message?type=assistant&"*"cursor=end")
     echo '{"data":[],"cursor":{"next":null}}' ;;
   *) exit 1 ;;
@@ -161,6 +161,8 @@ for fault in ignored missing override offline estimated wrong empty malformed gu
     test -s "$arm/session.json" && test ! -e "$arm/dispatch" || exit 1
 done
 reject "$cli" status "$arm"
+grep -q '"isolation": "failed"' "$tmp/log"
+reject "$cli" status "$tmp/api offline"
 grep -q '"isolation": "unavailable"' "$tmp/log"
 for mode in control skill; do
     transport "submit $mode" "$mode"
@@ -177,6 +179,9 @@ for mode in control skill; do
     "$cli" status "$arm" > "$tmp/status"
     grep -q '"isolation": "verified"' "$tmp/status"
     grep -q '"kickoffVerified": true' "$tmp/status"
+    reject env TEST_TOOL=skill "$cli" status "$arm"
+    grep -q '"isolation": "failed"' "$tmp/log"
+    grep -q '"executionVerified": true' "$tmp/log"
     reject env TEST_FAULT=offline "$cli" status "$arm"
     grep -q '"isolation": "unavailable"' "$tmp/log"
     reject env TEST_FAULT=override "$cli" status "$arm"
@@ -201,6 +206,8 @@ echo '{"id":"s","model":{"providerID":"stub","id":"selected","variant":"low"}}' 
 "$cli" status "$tmp/session" > "$tmp/status"
 grep -q '"idle": true' "$tmp/status"
 grep -q '"isolation": "historical"' "$tmp/status"
+TEST_TOOL=skill "$cli" status "$tmp/session" > "$tmp/status"
+grep -q '"restrictedTool": "skill"' "$tmp/status"
 grep -q '"executionVerified": true' "$tmp/status"
 TEST_RPC=once TEST_READS="$tmp/once" "$cli" status "$tmp/session" > "$tmp/status" 2> "$tmp/rpc"
 test "$(cat "$tmp/once")" = rr

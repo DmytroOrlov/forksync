@@ -18,6 +18,8 @@ object Main:
   private val restrictions = Arr.from(Seq("skill", "subagent", "opencode_session_*").map { action =>
     Obj("action" -> action, "resource" -> "*", "effect" -> "deny")
   })
+  private def restricted(name: String): Boolean =
+    name == "skill" || name == "subagent" || name.startsWith("opencode_session_")
   private def save(file: Path, data: String): Unit =
     Files.writeString(file, data, StandardOpenOption.CREATE_NEW)
   private def read(file: Path) = Files.readString(file)
@@ -175,8 +177,7 @@ object Main:
           val parts = proof(key).arr
           parts.nonEmpty && parts.forall { part =>
             val name = part.str
-            name.nonEmpty && name == name.trim && name != "core/skill-guidance" && name != "tool/skill" &&
-              name != "tool/subagent" && !name.startsWith("tool/opencode_session_")
+            name.nonEmpty && name == name.trim && name != "core/skill-guidance" && !restricted(name.stripPrefix("tool/"))
           }
         }
 
@@ -184,10 +185,10 @@ object Main:
       val id = saved("id").str
       val model = saved("model")
       if !saved.obj.contains("permissions") && !Files.exists(isolation) then "historical"
+      else if !saved.obj.get("permissions").contains(restrictions) then "failed"
       else if !Files.exists(isolation) then "unavailable"
       else try
-        if saved("permissions") == restrictions && isolated(ujson.read(read(isolation)), id, model) &&
-            isolated(snapshot(id, info), id, model) then "verified"
+        if isolated(ujson.read(read(isolation)), id, model) && isolated(snapshot(id, info), id, model) then "verified"
         else "failed"
       catch case NonFatal(e) =>
         System.err.println(s"Isolation evidence unavailable: ${e.getMessage}")
@@ -214,8 +215,8 @@ object Main:
       require(state(id) == ujson.Null, "Expected a fresh native goal session")
       require(registered(), "Skill registry changed before submission")
       val proof = snapshot(id, session(id, selected))
-      require(isolated(proof, id, selected), "Missing or invalid live session isolation")
       save(isolation, ujson.write(proof))
+      require(isolated(proof, id, selected), "Missing or invalid live session isolation")
       val command = Obj("name" -> "goal", "text" -> plan("goal"))
       if withSkill then command("skills") = Arr(Obj("id" -> skillId))
       api(s"session/$id/command", Some(command))
@@ -223,22 +224,27 @@ object Main:
 
     // Only scan a settled transcript. Checking the session's current selection alone
     // would miss a fallback or a model switch between two status calls.
-    private def executed(id: String, model: Value): Boolean =
+    private case class Execution(output: Boolean = false, restrictedTool: Option[String] = None)
+    private def execution(id: String, model: Value): Execution =
       val route = s"session/$id/message?type=assistant&limit=100&"
       @scala.annotation.tailrec
-      def scan(query: String, seen: Set[String], output: Boolean): Boolean =
+      def scan(query: String, seen: Set[String], prior: Execution): Execution =
         val page = ujson.read(api(route + query))
         val messages = page("data").arr
         messages.foreach { msg =>
           require(msg("type").str == "assistant" && msg("model") == model, "Unexpected assistant model")
         }
-        val found = output || messages.exists(_.obj.get("tokens").exists(_("output").num > 0))
+        val tool = prior.restrictedTool.orElse {
+          messages.iterator.flatMap(_.obj.get("content")).flatMap(_.arr)
+            .filter(_("type").str == "tool").map(_("name").str).find(restricted)
+        }
+        val found = Execution(prior.output || messages.exists(_.obj.get("tokens").exists(_("output").num > 0)), tool)
         page("cursor").obj.get("next") match
           case None | Some(ujson.Null) => found
           case Some(next) =>
             require(!seen.contains(next.str), "Repeated message cursor")
             scan("cursor=" + URLEncoder.encode(next.str, UTF_8), seen + next.str, found)
-      scan("order=asc", Set.empty, false)
+      scan("order=asc", Set.empty, Execution())
 
     private def attached(text: String): Boolean =
       val header = s"<skill_content name=\"$skillId\">\n# Skill: $skillId\n\n"
@@ -251,10 +257,10 @@ object Main:
       val saved = ujson.read(read(receipt))
       val id = saved("id").str
       val info = session(id, saved("model"))
-      val check = isolationStatus(saved, info)
+      val isolationCheck = isolationStatus(saved, info)
       val goal = state(id)
       if goal == ujson.Null || goal("objective") != plan("goal") then
-        println(ujson.write(Obj("session" -> id, "isolation" -> check, "kickoffVerified" -> false,
+        println(ujson.write(Obj("session" -> id, "isolation" -> isolationCheck, "kickoffVerified" -> false,
           "executionVerified" -> false), indent = 2))
         sys.error("Native goal absent or changed. Inspect the recorded session. Do not resubmit")
       val kind = if withSkill then "user" else "synthetic"
@@ -276,15 +282,17 @@ object Main:
         time.get("idle").flatMap(_.numOpt).exists(end => time.get("busy").forall(_.num <= end))
       }
       val settled = idle && goal("status").str != "active"
-      val verified = settled && executed(id, saved("model"))
+      val run = if settled then execution(id, saved("model")) else Execution()
+      val check = if run.restrictedTool.isDefined && isolationCheck != "historical" then "failed" else isolationCheck
       val out = Obj("session" -> id, "isolation" -> check, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
-        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence, "executionVerified" -> verified)
+        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence, "executionVerified" -> run.output)
+      run.restrictedTool.foreach(name => out("restrictedTool") = name)
       Seq("model","cost","tokens","outcome").foreach(k => info.obj.get(k).foreach(v => out(k) = v))
       goal.obj.get("reason").foreach(v => out("reason") = v)
       println(ujson.write(out, indent = 2))
       require(check == "verified" || check == "historical", s"Session isolation $check")
       require(evidence, "Kickoff pending or mismatched. Inspect the existing session")
-      require(!settled || verified, "No assistant output on the selected model")
+      require(!settled || run.output, "No assistant output on the selected model")
 
     def history(): Unit =
       inputs()

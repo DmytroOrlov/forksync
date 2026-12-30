@@ -69,7 +69,7 @@ Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in
 
 Repeat **status** on the same directory until the goal is paused or complete and the session is idle. An early read may precede delivery. An active goal can outlive a successful turn, including while a background tool waits for permission. Record any intervention. When a location reopens the launcher retries one unavailable goal lookup. It never retries submission.
 
-Require `isolation: verified` for the saved and current checks. `historical` means an older receipt without proof. `unavailable` means missing or unreadable evidence. `failed` indicates a mismatch. These are snapshots. Reject any run with extra skill use, delegation or outside intervention as an isolated comparison.
+Require `isolation: verified` for the saved and current snapshots. `historical` means an older receipt without proof. `unavailable` means missing or unreadable evidence. `failed` indicates a mismatch or a restricted tool call. The settled transcript check reports the first direct violation as `restrictedTool`, even on historical reads. Review indirect work separately. Exclude runs with extra skill use, delegation or outside intervention from an isolated comparison.
 
 Require `idle`, `kickoffVerified` and `executionVerified` all true. Check the saved selection against the authorization. The launcher checks the native goal ID, objective and skill attachment, then checks every assistant message against the saved model and requires positive output tokens. Review the reported goal status, turn outcome and any unfinished work separately.
 
