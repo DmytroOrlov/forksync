@@ -1,39 +1,56 @@
 # OpenCode trial on macOS arm64
 
-Use the same application on the three-feature fork after the small trial. No product code may depend on these IDs. The original [fork contract](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/contract.md) and validation guide at the pinned fork define success.
+**HOLD.** Keep [the old pins](mac.md#inputs) for diagnosis. Use a repaired, verified fork for the next migration. The owner should return to a working local `result` ready for another update.
 
-### Select the goal before preparation
+## Prepare the fork first
 
-Use absolute paths for `cli` and `work` from the [README](../README.md#first-experiment). Set `GOAL_FILE` to the English template for this trial. The launcher reads `goal.md` in its current directory during `prepare`. It saves the expanded text in `plan.json`. A later edit cannot change that plan.
+A [maintainer](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/.opencode/skills/migration-friendly-fork/SKILL.md) fixes the source outside the migration. For source defects, run the same check before and after repair. Keep the regression test in OpenCode. Update [the guide](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/README.md) only for changed requirements, code owners, failure cases (`K-TLS-01`, `K-TEL-01`) or commands.
 
-The repository template G1 blocked generation in R1. Check that the selected goal permits the documented local setup, private caches and temporary files. For historical comparisons, use the saved G2 or G3 template and compare its SHA-256 with the [input table](mac.md#inputs). Both trials remain on HOLD. Keep the selected template outside the source repositories.
+| User action | Check on source and candidate |
+|---|---|
+| Start a service | Verify trust before protected work. Set up trust in each fresh PTY test process. Running the process test first hid missing setup. Preserve refusal and system trust cases. |
+| Watch generation | With 120 final tokens and two active seconds, expect 60 tok/s for both 400 and 800 provisional characters. Vary tool wait. Count final usage once. |
+| Resume after a pause | Test prefill (10% to 30%) and live decode separately. After a 15 s gap on one open stream, clear stale output. Five late events must not restore it. Delete a parent and check its children. Test fresh attempts and reconnect separately. |
+| Choose models and recover | Select and save with mouse, keyboard and touch. Keep title generation active. Fail the foreground request by content and observe the fallback on the wire. Upstream `7794afee73` changed request order. |
+| Read the completed rate | Check the painted value in English and German. Resolve the [OCR discrepancy](mac.md#observer-review) against the image. A wrong digit or locale must still fail. |
 
-```sh
-unset TELEGRAM TELEGRAM_CHAT_ID
-SOURCE="$HOME/git/opencode"
-FORK=fdb5473095feda34d15863179d216645a0979a32
-TARGET=7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0
-git -C "$SOURCE" merge-base --all "$FORK" "$TARGET"
-git -C "$SOURCE" rev-list --left-right --count "$FORK...$TARGET"
-(
-    set -eu
-    test -f "$GOAL_FILE"
-    input=$(mktemp -d "$work/real-goal.XXXXXXXX")
-    cp "$GOAL_FILE" "$input/goal.md"
-    cd "$input"
-    shasum -a 256 goal.md
-    "$cli" prepare "$work/real" "$SOURCE" "$FORK" "$TARGET" control
-    "$cli" probe "$work/real"
-)
-```
+Preserve upstream behavior and both observer archives. Upstream `c7b1bd2f6c` uses a textbox in the idle form and an expanded combobox with a listbox after `/`. Check both and the return after blur. Verify an approved observer against correct and wrong output. Record its version. Keep one live slot in the composer unless the owner changes the contract.
 
-Expect `9b31adad77abef9b98e00ac0453dd05cc91c4e41`, five fork commits and 903 upstream commits. Use a stable OpenCode installation outside the target. Follow the [start and status procedure](../README.md#first-experiment) with `arm="$work/real"`. No rescue of old trial branches.
+Verify the maintained tip with the fixes and tests together. Record the accepted SHA with the evidence outside the tree. Missing required evidence blocks acceptance. Continue independent work. Separate the old batch procedure from the steps a new user needs.
 
-Run `"$cli" history "$arm"` after the session goes idle. Check order, messages, author lines and the responsibility of every parent diff. All five reference messages lack a trailing LF. A subject match can hide a changed message.
+## Isolate the session
 
-### Intermediate and tip checks
+**Planned for the [launcher](../src/main/scala/forksync/goal/Main.scala).** In both arms, send `"permissions":[{"action":"skill","resource":"*","effect":"deny"}]` in `POST /api/session`. Leave the user profile intact. Attach only `forksync-rebase` in the skill arm. OpenCode handles [explicit attachments](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/packages/core/src/session/prompt.ts#L68) separately from [model selection of skills](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/packages/core/src/skill/instructions.ts#L61).
 
-Use a clean, independent checkout of each commit under review. Keep the test inputs and results outside the model's checkout. Run the following from the checkout root, with the Core checks at the recovery commit and again at the final tip. Run the SDK check on the input fork and candidate tip.
+Before dispatch, test the installed server with an unrelated skill in the registry. Check the saved rule and `GET /api/experimental/session/{id}/context/usage`. Require a live prompt without `core/skill-guidance` or `tool/skill`. Test the attachment in a separate session via `POST /api/session/{id}/prompt` with `resume: false`. Verify both kickoffs during the comparison. Reject comparisons with extra skill use, including in child sessions. A full registry is normal. File access remains separate.
+
+## Test the update
+
+Start at the [selected target](https://github.com/DmytroOrlov/forksync/blob/a3ce1a09600a9df36c9145bd2952d7fb15e5fe34/docs/endpoint-selection/forksync-outer-loop-research-2026-12-19.md?plain=1#L5). Use an earlier commit only if the owner needs that result. Trace each user action on the target. Port missing behavior once to all active paths. Keep retired code out. Test the whole product.
+
+Rebuild history last. Compare tree IDs and review each diff against the [contract](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/contract.md#5-delivery-history). The current `history` requires the original series. Add single-commit delivery separately for projects that allow it.
+
+1. **Offline.** Test two dependent edits and a clean addition. Remove the old implementation in one target. Keep both active in another. Reject obsolete files, lost behavior and misplaced changes. Require intermediate builds only by contract. Keep the shipping fixture strict.
+2. **With authorization.** Use fresh sessions. Run the [goal](../goal.md) alone, then with the [skill](../skills/forksync-rebase/SKILL.md). Keep the small case, model, permissions and checks fixed. Measure interventions and time to a verified result. Prefer the simpler mode on a tie. Test reuse. Change one instruction per prediction.
+3. **With authorization.** Allow documented setup, caches and generation. Check space and merge base. Port the verified fork directly to `7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0`. Verify the clean tip independently. Count manual repairs as assistance. Repeat from the accepted target and result.
+
+<details>
+<summary>Why start at the target and rebuild history last?</summary>
+
+The [V2 migration](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/specs/009-v2-fork-migration/research.md?plain=1#L84) had 20 conflicting paths in one TLS commit and eight clean additions under a deleted package. [Replay](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/specs/016-upstream-contract-preservation/plan.md?plain=1#L115) can rewrite the same functions. Upstream fixed [Lab](../legacy/docs/endpoint-selection/forksync-outer-loop-research-2026-12-19.md?plain=1#L50) soon after a fork repair, then removed it.
+
+[FR-V01-020](https://github.com/DmytroOrlov/forksync/blob/642fe2ac839d298f24c15b1f4510d2d1d421957c/specs/001-autonomous-fork-maintenance/spec.md?plain=1#L281) specified one draft. [Python](../legacy/src/forksync/git_engine.py#L1174) and [Scala](../legacy/src/main/scala/forksync/DraftController.scala#L192) used it. [G1](https://github.com/DmytroOrlov/forksync/commit/b372635f3dd0463db745811c6aa5bdd597afda38) required replay again. The [R2 issue](https://github.com/DmytroOrlov/forksync/commit/5d1b8861d4c3a3a0c0a82448cb86b933a44304bf) also affected the source. Commit 3 used `providerRequest` before commit 4 declared it.
+
+In a local Git 2.56.1 example, two edits to one deleted file stopped rebase twice. One `git merge-tree` draft reported one conflict. Both kept an obsolete test. With both paths active, a clean merge missed the new path. No model ran.
+
+</details>
+
+## Focused checks
+
+Use clean copies and the [fork validation guide](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/validation.md#qualification-points). Check actual TLS admission, retired frames and shared replies. Keep the Windows check. Test default ask after an earlier grant and an explicit grant after defaults. Retire a client during a partial download. Check the refusal reason, zero extra requests, partial file removal, previous copy and successful replacement client. Verify Client `check:generated` ran the pinned formatter, Rust generator and diff.
+
+<details>
+<summary>Core, SDK, TLS and Web commands from the pilot</summary>
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -42,14 +59,14 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 (cd packages/sdk && python3 ../../script/n.py --extended bun run test test/embedded.test.ts)
 ```
 
-Keep each exit, including timeouts. The [Mac comparison](mac.md) found an undeclared request at the third commit that the fourth commit supplied. The three-file run can time out before reaching the step test. At each of those two commits, run this additional check and confirm that it selects one test.
+Keep every exit. If the group times out, check that this selects one test.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
 (cd packages/core && python3 ../../script/n.py --quick bun run test test/session-step.test.ts -t '^settles stop on regular step with tool choice default$')
 ```
 
-Check the SDK test itself on the clean candidate. The SDK command above runs the file in that checkout. Compare its Git blob with the pinned fork before accepting the result.
+Set `SOURCE` to the local fork, `FORK` to its prepared SHA and `work` to a private temporary directory. Compare the SDK test before accepting a pass.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -69,11 +86,9 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 )
 ```
 
-On a change, this check saves the original and exits 1. Run that test against the code and dependencies in each checkout. Keep the same SDK runtime and resolve relative imports from the SDK test directory. Record both outcomes. If the external test cannot run, report the gap and keep HOLD. In [R3](mac.md#third-run-and-matched-checks) the edited file passed 36/36. The original passed 34/36 on the same code.
+If it changed, run the saved original in a separate copy with the same SDK dependencies and relative imports. Keep both outcomes. Missing evidence means HOLD. In [R3](mac.md#third-run-and-matched-checks), the edited file passed 36/36 and the original passed 34/36.
 
-Keep title generation active. Identify title and foreground requests by their content before injecting a foreground failure. Verify the actual fallback on the wire.
-
-At the TLS commit and at the tip, check startup in a fresh process. A prior test in the same process can establish trust for the rest. Keep the standalone and combined results separate.
+Run PTY and process tests separately, then together.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -82,7 +97,7 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 (cd packages/server && python3 ../../script/n.py --quick bun run test test/process.test.ts test/persistent-pty.test.ts)
 ```
 
-Check the split Web feature at the model picker change and at the tip. A development build can serve the browser fixtures while leaving that feature uncompiled. Keep each checkout's build products separate.
+Build both Web modes. Only `-Check` caught the outdated menu pattern at `model_picker/split.rs:356`. Use separate Cargo targets to avoid stale binaries.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -90,22 +105,6 @@ unset TELEGRAM TELEGRAM_CHAT_ID
 (cd packages/desktop && python3 ../../script/n.py --extended pwsh -NoProfile -File scripts/web.ps1 -Dev -NoServe)
 ```
 
-### What would falsify success?
+</details>
 
-- Bundled TLS admits unverified work, explicit system trust breaks, or native Desktop accepts an unchecked service. Check retired terminal frames, coalesced replies and real startup.
-- Retire the client during a partial download. Check the refusal reason, absence of a new request, removal of the partial file and preservation of a previous copy. A fresh client at the same address must still work.
-- Web primary and fallback selection fails via mouse, keyboard or touch, or recovery silently selects the wrong model.
-- Live or final generation telemetry goes stale. Keep the stream open across a discard, late decodes and descendant deletion. A reconnect test cannot cover this.
-- The estimate double-counts generated output. With a known final token count, vary the provisional character count and tool wait independently. At fixed active decode time, the corrected rate should stay the same.
-- A frozen browser check cannot reach its assertion. Preserve both archive trees. Check the idle textbox and the expanded combobox with an active listbox separately. A diagnostic pass cannot replace a failed archive or justify a regression in accessibility.
-- An inherited Windows check was weakened to hide a behavior change. The last matching permission rule wins. Test the order of default ask and explicit grants.
-
-### Qualification
-
-Read the project's [validation guide at the original tip](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/validation.md#qualification-points). Its `python3 script/n.py` is the project's own test runner. The bare `--quick` preflight executes zero tests. Check the selected base, command inventory, protected inputs and all affected behavior. A bounded receipt with pending commands must remain on HOLD.
-
-Use the guide's Client `check:generated` command. Confirm that it selected the pinned `rustfmt`, ran the Rust generator and checked the diff. A direct `generate` can succeed using a host tool or skip Rust output when the tool is missing.
-
-Only after independent readiness passes, run `python3 script/n.py --full` once on the same clean commit as the final focused checks. A blocked profile stays NOT_RUN. The original recipe needs 49 GiB free at full entry, including the reserve, after local build outputs. Check available space first. Keep build products tied to the right sources. A shared Cargo target once reused a different binary.
-
-[Prior observations](../legacy/docs/scala-qualification.md#opencode-delivery-and-recovery-29-december) include a negative Web control and [five extra command selections](../legacy/projects/opencode/foreground.json). Use them as leads. Previous approvals and old lab passes cannot qualify this candidate. Report missing or skipped evidence, preserve existing release exclusions and never publish the target.
+After independent readiness, run `python3 script/n.py --full` once on the same clean SHA. Check the recipe, free space (49 GiB at entry for the old recipe), actual coverage, exits and cleanup. A bare preflight runs zero tests. Pending checks mean HOLD. Retain release exclusions. Keep candidates private.

@@ -1,8 +1,10 @@
 ---
 name: forksync-rebase
-description: Replay a fork on a new upstream.
+description: Port a fork to a new upstream commit.
 metadata:
   opencode/autoinvoke: false
 ---
 
-Read the contract and validation guide at the fork tip. Compare each parent diff with upstream, including clean applications. Adapt intent, regenerate derived files and keep empty commits for changes already upstream. Test both sides with negative controls. Compare failures under equivalent conditions.
+Trace each user action through the target code. Check which paths still run and what upstream already provides. Inspect clean additions for obsolete code. Port missing behavior and tests to the active paths. Regenerate derived files. Use negative controls. Compare failures under equal conditions.
+
+Keep an empty commit for work already upstream. Compare tree IDs before and after you rebuild the series.
