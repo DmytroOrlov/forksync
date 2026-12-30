@@ -100,7 +100,7 @@ Check that the new plan's fork is the accepted SHA and its base is the previous 
 
 ## First experiment
 
-To try the staged Git controls without a model, run `sbt test` at the ForkSync root. For a small comparison, use the [shipping fixture](experiments/fixture.sh).
+Run `sbt test` for offline transport and Git controls. Scripted results exercise both modes and repeat from each accepted pair. A repeat with a tenfold price error passes `history` and fails the [shipping judge](experiments/fixture.sh). No model runs. To prepare the same fixture for comparison, run the following.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID

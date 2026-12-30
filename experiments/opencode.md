@@ -32,7 +32,7 @@ Start at the [selected target](https://github.com/DmytroOrlov/forksync/blob/a3ce
 
 Rebuild history last. Compare tree IDs and review each diff against the [contract](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/contract.md#5-delivery-history). The current `history` requires the original series. Add single-commit delivery separately for projects that allow it.
 
-1. **Offline.** Test two dependent edits and a clean addition. Remove the old implementation in one target. Keep both active in another. Reject obsolete files, lost behavior and misplaced changes. Require intermediate builds only by contract. Keep the shipping fixture strict.
+1. **Offline.** `sbt test` exercises [two dependent edits](test-port.sh). A clean addition survives under a deleted implementation. A clean merge misses a parallel one. The controls reject both mistakes, check ownership and compare tree IDs. The separate shipping judge still checks both commits.
 2. **With authorization.** Use fresh sessions. Run the [goal](../goal.md) alone, then with the [skill](../skills/forksync-rebase/SKILL.md). Keep the small case, model, permissions and checks fixed. Measure interventions and time to a verified result. Prefer the simpler mode on a tie. Test reuse. Change one instruction per prediction.
 3. **With authorization.** Allow documented setup, caches and generation. Check space and merge base. Port the verified fork directly to `7a892a11de97f9a2db8b9b3c63c5974ca91b0cd0`. Verify the clean tip independently. Count manual repairs as assistance. Repeat from the accepted target and result.
 

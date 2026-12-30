@@ -10,6 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 cli="$PWD/target/universal/stage/bin/forksync-goal-scala"
 sh experiments/test-fixture.sh
+sh experiments/test-port.sh "$tmp"
 lab="$tmp/arm pair"
 sh experiments/pair.sh "$lab" >/dev/null
 test ! -e "$lab/control/.opencode"
@@ -237,32 +238,52 @@ grep -q '"kickoffVerified": true' "$tmp/status"
 reject env TEST_EXTRA=stale "$cli" status "$tmp/session"
 grep -q 'Kickoff pending or mismatched' "$tmp/log"
 # Known solutions in this offline test only. The experiment sees neither this file nor the judge.
-replay() {
+deliver() {
     repo="$1/repo"
     git -C "$repo" switch -q -C result onto
-    for row in 'member 2000' 'student 1000'; do
-        case $row in member*) old=fork~1 ;; *) old=fork ;; esac
-        if [ "$2" = next ]; then row=$(echo "$row" | sed 's/ / USD /'); fi
-        { echo "$row"; git -C "$repo" show HEAD:prices; } > "$repo/prices"
-        git -C "$repo" commit -qa -C "$old"
-    done
+    unit=
+    if test "$2" = next; then unit=' USD'; fi
+    { echo "student$unit 1000"; echo "member$unit 2000"; git -C "$repo" show onto:prices; } > "$repo/prices"
+    git -C "$repo" add prices
+    tree=$(git -C "$repo" write-tree)
+    git -C "$repo" show "$tree:prices" | sed '1d' > "$repo/prices"
+    git -C "$repo" commit -qa -C fork~1
+    git -C "$repo" restore --source="$tree" --staged --worktree prices
+    git -C "$repo" commit -q -C fork
+    test "$(git -C "$repo" rev-parse 'result^{tree}')" = "$tree"
     "$cli" history "$1"
 }
-replay "$lab/skill" upstream
-sh experiments/fixture.sh check "$lab/skill/repo" result upstream
 next=$(git -C "$lab/input" rev-parse next)
-git -C "$lab/skill/repo" fetch -q --no-tags --no-write-fetch-head "$lab/input" "$next"
-git -C "$lab/skill/repo" merge-base --is-ancestor onto "$next"
-test ! -e "$lab/skill/repo/.git/FETCH_HEAD"
-"$cli" prepare "$lab/repeat" "$lab/skill/repo" result "$next" skill > /dev/null
-replay "$lab/repeat" next
-sh experiments/fixture.sh check "$lab/repeat/repo" result next "$lab/skill/repo"
+for mode in control skill; do
+    first="$lab/$mode"
+    repeat="$lab/repeat-$mode"
+    deliver "$first" upstream
+    sh experiments/fixture.sh check "$repo" result upstream
+    accepted=$(git -C "$repo" rev-parse result)
+    base=$(git -C "$repo" rev-parse onto)
+    git -C "$repo" fetch -q --no-tags --no-write-fetch-head "$lab/input" "$next"
+    git -C "$repo" merge-base --is-ancestor onto "$next"
+    test ! -e "$repo/.git/FETCH_HEAD"
+    "$cli" prepare "$repeat" "$repo" result "$next" "$mode" > /dev/null
+    grep -Fq '"base": "'"$base"'"' "$repeat/plan.json"
+    grep -Fq '"fork": "'"$accepted"'"' "$repeat/plan.json"
+    deliver "$repeat" next
+    sh experiments/fixture.sh check "$repo" result next "$first/repo"
+    test "$(git -C "$first/repo" rev-parse result)" = "$accepted"
+done
+# A tidy repeat with identical identities can still charge a tenfold underprice.
+sed 's/2000/200/' "$repo/prices" > "$tmp/bad"
+cp "$tmp/bad" "$repo/prices"
+git -C "$repo" commit -qa --amend --no-edit
+"$cli" history "$repeat"
+reject sh experiments/fixture.sh check "$repo" result next "$first/repo"
+grep -q '^FAIL shipping behavior' "$tmp/log"
 touch "$repo/uncommitted"
-reject "$cli" history "$lab/repeat"
+reject "$cli" history "$repeat"
 rm "$repo/uncommitted"
 git -C "$repo" log -1 --format=%B | git -C "$repo" commit -q --amend --cleanup=verbatim -F -
-reject "$cli" history "$lab/repeat"
+reject "$cli" history "$repeat"
 grep -q 'Author or message changed' "$tmp/log"
 git -C "$repo" commit -q --amend -m 'Wrong message'
-reject "$cli" history "$lab/repeat"
+reject "$cli" history "$repeat"
 echo 'PASS staged CLI controls'
