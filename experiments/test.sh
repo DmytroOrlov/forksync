@@ -96,7 +96,8 @@ case "$1 $2" in
       truncated) catalog='{"source":"core/codemode","chars":99,"text":"private sample"}' ;;
       conflicting) catalog="$catalog,$catalog" ;;
     esac
-    system='[{"source":"core/instructions","text":"Project example tools.opencode.session.create({})"},'"$catalog"']'
+    project='{"source":"core/instructions","text":"Project example tools.opencode.session.create({})"}'
+    system="[$project,$catalog]"
     tools='[{"source":"tool/execute","chars":7,"text":"execute"}]'
     case "$fault" in
       offline) exit 1 ;;
@@ -105,7 +106,8 @@ case "$1 $2" in
       empty) system='[]' ;;
       malformed) tools='[{}]' ;;
       guidance) system='['"$catalog"',{"source":"core/skill-guidance"}]' ;;
-      no_catalog) system='[{"source":"core/system"}]' ;;
+      no_catalog) system="[$project]" ;;
+      no_code_mode) system="[$project]"; tools='[{"source":"tool/read"}]' ;;
       skill|subagent|opencode_session_create) tools=${tools%?}',{"source":"tool/'"$fault"'"}]' ;;
     esac
     printf '{"data":{"sessionID":"%s","window":{"model":%s},"prompt":{"source":"%s","system":%s,"tools":%s}}}\n' "$id" "$model" "$source" "$system" "$tools" ;;
@@ -207,6 +209,10 @@ for mode in control skill; do
         test -s "$arm/session.json" && test ! -e "$arm/dispatch" || exit 1
         if grep -E 'private sample|tools\.opencode\.' "$tmp/log" "$arm"/*.json; then exit 1; fi
     done
+    transport "plain $mode" "$mode"
+    TEST_FAULT=no_code_mode "$cli" start "$arm" stub/selected#low
+    TEST_FAULT=no_code_mode "$cli" status "$arm" > "$tmp/status"
+    grep -q '"isolation": "verified"' "$tmp/status"
     transport "submit $mode" "$mode"
     TEST_FAULT=cold TEST_READS="$arm/reads" "$cli" probe "$arm"
     test "$(cat "$arm/reads")" = pp
@@ -252,6 +258,14 @@ for mode in control skill; do
     reject "$cli" status "$arm"
     grep -q '"isolation": "unavailable"' "$tmp/log"
     mv "$arm/saved" "$arm/session.json"
+    # Keep the live prompt clean and change only the saved catalog count.
+    grep -Fq '"system":["core/instructions","core/codemode"]' "$arm/withheld"
+    for catalogs in '' ',"core/codemode","core/codemode"'; do
+        sed "s|,\"core/codemode\"|$catalogs|" "$arm/withheld" > "$arm/isolation.json"
+        grep -Fq '"tools":["tool/execute"],"codeModeClear":true' "$arm/isolation.json"
+        reject "$cli" status "$arm"
+        grep -q '"isolation": "failed"' "$tmp/log"
+    done
     sed 's/tool\/execute/tool\/skill/' "$arm/withheld" > "$arm/isolation.json"
     reject "$cli" status "$arm"
     grep -q '"isolation": "failed"' "$tmp/log"

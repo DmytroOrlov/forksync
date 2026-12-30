@@ -176,7 +176,6 @@ object Main:
       val catalog = system.filter(_("source").str == "core/codemode")
       val agents = system.filter(_("source").str == "core/codemode-agents")
       val execute = prompt("tools").arr.filter(_("source").str == "tool/execute")
-      require(catalog.size == execute.size && catalog.size <= 1 && agents.size <= catalog.size)
       (catalog ++ agents ++ execute).forall { part =>
         val text = part("text").str
         require(!text.isBlank && text.length == part("chars").num)
@@ -195,9 +194,17 @@ object Main:
         // CLI and JSON errors can contain the response. Never echo prompt text.
         sys.error("Live context or Code Mode evidence unavailable or malformed")
 
+    // Check the same source relationships before dispatch and when reopening a saved snapshot.
+    private def consistentCodeMode(proof: Value): Boolean =
+      val system = proof("system").arr
+      val catalogs = system.count(_.str == "core/codemode")
+      val execute = proof("tools").arr.count(_.str == "tool/execute")
+      catalogs == execute && catalogs <= 1 && system.count(_.str == "core/codemode-agents") <= catalogs
+
     private def isolated(proof: Value, id: String, model: Value, historical: Boolean = false): Boolean =
       proof("sessionID").str == id && proof("model") == model && proof("permissions") == restrictions &&
-        proof("source").str == "live" && (historical || proof("codeModeClear").bool) && Seq("system", "tools").forall { key =>
+        proof("source").str == "live" && (historical || proof("codeModeClear").bool && consistentCodeMode(proof)) &&
+        Seq("system", "tools").forall { key =>
           val parts = proof(key).arr
           parts.nonEmpty && parts.forall { part =>
             val name = part.str
