@@ -2,7 +2,7 @@
 
 Choose a local fork tip and a newer upstream commit. OpenCode's native `/goal` ports the combined fork changes to that target, tests them together and then reconstructs the series on a local `result` branch. The [goal](goal.md) defines what to preserve. The [rebase skill](skills/forksync-rebase/SKILL.md) follows a user's action through the new upstream, including callers outside the diff.
 
-**Experimental.** ForkSync checks delivery, model execution and Git history. Independent project checks decide whether you can reuse the branch. Nothing is promoted or pushed automatically. Use a trusted local checkout with one merge base and a nonempty linear fork series.
+**Experimental.** The procedure below needs an operator to monitor execution and check the result. ForkSync checks goal delivery, model execution and Git history. See the [test for unattended use](experiments/opencode.md#test-the-update). Nothing is promoted or pushed automatically. Use a trusted local checkout with one merge base and a nonempty linear fork series.
 
 ## One update
 
@@ -10,9 +10,9 @@ Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For `probe`, `start` and `s
 
 ### Prepare the branch
 
-Use a prepared fork. Its tracked contract, code map, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Check the required setup, storage and permissions. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
+Use a prepared fork. Its tracked contract, map of the source code, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Check the required setup, storage and permissions. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
 
-Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Choose `MODE=control` for the goal alone or `MODE=skill` to attach only `forksync-rebase`.
+Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Use the requested target directly. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Choose `MODE=control` for the goal alone or `MODE=skill` to attach only `forksync-rebase`.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -28,7 +28,12 @@ printf 'Use %s for status and review.\n' "$arm"
 
 Keep the lab outside both repositories. `prepare` reads `goal.md` and, in skill mode, `skills/forksync-rebase/SKILL.md` from the current directory. Check the resolved IDs, expanded objective and optional skill in `plan.json`. Changed inputs need fresh preparation. The isolated `repo/` has no remote. Its input branches are `fork` and `onto`, with `result` initially at `fork`.
 
-If the project needs local observations, put them in the trial's `repo/.forksync/PROJECT.md` before probing. Use a private, untracked file. For example, with `NOTES` set to an absolute path, in a fresh trial where neither side owns `.forksync` run the following.
+For an unattended trial, use the tracked project guides. Do not add `.forksync/PROJECT.md`, a target map or advice from a previous attempt. Keep the external judge, other trials and credentials out of the model's checkout. A location boundary provides no sandbox.
+
+<details>
+<summary>Private notes for assisted diagnosis only</summary>
+
+The skill reads `repo/.forksync/PROJECT.md`. To reproduce an assisted case, set `NOTES` to an absolute path. In a fresh lab where neither side owns `.forksync`, run this before probing.
 
 ```sh
 (
@@ -45,7 +50,7 @@ If the project needs local observations, put them in the trial's `repo/.forksync
 )
 ```
 
-Keep reusable project knowledge in the project's own guides or its experiment. Keep independent checks, other trials and credentials out of the model's checkout. A location boundary provides no sandbox.
+</details>
 
 ### Submit once and observe
 
@@ -123,7 +128,7 @@ To prepare a repeat after acceptance, set `MODE=${arm##*/}`, `SOURCE="$work/pair
 
 ## Evidence and limits
 
-**OpenCode remains on HOLD.** [Five fixture runs](experiments/mac.md#shipping-fixture) passed with earlier instructions, including reuse. An unrelated implementation skill appeared in two fixture and all three real sessions. Its effect is unknown. Two clean candidates passed history and failed independent checks. The [observer review](experiments/mac.md#observer-review) stopped before dispatch. See the [next comparison](experiments/opencode.md#test-the-update).
+**OpenCode remains on HOLD.** [Five fixture runs](experiments/mac.md#shipping-fixture) passed with earlier instructions, including reuse. An unrelated implementation skill appeared in two fixture and all three real sessions. Its effect is unknown. Two clean candidates passed history and failed independent checks. The [observer review](experiments/mac.md#observer-review) stopped before dispatch. See the [trial plan](experiments/opencode.md#test-the-update).
 
 Earlier Linux x64 checks with JDK 21 and Git 2.56.1 passed the staged controls, including both fixture schemas and ten negative cases. OpenCode 2.6.6 verified both kickoff paths with an unavailable model. Neither session produced model tokens.
 
