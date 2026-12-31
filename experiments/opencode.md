@@ -72,8 +72,14 @@ These checks cover automatic discovery and tool exposure at observation time. Th
 
 Use the contract and validation guide at the maintained fork tip. Check space and merge base. Apply the fixed procedure to the same clean SHA. Verify trust, model selection and recovery, live and final telemetry, then the full profile. Keep the [pilot](mac.md#inputs) evidence below for review outside the session.
 
+**OpenCode on macOS.** Keep environment setup, command execution and their tests in one file, [`script/n.py`](https://github.com/DmytroOrlov/opencode/blob/dev/script/n.py). Use it for every local test. It selects compatible tools before running the command and leaves global installs alone. Run `python3 script/n.py --self-test` to check setup. A matching Node version once hid a private app binary that could not load the native module. Preserve the path check.
+
+**Review the five commits.** Compare the first commit with upstream. Allow documentation, the approved documentation tools and `script/n.py`. Keep feature code, fixtures and tests with their feature. Keep only the permission revert and its checks last. Compare the final tree with the tested tree.
+
 <details>
 <summary>Source maintenance and observed failures</summary>
+
+**Repeated review error.** The AI coordinator missed the [one-script rule](../legacy/specs/001-directed-maintenance/spec.md#opencode-on-macos) in the Goal rewrite. It later accepted two Web fixtures and a plugin test as documentation work because the final tree matched. The correction moved them but still counted launchers instead of files. `script/test_native.py` held six genuine tests. Keep those checks inside `n.py` under `--self-test`.
 
 A [maintainer](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/.opencode/skills/migration-friendly-fork/SKILL.md) fixes the source outside the migration. For source defects, run the same check before and after repair. Keep the regression test in OpenCode. Update [the guide](https://github.com/DmytroOrlov/opencode/blob/fdb5473095feda34d15863179d216645a0979a32/docs/fork/README.md) only for changed requirements, code owners, failure cases (`K-TLS-01`, `K-TEL-01`) or commands.
 

@@ -10,7 +10,9 @@ Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For `probe`, `start` and `s
 
 ### Prepare the branch
 
-Use a prepared fork. Its tracked contract, map of the source code, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Check the required setup, storage and permissions. See the [OpenCode procedure](experiments/opencode.md) for a worked example.
+Use a prepared fork. Its tracked contract, map of the source code, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Check the required setup, storage and permissions.
+
+**One project script for tests.** In a fresh checkout, put the script before the usual test command. It prepares a private environment from CI requirements and lockfiles, runs the command in the same directory with the original arguments and returns its exit status. Use the same file for one test and the full profile. Keep setup fixes and their self-tests in this file. Do not add wrapper scripts or separate self-test files. See [OpenCode on macOS](experiments/opencode.md#focused-checks).
 
 Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Use the requested target directly. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Choose `MODE=control` for the goal alone or `MODE=skill` to attach only `forksync-rebase`.
 
