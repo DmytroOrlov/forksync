@@ -10,9 +10,9 @@ Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For `probe`, `start` and `s
 
 ### Prepare the branch
 
-Use a prepared fork. Its tracked contract, map of the source code, regression cases and exact validation commands must stand alone without the preparation skill or an earlier conversation. Check the required setup, storage and permissions.
+Use a prepared fork. Its tracked contract, code map, regression cases, validation commands and failure policy must work in a fresh checkout without earlier conversations or a particular migration tool. Use the versions at the fork tip. Check storage and permissions.
 
-**One project script for tests.** In a fresh checkout, put the script before the usual test command. It prepares a private environment from CI requirements and lockfiles, runs the command in the same directory with the original arguments and returns its exit status. Use the same file for one test and the full profile. Keep setup fixes and their self-tests in this file. Do not add wrapper scripts or separate self-test files. See [OpenCode on macOS](experiments/opencode.md#focused-checks).
+**One project script for tests.** In a fresh checkout, put the script before the usual test command. It prepares a private environment from CI requirements and lockfiles, runs the command in the same directory with the original arguments and returns its exit status. Use the same file for one test and the full profile. Keep setup fixes and their self-tests in this file. Do not add wrapper scripts or separate self-test files.
 
 Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Use the requested target directly. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Choose `MODE=control` for the goal alone or `MODE=skill` to attach only `forksync-rebase`.
 
@@ -92,9 +92,13 @@ git -C "$arm/repo" log --reverse --oneline onto..result
 git -C "$arm/repo" diff --stat onto result
 ```
 
-`history` checks input refs, a clean checked-out branch, exact first parent, linear order, raw author lines and full messages. Independently review each parent diff beside the original, then review the complete update against upstream. Compare the tested tree ID with `git -C "$arm/repo" rev-parse 'result^{tree}'`. Require intermediate builds or behavior only where the project specifies them. Exercise real user actions, including failures that a clean merge or a combined test run can hide. Follow the project's readiness and qualification procedure on the same clean SHA. Keep failures, actual exits, selected checks, skipped work and any required receipts.
+`history` checks input refs, a clean checked-out branch, first parent, linear order, count, raw author lines and full messages. It cannot verify behavior or decide which test failures matter.
 
-**HOLD** if required evidence is missing or the result fails. Keep the candidate apart from any accepted result. Report assistance when someone had to relay findings or repair the update. Record the branch path and SHA, inputs, time, costs, interventions and open work privately.
+Compare each parent diff with its responsibility. Compare `git -C "$arm/repo" rev-parse 'result^{tree}'` with the tested tree ID. Require intermediate builds only if the project does. Verify user actions, upstream behavior and the project's required checks independently on the same clean SHA.
+
+Use the project's existing rules for exceptions. The CLI does not import a skip list. Keep the actual results, exits and evidence, including known failures and unexecuted checks. A matched upstream failure alone does not establish a regression. Only the project's policy can make it non-blocking. Never grant a new exception in the candidate.
+
+**HOLD** for a regression, an unresolved failure or missing required evidence. Keep the candidate separate from the accepted branch. Report assistance, including any relayed findings or manual repair. Record the branch path and SHA, inputs, time, cost and open work privately.
 
 After acceptance, use the verified repository as the next input. Bring a real descendant of `onto` into it from a local source with that commit. Set `NEXT` to its full ID. This example prepares only.
 
