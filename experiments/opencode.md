@@ -6,6 +6,10 @@
 
 A useful report can explain a failed migration. Only a verified, reusable branch delivered without help demonstrates an unattended update. Record assistance in migration, checks and review separately.
 
+**Follow a running update.** Start the owner report in the private work directory, outside the candidate. Give its path and a read-only command in the first update. At each phase change, record the time, latest result SHA and tree, last completed check, current work and any pending decision. During a long check, use existing observations to show the latest evidence or state that nothing has changed. Link to the final evidence here. Keep the same path throughout.
+
+The goal can finish while independent checks continue. A previous run produced five local commits while the launcher branch stayed unchanged. Three migration profiles ran on drafts before the independent run on the final SHA. Label each run by role, SHA, tree and outcome. A matching tree alone cannot identify the tested commit.
+
 ### One real update
 
 **Next experiment.** Run one migration on the prepared fork. After the run, the model operating the CLI performs the independent review itself. This tests the migration and gives the owner a real report. It does not test automatic review. The [three earlier attempts](mac.md#opencode-fork) used control and recorded `forksync-implement` in their transcripts. None tested the current workflow.
