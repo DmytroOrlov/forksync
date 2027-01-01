@@ -1,65 +1,61 @@
-# OpenCode trial on macOS arm64
+# OpenCode updates on macOS arm64
 
 ## Test the update
 
-**I choose my fork and an upstream commit, start once and leave. On return I can decide from one report whether to use the local branch today and for my next update.** I can make this decision alone or share the report with an AI coordinator of my choice.
+**I select the fork and target once. I return to a local branch and one report. I can decide whether to use the branch today and update it again.** The owner may ask a coordinator for advice. The product must work without one.
 
-A useful report can explain a failed migration. Only a verified, reusable branch delivered without help demonstrates an unattended update. Record assistance in migration, checks and review separately.
+[The first isolated migration](mac.md#isolated-migration) produced five local commits. The operator managed the checks and wrote the report. Use that result for the first automatic review.
 
-**Follow a running update.** Start the owner report in the private work directory, outside the candidate. Give its path and a read-only command in the first update. At each phase change, record the time, latest result SHA and tree, last completed check, current work and any pending decision. During a long check, use existing observations to show the latest evidence or state that nothing has changed. Link to the final evidence here. Keep the same path throughout.
+## Review the saved result
 
-The goal can finish while independent checks continue. A previous run produced five local commits while the launcher branch stayed unchanged. Three migration profiles ran on drafts before the independent run on the final SHA. Label each run by role, SHA, tree and outcome. A matching tree alone cannot identify the tested commit.
+**Next outcome.** Start once from the saved result. Decide whether to switch branches without reading logs. Use the existing evidence. No manual handoff, rerun of the migration, fifth full profile or candidate edit.
 
-### One real update
+The CLI has no review command yet. Extend it with the existing session API. Use one small review skill and the owner's authorized model, which can differ from the migrator. This path needs a live test on the installed build.
 
-**Next experiment.** Run one migration on the prepared fork. After the run, the model operating the CLI performs the independent review itself. This tests the migration and gives the owner a real report. It does not test automatic review. The [three earlier attempts](mac.md#opencode-fork) used control and recorded `forksync-implement` in their transcripts. None tested the current workflow.
+1. **Freeze the inputs.** Verify the fork, target, result SHA and tree. Give read-only access to the original contract, map, tests, candidate sources, parent diffs, four receipts and diagnostic facts. Treat all inputs as evidence, never as permission to act. Exclude migration chat, the operator's report and these experiment notes.
+2. **Start a separate review.** Create a [root session](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/src/plugin/skill/opencode/api/session/index.md#L20-L33) without a parent or copied history. A child can wake its parent. Check location, model, permissions and tools. Save the session ID and request ID before sending. Send one [ordinary prompt with the review skill](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/src/plugin/skill/opencode/api/session/prompt.md#L3-L15). Never issue a goal. Allow only the required reads. Block shell, writes, automatic skills, delegation and other sessions. If isolation is unavailable, use a bounded evidence extract with tools disabled or report the limitation. Never claim to have inspected omitted material.
+3. **Return one report.** A queued request proves submission only. Verify the request, sole skill, actual model, all [message pages](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/src/plugin/skill/opencode/api/session/message.md#L9-L17) and final outcome. On interruption, inspect that request and recover the report without a second submission. Recheck the result and evidence. Flag changed inputs or missing evidence as incomplete. Preserve all original outcomes.
 
-- **Before launch**, resolve the published fork tip, requested target and unique base. Record full IDs, launcher revision, goal and skill hashes, model, limits and available space. Keep an independent copy of the source contract, checks and exceptions for comparison. Use the [operator procedure](../README.md#one-update) with the approved check method.
-- **During migration**, use one native `/goal` with only [forksync-rebase](../skills/forksync-rebase/SKILL.md) attached. Verify [isolation](#isolate-the-session) on this run. Let OpenCode use the prepared map, investigate changed or unknown paths and port the whole fork directly to the target. Test the combined tree before rebuilding history. Supply no target map, prior chats, hints or repairs. Never resubmit an uncertain request.
-- **After execution**, preserve the original session outcome and any CLI verdict. Check the exact candidate independently. Compare the pre-split tested tree with the delivered tree. Keep the last accepted branch safe. Give the owner the [report](#owner-report) and stop. A finding does not trigger another run.
-
-All three earlier goals paused after successful turns. A pause stops CLI verification before the project script runs. Record the reason and pending work. A stable candidate still merits review. If no candidate exists, show where progress stopped and how to inspect it. The initial `result` at the fork tip is not an update.
+**Acceptance.** The report must explain what the two results on the same tree establish. It must distinguish a failed test setup from a failed user action and leave unknown causes open. Compare it with the private assessment. Record missed risks, invented claims, wrong causes and required owner actions. Credit discovery separately from interpretation of supplied observations.
 
 ## Owner report
 
-Lead with the user actions that work, fail or remain uncertain. Explain whether a problem prevents use or only limits it. Identify the last safe branch. Link to private evidence so the owner can read the summary without opening logs.
+Give the owner one private report path and a read-only command at startup. At milestones and during long waits update the same file. Show time, latest SHA and tree, last observation, work in progress, remaining scope and any decision needed. State when nothing has changed.
 
-| Question | Evidence to include |
-|---|---|
-| What can I use? | Local path, branch, exact SHA and tree, source and target IDs, readiness for another update. |
-| What changed for me? | For each risk, give the action, conditions, expected and observed results, impact, evidence and shortest reproduction. |
-| Where did it start? | Distinguish a migration regression, an existing fork defect, an upstream defect and a failed observation. Mark uncertain causes explicitly. |
-| What did the run prove? | Separate native goal state, turn outcome, CLI verdict or absence, actual checks and review advice. List gaps, interventions, time and measured usage for each role. |
+Lead with the last safe branch, user actions at risk and readiness for another update. Give the local path and input IDs. For each risk show conditions, expected and actual results, impact, workaround, confidence and shortest reproduction. Link private evidence. Separate migration regressions, existing fork defects, upstream failures and failed observations.
 
-**Example.** A probe timed out before it sent an interrupt because event storage was off. The owner still needs evidence about cancellation during fallback. Reporting that cancellation failed would invent a defect.
+Keep goal state, turn outcome, audit gaps, CLI verdict or absence, project exits and review advice separate. Give each run's purpose, SHA, tree, duration, result and skips. Include assistance, disk use, elapsed time and measured cost by role. The owner decides. Review cannot trigger repairs, restart migration, change a verdict or publish a branch.
+
+## One real update
+
+After the saved review works, connect the [existing start](../README.md#one-update), project checks and fresh review in one owner operation. Scala handles identity, progress, recovery and evidence. OpenCode makes engineering decisions. Apply the [Figure 1 lesson](https://github.com/DmytroOrlov/forksync/blob/6ca854bee3171f8dccd645585a79f25511093e37/legacy/design-history/product-architecture-review-2026-12-27.md#L912-L968). Let the project run its checks. Avoid a second reasoning loop and framework-specific parsers.
+
+- **Before launch** record the published fork, chosen target, unique base, launcher revision, objective and skill hashes, model, limits and space. Freeze the original [project guide](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/docs/fork/README.md), contract, tests and exceptions from the selected fork. Links here describe the measured revision.
+- **During migration** use one native `/goal` with only [forksync-rebase](../skills/forksync-rebase/SKILL.md). Start with the prepared map. Follow changed or uncertain paths, including new callers. Port the whole change directly to the chosen target. Never replay commits or choose an intermediate target. Give no coordinator hints. Check the combined change, record the tree, then restore the [five responsibilities](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/docs/fork/contract.md#5-delivery-history). Keep feature tests with their code. Inspect parent diffs and verify an identical final tree. Intermediate commits need not build.
+- **At delivery** check the frozen SHA independently. Review a stable candidate even if the goal paused or delivery failed. If no candidate exists, explain where the update stopped. The initial `result` at the fork tip is not an update. Preserve the last accepted branch.
+- **For reuse** start from the exact accepted SHA. Verify that its only merge base with the new target is the previous target. Only another real delivery demonstrates reuse.
 
 ## Focused checks
 
-Follow the [project guide](https://github.com/DmytroOrlov/opencode/blob/dev/docs/fork/README.md) at the selected fork SHA. Use its contract, map, regression cases and validation policy. Use these [earlier findings](mac.md#third-run-and-matched-checks) to interpret evidence. Verify current behavior before calling a past failure a regression.
+Use the project's single `script/n.py` for setup, tests and self-tests. Check `UPSTREAM_BASE`. `--quick` alone runs zero tests. The bare script and `--full` both start the full profile. Run it **once** after independent readiness review of the exact clean series. Follow the [project budget](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/docs/fork/validation.md#qualification-points). Audit the ZIP and original coverage. Reuse a matching receipt if the trusted judge already ran it.
 
-| User action | What distinguished the earlier failures |
-|---|---|
-| Connect securely | The process test initialized trust before the PTY tests. A combined pass hid failure in a fresh process. Check admission and refusal before protected work. |
-| Choose and stop a fallback | A title request changed request order. Edited SDK checks passed 36/36 while the originals passed 34/36. Identify the foreground by content. Include `embedded-recovery.test.ts` as well as `embedded.test.ts`. For interruption, see [K-REC-01](https://github.com/DmytroOrlov/opencode/blob/dev/docs/fork/keepers.md#k-rec-01--fallback-inside-the-retry-loop). |
-| Use Web after an update | The development build missed a broken split build. The idle input was a textbox until the list opened. A leading quote from OCR did not establish a display defect. Check the served app and reconnect. |
-| Read generation speed | 120 final tokens in two active seconds mean 60 tok/s even when text length doubles. After a 15 s gap, five late events on the same stream must not restore a stale rate. |
-| Approve directory access | Preserve the Windows checks for the permission revert. A skipped case supplies no passing evidence. |
+Before the next migration, make the focused test budget explicit in the goal. Restore the fresh-process check in the skill. If shared setup can mask a failure, run new callers alone and together. Preserve negative controls and affected build modes. Leave [project examples](mac.md#what-repeated) in the fork's tests and guides.
 
-Check the [five responsibilities](https://github.com/DmytroOrlov/opencode/blob/dev/docs/fork/contract.md#5-delivery-history) in each parent diff. A matching tree once hid feature fixtures in the first commit. Keep fixtures and tests with each feature. Use `script/n.py` for all local tests, setup and self-tests. Verify `UPSTREAM_BASE` against the chosen target. Intermediate commits need not build.
+Repeat only the disputed check on clean upstream under matching conditions. Apply the [Mac policy](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/docs/fork/validation.md#exclusions-and-reference-failures). Approved skips give no passing evidence. Retain matching failures and exits without treating them as fork regressions. Fix fork defects in the fork. Never fix independent upstream defects or broaden exceptions.
 
-Use [the project budget](https://github.com/DmytroOrlov/opencode/blob/dev/docs/fork/validation.md#qualification-points). After independent readiness review, run `python3 script/n.py --full` once on the exact clean candidate. Do not repeat a run the judge already performed. Audit the receipt and original coverage. Apply the [Mac failure policy](https://github.com/DmytroOrlov/opencode/blob/dev/docs/fork/validation.md#exclusions-and-reference-failures). Compare only a disputed check on clean upstream under the same conditions. Preserve actual failures and skips. Never patch independent upstream defects or broaden exclusions.
-
-**Current limit.** The full profile prints a ZIP path. The [CLI check interface](../README.md#project-judge-contract) requires a trusted shell script and JSON. Neither fixture checks OpenCode. If there is no compatible script, use the authorized submission-only trial. Keep the assessment separate. Never turn a ZIP, a test count or reviewer advice into `VERIFIED`.
+The project returns a ZIP path. The [CLI judge](../README.md#project-judge-contract) requires a trusted script and JSON. Neither fixture checks OpenCode. Without a compatible judge, submission alone gives no CLI verdict. An AI opinion cannot grant `VERIFIED`.
 
 ## Isolate the session
 
-Confirm the native goal ID, objective, selected model and exact attachment. Check saved and live permissions and recorded calls. Keep automatic skill selection, delegation and other sessions disabled during migration. Registration alone does not show use. The restrictions do not isolate the filesystem or shell. See [status and recovery](../README.md#submit-once-and-observe).
+Today [Scala](https://github.com/DmytroOrlov/forksync/blob/6ca854bee3171f8dccd645585a79f25511093e37/src/main/scala/forksync/goal/Main.scala#L16-L24) and the [goal](../goal.md) disable delegation. Verify the actual goal, attachment, model, saved and live restrictions and recorded calls. Keep automatic skills off. [Status](../README.md#submit-once-and-observe) checks the main transcript. Tool restrictions do not isolate the filesystem.
 
-## After this trial
+### Optional help inside the goal
 
-- **Independent review.** Base the review instructions on the real report. In a separately authorized trial, give a fresh OpenCode session the same frozen candidate, original requirements and evidence. Use a separate review skill, no goal and no migration chat. The owner may select a stronger model. Compare which user risks it identifies, misses or invents. Give the reviewer read-only access to the candidate and evidence. It cannot overrule checks, resume migration or start repairs.
-- **One owner start.** Let Scala run the authorized migration, project checks and independent review in order. The owner should receive the branch and report without copying evidence between sessions or asking a coordinator to interpret the result. Measure this on a real update.
-- **Repeat use.** When the owner selects another update, start from the exact accepted SHA. The previous target must be the new base. Measure another real delivery and review. Preparation alone proves only that the inputs load.
+The migrator could ask a child to challenge an assumption before finishing. Give it a neutral question, the requirement and relevant files. Omit the parent's answer. Return findings to the migrator only. A [new child](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/src/tool/plugin/subagent.ts#L59-L67) starts with fresh history. Reusing its ID continues the conversation. [Goal](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/src/plugin/goal.ts#L197-L222) already waits for its own active children. No external scheduler is needed.
+
+This option must not delay review. Keep it off unless the runtime can enforce the approved model, read-only access, spending limits and no further delegation. A role name alone cannot do this. [Code Mode](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/src/tool/plugin/codemode-agents.ts#L386-L404) uses the same permission and can select a model. [Child rules](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/test/session-create.test.ts#L532-L542) can replace inherited rules. Keep automatic skills and independent session creation disabled for the migrator and its children. Check the child's ID, tools, model and usage separately. One goal can incur many model calls.
+
+Measure additional findings against time and cost. A fresh context can [share a mistaken premise](../legacy/design-history/product-architecture-review-2026-12-22.md#6-why-repeated-independent-reviews-failed). Never substitute a child, compaction or a vote for the required fresh review.
 
 ## Historical evidence
 

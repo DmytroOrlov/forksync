@@ -1,14 +1,16 @@
 # ForkSync Goal
 
-**Goal.** Choose a prepared fork and an upstream commit. Start once and leave. Come back to a clean local `result` branch and a short report on what works, what changed and whether you can update it again. If the update stops, keep the last accepted branch safe.
+**Choose a prepared fork and an upstream commit. Start once and return to a clean local `result` branch and one report.** The owner should know what works, what changed and whether to use the branch for the next update. Keep the last accepted branch safe.
 
 ## What the owner receives
 
-| Part | Responsibility | Available today |
+| Part | Design | Available today |
 |---|---|---|
-| Migration | One native OpenCode `/goal` with one explicit [skill](skills/forksync-rebase/SKILL.md). OpenCode controls all rounds. It tests the whole change on the chosen target before rebuilding history. | Scala submits the [goal](goal.md) once. The prepared fork still needs a real trial with this skill. |
-| Project checks | Establish what ran and what passed on the exact commit and tree. | The CLI can call a trusted shell script selected by `JUDGE`. Two fixtures implement this interface. |
-| Independent review | A fresh OpenCode session without a goal uses its own review skill. It reads the candidate and evidence without changing them and reports the impact to you. | Planned. The [next trial](experiments/opencode.md#one-real-update) uses a review by the operator to show what the report must contain. |
+| Migration | One native OpenCode [`/goal`](goal.md) with one explicit [skill](skills/forksync-rebase/SKILL.md). OpenCode controls all rounds. Check the whole change before rebuilding history. | [One real run](experiments/mac.md#isolated-migration) delivered five local commits without hints. Internal delegation is off. |
+| Project checks | The project tests the exact candidate. Scala records the outcome. | The CLI can run a trusted `JUDGE` script. Two fixtures support it. The operator checked the real project's ZIP separately. No CLI verdict. |
+| Independent review | Required after migration. A **new root session** uses a separate review skill, no goal and no migration chat. It reads the frozen result and evidence. | The operator wrote the first report and recommended HOLD. [Automatic review of the saved result](experiments/opencode.md#review-the-saved-result) is next. |
+
+[Optional help inside the goal](experiments/opencode.md#optional-help-inside-the-goal) can inform the migrator. It cannot replace the final review. A missing review leaves delivery incomplete.
 
 **You decide whether to use the branch.** Read the [report](experiments/opencode.md#owner-report) yourself or share it with an external AI coordinator. Review ends with the report. No automatic feedback, repair, promotion or push. A review cannot change a recorded check result.
 
@@ -38,7 +40,9 @@ printf 'Use %s for status and recovery.\n' "$arm"
 "$cli" prepare "$arm" "${SOURCE:?source checkout}" "${FORK:?fork tip}" "${TARGET:?upstream commit}" skill
 ```
 
-Keep the lab outside both repositories. This command reads `goal.md` and `skills/forksync-rebase/SKILL.md` from the current directory. Check the resolved IDs, expanded objective and skill in `plan.json`. Changed inputs need fresh preparation. The isolated `repo/` has no remote. Its input branches are `fork` and `onto`, with `result` initially at `fork`.
+Keep the lab outside both repositories. For now the operator must start the [private report](experiments/opencode.md#owner-report) and share its path before submission.
+
+The preparation command reads `goal.md` and `skills/forksync-rebase/SKILL.md` from the current directory. Check the resolved IDs, expanded objective and skill in `plan.json`. Changed inputs need fresh preparation. The isolated `repo/` has no remote. Its input branches are `fork` and `onto`, with `result` initially at `fork`.
 
 Keep the judge, other trials and credentials outside the model's checkout. Do not add private notes, a target map or advice from earlier attempts. A location boundary provides no sandbox.
 
@@ -69,7 +73,7 @@ Both forms probe and submit once. Of the CLI commands, only `start` requests mod
 
 The probe checks the clean starting state and waits for the location's built-in `opencode.config.skill` plugin to be active. Built-ins can appear in the registry during startup. Once ready, control accepts an empty registry and rejects any `forksync-rebase` entry. Skill mode requires one matching path and body. The launcher repeats these checks before submission.
 
-If the plugin stays unavailable, check `opencode service status` and `opencode service get disabled`. When the service is disabled, separate calls can exit before plugins load. Keep one authenticated server alive for the trial. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the launcher's environment and export `FORKSYNC_OPENCODE_PORT` with the printed port. Repeat the probe. Keep passwords out of arguments, logs and Git. After the last session is idle, close the server's stdin and unset both variables.
+If the plugin stays unavailable, check `opencode service status` and `opencode service get disabled`. When the service is disabled, separate calls can exit before plugins load. Keep one authenticated server alive for the trial. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the launcher's environment and export `FORKSYNC_OPENCODE_PORT` with the printed port. Repeat the probe. Keep passwords out of arguments, logs and Git. After the last session is idle, close the server's stdin and verify exit. If it stays up, stop only the temporary server you started. Unset both variables.
 
 Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in this session. Keep unrelated skills installed. The [isolation notes](experiments/opencode.md#isolate-the-session) explain the limits. At `start`, the launcher records the returned ID, model selection and permissions in `session.json`. It checks the saved session and inspects the live Code Mode catalog in memory. `isolation.json` records source names and the check result without prompt text. Keep both files. After an interruption, inspect the saved session and pending requests. A failed submission may already have reached the service. Never resubmit an uncertain request.
 
@@ -95,7 +99,7 @@ Delivery checks the clean, checked-out branch, inputs, first parent, linear orde
 
 **HOLD** (nonzero delivery exit) names the failed action and gives the available cause and recheck command. A pause stops delivery before the script runs. Read the reason with `status`. A trial without a judge has no CLI verdict. Treat missing or interrupted verification as unverified.
 
-**Review the evidence separately.** Keep any stable candidate available even on HOLD. Report what works, what broke and what remains unknown. A later review can expose a missed regression on a verified SHA. Preserve the original verdict, actual exits, skips and assistance. Protect the last accepted checkout.
+**Review every stable candidate, including one on HOLD.** A later review can expose a missed regression on a verified SHA. Preserve the original verdict, actual exits, skips and assistance. Protect the last accepted checkout.
 
 #### Project judge contract
 
@@ -124,6 +128,8 @@ This only prepares the next update. A new authorized run needs its own checks an
 `sbt test` runs the [Git and transport controls](experiments/test.sh) without inference. The fixtures exercise `deliver DIR --offline JUDGE [ARGS...]` with scripted candidates and no session receipts. Keep these results separate from live delivery.
 
 ## Evidence and limits
+
+The [isolated run](experiments/mac.md#isolated-migration) passed the full profile before the split. Two commands failed on the delivered commit with the same tree. Real reuse remains untested.
 
 **Earlier OpenCode trials remain on HOLD.** [Five fixture runs](experiments/mac.md#shipping-fixture) passed with earlier instructions, including reuse. An unrelated implementation skill appeared in two fixture and all three real sessions. Its effect is unknown. Two clean candidates passed history and failed independent checks. The [observer review](experiments/mac.md#observer-review) stopped before dispatch. See the [trial plan](experiments/opencode.md#test-the-update).
 

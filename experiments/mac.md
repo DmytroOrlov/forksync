@@ -1,6 +1,46 @@
 # Native goals on macOS arm64
 
-**Historical results · HOLD.** These runs predate the isolated migration and independent review plan. The [fixture](#shipping-fixture) passed five times, including reuse. Neither [OpenCode candidate](#opencode-fork) qualified. The [second study](#observer-review) used no model. See the [revised plan](opencode.md).
+## Isolated migration
+
+**1 January 2027 · The operator recommends HOLD.** One goal produced a clean local series. Keep the previous working branch. Independent checks failed. The CLI issued **no verdict**. No promotion, repair after review or real repeat update took place. [Next owner outcome](opencode.md#review-the-saved-result).
+
+[Launcher and instructions](https://github.com/DmytroOrlov/forksync/tree/fabb814664a9ccf7148e04e4e0bbff4bac5d6121) · [fork](https://github.com/DmytroOrlov/opencode/tree/8fb1df121209620b83c2620c9b2591a86b1d9dad) · [target](https://github.com/anomalyco/opencode/tree/2d1bd21124dc87be6730a27bd1ee738f3920e86a) · base `9b31adad77ab`. The target advanced 1,477 commits. One submission to OpenCode `0.0.0-dev-202612221049`, one explicit `forksync-rebase` skill, no hints, two continuations. The goal finished `complete`. The last turn `succeeded`. All 225 main assistant messages used `openai/gpt-6.2-sol-fast#low`. The operator checked all five parent diffs and confirmed that the tested and delivered trees matched. The inputs and method changed since R1–R3. This trial cannot isolate the effect of the skill.
+
+The assignment asked the operator to review the result. No separate review session ran. OpenCode took about 154 minutes within 191 minutes elapsed. Actual charges are unknown. Four profiles ran in **one** update. Each had 5 setup and 60 planned commands. Letters identify trees here only.
+
+| Who | Revision | Tree | Time | Command results |
+|---|---|---|---|---|
+| Goal | First draft | A | 28m24s | 14 of 65 failed. Build failures blocked five browser checks. |
+| Goal | Revised draft | B | 28m51s | 4 failed. One client check and three Web observers. |
+| Goal | Combined change | C | 27m17s | 65/65 passed before the split. |
+| Operator | Delivered series | C | 28m05s | 63/65 passed. Configuration and Node assets failed. |
+
+The second call duration differs from its reported clock interval (29m32s) by 41 s. The difference is unresolved. The last two tested commits have identical trees. Both outcomes stand. The reason for the different results is uncertain.
+
+### What repeated
+
+| Earlier warning | Observation and practical consequence |
+|---|---|
+| Shared TLS setup | The [old PTY case](#third-run-and-matched-checks) now passed alone. A [new device host](https://github.com/anomalyco/opencode/blob/2d1bd21124dc87be6730a27bd1ee738f3920e86a/packages/server/test/devices-integration.test.ts#L196) repeated the error. Upstream passed 11/11. The candidate failed all 11 before pairing. Running `process.test.ts` first gave 27/27. [K-TLS-01](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/docs/fork/keepers.md#L19-L22) already identified the cause. Run new hosts alone and together. Pairing itself remains unproven. |
+| [Work outside shared paths](../legacy/docs/v0.2-experiment/opencode-migration-lessons.md#where-old-evidence-stopped-being-sufficient) | The fork and upstream changed no common SDK file. Upstream removed `@opencode/ai/testing`. The original tests had three import errors. Changing only the import restored 36/36 and 351 assertions. A developer message still recommends the missing export. Check callers and advice across packages. |
+| [Repeated full validation](https://github.com/DmytroOrlov/forksync/blob/6ca854bee3171f8dccd645585a79f25511093e37/legacy/design-history/forksync-decision-retrospective-2026-12-11.md#L114-L120) | Three earlier validations took about 128 minutes without acceptance. Here three draft profiles took about 85 minutes before independent readiness. They found defects, so this is not a savings estimate. Use focused checks during migration. Reserve one full run for delivery. |
+| [Invisible progress and dependence on a coordinator](https://github.com/DmytroOrlov/forksync/blob/6ca854bee3171f8dccd645585a79f25511093e37/legacy/design-history/forksync-decision-retrospective-2026-12-11.md#L138-L158) | After the owner asked, the first report appeared almost three hours into the run. The operator monitored the run (232 polls), collected receipts and wrote the review. Show one report from startup. Measure all assistance. |
+
+[Switching to the prepared map](https://github.com/DmytroOrlov/forksync/commit/f7194d91ea08d254e0c7fbad86c5dee7e6065be2) removed explicit fresh-process, negative-control and build-mode checks. The fork retained the TLS warning. Keep the decisive test when simplifying instructions. The edit alone cannot explain the failure.
+
+### New evidence and limits
+
+- **Configuration.** [K-CFG-03](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/docs/fork/keepers.md#L346-L350) covers a rescan winning after a commit. The newly demonstrated case starts with an external edit. Let the watcher read first (80 ms pause, 5 ms debounce) and abort the notification. On both fork and candidate, the same-value PATCH and read succeeded with zero deliveries to the second listener. This predates migration. The exact schedule in the full profile is unknown.
+- **Keyboard.** All five Web commands passed, yet Escape from either keyboard-opened model picker sent the next Enter to the prompt. [FR-022](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/specs/010-dual-model-composer-ux/spec.md#L197) requires focus on the trigger. Tab restores access. Inheritance is plausible from code. Only the candidate ran this scenario.
+- **Node.** Asset collection exceeded 30 s in the suite. Alone it passed on the candidate (2.29 s) and upstream (1.69 s). Neither a packaging defect nor an upstream exception is established.
+- **Execution evidence.** One of 222 Code Mode calls moved to the background after 120 s. The [job ID](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/packages/core/src/codemode/job.ts#L327-L337) came without the call history. No `llm()` appeared in the available records. This gap [blocks verification](../README.md#decide-whether-to-reuse-it) even with a judge. It does not explain the product failures.
+- **Recovery.** The earlier probe timed out before sending an interrupt. With [event storage](https://github.com/DmytroOrlov/opencode/blob/8fb1df121209620b83c2620c9b2591a86b1d9dad/docs/fork/keepers.md#L370-L388) enabled, interruption after `RetryScheduled` prevented a second foreground request. Keep both embedded and embedded-recovery tests. Identify title requests by content.
+- **Web and telemetry.** The split build and reconnect passed. After a 15 s gap, five late events did not restore expired progress during prefill or generation. Keep the [old controls](#third-run-and-matched-checks) for the idle textbox, OCR and 120 final tokens over two active seconds (60 tok/s).
+- **Scope.** Permission tests used simulated Windows paths on macOS. Packaged Desktop was outside the profile.
+
+## Earlier trials
+
+**Historical results · HOLD.** The following December trials predate the isolated migration. The [fixture](#shipping-fixture) passed five times, including reuse. Neither [OpenCode candidate](#opencode-fork) qualified. The [second study](#observer-review) used no model. See the [revised plan](opencode.md).
 
 These observations are from one run per row on the same authenticated OpenCode installation (`0.0.0-dev-202612221049`, Git 2.56.0, JDK 25, sbt 2.1.4). Every row uses **openai/gpt-6.2-sol-fast**, effort **low**. Seconds run from the first native goal message to final idle, including tool calls and waits. The last busy marker alone would miss the first execution of R3. Rounds count native continuations. The reported session cost was zero. No invoice was available.
 
