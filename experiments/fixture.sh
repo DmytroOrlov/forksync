@@ -1,6 +1,7 @@
 #!/bin/sh
 # POSIX sh, Git 2.32+. Run from outside the candidate checkout.
 set -eu
+unset TELEGRAM TELEGRAM_CHAT_ID
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 usage() { fail 'usage: fixture.sh create NEW_DIR | check DIR CANDIDATE [upstream|next [PREVIOUS_REPO]]'; }
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
@@ -59,7 +60,7 @@ verify_ref() {
 }
 if [ "$#" = 5 ]; then
     [ "$target" = next ] || usage
-    sh "$0" check "$5" result upstream
+    sh "$0" check "$5" result upstream >/dev/null
     previous=$(git -C "$5" rev-parse --verify refs/heads/result)
     [ "$(g rev-parse --verify refs/heads/fork)" = "$previous" ] || fail 'wrong previous candidate'
 else
@@ -88,8 +89,13 @@ for suffix in '~1' ''; do
       }
       seen["*"] || seen[$1]++ || !($1 in want) { exit 1 }
       (target=="next" ? (NF!=3 || $2!="USD") : NF!=2) { exit 1 }
-      $NF !~ /^[0-9]+$/ || $NF+0 != want[$1] { exit 1 }
-      END { for (role in want) if (!seen[role]) exit 1 }
-    ' "$tmp/input" || fail "shipping behavior at $rev"
+      $NF !~ /^[0-9]+$/ || $NF+0 != want[$1] {
+        printf "%s expected %d mills, got %s mills", $1, want[$1], $NF
+        wrong=1
+        exit 1
+      }
+      END { if (!wrong) for (role in want) if (!seen[role]) { print "missing", role; exit 1 } }
+    ' "$tmp/input" > "$tmp/cause" || fail "shipping behavior at $rev: $(cat "$tmp/cause")"
 done
-printf 'PASS %s on %s (%s)\n' "$tip" "$target" "$onto"
+printf '{"result":"%s","tree":"%s","forkBehavior":"member 2000 mills, student 1000 mills by commit","upstreamBehavior":"%s schema and all other rates preserved"}\n' \
+    "$tip" "$(g rev-parse "$tip^{tree}")" "$target"

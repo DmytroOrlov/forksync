@@ -9,7 +9,8 @@ import ujson.{Arr, Obj, Value}
 object Main:
   private val usage = """forksync-goal-scala prepare NEW_DIR SOURCE FORK TARGET control|skill
                        |forksync-goal-scala probe DIR
-                       |forksync-goal-scala start DIR PROVIDER/MODEL[#VARIANT]
+                       |forksync-goal-scala start DIR PROVIDER/MODEL[#VARIANT] [JUDGE [ARGS...]]
+                       |forksync-goal-scala deliver DIR [--offline] JUDGE [ARGS...]
                        |forksync-goal-scala status DIR
                        |forksync-goal-scala history DIR""".stripMargin
   private val skillId = "forksync-rebase"
@@ -31,9 +32,11 @@ object Main:
       error("_tag").str == "RpcError" && error("type").str == "rpc.unavailable"
     }.getOrElse(false)
 
-  private def exec(cwd: Path, cmd: Seq[String]): Array[Byte] =
+  private def exec(cwd: Path, cmd: Seq[String], captureErrors: Boolean = false): Array[Byte] =
     val builder = new ProcessBuilder(cmd*).directory(cwd.toFile).redirectError(ProcessBuilder.Redirect.INHERIT)
     val env = builder.environment()
+    if captureErrors then builder.redirectErrorStream(true)
+    if cmd.head != "opencode" then env.remove("OPENCODE_PASSWORD")
     Seq("TELEGRAM", "TELEGRAM_CHAT_ID", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
         "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES").foreach(k => env.remove(k))
     env.put("GIT_NO_REPLACE_OBJECTS", "1")
@@ -42,7 +45,10 @@ object Main:
     p.getOutputStream.close()
     val bytes = p.getInputStream.readAllBytes()
     val code = p.waitFor()
-    if code != 0 then throw new CommandFailure(cmd, code, new String(bytes, UTF_8))
+    if code != 0 then
+      val output = new String(bytes, UTF_8)
+      if captureErrors then sys.error(s"judge exited $code: ${output.trim}")
+      throw new CommandFailure(cmd, code, output)
     bytes
 
   private case class Git(dir: Path):
@@ -131,7 +137,8 @@ object Main:
     def inputs(): Unit =
       require(git.commit("refs/heads/fork") == plan("fork").str && git.commit("refs/heads/onto") == plan("target").str,
               "Input ref changed")
-      require(git("symbolic-ref", "HEAD") == "refs/heads/result" && git("status", "--porcelain").isEmpty,
+      require(git("symbolic-ref", "HEAD") == "refs/heads/result" &&
+              git("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none").isEmpty,
               "Expected a clean result branch")
       val meta = git.dir.resolve(".git")
       require(Seq("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")
@@ -231,7 +238,7 @@ object Main:
         System.err.println(s"Isolation evidence unavailable: ${e.getMessage}")
         "unavailable"
 
-    def start(model: String): Unit =
+    def start(model: String): String =
       require(!Files.exists(receipt) && !Files.exists(isolation), "Session already recorded. Use status, do not submit twice")
       val ref = """([^/#\s]+)/([^#\s]+)(?:#([^#\s]+))?""".r.findFirstMatchIn(model)
         .filter(_.matched == model).getOrElse(sys.error(usage))
@@ -257,7 +264,7 @@ object Main:
       val command = Obj("name" -> "goal", "text" -> plan("goal"))
       if withSkill then command("skills") = Arr(Obj("id" -> skillId))
       api(s"session/$id/command", Some(command))
-      println("Submitted. Use status to verify admission and history to check Git.")
+      id
 
     // Only scan a settled transcript. Checking the session's current selection alone
     // would miss a fallback or a model switch between two status calls.
@@ -324,7 +331,13 @@ object Main:
         "Note: file list is sampled.\n\n<skill_files>\n</skill_files>\n"
       text == body || text == wrapped + "</skill_content>" || text == wrapped + files + "</skill_content>"
 
-    def status(): Unit =
+    private def idle(info: Value): Boolean =
+      // A background tool can start another turn after an earlier idle event.
+      info.obj.get("time").flatMap(_.objOpt).exists { time =>
+        time.get("idle").flatMap(_.numOpt).exists(end => time.get("busy").forall(_.num <= end))
+      }
+
+    def status(): Value =
       val saved = ujson.read(read(receipt))
       val id = saved("id").str
       val info = session(id, saved("model"))
@@ -348,18 +361,14 @@ object Main:
           skills.size == 1 && skills.head("id").str == skillId && attached(skills.head("text").str)
         else !msg.obj.contains("skills"))
       }
-      // A background tool can start another turn after an earlier idle event.
-      val idle = info.obj.get("time").flatMap(_.objOpt).exists { time =>
-        time.get("idle").flatMap(_.numOpt).exists(end => time.get("busy").forall(_.num <= end))
-      }
-      val settled = idle && goal("status").str != "active"
+      val settled = idle(info) && goal("status").str != "active"
       val run = if settled then execution(id, saved("model")) else Execution()
       val check =
         if run.restrictedTool.isDefined && isolationCheck != "historical" then "failed"
         else if !run.complete && isolationCheck == "verified" then "unavailable"
         else isolationCheck
       val out = Obj("session" -> id, "isolation" -> check, "goal" -> goal("id"), "mode" -> plan("mode"), "status" -> goal("status"),
-        "rounds" -> goal("rounds"), "idle" -> idle, "kickoffVerified" -> evidence,
+        "rounds" -> goal("rounds"), "idle" -> idle(info), "kickoffVerified" -> evidence,
         "executionScope" -> "sessionAssistantMessages", "executionVerified" -> (run.complete && run.output))
       if settled then
         out("observedLlmCalls") = Obj.from(run.llmCalls.map((status, n) => status -> ujson.Num(n)))
@@ -373,11 +382,13 @@ object Main:
       require(check == "verified" || check == "historical", s"Session isolation $check")
       require(evidence, "Kickoff pending or mismatched. Inspect the existing session")
       require(!settled || run.output, "No assistant output on the selected model")
+      out
 
-    def history(): Unit =
+    def history(): (String, String) =
       inputs()
       val t = plan("target").str
       val h = git.commit("HEAD")
+      require(git("merge-base", "--all", plan("fork").str, t) == plan("base").str, "Input base changed")
       val old = git.series(plan("base").str, plan("fork").str)
       val fresh = git.series(t, h)
       require(fresh.size == old.size && fresh.headOption.exists(s => git.commit(s + "^") == t),
@@ -385,16 +396,89 @@ object Main:
       old.zip(fresh).foreach { (a,b) =>
         require(git.identity(a) == git.identity(b), s"Author or message changed: $a -> $b")
       }
-      println(s"History matches at $h. Behavior still requires independent checks.")
+      (h, git("rev-parse", s"$h^{tree}"))
+
+    // Observe the one native goal. Never drive another turn or retry submission.
+    def awaitGoal(id: String): Unit =
+      var goal = state(id)
+      // Allow for an early read before goal admission.
+      if goal == ujson.Null then
+        Thread.sleep(2000)
+        goal = state(id)
+      while goal != ujson.Null && (goal("status").str == "active" ||
+          goal("status").str == "complete" && !idle(get(s"session/$id"))) do
+        Thread.sleep(2000)
+        goal = state(id)
+
+    def requireCompletion(): Unit =
+      val report = status()
+      require(report("status").str == "complete" && report("idle").bool,
+        "Expected a complete, idle goal. Inspect status and pending requests")
+      require(field(report, "outcome").contains("succeeded"), "Missing or unsuccessful session outcome")
+      require(report("isolation").str == "verified" && report("executionVerified").bool &&
+        !report("executeDetailsMissing").bool && report("observedLlmCalls").obj.isEmpty,
+        "Session isolation or model evidence incomplete")
+
+  private def deliver(path: String, model: Option[String], offline: Boolean, judge: List[String]): Unit =
+    def quoted(s: String) = "'" + s.replace("'", "'\\''") + "'"
+    val retry = (path :: (if offline then "--offline" :: judge else judge)).map(quoted).mkString(" ")
+    var action = "read prepared inputs"
+    try
+      val trial = Trial(Path.of(path).toRealPath())
+      val plan = trial.plan
+      val repo = trial.git.dir
+      println(s"$repo (result)  mode=${plan("mode").str}  offline=$offline")
+      println(s"base=${plan("base").str} fork=${plan("fork").str} target=${plan("target").str}")
+      action = "locate independent judge"
+      val script = Path.of(judge.headOption.getOrElse(sys.error("Missing judge"))).toRealPath()
+      require(Files.isRegularFile(script) && !script.startsWith(trial.dir), "Use a trusted judge outside the trial")
+      if offline then
+        action = "confirm offline trial"
+        require(!Files.exists(trial.receipt) && !Files.exists(trial.dir.resolve("isolation.json")),
+          "Use session verification for a submitted trial")
+      else
+        model.foreach { selection =>
+          action = "submit and observe native goal"
+          trial.awaitGoal(trial.start(selection))
+        }
+        action = "verify native session"
+        trial.requireCompletion()
+      action = "check clean result and history"
+      val (sha, tree) = trial.history()
+      println(s"result=$sha tree=$tree")
+      action = "check project behavior"
+      val cmd = List("sh", script.toString, "check", repo.toString, sha) ++ judge.tail
+      val response = exec(script.getParent, cmd, captureErrors = true)
+      action = "read independent evidence"
+      require(response.nonEmpty, "Judge returned no evidence")
+      val evidence = ujson.read(response)
+      require(evidence("result").str == sha && evidence("tree").str == tree, "Evidence for a different commit or tree")
+      for key <- List("forkBehavior", "upstreamBehavior") do
+        require(!evidence(key).str.isBlank, s"Missing $key evidence")
+      action = "confirm tested result"
+      require(trial.history() == (sha, tree) && Trial(trial.dir).plan == plan, "Inputs or result changed during verification")
+      println(s"History matches. Judge $script")
+      println(s"Fork: ${evidence("forkBehavior").str}\nUpstream: ${evidence("upstreamBehavior").str}")
+      println("VERIFIED")
+    catch case NonFatal(e) =>
+      sys.error(s"""HOLD — $action: ${e.getMessage}
+                   |Recheck with "$$cli" deliver $retry""".stripMargin)
 
   def main(args: Array[String]): Unit =
     def trial(d: String) = Trial(Path.of(d).toRealPath())
     try args.toList match
       case List("prepare", d, s, f, t, mode) => prepare(d, s, f, t, mode)
       case List("probe", d) => trial(d).probe()
-      case List("start", d, model) => trial(d).start(model)
+      case List("start", d, model) =>
+        trial(d).start(model)
+        println("Submitted. Use status to verify admission and deliver for a decision.")
+      case "start" :: d :: model :: judge => deliver(d, Some(model), false, judge)
+      case "deliver" :: d :: "--offline" :: judge => deliver(d, None, true, judge)
+      case "deliver" :: d :: judge => deliver(d, None, false, judge)
       case List("status", d) => trial(d).status()
-      case List("history", d) => trial(d).history()
+      case List("history", d) =>
+        val (sha, _) = trial(d).history()
+        println(s"History matches at $sha. Behavior still requires independent checks.")
       case List("--help") => println(usage)
       case _ => sys.error(usage)
     catch case NonFatal(e) =>

@@ -18,13 +18,20 @@
 - The **project maintainer** verifies the source outside the trial. The fork owns its contract, tests, validation and exception rules.
 - The **ForkSync developer** works on the reusable [goal](../goal.md), [skill](../skills/forksync-rebase/SKILL.md), launcher and tests. Use fixtures and completed trials. Stay out of target analysis, execution and acceptance for a measured update.
 - **OpenCode** finds the active paths during the goal. Keep what upstream already provides. Port the combined fork change once to the requested target. Skip retired code. Test the complete product before rebuilding history. Never replay commits, even as a fallback.
-- **Independent review** checks delivery against the project policy on the exact clean tip. Keep the judge outside the session. Today the launcher stops at execution and history. Count manual review as assistance.
+- **Independent review** checks delivery against the project policy on the exact clean tip. Keep the judge outside the session. Supply the trusted project judge at [start](../README.md#submit-once-and-observe). The launcher checks the session, history and fresh judge evidence together. Count any required manual review as assistance.
 
 ### Experiments
 
-**Offline.** `sbt test` exercises [two dependent edits](test-port.sh). A clean addition survives under a deleted implementation. A clean merge misses a parallel one. The controls reject both mistakes, check ownership and compare tree IDs. The separate shipping judge still checks both commits. A [repeat with a tenfold price error](test.sh) passes `history` but fails the judge. These are scripted controls.
+**Offline delivery.** `sbt test` uses scripted commits and a stub service. The [shipping comparison](test.sh) fixes the committer date so both modes use the same accepted SHA, base and next target. It keeps the good repeat and underpriced copy separate.
 
-**Next test.** Without a model, test how the owner receives the decision. Use the same setup for both repeats. The owner must see which price is wrong without running the judge by hand. Accept the correct fixture. Require HOLD for the wrong price, weaker checks or missing evidence. Test [session isolation](#isolate-the-session) separately.
+| Owner action | Before | With [delivery](../README.md#decide-whether-to-reuse-it) |
+|---|---|---|
+| Quote a member on the repeat | History matched. The separate judge printed the prior PASS before a generic shipping failure. Only the last mode exercised the error. | Both modes return VERIFIED for 2000 mills. Both return HOLD with `member expected 2000 mills, got 200 mills` and a recheck command for the bad tip. |
+| Use Save As after a [shortcut migration](test-port.sh) | The merge left an addition under a retired path or missed the parallel implementation. Separate assertions checked the repair. | Both modes verify each repaired history. Changing the regression to match undo still passes the local lookup. The independent judge holds it for missing Save As coverage. |
+
+The [original SDK file](mac.md#reading-the-fork-results) passed 34 of 36 tests on a candidate reporting 36 passes with edited tests. A project judge must protect the original behavior independently. A green count cannot establish that coverage. The shortcut control exercises this distinction without running the SDK.
+
+The controls also hold missing or incomplete evidence, a stale SHA with an identical tree and a branch that moves during verification. They exercise [session isolation](#isolate-the-session) separately. No live model or autonomous update was measured.
 
 **Model trials need explicit authorization.**
 

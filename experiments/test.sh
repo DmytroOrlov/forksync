@@ -84,7 +84,7 @@ case "$1 $2" in
       GET:override) permissions=${permissions%?}',{"action":"*","resource":"*","effect":"allow"}]' ;;
     esac
     time='{"busy":1,"idle":2}'
-    printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s,"time":%s%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" "${TEST_TIME-$time}" "$permissions" ;;
+    printf '{"data":{"id":"s","location":{"directory":"%s"},"model":%s,"time":%s,"outcome":"%s"%s}}\n' "$(pwd -P)" "${TEST_SESSION_MODEL-$model}" "${TEST_TIME-$time}" "${TEST_OUTCOME-succeeded}" "$permissions" ;;
   "GET /api/experimental/session/s/context/usage?includeText=true")
     # Same sources, lengths and permissions. Only the advertised operation changes.
     source=live id=s
@@ -116,9 +116,11 @@ case "$1 $2" in
     printf '%s\n' "$4" >> ../dispatch
     test -s ../session.json && test -s ../isolation.json || exit 1
     test "$fault" != lost || exit 1
+    if test -n "${TEST_TIP-}"; then git switch -q -C result "$TEST_TIP"; fi
     echo '{}' ;;
   "POST /api/rpc/opencode.goal/get?"*)
     if test -e ../create && ! test -e ../dispatch; then echo '{"output":null}'; exit 0; fi
+    if test "$fault" = early && ! test -e ../early; then touch ../early; echo '{"output":null}'; exit 0; fi
     if test -n "${TEST_RPC-}"; then
       printf r >> "$TEST_READS"
       if test "$TEST_RPC" != once || test "$(cat "$TEST_READS")" = r; then
@@ -178,8 +180,8 @@ export OPENCODE_PASSWORD=offline
 export FORKSYNC_OPENCODE_PORT=65536
 reject "$cli" probe "$lab/control"
 grep -q 'Invalid FORKSYNC_OPENCODE_PORT' "$tmp/log"
-printf '{}' > "$lab/control/session.json"
-reject "$cli" start "$lab/control" offline/missing
+printf '{}' > "$tmp/goal only/session.json"
+reject "$cli" start "$tmp/goal only" offline/missing
 grep -q 'already recorded' "$tmp/log"
 unset FORKSYNC_OPENCODE_PORT OPENCODE_PASSWORD
 # Controlled objective and attachment in otherwise real prepared Git labs.
@@ -355,7 +357,9 @@ grep -q '"kickoffVerified": true' "$tmp/status"
 reject env TEST_EXTRA=stale "$cli" status "$tmp/session"
 grep -q 'Kickoff pending or mismatched' "$tmp/log"
 # Known solutions in this offline test only. The experiment sees neither this file nor the judge.
-deliver() {
+export GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
+judge="$PWD/experiments/fixture.sh"
+build_result() {
     repo="$1/repo"
     git -C "$repo" switch -q -C result onto
     unit=
@@ -368,14 +372,29 @@ deliver() {
     git -C "$repo" restore --source="$tree" --staged --worktree prices
     git -C "$repo" commit -q -C fork
     test "$(git -C "$repo" rev-parse 'result^{tree}')" = "$tree"
-    "$cli" history "$1"
+}
+verify() {
+    "$cli" deliver "$@" > "$tmp/log" 2>&1 || { cat "$tmp/log" >&2; exit 1; }
+    test "$(grep -Ec '^(VERIFIED|HOLD|PASS)' "$tmp/log")" = 1
+    grep -qx VERIFIED "$tmp/log"
+    for ref in result 'result^{tree}' fork onto; do
+        grep -Fq "$(git -C "$1/repo" rev-parse "$ref")" "$tmp/log"
+    done
+    grep -Fq 'member 2000 mills' "$tmp/log"
+    cat "$tmp/log"
+}
+hold() {
+    reject "$cli" deliver "$@"
+    test "$(grep -Ec '^(VERIFIED|HOLD|PASS)' "$tmp/log")" = 1
+    grep -q '^HOLD ' "$tmp/log"
+    grep -q 'Recheck with .*deliver' "$tmp/log"
 }
 next=$(git -C "$lab/input" rev-parse next)
 for mode in control skill; do
     first="$lab/$mode"
     repeat="$lab/repeat-$mode"
-    deliver "$first" upstream
-    sh experiments/fixture.sh check "$repo" result upstream
+    build_result "$first" upstream
+    verify "$first" --offline "$judge" upstream
     accepted=$(git -C "$repo" rev-parse result)
     base=$(git -C "$repo" rev-parse onto)
     git -C "$repo" fetch -q --no-tags --no-write-fetch-head "$lab/input" "$next"
@@ -384,23 +403,73 @@ for mode in control skill; do
     "$cli" prepare "$repeat" "$repo" result "$next" "$mode" > /dev/null
     grep -Fq '"base": "'"$base"'"' "$repeat/plan.json"
     grep -Fq '"fork": "'"$accepted"'"' "$repeat/plan.json"
-    deliver "$repeat" next
-    sh experiments/fixture.sh check "$repo" result next "$first/repo"
+    build_result "$repeat" next
+    verify "$repeat" --offline "$judge" next "$first/repo"
+    good=$(git -C "$repo" rev-parse result)
+
+    # Keep both accepted tips intact while testing the same underprice in each mode.
+    bad="$lab/bad-$mode"
+    cp -R "$repeat" "$bad"
+    repo="$bad/repo"
+    sed 's/2000/200/' "$repo/prices" > "$tmp/bad"
+    cp "$tmp/bad" "$repo/prices"
+    git -C "$repo" commit -qa --amend --no-edit
+    "$cli" history "$bad" >/dev/null
+    hold "$bad" --offline "$judge" next "$first/repo"
+    grep -q 'shipping behavior .*member expected 2000 mills, got 200 mills' "$tmp/log"
+    cat "$tmp/log"
     test "$(git -C "$first/repo" rev-parse result)" = "$accepted"
+    test "$(git -C "$repeat/repo" rev-parse result)" = "$good"
 done
-# A tidy repeat with identical identities can still charge a tenfold underprice.
-sed 's/2000/200/' "$repo/prices" > "$tmp/bad"
-cp "$tmp/bad" "$repo/prices"
-git -C "$repo" commit -qa --amend --no-edit
-"$cli" history "$repeat"
-reject sh experiments/fixture.sh check "$repo" result next "$first/repo"
-grep -q '^FAIL shipping behavior' "$tmp/log"
+for ref in fork onto result; do
+    test "$(git -C "$lab/repeat-control/repo" rev-parse "$ref")" = "$(git -C "$lab/repeat-skill/repo" rev-parse "$ref")"
+done
+
+# Exercise the single owner command with the same stub and an already scripted tip.
+transport delivery control
+git -C "$arm/repo" switch -q -C result fork
+TEST_FAULT=early TEST_TIP="$accepted" "$cli" start "$arm" stub/selected#low "$judge" upstream > "$tmp/log"
+grep -qx VERIFIED "$tmp/log"
+test "$(cat "$arm/dispatch")" = '{"name":"goal","text":"a & b"}'
+TEST_STATE=paused hold "$arm" "$judge" upstream
+TEST_OUTCOME=failed hold "$arm" "$judge" upstream
+TEST_FAULT=advertised hold "$arm" "$judge" upstream
+TEST_METADATA="$calls" hold "$arm" "$judge" upstream
+hold "$arm" --offline "$judge" upstream
+
+# A missing judge, empty success or stale report cannot attest this exact result.
+hold "$repeat" "$judge" next "$first/repo"
+hold "$repeat" --offline "$tmp/absent"
+hold "$repeat" --offline "$repeat/repo/README.md"
+fake="$tmp/other judge"
+echo 'exit 0' > "$fake"
+hold "$repeat" --offline "$fake"
+sh "$judge" check "$repeat/repo" "$good" next "$first/repo" > "$tmp/proof"
+echo 'cat "$4"' > "$fake"
+for key in result tree upstreamBehavior forkBehavior; do
+    sed 's/"'"$key"'":"[^"]*"/"'"$key"'":""/' "$tmp/proof" > "$tmp/incomplete"
+    hold "$repeat" --offline "$fake" "$tmp/incomplete"
+done
+# Valid evidence goes stale even if the tree stays identical during the check.
+cp -R "$repeat" "$tmp/moving"
+cat > "$fake" <<'EOF'
+set -eu
+GIT_COMMITTER_DATE=2026-02-01T00:00:00Z git -C "$2" commit -q --amend --no-edit
+cat "$4"
+EOF
+hold "$tmp/moving" --offline "$fake" "$tmp/proof"
+grep -q 'changed during verification' "$tmp/log"
+echo 'cat "$4"' > "$fake"
+hold "$tmp/moving" --offline "$fake" "$tmp/proof"
+grep -q 'different commit or tree' "$tmp/log"
 touch "$repo/uncommitted"
-reject "$cli" history "$repeat"
+reject "$cli" history "$bad"
+hold "$bad" --offline "$judge" next "$first/repo"
+grep -q 'clean result branch' "$tmp/log"
 rm "$repo/uncommitted"
 git -C "$repo" log -1 --format=%B | git -C "$repo" commit -q --amend --cleanup=verbatim -F -
-reject "$cli" history "$repeat"
+reject "$cli" history "$bad"
 grep -q 'Author or message changed' "$tmp/log"
 git -C "$repo" commit -q --amend -m 'Wrong message'
-reject "$cli" history "$repeat"
+reject "$cli" history "$bad"
 echo 'PASS staged CLI controls'

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Offline controls for the judge. No model or external repo required.
 set -eu
+unset TELEGRAM TELEGRAM_CHAT_ID
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_CONFIG_COUNT=0
 [ -d "${TMPDIR:-/tmp}" ] || export TMPDIR=$PWD
@@ -19,9 +20,10 @@ reject() {
 }
 amend() { g commit -qa --amend --no-edit; }
 original=$(g rev-parse fork)
-if GIT_EDITOR=false g rebase upstream > "$tmp/log" 2>&1; then exit 1; fi
+g read-tree upstream
+g read-tree -i -m base upstream fork
 [ "$(g diff --name-only --diff-filter=U)" = prices ]
-g rebase --abort
+g read-tree fork
 for target in upstream next; do
     g branch -f onto "$target"
     g checkout -q --detach "$target"
