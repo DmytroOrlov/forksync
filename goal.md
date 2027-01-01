@@ -1,7 +1,11 @@
-Inspect {{TARGET}} and port the whole delta from {{BASE}} to {{FORK}} directly onto that target. For a three-way draft use that base, target and fork tip. Never replay commits with rebase or cherry-pick. Follow the fork tip's contract and validation guide. Keep the project's code map, regressions and commands current. Check clean changes too. Preserve upstream improvements and required behavior on every active path. Skip retired code.
+Leave a clean local `result` branch on {{TARGET}} for independent review and reuse. Preserve required fork behavior and upstream improvements.
 
-Test the whole product and record its tree ID before rebuilding the original series. Keep the order, responsibilities, raw author lines, full messages and final tree ID. Review each parent diff. Verify the clean tip. Leave result checked out for reuse.
+Port the whole change from {{BASE}} to {{FORK}} directly to the target. For a three-way draft use that base, target and fork tip. Never replay commits with rebase or cherry-pick.
 
-Apply the project's existing test policy. Keep actual failures and exits. Do not fix independent upstream defects or add exceptions. Report IDs, commands, failures, skipped checks and gaps. If blocked, keep the candidate.
+Follow the fork tip's contract, validation guide and test policy. Keep the map, tests and commands current. Do not fix independent upstream defects, weaken checks or add exceptions.
 
-Stay in this session. Use no skills except an explicit attachment. Use the project's documented local setup, public dependencies, private caches and temporary workspaces for generation and tests. Keep other writes in this checkout. Move only the local result branch. No pushes, deployments, permission changes, secret access or weaker checks.
+Run the project's engineering checks on the combined change. Record the tested tree ID before splitting the change. Rebuild the original series with the same order, responsibilities, raw author lines and full messages. Review each parent diff. Verify the clean tip against the tested tree ID. Leave `result` checked out.
+
+Report input IDs, result SHA, both tree IDs, commands, exits, failures, skips and gaps. If blocked, keep the candidate and explain why.
+
+Use only this session and the attached skill. Do not delegate or call llm(). Keep Code Mode checks in the foreground. Allow time for setup and cleanup. Use documented setup, public dependencies, private caches and temporary workspaces for generation, builds and tests. Keep other writes in this checkout. Move only the local `result` branch. No pushes, deployments, permission changes or secret access.

@@ -5,8 +5,10 @@ metadata:
   opencode/autoinvoke: false
 ---
 
-Read any private notes in `.forksync/PROJECT.md`. For each user action, trace every live entry point on the target through the actual effect to what the user sees. Include replacements, parallel implementations and unchanged callers. Keep what upstream already provides. Move missing behavior and tests to their new owners. Regenerate derived files.
+Start with the fork's code map, user scenarios, known failures and checks. Read original guides from the `fork` branch.
 
-Find a failure the old checks could miss. Exercise cancellation, removal and late results with competing work still active. Identify the intended operation by content. Use negative controls, fresh processes and relevant build modes. Compare failures under equal conditions and keep the evidence.
+Compare the map with the target. A clean merge can miss a new caller. Reuse what works. Trace the user action where upstream changed a path or the evidence is incomplete. Check replacement and parallel paths. Move missing behavior and tests to the active code. Skip retired code. Regenerate derived files.
 
-When splitting the tested change, compare each diff with its original responsibility. Keep an empty commit for work already upstream. Require intermediate builds only by project policy.
+Use existing checks and expected results first. Preserve the original assertions. Add a focused check if a known error can pass. For concurrent work, identify operations by content. Check cancellation and late results where relevant. Compare failures under equal conditions.
+
+Keep tests with the change they cover. Keep an empty commit for work already upstream. Build intermediate commits only if the project requires it.

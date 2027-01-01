@@ -1,6 +1,6 @@
 # OpenCode trial on macOS arm64
 
-**HOLD.** [Two clean candidates](mac.md#opencode-fork) failed independent checks. The [observer review](mac.md#observer-review) stopped before dispatch. The [current CLI](../README.md#one-update) still needs an operator.
+**Run one real update with the explicit skill after approval.** The [three earlier attempts](mac.md#opencode-fork) used control. Their traces contain `forksync-implement`. None tested this workflow.
 
 ## Test the update
 
@@ -13,14 +13,21 @@
 
 **Score autonomy separately.** Only a verified update without help passes. Record elapsed time, usage and all human work. Count target hints, required monitoring, permission replies, manual restarts, repairs and human acceptance decisions as assistance. A later audit can reject a result. It cannot supply missing work.
 
-### Who does the work
+### One real update
 
-- The **project maintainer** verifies the source outside the trial. The fork owns its contract, tests, validation and exception rules.
-- The **ForkSync developer** works on the reusable [goal](../goal.md), [skill](../skills/forksync-rebase/SKILL.md), launcher and tests. Use fixtures and completed trials. Stay out of target analysis, execution and acceptance for a measured update.
-- **OpenCode** finds the active paths during the goal. Keep what upstream already provides. Port the combined fork change once to the requested target. Skip retired code. Test the complete product before rebuilding history. Never replay commits, even as a fallback.
-- **Independent review** checks delivery against the project policy on the exact clean tip. Keep the judge outside the session. Supply the trusted project judge at [start](../README.md#submit-once-and-observe). The launcher checks the session, history and fresh judge evidence together. Count any required manual review as assistance.
+Use native `/goal` with exactly one attached [forksync-rebase](../skills/forksync-rebase/SKILL.md) skill. Keep `control` for offline tests.
 
-### Experiments
+1. **Use a prepared fork.** A maintainer uses a stronger model to record scenarios, code paths, expected results, known failures and checks. Reuse that work. Fix fork regressions at their source. Never patch independent upstream defects in the fork.
+2. **Select the update.** Resolve the prepared tip and the owner's requested target at launch. Record their IDs, base, launcher, goal, skill, model, limits and check policy. Keep the judge outside the trial. Confirm how it will assess the exact candidate before spending model time.
+3. **Start once.** Use the [operator procedure](../README.md#one-update). Check [isolation](#isolate-the-session) on this run. Supply no target map, earlier chats, private notes or candidate patches. The ForkSync developer does not guide the session.
+4. **Port the whole change.** OpenCode starts with the project's map and checks. Investigate changed paths and gaps. Keep upstream improvements. Test the combined change on the selected target. Rebuild history last. Never replay commits.
+5. **Assess the returned branch.** Apply the [project checks](#focused-checks) independently. Compare the delivered tree with the tree tested before the split. Record the decision and assistance separately. Preserve the first failure and the candidate. Never resubmit an uncertain request.
+6. **Use it again.** For the next authorized update, start from the exact accepted SHA. The previous target must be the new base. Require an independent decision again. Successful preparation alone proves only that the inputs load.
+
+All three earlier goals paused after successful turns. The launcher stops before the judge on a pause. Record the native reason and any pending action. Assess a useful candidate separately if authorized. Keep the original HOLD. Change the procedure only when an observation warrants it.
+
+<details>
+<summary>What offline delivery proved</summary>
 
 **Offline delivery.** `sbt test` uses scripted commits and a stub service. The [shipping comparison](test.sh) fixes the committer date so both modes use the same accepted SHA, base and next target. It keeps the good repeat and underpriced copy separate.
 
@@ -33,15 +40,9 @@ The [original SDK file](mac.md#reading-the-fork-results) passed 34 of 36 tests o
 
 The controls also hold missing or incomplete evidence, a stale SHA with an identical tree and a branch that moves during verification. They exercise [session isolation](#isolate-the-session) separately. No live model or autonomous update was measured.
 
-**Model trials need explicit authorization.**
+The [single-command test](test.sh) supplies a finished commit through a stub in control mode. It does not measure the model's ability to port a fork.
 
-| Question | Test |
-|---|---|
-| Which mode works better? | Use the same small fixture in fresh sessions. Run control first, then skill. Keep inputs, objective, model, effort, permissions and checks fixed. The kickoff paths differ. Compare verified outcomes, assistance and time. Prefer control on a tie. |
-| Can the owner leave? | Record the launcher, goal and skill versions in advance. Use the agreed mode, model, permissions, limits and checks. Use a fresh target chosen for the owner's work. Resolve IDs at launch. Use the documented setup and approved caches. Supply no target map, private notes, previous chats or candidate patches. Score the result as delivered. Record any access to outside help. |
-| Can the owner update again? | Start fresh from the accepted SHA with a later upstream commit. Require the previous target as the new base. Use the same product and settings. Require another verified update without help. A successful `prepare` proves only that the inputs load. |
-
-Use [old inputs](mac.md#inputs) for regression tests. After scoring, isolate the failure in the source, the check or ForkSync. Test one predicted change against the same case. Retain the first result. Test transfer on a fresh case.
+</details>
 
 <details>
 <summary>Why start at the target and rebuild history last?</summary>
@@ -58,7 +59,7 @@ In a local Git 2.56.1 example, two edits to one deleted file stopped rebase twic
 
 ## Isolate the session
 
-The launcher restricts skill, agent and session tools for this session only. Check saved and live evidence in both modes. Registration alone does not prove skill use.
+Use the existing session restrictions. Confirm the native goal ID, objective, model and exact attachment on the real run. Check saved and live permissions and recorded calls. A registry entry alone does not establish use. Keep automatic skill selection, delegation and other sessions disabled. Registration alone cannot establish use.
 
 <details>
 <summary>What the Mac checks proved</summary>
@@ -71,15 +72,17 @@ With all three denies, `POST /api/session` matched the saved permissions. Both [
 
 The installed build still advertises `llm()`. Its Code Mode implementation records calls under `execute` in `state.metadata.toolCalls`. A row can include a prompt preview and a requested model. ForkSync reads only the tool and status. A helper can retry, and a background job can leave only a job ID. The rows cannot establish the serving model or total provider requests.
 
-These checks cover automatic discovery and tool exposure at observation time. They do not confine file reads, shell commands, separate API clients or subsequent permission edits. Keep the lab private. Check the transcript for unexpected work before comparing runs.
+These checks cover automatic discovery and tool exposure at observation time. They do not confine file reads, shell commands, separate API clients or subsequent permission edits. Keep the lab private. Check the transcript for unexpected work.
 
 </details>
 
 ## Focused checks
 
-For a new trial, take the checks and exception policy from the selected
-fork tip. Apply the [same delivery test](../README.md#decide-whether-to-reuse-it)
-to both modes. Keep observations from old runs outside the session.
+Use the contract and validation guide at the selected fork tip. The [project procedure](https://github.com/DmytroOrlov/opencode/blob/dev/docs/fork/validation.md#qualification-points) defines the checks. Keep an independent copy of the original requirements and checks.
+
+**Current integration gap.** The full profile prints a ZIP path. The [delivery command](../README.md#project-judge-contract) expects a trusted shell judge and JSON. The two fixture judges cannot assess OpenCode. Use a trusted external judge to verify the actual receipt, original coverage and commit responsibilities. A green count alone cannot establish these facts.
+
+Keep one project test script. Check the [comparison base](https://github.com/DmytroOrlov/opencode/blob/dev/docs/fork/validation.md#static-and-generated-checks) against the target. After independent readiness review, run the full profile once on the exact clean candidate. Keep the receipt, logs and decision private. Apply the project's failure policy. If acceptance requires a person, record assisted review. If only an engineering trial is authorized, label it as such. It cannot establish autonomous delivery.
 
 <details>
 <summary>Why the pilot is historical</summary>
