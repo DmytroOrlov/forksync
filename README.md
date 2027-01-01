@@ -1,12 +1,20 @@
 # ForkSync Goal
 
-Choose a prepared local fork and the upstream commit you want. Start one native OpenCode `/goal` with one explicit [forksync-rebase skill](skills/forksync-rebase/SKILL.md). The [goal](goal.md) defines the result. The skill starts with the project's knowledge and directs attention to changed code and gaps. OpenCode tests the combined update before rebuilding history on the local `result` branch.
+**Goal.** Choose a prepared fork and an upstream commit. Start once and leave. Come back to a clean local `result` branch and a short report on what works, what changed and whether you can update it again. If the update stops, keep the last accepted branch safe.
 
-**Experimental.** With a trusted project judge, a completed run reports **VERIFIED** or **HOLD**. Offline controls exercise delivery. Unattended model execution remains unproven. See the [test for unattended use](experiments/opencode.md#test-the-update). Nothing is promoted or pushed automatically. Use a trusted local checkout with one merge base and a nonempty linear fork series.
+## What the owner receives
+
+| Part | Responsibility | Available today |
+|---|---|---|
+| Migration | One native OpenCode `/goal` with one explicit [skill](skills/forksync-rebase/SKILL.md). OpenCode controls all rounds. It tests the whole change on the chosen target before rebuilding history. | Scala submits the [goal](goal.md) once. The prepared fork still needs a real trial with this skill. |
+| Project checks | Establish what ran and what passed on the exact commit and tree. | The CLI can call a trusted shell script selected by `JUDGE`. Two fixtures implement this interface. |
+| Independent review | A fresh OpenCode session without a goal uses its own review skill. It reads the candidate and evidence without changing them and reports the impact to you. | Planned. The [next trial](experiments/opencode.md#one-real-update) uses a review by the operator to show what the report must contain. |
+
+**You decide whether to use the branch.** Read the [report](experiments/opencode.md#owner-report) yourself or share it with an external AI coordinator. Review ends with the report. No automatic feedback, repair, promotion or push. A review cannot change a recorded check result.
 
 ## One update
 
-Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For session commands use a trusted OpenCode v2 CLI with native goals and a local authenticated service. Leave the installation and its permissions in place.
+**Experimental.** Use a trusted local checkout with one merge base and a nonempty linear fork series. Use JDK 21+, sbt 2.1.4, Git 2.32+ and a POSIX shell. For session commands use a trusted OpenCode v2 CLI with native goals and a local authenticated service. Leave the installation and its permissions in place.
 
 ### Prepare the branch
 
@@ -14,9 +22,9 @@ The maintainer prepares the fork before the update. For each required user actio
 
 **One project script for tests.** In a fresh checkout, put the script before the usual test command. It prepares a private environment from CI requirements and lockfiles, runs the command in the same directory with the original arguments and returns its exit status. Use the same file for one test and the full profile. Keep setup fixes and their self-tests in this file. Do not add wrapper scripts or separate self-test files.
 
-**Independent judge.** Before starting, set `JUDGE` to the absolute path of a trusted [external judge](#project-judge-contract). Keep the judge and its evidence private and outside the trial. The judge assesses the project's tests. Keep setup and execution in the existing project script. Use the policy at the selected fork tip. No judge means no verified delivery.
+**Select the check method before submission.** For CLI verification, set `JUDGE` to the absolute path of a trusted [external judge](#project-judge-contract). Keep it and its evidence private and outside the trial. For an authorized trial without a compatible script, use the submission-only command below. Submission alone cannot issue `VERIFIED`.
 
-Run from the ForkSync root. Run `sbt stage` on first use or after a launcher change. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Use the requested target directly. Choose an intermediate target only for independent product value or a demonstrated feasibility issue. A different target needs separate authorization. Use `skill` for the update. The CLI retains `control` for diagnostics and offline tests.
+Run from the ForkSync root. Set `SOURCE` to the absolute path of the source checkout and `FORK` and `TARGET` to locally available revisions. Port the complete change directly to the chosen target. Never replay commits. A different target needs separate authorization. Use `skill` for the update. The CLI retains `control` for diagnostics and offline tests.
 
 ```sh
 unset TELEGRAM TELEGRAM_CHAT_ID
@@ -36,13 +44,21 @@ Keep the judge, other trials and credentials outside the model's checkout. Do no
 
 ### Submit once and observe
 
-Choose the authorized `provider/model#variant` as `MODEL`. Check for saved sessions at this directory first. Run once, appending any fixed judge arguments after `"$JUDGE"`. Keep the process running and read the report on return. To save it privately, append `> "$work/delivery.log" 2>&1` to the command.
+Choose the authorized `provider/model#variant` as `MODEL`. Check for saved sessions at this directory first. Choose **one** command and run it once. Never switch commands after submission.
+
+For CLI verification, append any fixed judge arguments after `"$JUDGE"`. Keep the process running and save the output privately.
 
 ```sh
 "$cli" start "$arm" "${MODEL:?authorized provider/model and effort}" "${JUDGE:?trusted project judge}"
 ```
 
-Only `start` requests model work. With a judge it probes, submits once and waits by reading the same native goal. It never sends the judge or its arguments to the session. It runs [delivery](#decide-whether-to-reuse-it) automatically. A pending permission or active goal can keep the command waiting. Treat an interrupted or missing decision as HOLD.
+For a trial with separate assessment, omit `JUDGE`. This command only submits. Use `status` to observe the session. Run `"$cli" history "$arm"` on the settled candidate and follow the [review plan](experiments/opencode.md#one-real-update).
+
+```sh
+"$cli" start "$arm" "${MODEL:?authorized provider/model and effort}"
+```
+
+Both forms probe and submit once. Of the CLI commands, only `start` requests model work. With a judge the CLI also observes the same goal and checks delivery automatically. It keeps judge arguments out of the session. A pending permission can keep the command waiting. Inspect the saved session before any recovery action.
 
 <details>
 <summary>Probe, session diagnostics and recovery</summary>
@@ -55,13 +71,13 @@ The probe checks the clean starting state and waits for the location's built-in 
 
 If the plugin stays unavailable, check `opencode service status` and `opencode service get disabled`. When the service is disabled, separate calls can exit before plugins load. Keep one authenticated server alive for the trial. In a separate terminal run `unset TELEGRAM TELEGRAM_CHAT_ID` and `opencode serve --stdio --hostname 127.0.0.1 --port 0` with a fresh nonempty `OPENCODE_PASSWORD` in its environment. Supply the same password through the launcher's environment and export `FORKSYNC_OPENCODE_PORT` with the printed port. Repeat the probe. Keep passwords out of arguments, logs and Git. After the last session is idle, close the server's stdin and unset both variables.
 
-Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in this session. Keep unrelated skills installed. The [Mac checks](experiments/opencode.md#isolate-the-session) explain the limits. At `start`, the launcher records the returned ID, model selection and permissions in `session.json`. It checks the saved session and inspects the live Code Mode catalog in memory. `isolation.json` records source names and the check result without prompt text. Keep both files. After an interruption, inspect the saved session and pending requests. A failed submission may already have reached the service. Never resubmit an uncertain request.
+Both modes deny `skill`, `subagent` and `opencode_session_*` on all resources in this session. Keep unrelated skills installed. The [isolation notes](experiments/opencode.md#isolate-the-session) explain the limits. At `start`, the launcher records the returned ID, model selection and permissions in `session.json`. It checks the saved session and inspects the live Code Mode catalog in memory. `isolation.json` records source names and the check result without prompt text. Keep both files. After an interruption, inspect the saved session and pending requests. A failed submission may already have reached the service. Never resubmit an uncertain request.
 
 ```sh
 "$cli" status "$arm"
 ```
 
-Use **status** for diagnosis. `start` without a judge only submits. After interruption, inspect the recorded session. When settled, run `"$cli" deliver "$arm" "$JUDGE"` with the same judge arguments to recheck without submitting. An early read may precede delivery. An active goal can outlive a successful turn, including while a background tool waits for permission. Record any intervention. When a location reopens the launcher retries one unavailable goal lookup. It never retries submission.
+Use `status` for diagnosis. An early read may precede delivery. An active goal can outlive a successful turn. Record any intervention. The launcher retries one unavailable goal lookup when a location reopens. It never retries submission. After interruption, inspect the recorded session. When settled, `"$cli" deliver "$arm" "$JUDGE"` with the original arguments runs verification again without submitting. Check the validation budget first.
 
 Require `isolation: verified` for the saved and current snapshots. In each snapshot, `tool/execute` and `core/codemode` must appear together exactly once or both be absent. A clean current session cannot repair an inconsistent receipt. `historical` covers older receipts without a catalog check, including those with source names alone. `unavailable` means missing or unreadable evidence. `failed` indicates a mismatch or a restricted tool call. The settled transcript reports the first restricted tool found directly or inside `execute` as `restrictedTool`, even on historical reads.
 
@@ -73,21 +89,23 @@ After the session settles, `observedLlmCalls` counts recorded Code Mode `llm()` 
 
 ### Decide whether to reuse it
 
-**VERIFIED** (exit 0) identifies the local `result`, base, fork, target, SHA, tree and evidence. For a model run the goal must be complete, idle and successful with verified kickoff, isolation and session execution. Missing Code Mode details or observed helper model calls block delivery. The launcher checks session completion before it runs the judge. On pause, check `status` for the recorded reason.
+**VERIFIED** (delivery exit 0) applies to the exact SHA, tree and checks reported by the trusted project script. The native goal must be complete, idle and successful with verified kickoff, isolation and execution. Missing Code Mode details or observed helper model calls block delivery.
 
 Delivery checks the clean, checked-out branch, inputs, first parent, linear order, count, raw author lines and full messages. It runs the judge afresh and repeats the Git checks. The plan, SHA and tree must stay fixed. A report covers only the stated commit and tree.
 
-**HOLD** (nonzero) names the failed action and gives the available cause and recheck command. `deliver` can run the judge again. Check the validation budget and existing evidence before a recheck. Keep the candidate separate. Never resubmit an uncertain request. Preserve the last accepted checkout, private report, actual exits, skips, assistance and unresolved work. A recheck after repair is a new observation.
+**HOLD** (nonzero delivery exit) names the failed action and gives the available cause and recheck command. A pause stops delivery before the script runs. Read the reason with `status`. A trial without a judge has no CLI verdict. Treat missing or interrupted verification as unverified.
+
+**Review the evidence separately.** Keep any stable candidate available even on HOLD. Report what works, what broke and what remains unknown. A later review can expose a missed regression on a verified SHA. Preserve the original verdict, actual exits, skips and assistance. Protect the last accepted checkout.
 
 #### Project judge contract
 
-ForkSync runs `sh "$JUDGE" check REPO SHA [ARGS...]` in the judge's directory. `REPO` is absolute. Use committed inputs from `refs/heads/fork` and `refs/heads/onto` and the supplied full SHA. Keep test setup, commands and self-tests together in the project script. Check the complete change, each diff's responsibility, protected regressions and upstream behavior. Require intermediate builds only by project policy. Compare original coverage even when candidate tests pass. Only existing project rules can excuse failures. Keep the actual outcomes privately.
+Here `JUDGE` means a trusted external check of project evidence. The CLI does not start a second model. ForkSync runs `sh "$JUDGE" check REPO SHA [ARGS...]` in the judge's directory. `REPO` is absolute. Use committed inputs from `refs/heads/fork` and `refs/heads/onto` and the supplied full SHA. Keep test setup, commands and self-tests together in the project script. Check the complete change, each diff's responsibility, protected regressions and upstream behavior. Require intermediate builds only by project policy. Compare original coverage even when candidate tests pass. Only existing project rules can excuse failures. Keep the actual outcomes privately.
 
 On failure or a gap, exit nonzero with the action, expected and observed behavior and reproduction details. On success, exit zero and emit just one JSON object with four strings. `result` and `tree` identify the commit and tree actually checked. `forkBehavior` and `upstreamBehavior` describe the independent checks and findings. Keep logs separate. The launcher combines stdout and stderr before reading JSON. See the [shipping judge](experiments/fixture.sh) and [shortcut judge](experiments/test-port.sh). The launcher checks the commit, tree and presence of both descriptions. The trusted project judge determines adequacy and must reject weakened tests, missing work and stale evidence.
 
 #### Use it again
 
-Use the SHA from a verified delivery as `ACCEPTED`. Bring a real descendant of the previous target into the accepted repository from a local source. Use a fresh directory for each update.
+After you accept a verified branch, set `ACCEPTED` to its exact SHA. Bring a real descendant of the previous target into the accepted repository from a local source. Use a fresh directory for each update.
 
 ```sh
 (
@@ -99,11 +117,11 @@ Use the SHA from a verified delivery as `ACCEPTED`. Bring a real descendant of t
 )
 ```
 
-This only prepares. For another authorized update, use the new arm, the policy at the accepted SHA and a fresh report. Require its own decision.
+This only prepares the next update. A new authorized run needs its own checks and report under the policy at the accepted SHA.
 
 ## Offline checks
 
-`sbt test` runs the [Git and transport controls](experiments/test.sh) without inference. The fixtures exercise `deliver DIR --offline JUDGE [ARGS...]` with scripted candidates and no session receipts. Keep these results separate from live delivery. The [next experiment](experiments/opencode.md#one-real-update) is a real update. Obtain authorization before any model use.
+`sbt test` runs the [Git and transport controls](experiments/test.sh) without inference. The fixtures exercise `deliver DIR --offline JUDGE [ARGS...]` with scripted candidates and no session receipts. Keep these results separate from live delivery.
 
 ## Evidence and limits
 
