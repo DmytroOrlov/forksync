@@ -7,8 +7,8 @@
 | Part | Design | Available today |
 |---|---|---|
 | Migration | One native OpenCode [`/goal`](goal.md) with one explicit [skill](skills/forksync-rebase/SKILL.md). OpenCode controls all rounds. Check the whole change before rebuilding history. | [One real run](experiments/mac.md#isolated-migration) delivered five local commits without hints. Internal delegation is off. |
-| Project checks | The project tests the exact candidate. Scala records the outcome. | The CLI can run a trusted `JUDGE` script. Two fixtures support it. The operator checked the real project's ZIP separately. No CLI verdict. |
-| Independent review | Required after migration. A **new root session** uses a separate review skill, no goal and no migration chat. It reads the frozen result and evidence. | The operator wrote the first report and recommended HOLD. [Automatic review of the saved result](experiments/opencode.md#review-the-saved-result) is next. |
+| Project checks | The project tests the exact candidate. Scala records the outcome. | The CLI can run a trusted `JUDGE` script. Two fixtures support it. Focused checks retain native output and exits. The earlier OpenCode ZIP was checked manually. |
+| Independent review | Required after migration. A **new root session** uses a separate review skill, no goal and no migration chat. It reads the frozen result and evidence. | The operator wrote the first report and recommended HOLD. [Automatic final review](experiments/opencode.md#final-review) is planned. |
 
 [Optional help inside the goal](experiments/opencode.md#optional-help-inside-the-goal) can inform the migrator. It cannot replace the final review. A missing review leaves delivery incomplete.
 
@@ -20,9 +20,13 @@
 
 ### Prepare the branch
 
-The maintainer prepares the fork before the update. For each required user action, record the expected result, code location, known failures and decisive check. Use the tracked contract, map, test commands and failure policy at the fork tip. They must work in a fresh checkout. Check storage and permissions.
+The maintainer prepares the fork once. For each required user action, record the expected result, code location, known failures and decisive check. Use the tracked contract, map, test commands and failure policy at the fork tip. They must work in a fresh checkout. Check storage and permissions.
 
-**One project script for tests.** In a fresh checkout, put the script before the usual test command. It prepares a private environment from CI requirements and lockfiles, runs the command in the same directory with the original arguments and returns its exit status. Use the same file for one test and the full profile. Keep setup fixes and their self-tests in this file. Do not add wrapper scripts or separate self-test files.
+**Validation budget.** Establish the local baseline on clean upstream once. Document persistent failures and flakes separately with the test identity, symptom, command and conditions. Ordinary updates use focused checks of affected behavior. Zero full runs are required on the old base, old fork, selected upstream or candidate. A full suite is exceptional and needs a concrete unresolved risk that narrower checks cannot answer.
+
+For a known matching failure, retain the actual outcome and continue. For a new or changed failure, suspect a fork regression. When needed, run only the disputed test on the clean selected upstream under equivalent conditions. If the same assertion fails the same way, record both exits as upstream evidence and continue. Investigate differences, inconclusive runs and fork-only checks. Repair confirmed fork regressions. Never hide failures with retries or broader skips. See the [migration skill](skills/forksync-rebase/SKILL.md).
+
+**One project script for tests.** In a fresh checkout, put the script before the usual test command. It prepares a private environment from CI requirements and lockfiles, runs the command in the same directory with the original arguments and returns its exit status. Use the same file for individual tests and any exceptional full profile. Keep setup fixes and their self-tests in this file. Do not add wrapper scripts or separate self-test files.
 
 **Select the check method before submission.** For CLI verification, set `JUDGE` to the absolute path of a trusted [external judge](#project-judge-contract). Keep it and its evidence private and outside the trial. For an authorized trial without a compatible script, use the submission-only command below. Submission alone cannot issue `VERIFIED`.
 
@@ -95,7 +99,7 @@ After the session settles, `observedLlmCalls` counts recorded Code Mode `llm()` 
 
 **VERIFIED** (delivery exit 0) applies to the exact SHA, tree and checks reported by the trusted project script. The native goal must be complete, idle and successful with verified kickoff, isolation and execution. Missing Code Mode details or observed helper model calls block delivery.
 
-Delivery checks the clean, checked-out branch, inputs, first parent, linear order, count, raw author lines and full messages. It runs the judge afresh and repeats the Git checks. The plan, SHA and tree must stay fixed. A report covers only the stated commit and tree.
+Delivery checks the clean, checked-out branch, inputs, first parent, linear order, count, raw author lines and full messages. It invokes the judge and repeats the Git checks. The judge can reuse applicable evidence without rerunning suites. The plan, SHA and tree must stay fixed. A report covers only the stated commit and tree.
 
 **HOLD** (nonzero delivery exit) names the failed action and gives the available cause and recheck command. A pause stops delivery before the script runs. Read the reason with `status`. A trial without a judge has no CLI verdict. Treat missing or interrupted verification as unverified.
 
@@ -105,7 +109,9 @@ Delivery checks the clean, checked-out branch, inputs, first parent, linear orde
 
 Here `JUDGE` means a trusted external check of project evidence. The CLI does not start a second model. ForkSync runs `sh "$JUDGE" check REPO SHA [ARGS...]` in the judge's directory. `REPO` is absolute. Use committed inputs from `refs/heads/fork` and `refs/heads/onto` and the supplied full SHA. Keep test setup, commands and self-tests together in the project script. Check the complete change, each diff's responsibility, protected regressions and upstream behavior. Require intermediate builds only by project policy. Compare original coverage even when candidate tests pass. Only existing project rules can excuse failures. Keep the actual outcomes privately.
 
-On failure or a gap, exit nonzero with the action, expected and observed behavior and reproduction details. On success, exit zero and emit just one JSON object with four strings. `result` and `tree` identify the commit and tree actually checked. `forkBehavior` and `upstreamBehavior` describe the independent checks and findings. Keep logs separate. The launcher combines stdout and stderr before reading JSON. See the [shipping judge](experiments/fixture.sh) and [shortcut judge](experiments/test-port.sh). The launcher checks the commit, tree and presence of both descriptions. The trusted project judge determines adequacy and must reject weakened tests, missing work and stale evidence.
+Judge the affected behavior on the exact result. Focused command output with its scope, identity, exit and cleanup is valid evidence. A full-profile archive is optional. Keep observed failures separate from the judge verdict. An applicable known failure or confirmed upstream match alone does not block delivery. A skip supplies no passing evidence. A shared timeout or exit code alone cannot establish a match.
+
+On a fork regression or unresolved material gap, exit nonzero with the action, expected and observed behavior and reproduction details. On success, exit zero and emit just one JSON object with four strings. `result` and `tree` identify the commit and tree actually checked. `forkBehavior` and `upstreamBehavior` describe the independent checks and findings. Keep logs separate. The launcher combines stdout and stderr before reading JSON. See the [shipping judge](experiments/fixture.sh) and [shortcut judge](experiments/test-port.sh). The launcher checks the commit, tree and presence of both descriptions. The trusted project judge determines adequacy and must reject weakened tests, missing work and stale evidence.
 
 #### Use it again
 
