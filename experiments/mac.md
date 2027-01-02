@@ -1,5 +1,7 @@
 # Native goals on macOS arm64
 
+**[2 January 2027 · Five real attempts and the recurring failures](recurring-failures.md)** — what passed, what escaped review and why the accepted fork still stands.
+
 ## Isolated migration
 
 **1 January 2027 · The operator recommends HOLD.** One goal produced a clean local series. Keep the previous working branch. Independent checks failed. The CLI issued **no verdict**. No promotion, repair after review or real repeat update took place. [Next owner outcome](opencode.md#final-review).
